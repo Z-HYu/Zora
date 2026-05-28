@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
-import 'src/rust/api.dart';
-import 'src/rust/frb_generated.dart';
+import 'package:zora_flutter/src/rust/api.dart';
+import 'package:zora_flutter/src/rust/frb_generated.dart';
 
 Future<void> main() async {
-  // Initialize the Rust library
   WidgetsFlutterBinding.ensureInitialized();
   await RustLib.init();
   runApp(const MyApp());

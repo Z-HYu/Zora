@@ -63,9 +63,14 @@ Zora 是一款跨端、离线优先的自动化 AI Agent。它使用 Flutter 构
 
 ## 运行应用程序
 
-要启动 Flutter 客户端：
+在项目根目录下，直接运行以下命令即可（这会自动生成桥接代码并启动客户端）：
+
 ```bash
-cd apps/zora_flutter
-flutter run
+make run
 ```
-确保选择当前开发的设备平台（例如 `-d macos`）。
+
+如果想指定运行的设备平台（例如 macOS），可以传入 `DEVICE` 参数：
+
+```bash
+make run DEVICE=macos
+```
