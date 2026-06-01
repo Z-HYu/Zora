@@ -1,0 +1,810 @@
+# Zora Event Protocol 方案
+
+日期：2026-05-29  
+状态：v0.1，可交给 coding agent 分阶段实现
+
+## 1. 目标
+
+Zora Event Protocol 定义 Agent Runtime、Flutter 前端、Web 控制台、远程设备和聊天入口之间如何交换命令、状态、流式文本、工具调用、审批、动态 UI 和错误。
+
+一句话定义：
+
+```text
+Zora Event Protocol = AG-UI-compatible profile + Zora custom events + transport adapters
+```
+
+它解决的问题：
+
+- Flutter 如何实时显示 agent run timeline。
+- 模型 token 如何流式输出到前端。
+- 工具调用、审批、结果如何同步。
+- Skill 激活和执行过程如何展示。
+- A2UI/GenUI 动态 UI 如何安全传递。
+- 手机/Web 如何远程指挥桌面节点。
+- 断线重连后如何回放事件。
+- 审计日志如何和 UI 事件对齐。
+
+## 2. 总体结论
+
+采用分层协议：
+
+```text
+Event Semantics:
+  AG-UI-compatible events
+  + Zora custom events
+
+Local Transport:
+  local WebSocket / IPC typed command API
+  + Stream<ZoraEvent>
+
+Remote Transport:
+  JSON-RPC 2.0 over WebSocket
+  + encrypted CommandEnvelope
+
+Model Streaming Adapter:
+  SSE / provider-native streaming
+  -> normalized into ZoraEvent
+
+Tool Schema:
+  MCP-like tool schema
+  -> tool events exposed through AG-UI profile
+```
+
+原则：
+
+- 前端发 command，Agent 回 event stream。
+- Event 是 UI 状态同步和审计的事实来源之一。
+- 本机和远程使用同一套 event schema，不同 transport。
+- AG-UI 负责 agent/frontend 事件语义。
+- MCP-like schema 负责 agent/tool 交互。
+- A2UI/GenUI payload 只通过受控 custom event 传递。
+- 高风险动作不能只靠事件确认，必须进入 Policy Engine。
+
+## 3. 架构位置
+
+```text
+Flutter UI / Web Control / Mobile Control
+        |
+        | Commands
+        v
+Event Gateway
+        |
+        | ZoraEvent Stream
+        v
+Bun/TS Agent Runtime
+        |
+        +-- Agent Runtime
+        +-- Model Router
+        +-- Skill System
+        +-- Tool Registry
+        +-- Policy Engine
+        +-- Audit Log
+```
+
+Event Gateway 是逻辑模块，不一定是独立进程。
+
+本机 Flutter：
+
+```text
+Flutter
+  -> local WebSocket / IPC command
+  -> Bun/TS Agent Runtime
+  -> Stream<ZoraEvent>
+  -> Flutter state store
+```
+
+远程控制：
+
+```text
+Mobile/Web/Chat
+  -> JSON-RPC command
+  -> Relay encrypted forward
+  -> Target Zora Node
+  -> Policy Engine
+  -> ZoraEvent stream
+  -> Control client
+```
+
+## 4. 协议分工
+
+| 协议/格式 | 用途 | 是否核心 |
+|---|---|---|
+| AG-UI profile | Agent 到前端的 run、message、tool、state 事件 | yes |
+| Zora custom events | approval、device、skill、A2UI、policy、audit | yes |
+| JSON-RPC 2.0 | 远程/Web command request/response | yes |
+| WebSocket | 双向远程事件流 | yes |
+| Local WebSocket / IPC stream | 本机 Flutter 与 Bun sidecar 事件流 | yes |
+| SSE | 模型 provider token stream adapter | adapter only |
+| MCP-like tool schema | 工具描述和调用，不直接当 UI 协议 | yes, for tools |
+| A2UI/GenUI | 受控动态 UI payload | optional but planned |
+
+不要直接用 MCP 当 UI 事件协议。MCP 更适合 agent 和工具、资源、外部 context provider 之间通信；前端需要的是 run timeline、审批状态、token delta、UI patch、device 状态和错误恢复。
+
+## 5. Event Envelope
+
+所有事件都必须包在统一 envelope 中。
+
+```json
+{
+  "schema_version": "zora.event.v1",
+  "event_id": "evt_01H...",
+  "type": "message.delta",
+  "run_id": "run_123",
+  "thread_id": "thread_123",
+  "seq": 42,
+  "created_at": 1780000000,
+  "source": "agent",
+  "scope": "local",
+  "trace_id": "trace_abc",
+  "parent_event_id": "evt_parent",
+  "payload": {}
+}
+```
+
+字段说明：
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `schema_version` | yes | 当前使用 `zora.event.v1` |
+| `event_id` | yes | 全局唯一事件 id |
+| `type` | yes | 事件类型 |
+| `run_id` | no | 所属 agent run |
+| `thread_id` | no | 所属对话线程 |
+| `seq` | yes | run 内单调递增序号 |
+| `created_at` | yes | Unix timestamp milliseconds |
+| `source` | yes | `user`、`agent`、`tool`、`system`、`remote` |
+| `scope` | yes | `local`、`remote`、`relay` |
+| `trace_id` | no | 跨模块追踪 id |
+| `parent_event_id` | no | 父事件，用于 tool/result 关联 |
+| `payload` | yes | 事件数据 |
+
+`seq` 是断线重连、事件回放、审计对齐的关键字段。每个 `run_id` 内必须单调递增，不允许前端自行生成。
+
+## 6. Command Envelope
+
+前端到 agent 的操作使用 command。远程场景下 command 被放入加密的 `CommandEnvelope`。
+
+本地 command 示例：
+
+```json
+{
+  "command_id": "cmd_001",
+  "type": "run.create",
+  "created_at": 1780000000,
+  "actor_id": "user_local",
+  "target_device_id": "device_macbook",
+  "payload": {
+    "input": [
+      { "type": "text", "text": "帮我整理 Downloads" }
+    ],
+    "privacy_mode": "local_only"
+  }
+}
+```
+
+远程 JSON-RPC 示例：
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "req_001",
+  "method": "run.create",
+  "params": {
+    "target_device_id": "device_macbook",
+    "input": [
+      { "type": "text", "text": "帮我整理 Downloads" }
+    ],
+    "privacy_mode": "local_only"
+  }
+}
+```
+
+远程安全 envelope：
+
+```json
+{
+  "command_id": "cmd_001",
+  "actor_id": "user_mobile",
+  "target_device_id": "device_macbook",
+  "expires_at": 1780000600,
+  "ciphertext": "...",
+  "signature": "..."
+}
+```
+
+## 7. Core Commands
+
+MVP command 列表：
+
+| Command | 用途 |
+|---|---|
+| `run.create` | 创建 agent run |
+| `run.cancel` | 取消 run |
+| `run.pause` | 暂停 run |
+| `run.resume` | 恢复 run |
+| `message.send` | 追加用户消息 |
+| `approval.resolve` | 确认或拒绝审批 |
+| `ui.action` | A2UI/GenUI 组件动作 |
+| `events.subscribe` | 订阅事件 |
+| `events.replay` | 从某个 seq 回放事件 |
+| `device.list` | 列设备 |
+| `device.command` | 远程设备命令 |
+
+命令响应只表示“命令已接收或拒绝”，不代表任务完成。任务进度必须通过 event stream 返回。
+
+## 8. Event 类型
+
+### 8.1 Run 生命周期
+
+| Event | 用途 |
+|---|---|
+| `run.started` | run 已开始 |
+| `run.status_changed` | 状态变化 |
+| `run.paused` | 暂停 |
+| `run.resumed` | 恢复 |
+| `run.cancelled` | 取消 |
+| `run.completed` | 完成 |
+| `run.failed` | 失败 |
+
+示例：
+
+```json
+{
+  "type": "run.status_changed",
+  "run_id": "run_123",
+  "seq": 3,
+  "payload": {
+    "status": "waiting_for_approval"
+  }
+}
+```
+
+### 8.2 Message 和模型流
+
+| Event | 用途 |
+|---|---|
+| `message.started` | 开始一条 assistant/user/system 消息 |
+| `message.delta` | 文本增量 |
+| `message.completed` | 消息完成 |
+| `model.started` | 模型调用开始 |
+| `model.delta` | 模型 token 或 chunk |
+| `model.completed` | 模型调用结束 |
+| `model.failed` | 模型调用失败 |
+
+示例：
+
+```json
+{
+  "type": "message.delta",
+  "run_id": "run_123",
+  "seq": 12,
+  "payload": {
+    "message_id": "msg_456",
+    "role": "assistant",
+    "delta": "我先检查 Downloads 目录。"
+  }
+}
+```
+
+### 8.3 Tool events
+
+| Event | 用途 |
+|---|---|
+| `tool.requested` | agent 请求调用工具 |
+| `tool.approval_required` | 工具需要审批 |
+| `tool.started` | 工具开始执行 |
+| `tool.progress` | 工具进度 |
+| `tool.completed` | 工具完成 |
+| `tool.failed` | 工具失败 |
+| `tool.denied` | 工具被拒绝 |
+
+示例：
+
+```json
+{
+  "type": "tool.requested",
+  "run_id": "run_123",
+  "seq": 18,
+  "payload": {
+    "tool_call_id": "tool_789",
+    "tool_name": "file.write",
+    "risk": "medium",
+    "requires_approval": true,
+    "skill_id": "file-organizer",
+    "preview": {
+      "path": "/Users/a1111/Downloads/plan.json"
+    }
+  }
+}
+```
+
+### 8.4 Approval events
+
+| Event | 用途 |
+|---|---|
+| `approval.requested` | 请求用户审批 |
+| `approval.updated` | 审批内容更新 |
+| `approval.resolved` | 用户批准或拒绝 |
+| `approval.expired` | 审批超时 |
+
+示例：
+
+```json
+{
+  "type": "approval.requested",
+  "run_id": "run_123",
+  "seq": 20,
+  "payload": {
+    "approval_id": "appr_456",
+    "tool_call_id": "tool_789",
+    "risk": "high",
+    "summary": "Agent 想运行 shell 命令",
+    "details": {
+      "command": "ls ~/Downloads"
+    }
+  }
+}
+```
+
+前端确认：
+
+```json
+{
+  "command_id": "cmd_approve_001",
+  "type": "approval.resolve",
+  "payload": {
+    "approval_id": "appr_456",
+    "decision": "approved"
+  }
+}
+```
+
+### 8.5 Skill events
+
+| Event | 用途 |
+|---|---|
+| `skill.matched` | 找到候选 skill |
+| `skill.activated` | 当前 run 启用 skill |
+| `skill.loaded` | 已加载 `SKILL.md` |
+| `skill.permission_required` | 需要 skill 权限 |
+| `skill.validation_failed` | 输入/输出 schema 校验失败 |
+| `skill.completed` | skill 执行完成 |
+
+这些事件对应 `docs/skills.md`，并映射为 AG-UI custom events。
+
+### 8.6 A2UI / GenUI events
+
+| Event | 用途 |
+|---|---|
+| `ui.render_requested` | 请求渲染受控 UI |
+| `ui.action_requested` | 用户点击受控 UI action |
+| `ui.validation_failed` | UI payload 校验失败 |
+| `ui.closed` | UI 面板关闭 |
+
+示例：
+
+```json
+{
+  "type": "ui.render_requested",
+  "run_id": "run_123",
+  "seq": 31,
+  "payload": {
+    "schema": "zora.ui.a2ui.v1",
+    "component": "ApprovalPanel",
+    "props": {
+      "title": "确认移动文件",
+      "risk": "high"
+    },
+    "actions": [
+      { "id": "approve", "label": "Approve" },
+      { "id": "deny", "label": "Deny" }
+    ]
+  }
+}
+```
+
+规则：
+
+- 不能传可执行代码。
+- 只能渲染 Zora UI Catalog 中注册的组件。
+- props 必须通过 schema 校验。
+- 高风险 action 必须进入 approval flow。
+
+### 8.7 Remote 和 Device events
+
+| Event | 用途 |
+|---|---|
+| `device.connected` | 设备上线 |
+| `device.disconnected` | 设备离线 |
+| `device.status_changed` | 设备状态变化 |
+| `remote.command_received` | 目标设备收到远程命令 |
+| `remote.command_rejected` | 远程命令被拒绝 |
+| `remote.command_completed` | 远程命令完成 |
+
+### 8.8 Policy 和 Audit events
+
+| Event | 用途 |
+|---|---|
+| `policy.checked` | 完成策略检查 |
+| `policy.violation` | 违反策略 |
+| `audit.created` | 产生审计记录 |
+| `error` | 通用错误 |
+
+`audit.created` 是 UI 可见事件；真正审计记录仍写入 `audit_events` 表。
+
+## 9. AG-UI Mapping
+
+Zora 使用 AG-UI-compatible 语义：
+
+| Zora Event | AG-UI 对应 |
+|---|---|
+| `run.started` | `RUN_STARTED` |
+| `run.completed` | `RUN_FINISHED` |
+| `run.failed` | `RUN_ERROR` |
+| `message.started` | `TEXT_MESSAGE_START` |
+| `message.delta` | `TEXT_MESSAGE_CONTENT` |
+| `message.completed` | `TEXT_MESSAGE_END` |
+| `tool.requested` | `TOOL_CALL_START` |
+| `tool.progress` | `TOOL_CALL_ARGS` / custom |
+| `tool.completed` | `TOOL_CALL_RESULT` |
+| `skill.*` | AG-UI custom |
+| `approval.*` | AG-UI custom / interrupt |
+| `ui.render_requested` | AG-UI custom |
+| `device.*` | AG-UI custom |
+
+实现时可以先在 TypeScript 内部使用 Zora event name，边界层再转换 AG-UI event name。这样能保留 Zora 语义，同时兼容 AG-UI 生态。
+
+## 10. 传输层
+
+### 10.1 Local Flutter Transport
+
+本机 Flutter 使用：
+
+```text
+local WebSocket / IPC
+  command API
+  Stream<ZoraEvent>
+```
+
+Local command API：
+
+```text
+createRun(input, options) -> RunId
+sendMessage(runId, content) -> CommandAck
+resolveApproval(approvalId, decision) -> CommandAck
+cancelRun(runId) -> CommandAck
+subscribeEvents(runId?, fromSeq?) -> Stream<ZoraEvent>
+replayEvents(runId, fromSeq, limit) -> List<ZoraEvent>
+```
+
+### 10.2 Remote WebSocket Transport
+
+远程控制使用：
+
+```text
+JSON-RPC 2.0 over WebSocket
+```
+
+原因：
+
+- 双向。
+- 适合手机/Web/桌面控制台。
+- 可以承载 command response 和 event push。
+- 比 SSE 更适合审批、取消、远程设备状态。
+
+### 10.3 SSE Adapter
+
+SSE 只用于模型 provider 或只读 Web 控制台：
+
+```text
+provider SSE
+  -> Model Router
+  -> model.delta events
+  -> UI event stream
+```
+
+前端不要直接依赖 provider SSE 格式。
+
+## 11. 状态同步和回放
+
+Event Store 规则：
+
+- 每个 run 的事件按 `seq` 持久化。
+- 前端可以从 `fromSeq` 订阅或回放。
+- 断线重连后，前端先调用 `events.replay`，再恢复 live subscribe。
+- 重复事件通过 `event_id` 去重。
+- 命令通过 `command_id` 保证幂等。
+
+推荐表：
+
+```sql
+CREATE TABLE event_log (
+  id TEXT PRIMARY KEY,
+  run_id TEXT,
+  thread_id TEXT,
+  seq INTEGER NOT NULL,
+  type TEXT NOT NULL,
+  source TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  trace_id TEXT,
+  parent_event_id TEXT,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_event_log_run_seq ON event_log(run_id, seq);
+```
+
+`event_log` 和 `audit_events` 的区别：
+
+| 表 | 用途 |
+|---|---|
+| `event_log` | UI timeline、重连回放、运行状态恢复 |
+| `audit_events` | 安全审计、合规、不可否认记录 |
+
+部分事件会同时写两张表，例如 `tool.requested`、`approval.resolved`、`policy.violation`。
+
+## 12. 错误模型
+
+错误事件：
+
+```json
+{
+  "type": "error",
+  "run_id": "run_123",
+  "seq": 99,
+  "payload": {
+    "code": "POLICY_DENIED",
+    "message": "shell.run requires approval",
+    "recoverable": true,
+    "details": {}
+  }
+}
+```
+
+错误 code 建议：
+
+```text
+INVALID_COMMAND
+RUN_NOT_FOUND
+POLICY_DENIED
+APPROVAL_REQUIRED
+APPROVAL_EXPIRED
+TOOL_FAILED
+MODEL_BACKEND_UNAVAILABLE
+MODEL_PRIVACY_RESTRICTED
+SKILL_NOT_FOUND
+UI_COMPONENT_NOT_ALLOWED
+REMOTE_DEVICE_OFFLINE
+UNAUTHORIZED_REMOTE_ACTOR
+```
+
+## 13. 安全规则
+
+事件协议不能绕过安全边界。
+
+必须遵守：
+
+- command 必须有 `actor_id` 和 `command_id`。
+- 远程 command 必须签名并加密。
+- relay 不得读取 command 明文。
+- 前端收到 `ui.render_requested` 不得执行代码。
+- approval 必须绑定 `approval_id`、`run_id`、`tool_call_id`。
+- 高风险工具不能只靠 `ui.action` 批准，必须调用 `approval.resolve`。
+- local-only run 的事件 payload 不得包含可上传到 cloud 的敏感原文。
+- 日志中不得写 API key、token、私钥。
+- 远程触发的 command 默认风险提升一级。
+
+敏感信息处理：
+
+```text
+full content -> local store
+event payload -> redacted preview
+remote event -> stricter redaction
+audit event -> structured summary + hash when needed
+```
+
+## 14. TypeScript Runtime 接口草案
+
+```ts
+export type EventSource = "user" | "agent" | "tool" | "model" | "system" | "remote";
+export type EventScope = "local" | "remote" | "relay";
+
+export interface ZoraEvent {
+  schemaVersion: "zora.event.v1";
+  eventId: string;
+  type: string;
+  runId?: string;
+  threadId?: string;
+  seq: number;
+  createdAt: number;
+  source: EventSource;
+  scope: EventScope;
+  traceId?: string;
+  parentEventId?: string;
+  payload: unknown;
+}
+
+export interface EventBus {
+  publish(event: ZoraEvent): Promise<void>;
+  subscribe(filter: EventFilter): AsyncIterable<ZoraEvent>;
+  replay(runId: string, fromSeq: number, limit: number): Promise<ZoraEvent[]>;
+}
+```
+
+Command handler：
+
+```ts
+export interface CommandHandler {
+  handleCommand(command: ZoraCommand): Promise<CommandAck>;
+}
+```
+
+## 15. Flutter State Store
+
+Flutter 不应该把 event 当零散 callback 处理。推荐建立统一 store：
+
+```text
+EventStream
+  -> EventReducer
+  -> AppState
+  -> UI widgets
+```
+
+Reducer 负责：
+
+- 拼接 `message.delta`。
+- 更新 run status。
+- 更新 tool call 状态。
+- 显示 approval。
+- 渲染 A2UI panel。
+- 合并 device status。
+- 对重复 `event_id` 去重。
+- 检测 seq 缺口并触发 replay。
+
+## 16. 分阶段实现计划
+
+### Phase E1：Event Envelope 和本地 Stream
+
+目标：
+
+- 定义 `ZoraEvent`。
+- Bun/TS Agent Runtime 能发布事件。
+- Flutter 能订阅事件流。
+
+验收：
+
+- 创建 run 后出现 `run.started`。
+- 模拟回复产生 `message.delta`。
+- Flutter timeline 按 seq 展示事件。
+
+Agent prompt：
+
+```text
+请实现 Zora Event Protocol 的本地 MVP。根据 docs/event-protocol.md 定义 ZoraEvent、EventBus、subscribeEvents 本地 WebSocket/IPC API。Agent Runtime 创建 run 时发布 run.started、message.delta、run.completed。Flutter 用统一 reducer 渲染 run timeline。
+```
+
+### Phase E2：Event Store 和 Replay
+
+目标：
+
+- 事件持久化。
+- 支持断线重连回放。
+
+验收：
+
+- event_log 表保存 run events。
+- `replayEvents(runId, fromSeq)` 可返回历史事件。
+- Flutter 检测 seq 缺口后能补拉。
+
+Agent prompt：
+
+```text
+请为 Zora Event Protocol 增加 event_log 持久化和 replay。每个 run 内 seq 单调递增。Flutter reducer 需要按 event_id 去重，并在 seq 缺口时调用 replayEvents。
+```
+
+### Phase E3：Tool / Approval / Skill Events
+
+目标：
+
+- Tool Registry、Approval flow、Skill System 全部发标准事件。
+
+验收：
+
+- tool.requested、approval.requested、approval.resolved 可显示在 timeline。
+- skill.activated 可显示在 timeline。
+- 高风险工具仍然必须走 approval。
+
+Agent prompt：
+
+```text
+请把 Tool Registry、Approval flow 和 Skill System 接入 Zora Event Protocol。所有工具调用、审批请求、审批结果、skill activation 都必须发布 ZoraEvent，并写入 event_log。不要改变 Policy Engine 的安全决策。
+```
+
+### Phase E4：Remote WebSocket Transport
+
+目标：
+
+- Web/手机可以通过 WebSocket 收发 command/event。
+
+验收：
+
+- JSON-RPC `run.create` 可以在目标设备创建 run。
+- 事件通过 WebSocket 推送回控制端。
+- 远程 command 使用 CommandEnvelope 签名和加密。
+
+Agent prompt：
+
+```text
+请实现 Zora Event Protocol 的远程 WebSocket transport。使用 JSON-RPC 2.0 承载 command，使用 ZoraEvent 推送事件。远程 command 必须放入签名加密的 CommandEnvelope。relay 不得读取明文 payload。
+```
+
+### Phase E5：AG-UI Compatibility Layer
+
+目标：
+
+- 支持 AG-UI-compatible event name 和 adapter。
+
+验收：
+
+- ZoraEvent 可以转换为 AG-UI lifecycle/text/tool/custom events。
+- 前端仍然可以使用 Zora event reducer。
+- skill、approval、A2UI 走 AG-UI custom events。
+
+Agent prompt：
+
+```text
+请实现 AG-UI compatibility adapter。保留 ZoraEvent 作为内部事件格式，在边界层提供 AG-UI event mapping。run/message/tool 映射为标准 AG-UI 事件，skill/approval/ui/device 映射为 custom events。
+```
+
+## 17. MVP 范围
+
+第一版必须实现：
+
+```text
+ZoraEvent envelope
+run/message/tool/approval event types
+local WebSocket/IPC Stream<ZoraEvent>
+event reducer
+event_log persistence
+replayEvents
+basic AG-UI mapping
+```
+
+第一版不实现：
+
+```text
+完整 AG-UI SDK 依赖
+复杂 CRDT 状态同步
+多前端并发编辑
+第三方动态 UI 代码执行
+开放式 event plugin
+```
+
+## 18. Coding Agent 全局规则
+
+给后续 coding agent 的约束：
+
+```text
+你正在实现 Zora Event Protocol。
+
+必须遵守：
+1. 前端发 command，Agent 回 event，不要让前端直接改 run 内部状态。
+2. 每个事件必须有 event_id、type、seq、created_at、source、scope。
+3. 每个 run 内 seq 必须单调递增。
+4. 工具、审批、skill、policy 相关事件必须写 event_log，关键安全事件也要写 audit_events。
+5. 远程 command 必须签名和加密。
+6. A2UI/GenUI payload 只能渲染注册组件，不能执行代码。
+7. local-only 模式不能通过事件 payload 泄露敏感数据。
+8. Flutter 必须通过 reducer 消费事件，不能到处散落订阅逻辑。
+9. 新事件类型需要补 schema、reducer 和最小验收路径。
+```
+
+## 19. 外部参考
+
+- AG-UI Overview: https://docs.ag-ui.com/
+- AG-UI Events: https://docs.ag-ui.com/concepts/events
+- JSON-RPC 2.0: https://www.jsonrpc.org/specification
+- WebSocket RFC 6455: https://www.rfc-editor.org/rfc/rfc6455
+- Server-Sent Events: https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events
+- Bun WebSocket: https://bun.com/docs/api/websockets

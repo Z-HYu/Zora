@@ -31,7 +31,8 @@ Zora 不是普通聊天机器人。它的核心能力是：
 
 ```text
 Flutter UI
-  + Rust Core
+  + Bun/TypeScript Agent Runtime
+  + Native Kernel / Native Adapters
   + Native Automation Adapters
   + Model Router
   + Remote Command Plane
@@ -40,7 +41,8 @@ Flutter UI
 架构原则：
 
 - UI 跨端，核心逻辑不绑死 Flutter。
-- agent core 写在 Rust，便于嵌入桌面和移动端。
+- agent runtime 写在 Bun/TypeScript，优先获得 AI SDK、MCP、AG-UI、LangGraph/工作流生态和快速迭代能力。
+- Native Kernel 保持薄层，只负责硬权限、安全边界、系统自动化、本地推理绑定和平台能力。
 - 自动化能力按平台拆 adapter。
 - 模型调用统一通过 Model Router。
 - 远程指挥只传命令，不直接暴露本机端口。
@@ -52,11 +54,13 @@ Flutter UI
 |---|---|---|
 | UI | Flutter | 覆盖 macOS、Windows、Linux、iOS、Android、Web |
 | UI 组件 | shadcn_flutter + Mix + Widgetbook | 现代、token 化、AI 友好、便于组件验收 |
-| Core | Rust | agent runtime、policy、tool registry、model router、storage |
-| Flutter/Rust 通信 | flutter_rust_bridge | Flutter 场景优先；必要时补 C ABI |
-| Async runtime | tokio | 远程连接、模型流式输出、任务队列 |
-| 序列化 | serde | 统一 JSON schema |
-| 日志 | tracing | 所有 tool/model/remote command 写结构化日志 |
+| Agent Runtime | Bun + TypeScript | agent runtime、event protocol、skill system、model router、tool registry |
+| Desktop Transport | Local WebSocket / Unix domain socket / named pipe | Flutter 与 Bun sidecar 通信 |
+| Native Kernel | Rust / Swift / Kotlin / C++ 薄层 | OS 自动化、系统权限、本地推理绑定、平台安全能力 |
+| Native 通信 | Platform Channels / FFI / local helper IPC | Flutter、Bun sidecar 与 native adapters 通信 |
+| Async runtime | Bun runtime | 远程连接、模型流式输出、任务队列 |
+| 序列化 | JSON Schema + Zod | 统一 command/event/tool schema |
+| 日志 | pino / OpenTelemetry | 所有 tool/model/remote command 写结构化日志 |
 | 本地数据库 | SQLite | 会话、任务、审批、审计、设置 |
 | 向量检索 | sqlite-vec 优先，LanceDB 作为桌面增强 | 跨端优先用 SQLite 扩展；桌面大规模 multimodal 可接 LanceDB |
 | 本地 LLM | llama.cpp / GGUF | 默认离线 LLM backend |
@@ -73,13 +77,15 @@ Flutter UI
 Zora Control
 Flutter desktop / mobile / web / chat channels
         |
-        | CommandEnvelope, StreamEvent
+        | CommandEnvelope, ZoraEvent, AG-UI-compatible stream
         v
 Zora Node
-Flutter shell + Rust core on each device
+Flutter shell + Bun/TS runtime + Native Kernel on supported devices
         |
-        +-- Agent Runtime
+        +-- Event Protocol
+        +-- Bun/TS Agent Runtime
         +-- Model Router
+        +-- Skill System
         +-- Policy Engine
         +-- Tool Registry
         +-- Memory Store
@@ -104,7 +110,7 @@ Remote command relay, pairing, encrypted transport, device presence
 
 ```text
 用户在桌面 app 输入任务
-  -> Rust Core 规划
+  -> Bun/TS Agent Runtime 规划
   -> 本地或服务端模型推理
   -> Tool 调用
   -> UI 审批
@@ -160,6 +166,8 @@ Remote command relay, pairing, encrypted transport, device presence
 
 移动端不承诺任意系统控制。
 
+Bun/TS Agent Runtime 第一阶段不嵌入 iOS/Android。移动端优先作为 Zora Control、审批入口和轻量本地能力入口；需要完整 agent 编排时，远程指挥桌面节点或服务端 Bun runtime。移动端本机能力由 Flutter + Native Kernel/平台能力提供。
+
 | 平台 | 能力边界 |
 |---|---|
 | iOS | App Intents、Shortcuts、Share Extension、Zora app 内自动化、远程控制桌面 |
@@ -177,6 +185,8 @@ Remote command relay, pairing, encrypted transport, device presence
 
 ### 5.1 Agent Runtime
 
+Agent Runtime 使用 Bun/TypeScript 实现。它是 Zora 的高层编排层，负责理解任务、维护 run 状态、调用模型、选择工具、驱动 skill、发布事件和处理审批结果。
+
 职责：
 
 - 维护任务状态。
@@ -188,29 +198,85 @@ Remote command relay, pairing, encrypted transport, device presence
 
 核心状态：
 
-```rust
-pub enum RunStatus {
-    Pending,
-    Running,
-    WaitingForApproval,
-    WaitingForUserInput,
-    Completed,
-    Failed,
-    Cancelled,
-}
+```ts
+export type RunStatus =
+  | "pending"
+  | "running"
+  | "waiting_for_approval"
+  | "waiting_for_user_input"
+  | "completed"
+  | "failed"
+  | "cancelled";
 
-pub struct AgentRun {
-    pub id: String,
-    pub user_id: String,
-    pub device_id: String,
-    pub input: Vec<ContentPart>,
-    pub status: RunStatus,
-    pub created_at: i64,
-    pub updated_at: i64,
+export interface AgentRun {
+  id: string;
+  userId: string;
+  deviceId: string;
+  input: ContentPart[];
+  status: RunStatus;
+  createdAt: number;
+  updatedAt: number;
 }
 ```
 
-### 5.2 Model Router
+### 5.2 Event Protocol
+
+详细方案见：[Zora Event Protocol 方案](event-protocol.md)。
+
+Event Protocol 是 Bun/TS Agent Runtime 与 Flutter/Web/移动端控制台之间的事件交互层。它采用 AG-UI-compatible profile，Zora 自定义扩展审批、设备、Skill、A2UI 和安全事件。
+
+核心职责：
+
+- 接收前端 command。
+- 向前端发布 `ZoraEvent` stream。
+- 将模型 token、tool call、approval、skill activation、A2UI payload 统一成事件。
+- 支持本机 Flutter 与 Bun sidecar 的 local WebSocket/IPC event stream。
+- 支持远程 Web/手机的 JSON-RPC over WebSocket。
+- 支持 event replay、断线恢复和 UI timeline。
+- 将关键事件写入 `event_log`，将安全事件同步写入 `audit_events`。
+
+协议分工：
+
+```text
+AG-UI-compatible events
+  Agent <-> Frontend lifecycle/message/tool/state/custom events
+
+Zora custom events
+  approval/device/skill/policy/audit/A2UI events
+
+JSON-RPC over WebSocket
+  remote command request/response
+
+Local WebSocket / IPC
+  local Flutter <-> Bun sidecar event stream
+
+MCP-like Tool Schema
+  Agent <-> Tools, not UI protocol
+```
+
+所有事件都必须有：
+
+```text
+event_id
+type
+run_id
+seq
+created_at
+source
+scope
+payload
+```
+
+核心规则：
+
+- 前端发 command，Agent 回 event。
+- 前端不能直接修改 run 内部状态。
+- 每个 run 内 `seq` 必须单调递增。
+- UI 通过 reducer 消费事件。
+- 远程 command 必须签名和加密。
+- A2UI/GenUI payload 只能渲染已注册组件，不能执行代码。
+
+### 5.3 Model Router
 
 职责：
 
@@ -222,28 +288,23 @@ pub struct AgentRun {
 
 模型请求结构：
 
-```rust
-pub enum ContentPart {
-    Text { text: String },
-    Image { uri: String, mime: String },
-    Audio { uri: String, mime: String },
-    File { uri: String, mime: String },
-    Screen { display_id: Option<String> },
-}
+```ts
+export type ContentPart =
+  | { type: "text"; text: string }
+  | { type: "image"; uri: string; mime: string }
+  | { type: "audio"; uri: string; mime: string }
+  | { type: "file"; uri: string; mime: string }
+  | { type: "screen"; displayId?: string };
 
-pub struct ModelRequest {
-    pub run_id: String,
-    pub messages: Vec<ModelMessage>,
-    pub tools: Vec<ToolSpec>,
-    pub privacy_mode: PrivacyMode,
-    pub required_capabilities: Vec<ModelCapability>,
-    pub stream: bool,
-}
+export type PrivacyMode = "local_only" | "allow_lan" | "allow_cloud";
 
-pub enum PrivacyMode {
-    LocalOnly,
-    AllowLan,
-    AllowCloud,
+export interface ModelRequest {
+  runId: string;
+  messages: ModelMessage[];
+  tools: ToolSpec[];
+  privacyMode: PrivacyMode;
+  requiredCapabilities: ModelCapability[];
+  stream: boolean;
 }
 ```
 
@@ -266,18 +327,17 @@ Backend 选择策略：
    -> 禁用 LAN/cloud
 ```
 
-ModelBackend trait：
+ModelBackend 接口：
 
-```rust
-#[async_trait::async_trait]
-pub trait ModelBackend: Send + Sync {
-    fn id(&self) -> &str;
-    fn capabilities(&self) -> Vec<ModelCapability>;
-    async fn infer(&self, request: ModelRequest) -> anyhow::Result<ModelStream>;
+```ts
+export interface ModelBackend {
+  id: string;
+  capabilities(): ModelCapability[];
+  infer(request: ModelRequest): AsyncIterable<ModelStreamEvent>;
 }
 ```
 
-### 5.3 Tool Registry
+### 5.4 Tool Registry
 
 职责：
 
@@ -305,17 +365,17 @@ pub trait ModelBackend: Send + Sync {
 
 ToolSpec 示例：
 
-```rust
-pub struct ToolSpec {
-    pub name: String,
-    pub description: String,
-    pub input_schema_json: serde_json::Value,
-    pub risk: RiskLevel,
-    pub requires_approval: bool,
+```ts
+export interface ToolSpec {
+  name: string;
+  description: string;
+  inputSchema: unknown;
+  risk: RiskLevel;
+  requiresApproval: boolean;
 }
 ```
 
-### 5.4 Policy Engine
+### 5.5 Policy Engine
 
 职责：
 
@@ -363,7 +423,65 @@ tools:
     allow: approval_for_sensitive
 ```
 
-### 5.5 Remote Command Plane
+### 5.6 Skill System
+
+详细方案见：[Skill 系统方案](skills.md)。
+
+Skill System 是 Zora Core 的能力层，位置在 Agent Runtime 和 Tool Registry/Policy Engine 之间。它负责把某类任务的稳定执行方法、工具需求、schema、UI 和测试样例打包成可安装能力。
+
+核心职责：
+
+- 扫描和管理本地 skill pack。
+- 根据用户意图、附件类型、当前上下文匹配 skill。
+- 按需加载 `SKILL.md`、schemas、prompts 和少量 examples。
+- 把 skill 指南注入当前 run 的 planning context。
+- 将 skill 需要的工具调用转交 Tool Registry。
+- 将 skill 权限请求转交 Policy Engine。
+- 通过 AG-UI custom events 同步 skill 激活、加载、失败和完成状态。
+- 通过 A2UI/GenUI 渲染受控的 skill 交互界面。
+- 把 skill activation、tool call、approval、validation error 写入 audit log。
+
+Skill 不能直接执行工具，也不能绕过审批。正确链路是：
+
+```text
+Skill -> Tool Call Request -> Tool Registry -> Policy Engine -> Approval -> Executor -> Audit Log
+```
+
+Skill 和周边协议的关系：
+
+```text
+Skill
+  描述“如何完成某类任务”
+
+MCP-like Tool Schema
+  提供 skill 可调用的工具和外部数据源
+
+AG-UI
+  将 skill 执行过程同步给 Flutter/Web 前端
+
+A2UI / GenUI
+  渲染 skill 需要的动态表格、审批面板、预览面板
+```
+
+MVP 只实现：
+
+- 本地 skill pack 扫描。
+- `skill.json` 校验。
+- `SKILL.md` 按需加载。
+- 规则匹配。
+- run timeline 展示 skill activation。
+- tool call 关联 `skill_id`。
+- 权限预览。
+
+第一版不实现：
+
+- 在线 skill marketplace。
+- 任意脚本执行。
+- 动态下载依赖。
+- 开放式 UI 代码生成。
+- 自动安装 MCP server。
+
+### 5.7 Remote Command Plane
 
 组件：
 
@@ -373,16 +491,16 @@ tools:
 
 CommandEnvelope：
 
-```rust
-pub struct CommandEnvelope {
-    pub command_id: String,
-    pub actor_id: String,
-    pub target_device_id: String,
-    pub intent: String,
-    pub content: Vec<ContentPart>,
-    pub requested_privacy: PrivacyMode,
-    pub expires_at: i64,
-    pub signature: String,
+```ts
+export interface CommandEnvelope {
+  commandId: string;
+  actorId: string;
+  targetDeviceId: string;
+  intent: string;
+  content: ContentPart[];
+  requestedPrivacy: PrivacyMode;
+  expiresAt: number;
+  signature: string;
 }
 ```
 
@@ -396,7 +514,7 @@ pub struct CommandEnvelope {
 - 远程 session 可随时 revoke。
 - 本地 Node 不开放公网端口。
 
-### 5.6 Multimodal Pipeline
+### 5.8 Multimodal Pipeline
 
 统一输入：
 
@@ -449,6 +567,8 @@ Zora/
   LICENSE
   docs/
     architecture.md
+    event-protocol.md
+    skills.md
     security.md
     api.md
     agent-tasks.md
@@ -458,20 +578,30 @@ Zora/
         app/
         ui/
         features/
-        ffi/
+        agent_client/
       widgetbook/
   core/
-    zora_core/
-      Cargo.toml
+    zora_agent/
+      package.json
+      bunfig.toml
       src/
         agent/
+        events/
         model/
         policy/
+        skills/
         tools/
         memory/
         remote/
         audit/
-        ffi/
+        server/
+  native/
+    zora_kernel/
+      README.md
+      rust/
+      apple/
+      android/
+      windows/
   adapters/
     macos_automation/
     windows_automation/
@@ -485,7 +615,12 @@ Zora/
     litert/
   relay/
     zora_relay/
+  skills/
+    file-organizer/
+      skill.json
+      SKILL.md
   schemas/
+    zora-event.schema.json
     command-envelope.schema.json
     tool-call.schema.json
     model-request.schema.json
@@ -518,6 +653,7 @@ MVP 页面：
 - Approvals：待审批操作。
 - Devices：本机和远程设备。
 - Models：本地/服务端模型配置。
+- Skills：已安装 skill、权限、触发规则、测试样例。
 - Permissions：权限规则。
 - Audit：审计日志。
 - Settings：账号、relay、隐私、外观。
@@ -531,6 +667,7 @@ Sidebar
   Approvals
   Devices
   Models
+  Skills
   Memory
   Audit
   Settings
@@ -550,6 +687,7 @@ Bottom tabs
   Runs
   Approvals
   Devices
+  Skills
   Settings
 ```
 
@@ -617,6 +755,22 @@ CREATE TABLE audit_events (
   created_at INTEGER NOT NULL
 );
 
+CREATE TABLE event_log (
+  id TEXT PRIMARY KEY,
+  run_id TEXT,
+  thread_id TEXT,
+  seq INTEGER NOT NULL,
+  type TEXT NOT NULL,
+  source TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  trace_id TEXT,
+  parent_event_id TEXT,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_event_log_run_seq ON event_log(run_id, seq);
+
 CREATE TABLE model_backends (
   id TEXT PRIMARY KEY,
   kind TEXT NOT NULL,
@@ -625,7 +779,34 @@ CREATE TABLE model_backends (
   config_json TEXT NOT NULL,
   enabled INTEGER NOT NULL
 );
+
+CREATE TABLE skills (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  version TEXT NOT NULL,
+  description TEXT NOT NULL,
+  path TEXT NOT NULL,
+  enabled INTEGER NOT NULL,
+  metadata_json TEXT NOT NULL,
+  installed_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE skill_activations (
+  id TEXT PRIMARY KEY,
+  skill_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  match_score REAL NOT NULL,
+  reason TEXT,
+  status TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  completed_at INTEGER
+);
 ```
+
+完整 Event 数据模型见：[Zora Event Protocol 方案](event-protocol.md)。
+
+完整 Skill 数据模型见：[Skill 系统方案](skills.md)。
 
 ## 9. 分阶段实现计划
 
@@ -635,27 +816,32 @@ CREATE TABLE model_backends (
 
 - 建立 monorepo。
 - 创建 Flutter app。
-- 创建 Rust core crate。
+- 创建 Bun/TypeScript agent runtime。
+- 预留 Native Kernel 目录。
 - 打通基础 CI 和格式化。
 
 任务：
 
 - 初始化 `apps/zora_flutter`。
-- 初始化 `core/zora_core`。
-- 接入 `flutter_rust_bridge`。
+- 初始化 `core/zora_agent`。
+- 接入 Bun、TypeScript、Zod、基础测试。
+- 创建 `native/zora_kernel` 占位目录。
+- 定义 Flutter 与 Bun sidecar 的本地 transport 方案。
 - 添加 `justfile` 或 `Makefile`。
 - 添加 README 开发说明。
 
 验收：
 
 - `flutter run` 能启动空壳。
-- Flutter 能调用 Rust `zora_core_version()`。
-- Rust 和 Dart formatter 可运行。
+- `bun test` 能运行。
+- `bun run dev` 能启动 agent runtime health endpoint。
+- Flutter 能调用 agent runtime `version` 或 `health`。
+- TypeScript 和 Dart formatter 可运行。
 
 Agent prompt：
 
 ```text
-请在当前仓库初始化 Zora monorepo。创建 Flutter app apps/zora_flutter，创建 Rust crate core/zora_core，并用 flutter_rust_bridge 打通一个 version() FFI 调用。不要实现业务逻辑。更新 README，加入本地开发命令。完成后运行 formatter 和最小 smoke test。
+请在当前仓库初始化 Zora monorepo。创建 Flutter app apps/zora_flutter，创建 Bun/TypeScript runtime core/zora_agent，并提供 health/version endpoint。Flutter 通过本地 WebSocket 或 HTTP IPC 调用 health/version。创建 native/zora_kernel 占位目录但不要实现 native 能力。更新 README，加入本地开发命令。完成后运行 formatter 和最小 smoke test。
 ```
 
 ### Phase 1：UI 壳和设计系统
@@ -686,7 +872,7 @@ Agent prompt：
 请实现 Zora Flutter UI 壳。使用 shadcn_flutter 作为基础组件，Mix 管理 design tokens，Widgetbook 记录核心组件。需要桌面 sidebar 布局和移动 bottom tabs 布局。先做静态假数据，不接后端。确保所有文字在移动和桌面不溢出。
 ```
 
-### Phase 2：Rust Core 基础运行时
+### Phase 2：Bun/TS Agent Runtime 基础运行时
 
 目标：
 
@@ -698,45 +884,90 @@ Agent prompt：
 
 - 实现 `AgentRun`、`RunStatus`、`RunEvent`。
 - 实现 in-memory run store。
-- 实现 FFI：create_run、send_user_message、cancel_run、subscribe_events。
+- 实现 command API：create_run、send_user_message、cancel_run、subscribe_events。
 - UI 显示 run timeline。
 
 验收：
 
 - 用户输入后创建 run。
-- Rust 返回模拟 streaming events。
+- Bun/TS runtime 返回模拟 streaming events。
 - UI timeline 实时更新。
 
 Agent prompt：
 
 ```text
-请实现 Zora Rust Core 的最小 agent runtime。先不调用真实模型，只做 in-memory run 状态机和模拟 stream event。通过 flutter_rust_bridge 暴露 create_run/send_user_message/cancel_run，并让 Flutter Runs 页面显示 timeline。
+请实现 Zora Bun/TypeScript Agent Runtime 的最小状态机。先不调用真实模型，只做 in-memory run store 和模拟 stream event。通过本地 WebSocket/HTTP command API 暴露 createRun/sendUserMessage/cancelRun/subscribeEvents，并让 Flutter Runs 页面显示 timeline。
 ```
 
-### Phase 3：本地存储和审计日志
+### Phase 2.5：Event Protocol MVP
+
+目标：
+
+- 定义 `ZoraEvent` envelope。
+- 建立本机 Flutter 与 Bun/TS Agent Runtime 的事件流。
+- 采用 AG-UI-compatible profile。
+- Flutter 使用 reducer 消费事件。
+
+为什么放在 Phase 2 之后：
+
+```text
+Phase 2 先建立 run 状态机。
+Phase 2.5 再把 run/message/tool/approval 等状态变化统一成事件协议。
+Phase 3 再把事件和审计持久化。
+```
+
+任务：
+
+- 创建 `core/zora_agent/src/events/`。
+- 定义 `ZoraEvent`、`EventBus`、`EventSource`、`EventScope`。
+- 实现 `subscribeEvents(runId?, fromSeq?)` 本地 stream API。
+- 实现 `run.started`、`message.delta`、`run.completed`。
+- Flutter 增加统一 event reducer。
+- timeline 从 event reducer 渲染，不直接读取零散 callback。
+
+验收：
+
+- 创建 run 后产生 `run.started`。
+- 模拟回复产生连续 `message.delta`。
+- 每个 run 内 `seq` 单调递增。
+- Flutter timeline 能按事件顺序渲染。
+- 重复 `event_id` 不会重复渲染。
+
+Agent prompt：
+
+```text
+请实现 Zora Event Protocol MVP。依据 docs/event-protocol.md，在 core/zora_agent 中新增 events 模块，定义 ZoraEvent、EventBus、EventSource、EventScope，并通过本地 WebSocket/IPC 暴露 subscribeEvents。Agent Runtime 发布 run.started、message.delta、run.completed。Flutter 使用统一 reducer 消费事件并渲染 timeline。
+```
+
+### Phase 3：本地存储、事件回放和审计日志
 
 目标：
 
 - 用 SQLite 持久化 runs、messages、tool_calls、approvals、audit_events。
+- 用 SQLite 持久化 event_log。
 - 所有状态重启后可恢复。
+- 支持从 `fromSeq` 回放事件。
 
 任务：
 
 - 引入 SQLite。
 - 创建 migration。
 - 实现 repository。
+- 实现 `event_log` 写入和 `replayEvents(runId, fromSeq)`。
 - 每次 run event 写 audit log。
 - UI Audit 页面读取日志。
 
 验收：
 
 - app 重启后能看到旧 runs。
+- app 重启后能回放旧 run timeline。
 - 审计日志包含 run created、message added、tool requested、tool completed。
+- Flutter 检测 seq 缺口时可以补拉事件。
 
 Agent prompt：
 
 ```text
-请为 Zora Core 加入 SQLite 持久化。实现 migrations、repositories，并把 runs/messages/audit_events 落库。Flutter 启动后从 Rust Core 加载历史 runs。不要改变 Phase 2 的 UI 交互。
+请为 Zora Bun/TS Agent Runtime 加入 SQLite 持久化。实现 migrations、repositories，并把 runs/messages/event_log/audit_events 落库。实现 replayEvents(runId, fromSeq)。Flutter 启动后从 agent runtime 加载历史 runs 并回放 timeline。不要改变 Phase 2.5 的事件协议。
 ```
 
 ### Phase 4：Model Router
@@ -776,8 +1007,8 @@ Agent prompt：
 
 MVP 取舍：
 
-- 桌面端先用 llama.cpp server/sidecar，降低 FFI 难度。
-- 后续再做 direct C API 绑定。
+- 桌面端先用 llama.cpp server/sidecar，降低 native 绑定难度。
+- 后续如需更深集成，再通过 Native Kernel 或 Node-API/稳定 native addon 接 direct C API。
 - 移动端先保留 LocalLlamaBackend 接口，等模型体积和性能策略明确后接入。
 
 任务：
@@ -827,6 +1058,49 @@ Agent prompt：
 
 ```text
 请实现 Tool Registry、Policy Engine 和审批流。先支持 file.read、file.write、shell.run。高风险工具必须进入 Approvals 页面等待用户确认。所有工具调用和审批结果写入 audit_events。
+```
+
+### Phase 6.5：Skill System MVP
+
+目标：
+
+- 实现本地 skill pack 扫描和管理。
+- 支持根据用户输入匹配 skill。
+- 命中后按需加载 `SKILL.md`。
+- skill 请求工具时复用 Tool Registry、Policy Engine 和审批流。
+
+为什么放在 Phase 6 之后：
+
+```text
+Skill 本身不直接执行动作。
+它依赖 Tool Registry、Policy Engine、Approval flow、Audit Log。
+所以必须先完成 Phase 6，再实现 Skill System MVP。
+```
+
+任务：
+
+- 创建 `core/zora_agent/src/skills/`。
+- 定义 `SkillMetadata`、`SkillMatch`、`LoadedSkill`。
+- 实现 `SkillRegistry`。
+- 读取根目录 `skills/*/skill.json` 和 `SKILL.md`。
+- 实现规则匹配：triggers、description、file_types、capabilities。
+- Flutter 增加 Skills 页面。
+- run timeline 显示 `zora.skill.activated`。
+- tool call 写入可选 `skill_id`。
+
+验收：
+
+- 本地 `skills/file-organizer/skill.json` 能被扫描。
+- Skills 页面能展示已安装 skill。
+- 用户输入“整理 Downloads”能匹配 file-organizer。
+- 命中 skill 后只按需读取 `SKILL.md`。
+- skill 发起 file.write/shell.run 时仍然必须审批。
+- audit log 记录 skill activation 和带 `skill_id` 的 tool call。
+
+Agent prompt：
+
+```text
+请实现 Zora Skill System MVP。依据 docs/skills.md 和 docs/architecture.md 的 Phase 6.5，在 core/zora_agent 中新增 skills 模块，支持扫描本地 skills/*/skill.json、读取 SKILL.md、规则匹配、启用/禁用、run timeline 中发送 zora.skill.activated 事件。Flutter 增加 Skills 页面。Skill 不能直接执行工具，所有工具调用必须走现有 Tool Registry、Policy Engine 和 Approval flow。
 ```
 
 ### Phase 7：桌面自动化 MVP
@@ -978,11 +1252,14 @@ Agent prompt：
 
 ```text
 Flutter desktop app
-Rust core
+Bun/TypeScript agent runtime
+Native Kernel placeholder
 SQLite storage
+Event Protocol: ZoraEvent + AG-UI-compatible profile + local stream
 Model Router: mock + OpenAI-compatible + local llama.cpp endpoint
 Tool Registry: file.read / file.write / shell.run
 Policy + Approvals
+Skill System: local skill scan + match + activation timeline
 Audit Log
 Remote command local relay demo
 ```
@@ -990,9 +1267,11 @@ Remote command local relay demo
 MVP 成功标准：
 
 - 用户可以在 Zora 桌面端发起任务。
+- Flutter 通过事件流显示 run timeline。
 - agent 可以调用模型并产生流式响应。
 - agent 可以提出工具调用。
 - 高风险工具会等待用户审批。
+- 本地 skill 可以被扫描、匹配，并且不能绕过审批。
 - 执行过程可审计。
 - 断网时可切换到本地模型。
 - 另一台设备或本地第二客户端可以远程发命令。
@@ -1009,12 +1288,15 @@ MVP 成功标准：
 2. 高风险工具必须进入 Approval flow。
 3. 所有 run、tool call、approval、remote command 必须写 audit log。
 4. Model Router 必须支持 local-only 模式。
-5. 不要把云模型 endpoint 写死。
-6. 不要把 API key 写入代码或日志。
-7. Flutter UI 必须同时考虑桌面和移动端。
-8. Rust Core 是业务事实来源，Flutter 只做 UI 和系统入口。
-9. 每个阶段只实现该阶段目标，不做无关重构。
-10. 新功能必须有最小 smoke test 或可手动验证路径。
+5. 前端必须通过 command/event 与 Agent Runtime 交互，不要直接改 run 内部状态。
+6. 每个 run 内事件 `seq` 必须单调递增。
+7. Skill 不能直接执行工具，必须经过 Tool Registry、Policy Engine 和 Approval flow。
+8. 不要把云模型 endpoint 写死。
+9. 不要把 API key 写入代码或日志。
+10. Flutter UI 必须同时考虑桌面和移动端。
+11. Bun/TS Agent Runtime 是编排事实来源，Flutter 只做 UI 和系统入口；Native Kernel 只处理平台能力和硬安全边界。
+12. 每个阶段只实现该阶段目标，不做无关重构。
+13. 新功能必须有最小 smoke test 或可手动验证路径。
 ```
 
 ## 12. 关键风险

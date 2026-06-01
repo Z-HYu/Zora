@@ -1,0 +1,12 @@
+{
+  "name": "zora-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Zora Monorepo workspace configuration",
+  "scripts": {
+    "dev:agent": "pnpm --filter zora_agent run dev",
+    "start:agent": "pnpm --filter zora_agent run start",
+    "dev": "pnpm dev:agent & make run",
+    "clean": "rm -rf node_modules && pnpm --recursive exec rm -rf node_modules dist"
+  }
+}

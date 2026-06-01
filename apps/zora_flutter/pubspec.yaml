@@ -33,6 +33,9 @@ dependencies:
 
   flutter_rust_bridge: 2.12.0
   cupertino_icons: ^1.0.8
+  mix: any
+  shadcn_ui: any
+  widgetbook: any
   rust_lib_zora_flutter:
     path: rust_builder
 

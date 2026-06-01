@@ -1,13 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zora_flutter/main.dart';
-import 'package:zora_flutter/src/rust/frb_generated.dart';
 import 'package:integration_test/integration_test.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(() async => await RustLib.init());
-  testWidgets('Can call rust function', (WidgetTester tester) async {
+  
+  testWidgets('Can render app shell', (WidgetTester tester) async {
     await tester.pumpWidget(const MyApp());
-    expect(find.textContaining('Result: `Hello, Tom!`'), findsOneWidget);
+    expect(find.text('Zora Node Status'), findsOneWidget);
   });
 }

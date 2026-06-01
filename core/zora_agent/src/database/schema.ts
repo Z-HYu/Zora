@@ -1,0 +1,74 @@
+import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
+
+export const runs = sqliteTable('runs', {
+  id: text('id').primaryKey(),
+  deviceId: text('device_id').notNull(),
+  status: text('status').notNull(),
+  title: text('title'),
+  inputJson: text('input_json').notNull(),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+});
+
+export const messages = sqliteTable('messages', {
+  id: text('id').primaryKey(),
+  runId: text('run_id').notNull().references(() => runs.id),
+  role: text('role').notNull(),
+  contentJson: text('content_json').notNull(),
+  createdAt: integer('created_at').notNull(),
+});
+
+export const toolCalls = sqliteTable('tool_calls', {
+  id: text('id').primaryKey(),
+  runId: text('run_id').notNull().references(() => runs.id),
+  toolName: text('tool_name').notNull(),
+  inputJson: text('input_json').notNull(),
+  outputJson: text('output_json'),
+  risk: text('risk').notNull(),
+  status: text('status').notNull(),
+  createdAt: integer('created_at').notNull(),
+  completedAt: integer('completed_at'),
+});
+
+export const approvals = sqliteTable('approvals', {
+  id: text('id').primaryKey(),
+  runId: text('run_id').notNull().references(() => runs.id),
+  toolCallId: text('tool_call_id'),
+  summary: text('summary').notNull(),
+  detailsJson: text('details_json').notNull(),
+  status: text('status').notNull(),
+  createdAt: integer('created_at').notNull(),
+  resolvedAt: integer('resolved_at'),
+});
+
+export const eventLog = sqliteTable('event_log', {
+  id: text('id').primaryKey(),
+  runId: text('run_id').notNull().references(() => runs.id),
+  seq: integer('seq').notNull(),
+  type: text('type').notNull(),
+  source: text('source').notNull(),
+  scope: text('scope').notNull(),
+  payloadJson: text('payload_json').notNull(),
+  createdAt: integer('created_at').notNull(),
+}, (table) => [
+  index('idx_event_log_run_seq').on(table.runId, table.seq)
+]);
+
+export const auditEvents = sqliteTable('audit_events', {
+  id: text('id').primaryKey(),
+  runId: text('run_id'),
+  actorId: text('actor_id'),
+  eventType: text('event_type').notNull(),
+  payloadJson: text('payload_json').notNull(),
+  createdAt: integer('created_at').notNull(),
+});
+
+export const modelEndpoints = sqliteTable('model_endpoints', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  endpoint: text('endpoint').notNull(),
+  apiKey: text('api_key').notNull(),
+  modelId: text('model_id').notNull(),
+  isActive: integer('is_active').notNull(), // 0 = inactive, 1 = active
+  createdAt: integer('created_at').notNull(),
+});

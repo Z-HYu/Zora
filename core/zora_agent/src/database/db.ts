@@ -1,0 +1,126 @@
+import { Database } from "bun:sqlite";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import * as schema from "./schema";
+import { zoraPaths } from "../utils/paths";
+import path from "path";
+import fs from "fs";
+
+// Ensure all standard system directories exist
+if (!fs.existsSync(zoraPaths.data)) {
+  fs.mkdirSync(zoraPaths.data, { recursive: true });
+}
+if (!fs.existsSync(zoraPaths.log)) {
+  fs.mkdirSync(zoraPaths.log, { recursive: true });
+}
+if (!fs.existsSync(zoraPaths.cache)) {
+  fs.mkdirSync(zoraPaths.cache, { recursive: true });
+}
+
+const dbPath = path.join(zoraPaths.data, "zora.db");
+const sqlite = new Database(dbPath);
+
+// Initialize Drizzle ORM
+const db = drizzle(sqlite, { schema });
+
+// Initialize tables if they do not exist using native SQLite connection
+export function initDatabase() {
+  sqlite.run(`
+    CREATE TABLE IF NOT EXISTS runs (
+      id TEXT PRIMARY KEY,
+      device_id TEXT NOT NULL,
+      status TEXT NOT NULL,
+      title TEXT,
+      input_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+  `);
+
+  sqlite.run(`
+    CREATE TABLE IF NOT EXISTS messages (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      content_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (run_id) REFERENCES runs(id)
+    );
+  `);
+
+  sqlite.run(`
+    CREATE TABLE IF NOT EXISTS tool_calls (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL,
+      tool_name TEXT NOT NULL,
+      input_json TEXT NOT NULL,
+      output_json TEXT,
+      risk TEXT NOT NULL,
+      status TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      completed_at INTEGER,
+      FOREIGN KEY (run_id) REFERENCES runs(id)
+    );
+  `);
+
+  sqlite.run(`
+    CREATE TABLE IF NOT EXISTS approvals (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL,
+      tool_call_id TEXT,
+      summary TEXT NOT NULL,
+      details_json TEXT NOT NULL,
+      status TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      resolved_at INTEGER,
+      FOREIGN KEY (run_id) REFERENCES runs(id)
+    );
+  `);
+
+  sqlite.run(`
+    CREATE TABLE IF NOT EXISTS event_log (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      source TEXT NOT NULL,
+      scope TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (run_id) REFERENCES runs(id)
+    );
+  `);
+
+  sqlite.run(`
+    CREATE INDEX IF NOT EXISTS idx_event_log_run_seq ON event_log(run_id, seq);
+  `);
+
+  sqlite.run(`
+    CREATE TABLE IF NOT EXISTS audit_events (
+      id TEXT PRIMARY KEY,
+      run_id TEXT,
+      actor_id TEXT,
+      event_type TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+  `);
+
+  sqlite.run(`
+    CREATE TABLE IF NOT EXISTS model_endpoints (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      endpoint TEXT NOT NULL,
+      api_key TEXT NOT NULL,
+      model_id TEXT NOT NULL,
+      is_active INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+  `);
+
+  console.log("SQLite database initialized successfully.");
+}
+
+// Automatically initialize database tables on module import
+initDatabase();
+
+export default db;
