@@ -117,6 +117,41 @@ export function initDatabase() {
     );
   `);
 
+  sqlite.run(`
+    CREATE TABLE IF NOT EXISTS skills (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      version TEXT NOT NULL,
+      description TEXT NOT NULL,
+      path TEXT NOT NULL,
+      enabled INTEGER NOT NULL,
+      metadata_json TEXT NOT NULL,
+      installed_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+  `);
+
+  sqlite.run(`
+    CREATE TABLE IF NOT EXISTS skill_activations (
+      id TEXT PRIMARY KEY,
+      skill_id TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      match_score INTEGER NOT NULL,
+      reason TEXT,
+      status TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      completed_at INTEGER,
+      FOREIGN KEY (run_id) REFERENCES runs(id)
+    );
+  `);
+
+  try {
+    sqlite.run(`ALTER TABLE tool_calls ADD COLUMN skill_id TEXT`);
+    console.log("Database migration: Added skill_id column to tool_calls.");
+  } catch (e) {
+    // Column might already exist, safe to ignore
+  }
+
   console.log("SQLite database initialized successfully.");
 }
 

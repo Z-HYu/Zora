@@ -1,8 +1,15 @@
 import { ZoraCommandSchema, createZoraEvent, type ZoraEvent } from "./events/protocol";
-import { runRepository, messageRepository, eventRepository, auditRepository } from "./database/repository";
+import { runRepository, messageRepository, eventRepository, auditRepository, toolCallRepository, approvalRepository, skillRepository } from "./database/repository";
 import { modelRouter } from "./models/router";
+import { toolRegistry } from "./tools/registry";
+import { policyEngine } from "./policies/engine";
+import { skillRegistry } from "./skills/registry";
+import { skillMatcher } from "./skills/matcher";
+import db from "./database/db";
+import { toolCalls, approvals, eventLog, messages } from "./database/schema";
+import { eq, desc, asc } from "drizzle-orm";
 
-const port = process.env.PORT || 8080;
+const port = process.env['PORT'] || 8080;
 
 interface ActiveRun {
   runId: string;
@@ -14,12 +21,23 @@ interface ActiveRun {
   privacyMode: string;
   toolCallId?: string;
   approvalId?: string;
+  activatedSkillId?: string;
+  skillActivationId?: string;
 }
 
 const activeRuns = new Map<string, ActiveRun>();
 
 if (import.meta.main) {
   console.log(`Starting Zora Agent local server on port ${port}...`);
+
+  // Scan local skills directory on startup
+  (async () => {
+    try {
+      await skillRegistry.scan();
+    } catch (e) {
+      console.error("Error scanning skills:", e);
+    }
+  })();
 
   Bun.serve({
     port: port,
@@ -98,26 +116,50 @@ function handleCommand(ws: any, cmd: any) {
       console.log(`Replaying events for run: ${run_id} from seq: ${from_seq || 0}`);
       const events = eventRepository.getEventsForRun(run_id, from_seq || 0);
       for (const evt of events) {
-        ws.send(JSON.stringify(evt));
+        ws.send(JSON.stringify({
+          ...evt,
+          is_replay: true
+        }));
       }
       break;
     }
 
     case "run.create": {
-      const runId = `run_${Math.random().toString(36).substring(2, 9)}`;
-      const threadId = `thread_${Math.random().toString(36).substring(2, 9)}`;
       const inputText = payload.input?.[0]?.text || "Hello";
-      const title = `清理任务: "${inputText}"`;
       const privacyMode = payload.privacy_mode || "local_only";
       
-      // Store in SQLite database before running
-      runRepository.createRun(runId, "device_local", title, payload.input);
+      let runId = payload.run_id;
+      let threadId = payload.thread_id;
+      
+      if (!runId) {
+        runId = `run_${Math.random().toString(36).substring(2, 9)}`;
+        threadId = `thread_${Math.random().toString(36).substring(2, 9)}`;
+        
+        // Store in SQLite database before running
+        const title = `清理任务: "${inputText}"`;
+        runRepository.createRun(runId, "device_local", title, payload.input);
+        
+        // Save first user prompt to messages table
+        messageRepository.addMessage(`msg_user_${Date.now()}`, runId, "user", { text: inputText });
+      } else {
+        if (!threadId) {
+          threadId = `thread_${Math.random().toString(36).substring(2, 9)}`;
+        }
+        // For existing runs, set status back to running in DB
+        runRepository.updateRunStatus(runId, "running");
+        // Save user prompt to messages table
+        const userMsgId = `msg_user_${Date.now()}`;
+        messageRepository.addMessage(userMsgId, runId, "user", { text: inputText });
+      }
+      
       auditRepository.addAuditEvent(runId, "user_local", "run.create", payload);
+
+      const nextSeq = getNextSeqForRun(runId);
 
       const newRun: ActiveRun = {
         runId,
         threadId,
-        seq: 1,
+        seq: nextSeq,
         input: inputText,
         ws,
         status: "running",
@@ -225,6 +267,79 @@ function handleCommand(ws: any, cmd: any) {
       }
       break;
     }
+
+    case "approval.list": {
+      const list = approvalRepository.getPendingApprovals();
+      console.log(`Retrieved ${list.length} pending approvals from SQLite`);
+      ws.send(JSON.stringify({
+        schema_version: "zora.event.v1",
+        event_id: `evt_appr_list_${Date.now()}`,
+        type: "approval.list_response",
+        seq: 0,
+        created_at: Date.now(),
+        source: "system",
+        scope: "local",
+        payload: { approvals: list }
+      }));
+      break;
+    }
+
+    case "skill.list": {
+      const list = skillRegistry.getSkills().map(s => ({
+        id: s.metadata.id,
+        name: s.metadata.name,
+        version: s.metadata.version,
+        description: s.metadata.description,
+        triggers: s.metadata.triggers,
+        capabilities: s.metadata.capabilities,
+        permissions: s.metadata.permissions,
+        tools: s.metadata.tools,
+        platforms: s.metadata.platforms,
+        enabled: s.enabled,
+        instructions: s.instructions
+      }));
+      ws.send(JSON.stringify({
+        schema_version: "zora.event.v1",
+        event_id: `evt_skills_${Date.now()}`,
+        type: "skill.list_response",
+        seq: 0,
+        created_at: Date.now(),
+        source: "system",
+        scope: "local",
+        payload: { skills: list }
+      }));
+      break;
+    }
+
+    case "skill.toggle": {
+      const { id, enabled } = payload;
+      skillRegistry.toggleSkill(id, enabled);
+      console.log(`Toggled skill: ${id} -> ${enabled}`);
+      const list = skillRegistry.getSkills().map(s => ({
+        id: s.metadata.id,
+        name: s.metadata.name,
+        version: s.metadata.version,
+        description: s.metadata.description,
+        triggers: s.metadata.triggers,
+        capabilities: s.metadata.capabilities,
+        permissions: s.metadata.permissions,
+        tools: s.metadata.tools,
+        platforms: s.metadata.platforms,
+        enabled: s.enabled,
+        instructions: s.instructions
+      }));
+      ws.send(JSON.stringify({
+        schema_version: "zora.event.v1",
+        event_id: `evt_skills_${Date.now()}`,
+        type: "skill.list_response",
+        seq: 0,
+        created_at: Date.now(),
+        source: "system",
+        scope: "local",
+        payload: { skills: list }
+      }));
+      break;
+    }
     
     default:
       console.warn("Unhandled command type:", type);
@@ -252,9 +367,55 @@ async function sendEvent(run: ActiveRun, type: string, payload: any, source: "ag
   await new Promise(r => setTimeout(r, 200)); // subtle artificial delay for UX pacing
 }
 
+function getNextSeqForRun(runId: string): number {
+  const rows = db.select({ seq: eventLog.seq })
+    .from(eventLog)
+    .where(eq(eventLog.runId, runId))
+    .orderBy(desc(eventLog.seq))
+    .limit(1)
+    .all();
+  if (rows.length === 0) {
+    return 1;
+  }
+  return rows[0].seq + 1;
+}
+
 async function executeRunFlow(run: ActiveRun) {
   // 1. Started
   await sendEvent(run, "run.started", { status: "running" }, "system");
+
+  // Match local skill
+  try {
+    const skillMatch = skillMatcher.match(run.input);
+    if (skillMatch) {
+      const loadedSkill = skillRegistry.getSkill(skillMatch.skillId);
+      if (loadedSkill) {
+        const skillActivationId = `sk_act_${Math.random().toString(36).substring(2, 9)}`;
+        run.activatedSkillId = skillMatch.skillId;
+        run.skillActivationId = skillActivationId;
+
+        // Persist skill activation record
+        skillRepository.addSkillActivation(
+          skillActivationId,
+          skillMatch.skillId,
+          run.runId,
+          Math.round(skillMatch.score * 100),
+          skillMatch.reason
+        );
+
+        // Emit skill.activated event to client
+        await sendEvent(run, "skill.activated", {
+          skill_id: skillMatch.skillId,
+          skill_name: loadedSkill.metadata.name,
+          version: loadedSkill.metadata.version,
+          match_score: Math.round(skillMatch.score * 100),
+          reason: skillMatch.reason
+        }, "system");
+      }
+    }
+  } catch (err) {
+    console.error("Error matching or activating skill:", err);
+  }
 
   // 2. Obtain current active backend
   const backend = modelRouter.getActiveBackend();
@@ -274,6 +435,9 @@ async function executeRunFlow(run: ActiveRun) {
 
     // Mark run as failed
     runRepository.updateRunStatus(run.runId, "failed");
+    if (run.skillActivationId) {
+      skillRepository.completeSkillActivation(run.skillActivationId, "failed");
+    }
     
     // Send event failure to client
     await sendEvent(run, "run.failed", {
@@ -286,13 +450,43 @@ async function executeRunFlow(run: ActiveRun) {
   }
 
   // 4. Invoke LLM generation stream
-  await sendEvent(run, "message.started", { message_id: `msg_${run.runId}_1`, role: "assistant" });
+  // Fetch historical messages for this run to build multi-turn context
+  const historyRows = db.select()
+    .from(messages)
+    .where(eq(messages.runId, run.runId))
+    .orderBy(asc(messages.createdAt))
+    .all();
+
+  const modelMessages = historyRows.map(r => {
+    const contentObj = JSON.parse(r.contentJson);
+    return {
+      role: r.role as "user" | "assistant",
+      content: contentObj.text || ""
+    };
+  });
+
+  if (modelMessages.length === 0) {
+    modelMessages.push({ role: "user", content: run.input });
+  }
+
+  // Prepend Matched Skill Instruction (SOP) into context
+  if (run.activatedSkillId) {
+    const loadedSkill = skillRegistry.getSkill(run.activatedSkillId);
+    if (loadedSkill && loadedSkill.instructions) {
+      modelMessages.unshift({
+        role: "system" as any,
+        content: `Skill instructions for "${loadedSkill.metadata.name}":\n\n${loadedSkill.instructions}\n\nStrictly follow the safety and workflow rules specified above.`
+      });
+    }
+  }
+
+  const msgIndex = modelMessages.length + 1;
+  const assistantMsgId = `msg_${run.runId}_${msgIndex}`;
+  await sendEvent(run, "message.started", { message_id: assistantMsgId, role: "assistant" });
 
   const modelReq = {
     model: backend.id,
-    messages: [
-      { role: "user" as const, content: run.input }
-    ]
+    messages: modelMessages
   };
 
   let fullResponse = "";
@@ -307,7 +501,7 @@ async function executeRunFlow(run: ActiveRun) {
       if (chunk.text) {
         fullResponse += chunk.text;
         await sendEvent(run, "message.delta", {
-          message_id: `msg_${run.runId}_1`,
+          message_id: assistantMsgId,
           role: "assistant",
           delta: chunk.text
         });
@@ -326,42 +520,148 @@ async function executeRunFlow(run: ActiveRun) {
   }
 
   // 5. Message Completed
-  await sendEvent(run, "message.completed", { message_id: `msg_${run.runId}_1` });
+  await sendEvent(run, "message.completed", { message_id: assistantMsgId });
   
   // Save assistant message to SQLite
-  messageRepository.addMessage(`msg_${run.runId}_1`, run.runId, "assistant", { text: fullResponse });
+  messageRepository.addMessage(assistantMsgId, run.runId, "assistant", { text: fullResponse });
 
-  // 6. Tool Request (simulated cleanup shell execution)
+  // 6. Tool Request parsing from prompt
+  let toolName = "shell.run";
+  let toolInput: any = { command: "echo 'Hello Zora MVP'" };
+  let toolPreview: any = { command: "echo 'Hello Zora MVP'" };
+
+  const promptLower = run.input.toLowerCase();
+  if (promptLower.startsWith("read ") || promptLower.startsWith("file.read ")) {
+    toolName = "file.read";
+    const filePath = run.input.substring(run.input.indexOf(" ") + 1).trim();
+    toolInput = { path: filePath };
+    toolPreview = { path: filePath };
+  } else if (promptLower.startsWith("write ") || promptLower.startsWith("file.write ")) {
+    toolName = "file.write";
+    const remaining = run.input.substring(run.input.indexOf(" ") + 1).trim();
+    const firstSpace = remaining.indexOf(" ");
+    let filePath = remaining;
+    let content = "Hello Zora";
+    if (firstSpace !== -1) {
+      filePath = remaining.substring(0, firstSpace).trim();
+      content = remaining.substring(firstSpace + 1).trim();
+      if (content.startsWith('"') && content.endsWith('"')) {
+        content = content.slice(1, -1);
+      }
+    }
+    toolInput = { path: filePath, content };
+    toolPreview = { path: filePath, content };
+  } else if (promptLower.startsWith("run ") || promptLower.startsWith("shell.run ") || promptLower.startsWith("exec ")) {
+    toolName = "shell.run";
+    const command = run.input.substring(run.input.indexOf(" ") + 1).trim();
+    toolInput = { command };
+    toolPreview = { command };
+  }
+
+  const tool = toolRegistry.getTool(toolName);
+  const risk = tool ? tool.risk : "low";
+
+  // 7. Policy Evaluation
+  const decision = policyEngine.evaluate(toolName, risk, run.privacyMode);
   const toolCallId = `tool_${Math.random().toString(36).substring(2, 9)}`;
   run.toolCallId = toolCallId;
-  await sendEvent(run, "tool.requested", {
-    tool_call_id: toolCallId,
-    tool_name: "shell.run",
-    risk: "high",
-    requires_approval: true,
-    preview: {
-      command: "rm -rf /Users/a1111/Downloads/temp_cache/*"
-    }
-  }, "system");
-  
-  // 7. Approval Request
-  const approvalId = `appr_${Math.random().toString(36).substring(2, 9)}`;
-  run.approvalId = approvalId;
-  run.status = "paused_for_approval";
-  
-  // Update status in SQLite
-  runRepository.updateRunStatus(run.runId, "waiting_for_approval");
 
-  await sendEvent(run, "run.status_changed", { status: "waiting_for_approval" }, "system");
-  await sendEvent(run, "approval.requested", {
-    approval_id: approvalId,
-    tool_call_id: toolCallId,
-    risk: "high",
-    summary: "Agent 计划执行清理临时文件的 Shell 命令",
-    details: {
-      command: "rm -rf /Users/a1111/Downloads/temp_cache/*"
+  // Insert tool call into DB as requested
+  toolCallRepository.addToolCall(toolCallId, run.runId, toolName, toolInput, risk, run.activatedSkillId);
+
+  if (decision === "requires_approval") {
+    const approvalId = `appr_${Math.random().toString(36).substring(2, 9)}`;
+    run.approvalId = approvalId;
+    run.status = "paused_for_approval";
+    
+    // Save pending approval to DB
+    approvalRepository.addApproval(approvalId, run.runId, toolCallId, `Agent 计划执行工具 ${toolName}`, {
+      toolName,
+      risk,
+      ...toolPreview
+    });
+    
+    // Update run status in SQLite
+    runRepository.updateRunStatus(run.runId, "waiting_for_approval");
+
+    await sendEvent(run, "tool.requested", {
+      tool_call_id: toolCallId,
+      tool_name: toolName,
+      risk,
+      requires_approval: true,
+      skill_id: run.activatedSkillId || null,
+      preview: toolPreview
+    }, "system");
+
+    await sendEvent(run, "run.status_changed", { status: "waiting_for_approval" }, "system");
+
+    await sendEvent(run, "approval.requested", {
+      approval_id: approvalId,
+      tool_call_id: toolCallId,
+      risk,
+      summary: `Agent 计划执行工具 ${toolName}`,
+      details: toolPreview
+    }, "system");
+  } else {
+    // Auto approved: execute immediately
+    await sendEvent(run, "tool.requested", {
+      tool_call_id: toolCallId,
+      tool_name: toolName,
+      risk,
+      requires_approval: false,
+      skill_id: run.activatedSkillId || null,
+      preview: toolPreview
+    }, "system");
+
+    await sendEvent(run, "tool.started", { tool_call_id: toolCallId }, "tool");
+
+    let result: any;
+    let status: "completed" | "failed" = "completed";
+    try {
+      if (!tool) throw new Error(`Tool ${toolName} not found in registry`);
+      result = await tool.execute(toolInput);
+    } catch (err: any) {
+      result = { error: err.message || "Execution failed" };
+      status = "failed";
     }
-  }, "system");
+
+    // Complete in DB
+    toolCallRepository.completeToolCall(toolCallId, result, status);
+
+    await sendEvent(run, status === "completed" ? "tool.completed" : "tool.failed", {
+      tool_call_id: toolCallId,
+      result
+    }, "tool");
+
+    // Final assistant reply
+    const finalMsgId = `msg_${run.runId}_${msgIndex + 1}`;
+    await sendEvent(run, "message.started", { message_id: finalMsgId, role: "assistant" });
+    const successReply = status === "completed" 
+      ? `工具 ${toolName} 执行成功。结果：\n\`\`\`json\n${JSON.stringify(result, null, 2)}\n\`\`\``
+      : `工具 ${toolName} 执行失败。错误：${result.error}`;
+    
+    const chunks = successReply.split(/(?=。|！|，|\n| )/);
+    for (const chunk of chunks) {
+      await sendEvent(run, "message.delta", {
+        message_id: finalMsgId,
+        role: "assistant",
+        delta: chunk
+      });
+      await new Promise(r => setTimeout(r, 50));
+    }
+    await sendEvent(run, "message.completed", { message_id: finalMsgId });
+    
+    // Save final message to SQLite
+    messageRepository.addMessage(finalMsgId, run.runId, "assistant", { text: successReply });
+
+    // Run completed
+    runRepository.updateRunStatus(run.runId, "completed");
+    if (run.skillActivationId) {
+      skillRepository.completeSkillActivation(run.skillActivationId, "completed");
+    }
+    await sendEvent(run, "run.completed", { status: "completed" }, "system");
+    activeRuns.delete(run.runId);
+  }
 }
 
 async function resumeRunFlow(run: ActiveRun, approved: boolean) {
@@ -369,6 +669,11 @@ async function resumeRunFlow(run: ActiveRun, approved: boolean) {
   
   // Update status in SQLite
   runRepository.updateRunStatus(run.runId, "running");
+
+  // Update approval in DB
+  if (run.approvalId) {
+    approvalRepository.resolveApproval(run.approvalId, approved ? "approved" : "denied");
+  }
 
   // Send approval result
   await sendEvent(run, "approval.resolved", {
@@ -381,59 +686,111 @@ async function resumeRunFlow(run: ActiveRun, approved: boolean) {
   if (approved) {
     // Tool Started
     await sendEvent(run, "tool.started", { tool_call_id: run.toolCallId }, "tool");
-    await new Promise(r => setTimeout(r, 800)); // Simulate shell running
     
-    // Tool Completed
-    await sendEvent(run, "tool.completed", {
+    // Fetch tool call detail from DB to run
+    const toolCallRecord = db.select().from(toolCalls).where(eq(toolCalls.id, run.toolCallId || "")).all()[0];
+    let result: any;
+    let status: "completed" | "failed" = "completed";
+
+    if (toolCallRecord) {
+      const toolName = toolCallRecord.toolName;
+      const toolInput = JSON.parse(toolCallRecord.inputJson);
+      const tool = toolRegistry.getTool(toolName);
+      try {
+        if (!tool) throw new Error(`Tool ${toolName} not found in registry`);
+        result = await tool.execute(toolInput);
+      } catch (err: any) {
+        result = { error: err.message || "Execution failed" };
+        status = "failed";
+      }
+    } else {
+      result = { error: "Tool call record not found" };
+      status = "failed";
+    }
+    
+    // Update DB
+    if (run.toolCallId) {
+      toolCallRepository.completeToolCall(run.toolCallId, result, status);
+    }
+
+    // Tool Completed / Failed
+    await sendEvent(run, status === "completed" ? "tool.completed" : "tool.failed", {
       tool_call_id: run.toolCallId,
-      result: "Cleared 12 items (340 MB) successfully."
+      result
     }, "tool");
     
     // Final assistant reply
-    await sendEvent(run, "message.started", { message_id: `msg_${run.runId}_2`, role: "assistant" });
-    const successReply = "清理完成！共释放了 340 MB 空间。";
-    const chunks = successReply.split(/(?=！| )/);
+    const historyRows = db.select()
+      .from(messages)
+      .where(eq(messages.runId, run.runId))
+      .all();
+    const msgIndex = historyRows.length + 1;
+    const finalMsgId = `msg_${run.runId}_${msgIndex}`;
+    
+    await sendEvent(run, "message.started", { message_id: finalMsgId, role: "assistant" });
+    const successReply = status === "completed" 
+      ? `工具执行成功。结果：\n\`\`\`json\n${JSON.stringify(result, null, 2)}\n\`\`\``
+      : `工具执行失败。错误：${result.error}`;
+    const chunks = successReply.split(/(?=。|！|，|\n| )/);
     for (const chunk of chunks) {
       await sendEvent(run, "message.delta", {
-        message_id: `msg_${run.runId}_2`,
+        message_id: finalMsgId,
         role: "assistant",
         delta: chunk
       });
-      await new Promise(r => setTimeout(r, 100));
+      await new Promise(r => setTimeout(r, 50));
     }
-    await sendEvent(run, "message.completed", { message_id: `msg_${run.runId}_2` });
+    await sendEvent(run, "message.completed", { message_id: finalMsgId });
     
     // Save final message to SQLite
-    messageRepository.addMessage(`msg_${run.runId}_2`, run.runId, "assistant", { text: successReply });
+    messageRepository.addMessage(finalMsgId, run.runId, "assistant", { text: successReply });
 
     // Run completed
     runRepository.updateRunStatus(run.runId, "completed");
+    if (run.skillActivationId) {
+      skillRepository.completeSkillActivation(run.skillActivationId, "completed");
+    }
     await sendEvent(run, "run.completed", { status: "completed" }, "system");
   } else {
-    // Tool Denied
+    // Tool Denied in DB
+    if (run.toolCallId) {
+      toolCallRepository.completeToolCall(run.toolCallId, { error: "User denied execution." }, "denied");
+    }
+
+    // Tool Denied event
     await sendEvent(run, "tool.denied", {
       tool_call_id: run.toolCallId,
       reason: "User denied execution permission."
     }, "system");
     
     // Final assistant reply
-    await sendEvent(run, "message.started", { message_id: `msg_${run.runId}_2`, role: "assistant" });
+    const historyRows = db.select()
+      .from(messages)
+      .where(eq(messages.runId, run.runId))
+      .all();
+    const msgIndex = historyRows.length + 1;
+    const finalMsgId = `msg_${run.runId}_${msgIndex}`;
+
+    await sendEvent(run, "message.started", { message_id: finalMsgId, role: "assistant" });
     const cancelReply = "命令已被拒绝。我已停止该操作。";
     for (const chunk of cancelReply.split(/(?=。| )/)) {
       await sendEvent(run, "message.delta", {
-        message_id: `msg_${run.runId}_2`,
+        message_id: finalMsgId,
         role: "assistant",
         delta: chunk
       });
-      await new Promise(r => setTimeout(r, 100));
+      await new Promise(r => setTimeout(r, 50));
     }
-    await sendEvent(run, "message.completed", { message_id: `msg_${run.runId}_2` });
+    await sendEvent(run, "message.completed", { message_id: finalMsgId });
     
     // Save final message to SQLite
-    messageRepository.addMessage(`msg_${run.runId}_2`, run.runId, "assistant", { text: cancelReply });
+    messageRepository.addMessage(finalMsgId, run.runId, "assistant", { text: cancelReply });
 
     // Run failed/cancelled
     runRepository.updateRunStatus(run.runId, "failed");
+    if (run.skillActivationId) {
+      skillRepository.completeSkillActivation(run.skillActivationId, "failed");
+    }
     await sendEvent(run, "run.failed", { status: "failed", error: "User denied execution." }, "system");
   }
   

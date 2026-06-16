@@ -26,6 +26,7 @@ export const toolCalls = sqliteTable('tool_calls', {
   outputJson: text('output_json'),
   risk: text('risk').notNull(),
   status: text('status').notNull(),
+  skillId: text('skill_id'), // Optional tracking of which skill invoked this tool
   createdAt: integer('created_at').notNull(),
   completedAt: integer('completed_at'),
 });
@@ -72,3 +73,27 @@ export const modelEndpoints = sqliteTable('model_endpoints', {
   isActive: integer('is_active').notNull(), // 0 = inactive, 1 = active
   createdAt: integer('created_at').notNull(),
 });
+
+export const skills = sqliteTable('skills', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  version: text('version').notNull(),
+  description: text('description').notNull(),
+  path: text('path').notNull(),
+  enabled: integer('enabled').notNull(), // 0 = disabled, 1 = enabled
+  metadataJson: text('metadata_json').notNull(),
+  installedAt: integer('installed_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+});
+
+export const skillActivations = sqliteTable('skill_activations', {
+  id: text('id').primaryKey(),
+  skillId: text('skill_id').notNull(),
+  runId: text('run_id').notNull().references(() => runs.id),
+  matchScore: integer('match_score').notNull(), // Match score * 100 to store as int
+  reason: text('reason'),
+  status: text('status').notNull(), // "activated" | "completed" | "failed"
+  createdAt: integer('created_at').notNull(),
+  completedAt: integer('completed_at'),
+});
+

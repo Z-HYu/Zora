@@ -65,13 +65,16 @@ export const modelRouter = {
   // Add a new OpenAI compatible endpoint
   addEndpoint(name: string, endpoint: string, apiKey: string, modelId: string) {
     const id = `model_${Math.random().toString(36).substring(2, 9)}`;
+    // Set all other endpoints to inactive
+    db.update(modelEndpoints).set({ isActive: 0 }).run();
+    
     db.insert(modelEndpoints).values({
       id,
       name,
       endpoint,
       apiKey,
       modelId,
-      isActive: 0,
+      isActive: 1,
       createdAt: Date.now()
     }).run();
     return id;

@@ -1,7 +1,8 @@
 import db from "./db";
 import { eq, and, gte, asc, desc } from "drizzle-orm";
-import { runs, messages, eventLog, auditEvents } from "./schema";
+import { runs, messages, eventLog, auditEvents, toolCalls, approvals, skills, skillActivations } from "./schema";
 import type { ZoraEvent } from "../events/protocol";
+
 
 export const runRepository = {
   createRun(id: string, deviceId: string, title: string, input: any) {
@@ -104,5 +105,131 @@ export const auditRepository = {
       payloadJson: JSON.stringify(payload),
       createdAt: Date.now()
     }).run();
+  }
+};
+
+export const toolCallRepository = {
+  addToolCall(id: string, runId: string, toolName: string, input: any, risk: string, skillId?: string) {
+    db.insert(toolCalls).values({
+      id,
+      runId,
+      toolName,
+      inputJson: JSON.stringify(input),
+      risk,
+      status: "requested",
+      skillId: skillId || null,
+      createdAt: Date.now()
+    }).run();
+  },
+  completeToolCall(id: string, output: any, status: "completed" | "failed" | "denied") {
+    db.update(toolCalls).set({
+      outputJson: JSON.stringify(output),
+      status,
+      completedAt: Date.now()
+    }).where(eq(toolCalls.id, id)).run();
+  }
+};
+
+export const approvalRepository = {
+  addApproval(id: string, runId: string, toolCallId: string, summary: string, details: any) {
+    db.insert(approvals).values({
+      id,
+      runId,
+      toolCallId,
+      summary,
+      detailsJson: JSON.stringify(details),
+      status: "pending",
+      createdAt: Date.now()
+    }).run();
+  },
+  resolveApproval(id: string, status: "approved" | "denied") {
+    db.update(approvals).set({
+      status,
+      resolvedAt: Date.now()
+    }).where(eq(approvals.id, id)).run();
+  },
+  getPendingApprovals() {
+    const rows = db.select().from(approvals).where(eq(approvals.status, "pending")).all();
+    return rows.map(r => ({
+      id: r.id,
+      runId: r.runId,
+      toolCallId: r.toolCallId,
+      summary: r.summary,
+      details: JSON.parse(r.detailsJson),
+      status: r.status,
+      createdAt: r.createdAt,
+      resolvedAt: r.resolvedAt
+    }));
+  }
+};
+
+export const skillRepository = {
+  upsertSkill(id: string, name: string, version: string, description: string, path: string, metadataJson: string) {
+    const now = Date.now();
+    // Try to see if it exists
+    const existing = db.select().from(skills).where(eq(skills.id, id)).all();
+    if (existing.length > 0) {
+      db.update(skills)
+        .set({
+          name,
+          version,
+          description,
+          path,
+          metadataJson,
+          updatedAt: now
+        })
+        .where(eq(skills.id, id))
+        .run();
+    } else {
+      db.insert(skills).values({
+        id,
+        name,
+        version,
+        description,
+        path,
+        enabled: 1, // enabled by default
+        metadataJson,
+        installedAt: now,
+        updatedAt: now
+      }).run();
+    }
+  },
+
+  setEnabled(id: string, enabled: boolean) {
+    db.update(skills)
+      .set({
+        enabled: enabled ? 1 : 0,
+        updatedAt: Date.now()
+      })
+      .where(eq(skills.id, id))
+      .run();
+  },
+
+  getSkills() {
+    return db.select().from(skills).all();
+  },
+
+  getSkill(id: string) {
+    const rows = db.select().from(skills).where(eq(skills.id, id)).all();
+    return rows[0] || null;
+  },
+
+  addSkillActivation(id: string, skillId: string, runId: string, matchScore: number, reason?: string) {
+    db.insert(skillActivations).values({
+      id,
+      skillId,
+      runId,
+      matchScore,
+      reason: reason || null,
+      status: "activated",
+      createdAt: Date.now()
+    }).run();
+  },
+
+  completeSkillActivation(id: string, status: "completed" | "failed") {
+    db.update(skillActivations).set({
+      status,
+      completedAt: Date.now()
+    }).where(eq(skillActivations.id, id)).run();
   }
 };

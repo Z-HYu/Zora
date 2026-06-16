@@ -2,16 +2,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../../agent_client/agent_client.dart';
+import '../../main.dart';
 
 class RunTimeline extends StatefulWidget {
   final String? filterRunId;
   final VoidCallback? onCompleted;
 
-  const RunTimeline({
-    super.key,
-    this.filterRunId,
-    this.onCompleted,
-  });
+  const RunTimeline({super.key, this.filterRunId, this.onCompleted});
 
   @override
   State<RunTimeline> createState() => _RunTimelineState();
@@ -21,10 +18,10 @@ class _RunTimelineState extends State<RunTimeline> {
   final List<ZoraEvent> _events = [];
   final ScrollController _scrollController = ScrollController();
   late StreamSubscription<ZoraEvent> _eventSub;
-  
+
   // Accumulated messages by message_id
   final Map<String, String> _messages = {};
-  
+
   // Pending approval events
   final Map<String, ZoraEvent> _pendingApprovals = {};
 
@@ -35,7 +32,7 @@ class _RunTimelineState extends State<RunTimeline> {
       if (widget.filterRunId != null && event.runId != widget.filterRunId) {
         return;
       }
-      
+
       if (mounted) {
         setState(() {
           _events.add(event);
@@ -44,6 +41,10 @@ class _RunTimelineState extends State<RunTimeline> {
         _scrollToBottom();
       }
     });
+
+    if (widget.filterRunId != null) {
+      AgentClient().replayRun(widget.filterRunId!);
+    }
   }
 
   @override
@@ -54,19 +55,25 @@ class _RunTimelineState extends State<RunTimeline> {
   }
 
   void _processEvent(ZoraEvent event) {
+    if (event.payload is! Map<String, dynamic>) return;
+    final payload = event.payload as Map<String, dynamic>;
+
     if (event.type == 'message.started' || event.type == 'message.delta') {
-      final payload = event.payload as Map<String, dynamic>;
-      final msgId = payload['message_id'] as String;
-      final delta = payload['delta'] as String? ?? '';
-      _messages[msgId] = (_messages[msgId] ?? '') + delta;
+      final msgId = payload['message_id'] as String?;
+      if (msgId != null) {
+        final delta = payload['delta'] as String? ?? '';
+        _messages[msgId] = (_messages[msgId] ?? '') + delta;
+      }
     } else if (event.type == 'approval.requested') {
-      final payload = event.payload as Map<String, dynamic>;
-      final approvalId = payload['approval_id'] as String;
-      _pendingApprovals[approvalId] = event;
+      final approvalId = payload['approval_id'] as String?;
+      if (approvalId != null) {
+        _pendingApprovals[approvalId] = event;
+      }
     } else if (event.type == 'approval.resolved') {
-      final payload = event.payload as Map<String, dynamic>;
-      final approvalId = payload['approval_id'] as String;
-      _pendingApprovals.remove(approvalId);
+      final approvalId = payload['approval_id'] as String?;
+      if (approvalId != null) {
+        _pendingApprovals.remove(approvalId);
+      }
     } else if (event.type == 'run.completed' || event.type == 'run.failed') {
       widget.onCompleted?.call();
     }
@@ -84,24 +91,36 @@ class _RunTimelineState extends State<RunTimeline> {
     });
   }
 
+  String _formatTimestamp(int ms) {
+    final dt = DateTime.fromMillisecondsSinceEpoch(ms);
+    final hour = dt.hour.toString().padLeft(2, '0');
+    final minute = dt.minute.toString().padLeft(2, '0');
+    final second = dt.second.toString().padLeft(2, '0');
+    return '[$hour:$minute:$second]';
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
+    final isDark = themeModeNotifier.value == ThemeMode.dark;
+    final termBg = isDark ? const Color(0xFF0A0A0B) : const Color(0xFF1E293B);
+
     return Container(
-      color: theme.colorScheme.background,
+      color: termBg,
       child: _events.isEmpty
           ? Center(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  CircularProgressIndicator(
+                  const CircularProgressIndicator(
                     strokeWidth: 2,
-                    valueColor: AlwaysStoppedAnimation<Color>(theme.colorScheme.primary),
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      Colors.indigoAccent,
+                    ),
                   ),
                   const SizedBox(height: 16),
                   Text(
                     'Initializing agent stream...',
-                    style: TextStyle(color: theme.colorScheme.mutedForeground),
+                    style: TextStyle(color: Colors.grey[400], fontSize: 13),
                   ),
                 ],
               ),
@@ -119,70 +138,155 @@ class _RunTimelineState extends State<RunTimeline> {
   }
 
   Widget _buildEventItem(ZoraEvent event) {
+    final timeStr = _formatTimestamp(event.createdAt);
+
     switch (event.type) {
       case 'run.started':
-        return _buildStatusItem('Run started', Colors.blue);
+        return _buildTerminalLine(
+          timeStr,
+          'ℹ Run started',
+          const Color(0xFFA1A1AA),
+        );
       case 'run.completed':
-        return _buildStatusItem('Run completed successfully', Colors.green);
+        return _buildTerminalLine(
+          timeStr,
+          '✔ Run completed successfully',
+          const Color(0xFF10B981),
+        );
       case 'run.failed':
         final error = event.payload['error'] ?? 'Execution failed';
-        return _buildStatusItem('Run failed: $error', Colors.red);
-      
+        return _buildTerminalLine(
+          timeStr,
+          '✖ Run failed: $error',
+          const Color(0xFFEF4444),
+        );
+
       case 'message.delta':
+        if (event.payload is! Map<String, dynamic>)
+          return const SizedBox.shrink();
         final payload = event.payload as Map<String, dynamic>;
-        final msgId = payload['message_id'] as String;
+        final msgId = payload['message_id'] as String?;
+        if (msgId == null) return const SizedBox.shrink();
         final currentText = _messages[msgId] ?? '';
-        
-        final isLastDelta = _events.lastIndexWhere((e) => 
-          e.type == 'message.delta' && 
-          (e.payload as Map<String, dynamic>)['message_id'] == msgId
-        ) == _events.indexOf(event);
+
+        final isLastDelta =
+            _events.lastIndexWhere((e) {
+              if (e.type != 'message.delta' ||
+                  e.payload is! Map<String, dynamic>)
+                return false;
+              final p = e.payload as Map<String, dynamic>;
+              return p['message_id'] == msgId;
+            }) ==
+            _events.indexOf(event);
 
         if (!isLastDelta) return const SizedBox.shrink();
-        
-        return _buildMessageBubble(currentText, payload['role'] as String);
+
+        return _buildMessageBubble(
+          currentText,
+          payload['role'] as String? ?? 'assistant',
+        );
 
       case 'tool.requested':
+        if (event.payload is! Map<String, dynamic>)
+          return const SizedBox.shrink();
         final payload = event.payload as Map<String, dynamic>;
-        return _buildToolRequestCard(
-          payload['tool_name'] as String,
-          payload['preview']?['command'] ?? '',
-          payload['risk'] as String,
+        final name = payload['tool_name'] ?? 'Unknown';
+        return _buildTerminalLine(
+          timeStr,
+          'ℹ Requested tool: $name',
+          const Color(0xFFA1A1AA),
         );
 
       case 'tool.started':
-        return _buildStatusItem('Running tool...', Colors.amber);
+        return _buildTerminalLine(
+          timeStr,
+          '⚡ Running tool...',
+          const Color(0xFF06B6D4),
+        );
 
       case 'tool.completed':
+        if (event.payload is! Map<String, dynamic>)
+          return _buildTerminalLine(
+            timeStr,
+            '✔ Tool completed',
+            const Color(0xFF10B981),
+          );
         final payload = event.payload as Map<String, dynamic>;
         final result = payload['result'] as String? ?? 'Completed';
-        return _buildStatusItem('Tool completed: $result', Colors.green);
+        return _buildTerminalLine(
+          timeStr,
+          '✔ Tool completed: $result',
+          const Color(0xFF10B981),
+        );
 
       case 'tool.denied':
+        if (event.payload is! Map<String, dynamic>)
+          return _buildTerminalLine(
+            timeStr,
+            '✖ Tool denied',
+            const Color(0xFFEF4444),
+          );
         final payload = event.payload as Map<String, dynamic>;
         final reason = payload['reason'] as String? ?? 'Denied';
-        return _buildStatusItem('Tool denied: $reason', Colors.red);
+        return _buildTerminalLine(
+          timeStr,
+          '✖ Tool denied: $reason',
+          const Color(0xFFEF4444),
+        );
 
       case 'approval.requested':
+        if (event.payload is! Map<String, dynamic>)
+          return const SizedBox.shrink();
         final payload = event.payload as Map<String, dynamic>;
-        final approvalId = payload['approval_id'] as String;
-        
-        if (!_pendingApprovals.containsKey(approvalId)) {
+        final approvalId = payload['approval_id'] as String?;
+
+        if (approvalId == null || !_pendingApprovals.containsKey(approvalId)) {
           return const SizedBox.shrink();
         }
 
-        return _buildApprovalCard(
-          approvalId,
-          payload['summary'] as String,
-          payload['details']?['command'] ?? '',
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildTerminalLine(
+              timeStr,
+              '⚠ Security Gate: Action requires administrator approval',
+              const Color(0xFFF59E0B),
+            ),
+            const SizedBox(height: 8),
+            _buildApprovalCard(
+              approvalId,
+              payload['summary'] as String? ?? 'Approval required',
+              payload['details']?['command'] ??
+                  payload['details']?['path'] ??
+                  '',
+            ),
+          ],
         );
 
       case 'approval.resolved':
+        if (event.payload is! Map<String, dynamic>)
+          return const SizedBox.shrink();
         final payload = event.payload as Map<String, dynamic>;
-        final decision = payload['decision'] as String;
-        return _buildStatusItem(
-          decision == 'approved' ? 'Action Approved' : 'Action Denied',
-          decision == 'approved' ? Colors.green : Colors.red,
+        final decision = payload['decision'] as String? ?? 'approved';
+        return _buildTerminalLine(
+          timeStr,
+          decision == 'approved' ? '✔ Action Approved' : '✖ Action Denied',
+          decision == 'approved'
+              ? const Color(0xFF10B981)
+              : const Color(0xFFEF4444),
+        );
+
+      case 'skill.activated':
+        if (event.payload is! Map<String, dynamic>)
+          return const SizedBox.shrink();
+        final payload = event.payload as Map<String, dynamic>;
+        final name = payload['skill_name'] ?? 'Unknown';
+        final ver = payload['version'] ?? '0.1.0';
+        final score = payload['match_score'] ?? 0;
+        return _buildTerminalLine(
+          timeStr,
+          '⚡ 技能已激活: $name (v$ver) - 匹配评分: $score%',
+          const Color(0xFF10B981),
         );
 
       default:
@@ -190,24 +294,28 @@ class _RunTimelineState extends State<RunTimeline> {
     }
   }
 
-  Widget _buildStatusItem(String label, Color color) {
-    final theme = ShadTheme.of(context);
+  Widget _buildTerminalLine(String timeStr, String text, Color color) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12),
+      padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          Text(
+            timeStr,
+            style: const TextStyle(
+              fontFamily: 'monospace',
+              fontSize: 12,
+              color: Color(0xFF52525B),
+            ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 8),
           Expanded(
             child: Text(
-              label,
+              text,
               style: TextStyle(
-                color: theme.colorScheme.mutedForeground,
-                fontSize: 13,
+                fontFamily: 'monospace',
+                fontSize: 12,
+                color: color,
                 fontWeight: FontWeight.w500,
               ),
             ),
@@ -219,120 +327,72 @@ class _RunTimelineState extends State<RunTimeline> {
 
   Widget _buildMessageBubble(String text, String role) {
     final isAssistant = role == 'assistant';
-    final theme = ShadTheme.of(context);
-    
-    final bubbleBg = isAssistant 
-        ? theme.colorScheme.muted 
-        : theme.colorScheme.primary;
-        
-    final bubbleTextColor = isAssistant 
-        ? theme.colorScheme.foreground 
-        : theme.colorScheme.primaryForeground;
-        
+    final isDark = themeModeNotifier.value == ThemeMode.dark;
+
+    final bubbleBg = isAssistant
+        ? (isDark ? const Color(0xFF18181B) : const Color(0xFFE4E4E7))
+        : (isDark ? const Color(0xFF312E81) : const Color(0xFFEEF2FF));
+
+    final bubbleTextColor = isDark ? Colors.white : const Color(0xFF18181B);
+    final bubbleBorder = isDark
+        ? const Color(0xFF27272A)
+        : const Color(0xFFD4D4D8);
+
     return Align(
       alignment: isAssistant ? Alignment.centerLeft : Alignment.centerRight,
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 8),
         padding: const EdgeInsets.all(16),
+        constraints: const BoxConstraints(maxWidth: 600),
         decoration: BoxDecoration(
           color: bubbleBg,
           borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(16),
-            topRight: const Radius.circular(16),
-            bottomLeft: Radius.circular(isAssistant ? 4 : 16),
-            bottomRight: Radius.circular(isAssistant ? 16 : 4),
+            topLeft: const Radius.circular(12),
+            topRight: const Radius.circular(12),
+            bottomLeft: Radius.circular(isAssistant ? 2 : 12),
+            bottomRight: Radius.circular(isAssistant ? 12 : 2),
           ),
-          border: Border.all(color: theme.colorScheme.border),
+          border: Border.all(color: bubbleBorder),
         ),
         child: Text(
           text,
-          style: TextStyle(color: bubbleTextColor, fontSize: 15),
+          style: TextStyle(color: bubbleTextColor, fontSize: 13, height: 1.5),
         ),
-      ),
-    );
-  }
-
-  Widget _buildToolRequestCard(String name, String command, String risk) {
-    final theme = ShadTheme.of(context);
-    final isLight = theme.colorScheme.background == const Color(0xFFF8FAFC);
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 8),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.card,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: theme.colorScheme.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Tool Call: $name',
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: theme.colorScheme.primary,
-                ),
-              ),
-              ShadBadge(
-                backgroundColor: isLight ? Colors.amber[100] : Colors.amber[800],
-                child: Text(
-                  'Risk: $risk',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: isLight ? Colors.amber[900] : Colors.white,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (command.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: isLight ? const Color(0xFFF1F5F9) : Colors.black38,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                command,
-                style: TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 12,
-                  color: theme.colorScheme.foreground.withOpacity(0.8),
-                ),
-              ),
-            ),
-          ],
-        ],
       ),
     );
   }
 
   Widget _buildApprovalCard(String approvalId, String summary, String command) {
-    final theme = ShadTheme.of(context);
-    final isLight = theme.colorScheme.background == const Color(0xFFF8FAFC);
-    
-    final cardBg = isLight ? const Color(0xFFEEF2FF) : const Color(0xFF1E1B4B); 
-    final cardBorder = isLight ? const Color(0xFFC7D2FE) : Colors.indigo.withOpacity(0.5); 
-    final cardTitleColor = isLight ? const Color(0xFF4338CA) : Colors.amber; 
-    final codeBlockBg = isLight ? const Color(0xFFE0E7FF) : Colors.black38;
-    
+    final isDark = themeModeNotifier.value == ThemeMode.dark;
+
+    final cardBg = isDark
+        ? const Color(0xFF451A03).withOpacity(0.2)
+        : const Color(0xFFFEF3C7);
+    final cardBorder = isDark
+        ? const Color(0xFFD97706).withOpacity(0.4)
+        : const Color(0xFFF59E0B);
+    final cardTitleColor = isDark
+        ? const Color(0xFFFBBF24)
+        : const Color(0xFFB45309);
+    final codeBlockBg = isDark
+        ? const Color(0xFF070708)
+        : const Color(0xFFF1F5F9);
+    final bodyTextColor = isDark
+        ? const Color(0xFFA1A1AA)
+        : const Color(0xFF374151);
+
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 12),
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: cardBg,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: cardBorder, width: 1.5),
         boxShadow: [
           BoxShadow(
-            color: isLight ? Colors.indigo.withOpacity(0.05) : Colors.indigo.withOpacity(0.2),
-            blurRadius: 12,
-            spreadRadius: 2,
+            color: Colors.black.withOpacity(0.05),
+            blurRadius: 10,
+            spreadRadius: 1,
           ),
         ],
       ),
@@ -341,14 +401,18 @@ class _RunTimelineState extends State<RunTimeline> {
         children: [
           Row(
             children: [
-              Icon(Icons.shield_outlined, color: cardTitleColor, size: 24),
+              Icon(
+                Icons.warning_amber_rounded,
+                color: cardTitleColor,
+                size: 24,
+              ),
               const SizedBox(width: 10),
               Text(
-                'SECURITY APPROVAL REQUIRED',
+                '安全预警：该本地指令涉及写操作',
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
-                  letterSpacing: 1.1,
-                  fontSize: 13,
+                  letterSpacing: 0.5,
+                  fontSize: 14,
                   color: cardTitleColor,
                 ),
               ),
@@ -356,33 +420,41 @@ class _RunTimelineState extends State<RunTimeline> {
           ),
           const SizedBox(height: 12),
           Text(
-            summary,
+            '智能体请求执行特权动作或文件写入。授权后该动作将直接由 Zora Flutter 本地插件运行在您的真实宿主中。',
+            style: TextStyle(fontSize: 12, color: bodyTextColor, height: 1.5),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            '执行详情: $summary',
             style: TextStyle(
               fontWeight: FontWeight.bold,
-              fontSize: 15,
-              color: theme.colorScheme.foreground,
+              fontSize: 12,
+              color: isDark ? Colors.white : Colors.black,
             ),
           ),
           if (command.isNotEmpty) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: codeBlockBg,
                 borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: cardBorder.withOpacity(0.2)),
               ),
               child: Text(
                 command,
                 style: TextStyle(
                   fontFamily: 'monospace',
-                  fontSize: 12,
-                  color: theme.colorScheme.foreground.withOpacity(0.8),
+                  fontSize: 11,
+                  color: isDark
+                      ? const Color(0xFFCBD5E1)
+                      : const Color(0xFF1F2937),
                 ),
               ),
             ),
           ],
-          const SizedBox(height: 20),
+          const SizedBox(height: 16),
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
@@ -391,18 +463,28 @@ class _RunTimelineState extends State<RunTimeline> {
                 onPressed: () {
                   AgentClient().resolveApproval(approvalId, 'denied');
                 },
-                child: const Text('Deny', style: TextStyle(color: Colors.red)),
+                child: const Text(
+                  '拒绝驳回',
+                  style: TextStyle(
+                    color: Colors.red,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
               ),
               const SizedBox(width: 12),
               ShadButton(
                 size: ShadButtonSize.sm,
-                backgroundColor: theme.colorScheme.primary,
+                backgroundColor: const Color(0xFFF59E0B),
+                hoverBackgroundColor: const Color(0xFFD97706),
                 onPressed: () {
                   AgentClient().resolveApproval(approvalId, 'approved');
                 },
-                child: Text(
-                  'Approve',
-                  style: TextStyle(color: theme.colorScheme.primaryForeground),
+                child: const Text(
+                  '授权放行并完成',
+                  style: TextStyle(
+                    color: Colors.black,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
             ],

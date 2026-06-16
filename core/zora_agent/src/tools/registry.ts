@@ -1,0 +1,38 @@
+import type { Tool } from "./types";
+import { FileReadTool } from "./fileRead";
+import { FileWriteTool } from "./fileWrite";
+import { ShellRunTool } from "./shellRun";
+
+export class ToolRegistry {
+  private static instance: ToolRegistry;
+  private toolsMap = new Map<string, Tool>();
+
+  private constructor() {
+    // Register default tools
+    this.register(new FileReadTool());
+    this.register(new FileWriteTool());
+    this.register(new ShellRunTool());
+  }
+
+  static getInstance(): ToolRegistry {
+    if (!ToolRegistry.instance) {
+      ToolRegistry.instance = new ToolRegistry();
+    }
+    return ToolRegistry.instance;
+  }
+
+  register(tool: Tool) {
+    this.toolsMap.set(tool.name, tool);
+  }
+
+  getTool(name: string): Tool | undefined {
+    return this.toolsMap.get(name);
+  }
+
+  listTools(): Tool[] {
+    return Array.from(this.toolsMap.values());
+  }
+}
+
+export const toolRegistry = ToolRegistry.getInstance();
+export type { Tool };

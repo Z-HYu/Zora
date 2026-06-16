@@ -13,6 +13,7 @@ class ZoraEvent {
   final String source;
   final String scope;
   final dynamic payload;
+  final bool isReplay;
 
   ZoraEvent({
     required this.eventId,
@@ -24,6 +25,7 @@ class ZoraEvent {
     required this.source,
     required this.scope,
     required this.payload,
+    this.isReplay = false,
   });
 
   factory ZoraEvent.fromJson(Map<String, dynamic> json) {
@@ -37,6 +39,7 @@ class ZoraEvent {
       source: json['source'] as String,
       scope: json['scope'] as String,
       payload: json['payload'],
+      isReplay: json['is_replay'] as bool? ?? false,
     );
   }
 }
@@ -52,7 +55,8 @@ class AgentClient {
 
   Stream<ZoraEvent> get events => _eventController.stream;
   Stream<bool> get connectionStatus => _connectionController.stream;
-  bool get isConnected => _socket != null && _socket!.readyState == WebSocket.open;
+  bool get isConnected =>
+      _socket != null && _socket!.readyState == WebSocket.open;
 
   Timer? _reconnectTimer;
   String _serverUrl = 'ws://localhost:8080';
@@ -72,7 +76,9 @@ class AgentClient {
       if (kDebugMode) {
         print('Connecting to Zora Agent Runtime at $_serverUrl...');
       }
-      _socket = await WebSocket.connect(_serverUrl).timeout(const Duration(seconds: 5));
+      _socket = await WebSocket.connect(
+        _serverUrl,
+      ).timeout(const Duration(seconds: 5));
       _connectionController.add(true);
       if (kDebugMode) {
         print('Connected to Zora Agent Runtime.');
@@ -124,7 +130,7 @@ class AgentClient {
   void _handleDisconnect() {
     _socket = null;
     _connectionController.add(false);
-    
+
     // Auto reconnect in 3 seconds
     _reconnectTimer?.cancel();
     _reconnectTimer = Timer(const Duration(seconds: 3), () {
@@ -173,12 +179,39 @@ class AgentClient {
     );
   }
 
+  void fetchPendingApprovals() {
+    sendCommand(
+      type: 'approval.list',
+      actorId: 'user_local',
+      targetDeviceId: 'device_local',
+      payload: {},
+    );
+  }
+
   void fetchModels() {
     sendCommand(
       type: 'model.list',
       actorId: 'user_local',
       targetDeviceId: 'device_local',
       payload: {},
+    );
+  }
+
+  void fetchSkills() {
+    sendCommand(
+      type: 'skill.list',
+      actorId: 'user_local',
+      targetDeviceId: 'device_local',
+      payload: {},
+    );
+  }
+
+  void toggleSkill(String skillId, bool enabled) {
+    sendCommand(
+      type: 'skill.toggle',
+      actorId: 'user_local',
+      targetDeviceId: 'device_local',
+      payload: {'id': skillId, 'enabled': enabled},
     );
   }
 
@@ -201,9 +234,7 @@ class AgentClient {
       type: 'model.activate',
       actorId: 'user_local',
       targetDeviceId: 'device_local',
-      payload: {
-        'id': id,
-      },
+      payload: {'id': id},
     );
   }
 
@@ -212,9 +243,7 @@ class AgentClient {
       type: 'model.delete',
       actorId: 'user_local',
       targetDeviceId: 'device_local',
-      payload: {
-        'id': id,
-      },
+      payload: {'id': id},
     );
   }
 
@@ -223,23 +252,21 @@ class AgentClient {
       type: 'events.replay',
       actorId: 'user_local',
       targetDeviceId: 'device_local',
-      payload: {
-        'run_id': runId,
-        'from_seq': 0,
-      },
+      payload: {'run_id': runId, 'from_seq': 0},
     );
   }
 
-  void createRun(String prompt) {
+  void createRun(String prompt, {String? runId}) {
     sendCommand(
       type: 'run.create',
       actorId: 'user_local',
       targetDeviceId: 'device_local',
       payload: {
         'input': [
-          {'type': 'text', 'text': prompt}
+          {'type': 'text', 'text': prompt},
         ],
-        'privacy_mode': 'local_only',
+        'privacy_mode': 'allow_cloud',
+        if (runId != null) 'run_id': runId,
       },
     );
   }
@@ -249,10 +276,7 @@ class AgentClient {
       type: 'approval.resolve',
       actorId: 'user_local',
       targetDeviceId: 'device_local',
-      payload: {
-        'approval_id': approvalId,
-        'decision': decision,
-      },
+      payload: {'approval_id': approvalId, 'decision': decision},
     );
   }
 

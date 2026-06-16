@@ -87,28 +87,31 @@ class _VoiceInputWidgetState extends State<VoiceInputWidget>
               },
             ),
             // Recording Button
-            GestureDetector(
-              onTap: _toggleListening,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 300),
-                width: 80,
-                height: 80,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: _isListening ? Colors.red[600] : Colors.blue[600],
-                  boxShadow: [
-                    BoxShadow(
-                      color: (_isListening ? Colors.red : Colors.blue)
-                          .withOpacity(0.5),
-                      blurRadius: 15,
-                      spreadRadius: 2,
-                    ),
-                  ],
-                ),
-                child: Icon(
-                  _isListening ? Icons.mic : Icons.mic_none,
-                  size: 40,
-                  color: Colors.white,
+            MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                onTap: _toggleListening,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 300),
+                  width: 80,
+                  height: 80,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: _isListening ? Colors.red[600] : Colors.blue[600],
+                    boxShadow: [
+                      BoxShadow(
+                        color: (_isListening ? Colors.red : Colors.blue)
+                            .withOpacity(0.5),
+                        blurRadius: 15,
+                        spreadRadius: 2,
+                      ),
+                    ],
+                  ),
+                  child: Icon(
+                    _isListening ? Icons.mic : Icons.mic_none,
+                    size: 40,
+                    color: Colors.white,
+                  ),
                 ),
               ),
             ),
@@ -160,6 +163,7 @@ class _VoiceInputWidgetState extends State<VoiceInputWidget>
                 ),
                 IconButton(
                   icon: const Icon(Icons.send, color: Colors.blue),
+                  mouseCursor: SystemMouseCursors.click,
                   onPressed: () {
                     if (_textController.text.isNotEmpty) {
                       widget.onSubmitted?.call(_textController.text);

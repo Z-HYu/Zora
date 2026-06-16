@@ -1,6 +1,6 @@
 import { getHealthStatus } from "./index";
 
-const port = Number(Bun.env.ZORA_AGENT_PORT ?? 4767);
+const port = Number(Bun.env['ZORA_AGENT_PORT'] ?? 4767);
 
 const server = Bun.serve({
   port,
