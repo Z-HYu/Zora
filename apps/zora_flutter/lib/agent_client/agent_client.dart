@@ -55,6 +55,10 @@ class AgentClient {
 
   Stream<ZoraEvent> get events => _eventController.stream;
   Stream<bool> get connectionStatus => _connectionController.stream;
+
+  @visibleForTesting
+  StreamController<ZoraEvent> get eventController => _eventController;
+
   bool get isConnected =>
       _socket != null && _socket!.readyState == WebSocket.open;
 

@@ -384,6 +384,12 @@ async function executeRunFlow(run: ActiveRun) {
   // 1. Started
   await sendEvent(run, "run.started", { status: "running" }, "system");
 
+  // Send user prompt events so they are visible in timeline & event_log history
+  const userMsgId = `msg_user_init_${Date.now()}`;
+  await sendEvent(run, "message.started", { message_id: userMsgId, role: "user" }, "agent");
+  await sendEvent(run, "message.delta", { message_id: userMsgId, role: "user", delta: run.input }, "agent");
+  await sendEvent(run, "message.completed", { message_id: userMsgId }, "agent");
+
   // Match local skill
   try {
     const skillMatch = skillMatcher.match(run.input);
@@ -526,9 +532,9 @@ async function executeRunFlow(run: ActiveRun) {
   messageRepository.addMessage(assistantMsgId, run.runId, "assistant", { text: fullResponse });
 
   // 6. Tool Request parsing from prompt
-  let toolName = "shell.run";
-  let toolInput: any = { command: "echo 'Hello Zora MVP'" };
-  let toolPreview: any = { command: "echo 'Hello Zora MVP'" };
+  let toolName: string | null = null;
+  let toolInput: any = null;
+  let toolPreview: any = null;
 
   const promptLower = run.input.toLowerCase();
   if (promptLower.startsWith("read ") || promptLower.startsWith("file.read ")) {
@@ -556,6 +562,16 @@ async function executeRunFlow(run: ActiveRun) {
     const command = run.input.substring(run.input.indexOf(" ") + 1).trim();
     toolInput = { command };
     toolPreview = { command };
+  }
+
+  if (!toolName) {
+    runRepository.updateRunStatus(run.runId, "completed");
+    if (run.skillActivationId) {
+      skillRepository.completeSkillActivation(run.skillActivationId, "completed");
+    }
+    await sendEvent(run, "run.completed", { status: "completed" }, "system");
+    activeRuns.delete(run.runId);
+    return;
   }
 
   const tool = toolRegistry.getTool(toolName);

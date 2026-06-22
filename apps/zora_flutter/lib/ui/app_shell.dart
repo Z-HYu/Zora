@@ -24,6 +24,7 @@ class _ZoraAppShellState extends State<ZoraAppShell>
   bool _isRightSidebarOpen = true;
   String _searchQuery = '';
   StreamSubscription<ZoraEvent>? _eventSub;
+  StreamSubscription<bool>? _connSub;
 
   final _inputController = TextEditingController();
 
@@ -70,13 +71,24 @@ class _ZoraAppShellState extends State<ZoraAppShell>
       }
     });
 
-    AgentClient().fetchRuns();
-    AgentClient().fetchPendingApprovals();
+    _connSub = AgentClient().connectionStatus.listen((connected) {
+      if (connected) {
+        AgentClient().fetchRuns();
+        AgentClient().fetchPendingApprovals();
+      }
+    });
+
+    // Also fetch immediately in case it is already connected
+    if (AgentClient().isConnected) {
+      AgentClient().fetchRuns();
+      AgentClient().fetchPendingApprovals();
+    }
   }
 
   @override
   void dispose() {
     _eventSub?.cancel();
+    _connSub?.cancel();
     _inputController.dispose();
     super.dispose();
   }
