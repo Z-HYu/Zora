@@ -1,0 +1,39 @@
+- `[x]` **1. Database Schema & Migration**
+  - `[x]` Add Drizzle tables for `skills` and `skillActivations` in `core/zora_agent/src/database/schema.ts`.
+  - `[x]` Add optional `skillId` column to `toolCalls` in `core/zora_agent/src/database/schema.ts`.
+  - `[x]` Update `initDatabase()` in `core/zora_agent/src/database/db.ts` to create these tables.
+  - `[x]` Add `try-catch` run migration statement in `db.ts` to alter `tool_calls` table and append `skill_id` column safely.
+  - `[x]` Implement `skillRepository` operations inside `core/zora_agent/src/database/repository.ts`.
+
+- `[x]` **2. Zora Skill Core Module (Registry & Matcher)**
+  - `[x]` Create `core/zora_agent/src/skills/registry.ts` with local folder scanner, JSON parser, and toggle status methods.
+  - `[x]` Create `core/zora_agent/src/skills/matcher.ts` with trigger-matching scoring logic.
+
+- `[x]` **3. Agent Runtime Integration**
+  - `[x]` Scan local directories on server startup in `core/zora_agent/src/index.ts`.
+  - `[x]` Support WebSocket commands `skill.list` and `skill.toggle` inside `core/zora_agent/src/index.ts`.
+  - `[x]` Call matcher in `executeRunFlow()`, persist skill activation, emit `skill.activated` event, and prepends `SKILL.md` instruction to LLM messages.
+  - `[x]` Associate `skillId` during `addToolCall` inside `executeRunFlow()` and update activation status when run completes/fails.
+
+- `[x]` **4. Flutter Client Integration**
+  - `[x]` Add `fetchSkills()` and `toggleSkill()` in `apps/zora_flutter/lib/agent_client/agent_client.dart`.
+  - `[x]` Handle `skill.list_response` event parsing inside `agent_client.dart`.
+
+- `[x]` **5. Flutter Skills Page & Sidebar UI**
+  - `[x]` Add "技能管理" to Left Sidebar in `apps/zora_flutter/lib/ui/app_shell.dart`.
+  - `[x]` Create `SkillsWorkspace` page widget inside `apps/zora_flutter/lib/ui/pages/pages.dart` (or as a separate component).
+  - `[x]` Support skill.activated event rendering in monospace timeline logs inside `apps/zora_flutter/lib/ui/widgets/run_timeline.dart`.
+
+- `[x]` **6. Sample Skill Pack & Verification**
+  - `[x]` Create built-in sample skill `skills/file-organizer/skill.json` and `SKILL.md`.
+  - `[x]` Write unit test `core/zora_agent/test/skills.test.ts` and verify with `bun test`.
+  - `[x]` Verify manually by compiling/running Flutter desktop app.
+
+- `[ ]` **7. Phase 7: Desktop Automation MVP**
+  - `[ ]` Define cross-platform `AutomationAdapter` interface.
+  - `[ ]` Implement native macOS screen capture tool (`screencapture` execution wrapper or OS API) in Bun runtime sidecar.
+  - `[ ]` Implement Windows/Linux automation adapter stubs returning `unsupported`.
+  - `[ ]` Register `screen.capture` tool inside `ToolRegistry` and configure its risk level in `PolicyEngine`.
+  - `[ ]` Support displaying captured screenshots inside Flutter run timeline console chat bubbles.
+  - `[ ]` Write automated tests for `screen.capture` tool in `core/zora_agent/test/automation.test.ts`.
+  - `[ ]` Verify screen capture manually by running `run screen.capture` from the client.
