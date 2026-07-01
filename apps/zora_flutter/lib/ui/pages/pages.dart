@@ -449,6 +449,41 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
         const SizedBox(height: 8),
         ShadInput(controller: _portController),
         const SizedBox(height: 24),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '启用 Material You 动态配色',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: headerTextColor,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '开启后将融合系统主题色或您上传的本地图片取色，关闭则回退至纯净的黑白配色。',
+                    style: TextStyle(fontSize: 11, color: mutedTextColor),
+                  ),
+                ],
+              ),
+            ),
+            ValueListenableBuilder<bool>(
+              valueListenable: useMaterialYouNotifier,
+              builder: (context, enabled, child) {
+                return ShadSwitch(
+                  value: enabled,
+                  onChanged: (val) => useMaterialYouNotifier.value = val,
+                );
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 24),
         Text(
           'Material You 动态主题取色',
           style: TextStyle(

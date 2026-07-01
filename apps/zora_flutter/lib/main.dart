@@ -11,6 +11,7 @@ final themeModeNotifier = ValueNotifier<ThemeMode>(ThemeMode.dark);
 final userLightSchemeNotifier = ValueNotifier<ColorScheme?>(null);
 final userDarkSchemeNotifier = ValueNotifier<ColorScheme?>(null);
 final userSelectedImagePathNotifier = ValueNotifier<String?>(null);
+final useMaterialYouNotifier = ValueNotifier<bool>(true);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -50,7 +51,11 @@ Future<void> main() async {
     }
   }
 
-  // 3. 监听状态变化并自动保存
+  // 3. 加载 Material You 开启状态
+  final useMaterialYou = prefs.getBool('use_material_you') ?? true;
+  useMaterialYouNotifier.value = useMaterialYou;
+
+  // 4. 监听状态变化并自动保存
   themeModeNotifier.addListener(() {
     final val = themeModeNotifier.value;
     prefs.setString('theme_mode', val == ThemeMode.light ? 'light' : 'dark');
@@ -63,6 +68,10 @@ Future<void> main() async {
     } else {
       prefs.remove('user_image_path');
     }
+  });
+
+  useMaterialYouNotifier.addListener(() {
+    prefs.setBool('use_material_you', useMaterialYouNotifier.value);
   });
 
   // Initialize and connect to Bun TS Agent Runtime via Local WebSocket
@@ -81,18 +90,25 @@ class MyApp extends StatelessWidget {
         return ValueListenableBuilder<ThemeMode>(
           valueListenable: themeModeNotifier,
           builder: (context, themeMode, child) {
-            return ValueListenableBuilder<ColorScheme?>(
-              valueListenable: userLightSchemeNotifier,
-              builder: (context, userLight, child) {
+            return ValueListenableBuilder<bool>(
+              valueListenable: useMaterialYouNotifier,
+              builder: (context, useMaterialYou, child) {
                 return ValueListenableBuilder<ColorScheme?>(
-                  valueListenable: userDarkSchemeNotifier,
-                  builder: (context, userDark, child) {
-                    return ShadApp(
-                      title: 'Zora',
-                      theme: ZoraTheme.getLightTheme(dynamicScheme: userLight ?? lightDynamic),
-                      darkTheme: ZoraTheme.getDarkTheme(dynamicScheme: userDark ?? darkDynamic),
-                      themeMode: themeMode,
-                      home: const ZoraAppShell(),
+                  valueListenable: userLightSchemeNotifier,
+                  builder: (context, userLight, child) {
+                    return ValueListenableBuilder<ColorScheme?>(
+                      valueListenable: userDarkSchemeNotifier,
+                      builder: (context, userDark, child) {
+                        final dynamicLight = useMaterialYou ? (userLight ?? lightDynamic) : null;
+                        final dynamicDark = useMaterialYou ? (userDark ?? darkDynamic) : null;
+                        return ShadApp(
+                          title: 'Zora',
+                          theme: ZoraTheme.getLightTheme(dynamicScheme: dynamicLight),
+                          darkTheme: ZoraTheme.getDarkTheme(dynamicScheme: dynamicDark),
+                          themeMode: themeMode,
+                          home: const ZoraAppShell(),
+                        );
+                      },
                     );
                   },
                 );
