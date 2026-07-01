@@ -6,6 +6,9 @@ import 'theme.dart';
 import 'ui/app_shell.dart';
 
 final themeModeNotifier = ValueNotifier<ThemeMode>(ThemeMode.dark);
+final userLightSchemeNotifier = ValueNotifier<ColorScheme?>(null);
+final userDarkSchemeNotifier = ValueNotifier<ColorScheme?>(null);
+final userSelectedImagePathNotifier = ValueNotifier<String?>(null);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -26,12 +29,22 @@ class MyApp extends StatelessWidget {
         return ValueListenableBuilder<ThemeMode>(
           valueListenable: themeModeNotifier,
           builder: (context, themeMode, child) {
-            return ShadApp(
-              title: 'Zora',
-              theme: ZoraTheme.getLightTheme(dynamicScheme: lightDynamic),
-              darkTheme: ZoraTheme.getDarkTheme(dynamicScheme: darkDynamic),
-              themeMode: themeMode,
-              home: const ZoraAppShell(),
+            return ValueListenableBuilder<ColorScheme?>(
+              valueListenable: userLightSchemeNotifier,
+              builder: (context, userLight, child) {
+                return ValueListenableBuilder<ColorScheme?>(
+                  valueListenable: userDarkSchemeNotifier,
+                  builder: (context, userDark, child) {
+                    return ShadApp(
+                      title: 'Zora',
+                      theme: ZoraTheme.getLightTheme(dynamicScheme: userLight ?? lightDynamic),
+                      darkTheme: ZoraTheme.getDarkTheme(dynamicScheme: userDark ?? darkDynamic),
+                      themeMode: themeMode,
+                      home: const ZoraAppShell(),
+                    );
+                  },
+                );
+              },
             );
           },
         );

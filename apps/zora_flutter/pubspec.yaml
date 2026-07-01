@@ -40,6 +40,7 @@ dependencies:
     path: rust_builder
   flutter_smooth_markdown: ^0.7.4
   dynamic_color: ^1.1.2
+  file_picker: ^11.0.2
 
 dev_dependencies:
   flutter_test:

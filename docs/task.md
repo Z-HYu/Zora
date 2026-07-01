@@ -47,6 +47,13 @@
   - `[x]` Wrap the root `ShadApp` inside `DynamicColorBuilder` in `apps/zora_flutter/lib/main.dart` to resolve dynamic colors at runtime.
   - `[x]` Verify that all widgets test compiling and running successfully.
 
+- `[x]` **6.9. Extract Dynamic Colors from Custom Uploaded Image**
+  - `[x]` Add `file_picker: ^11.0.2` dependency to `apps/zora_flutter/pubspec.yaml`.
+  - `[x]` Declare global ValueNotifiers in `apps/zora_flutter/lib/main.dart` to hold user selected image path and generated custom ColorSchemes.
+  - `[x]` Integrate value listeners in the root `DynamicColorBuilder` of `main.dart` to prioritize custom extracted ColorScheme over system Material You scheme.
+  - `[x]` Add the "Material You 动态主题取色" form group to general settings workspace inside `apps/zora_flutter/lib/ui/pages/pages.dart`, allowing image file picking and asynchronous M3 ColorScheme derivation via `ColorScheme.fromImageProvider`.
+  - `[x]` Verify that all widgets test compiling and running successfully.
+
 - `[ ]` **7. Phase 7: Desktop Automation MVP**
   - `[ ]` Define cross-platform `AutomationAdapter` interface.
   - `[ ]` Implement native macOS screen capture tool (`screencapture` execution wrapper or OS API) in Bun runtime sidecar.

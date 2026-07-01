@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../../agent_client/agent_client.dart';
 import '../../main.dart';
@@ -406,6 +408,8 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
   }
 
   Widget _buildGeneralSettings(Color headerTextColor, Color mutedTextColor) {
+    final isDark = themeModeNotifier.value == ThemeMode.dark;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -444,6 +448,99 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
         ),
         const SizedBox(height: 8),
         ShadInput(controller: _portController),
+        const SizedBox(height: 24),
+        Text(
+          'Material You 动态主题取色',
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.bold,
+            color: headerTextColor,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '上传本地图片，系统会自动分析并提取其中的颜色，调和生成专属于您的 Zora 主题强调色。',
+          style: TextStyle(fontSize: 11, color: mutedTextColor),
+        ),
+        const SizedBox(height: 12),
+        ValueListenableBuilder<String?>(
+          valueListenable: userSelectedImagePathNotifier,
+          builder: (context, imagePath, child) {
+            final hasImage = imagePath != null && imagePath.isNotEmpty;
+            return Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF1E1E22) : const Color(0xFFF4F4F5),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: isDark ? const Color(0xFF27272A) : const Color(0xFFE4E4E7),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      hasImage ? '已选图片: ${imagePath.split('/').last}' : '尚未选择图片（使用系统或默认主题）',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: hasImage ? headerTextColor : mutedTextColor,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  if (hasImage) ...[
+                    ShadButton.outline(
+                      size: ShadButtonSize.sm,
+                      onPressed: () {
+                        userLightSchemeNotifier.value = null;
+                        userDarkSchemeNotifier.value = null;
+                        userSelectedImagePathNotifier.value = null;
+                      },
+                      child: const Text('清除'),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  ShadButton(
+                    size: ShadButtonSize.sm,
+                    onPressed: () async {
+                      try {
+                        final result = await FilePicker.pickFiles(
+                          type: FileType.image,
+                        );
+                        if (result != null && result.files.single.path != null) {
+                          final path = result.files.single.path!;
+                          final provider = FileImage(File(path));
+                          
+                          // 提取亮暗模式的配色方案
+                          final lightScheme = await ColorScheme.fromImageProvider(
+                            provider: provider,
+                            brightness: Brightness.light,
+                          );
+                          final darkScheme = await ColorScheme.fromImageProvider(
+                            provider: provider,
+                            brightness: Brightness.dark,
+                          );
+                          
+                          userLightSchemeNotifier.value = lightScheme;
+                          userDarkSchemeNotifier.value = darkScheme;
+                          userSelectedImagePathNotifier.value = path;
+                        }
+                      } catch (e) {
+                        ShadToaster.of(context).show(
+                          ShadToast(
+                            description: Text('提取颜色失败: $e'),
+                          ),
+                        );
+                      }
+                    },
+                    child: const Text('选择图片'),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
       ],
     );
   }
