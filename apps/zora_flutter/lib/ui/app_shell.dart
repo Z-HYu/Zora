@@ -26,7 +26,7 @@ class _ZoraAppShellState extends State<ZoraAppShell>
   bool _isSettingsOpen = false;
   bool _isSkillsOpen = false;
   bool _isRightSidebarOpen = true;
-  String _searchQuery = '';
+  final String _searchQuery = '';
   StreamSubscription<ZoraEvent>? _eventSub;
   StreamSubscription<bool>? _connSub;
 
@@ -105,8 +105,6 @@ class _ZoraAppShellState extends State<ZoraAppShell>
     _inputController.clear();
   }
 
-
-
   String _formatTimeLabel(int? timestamp) {
     if (timestamp == null) return '';
     final dt = DateTime.fromMillisecondsSinceEpoch(timestamp);
@@ -122,7 +120,7 @@ class _ZoraAppShellState extends State<ZoraAppShell>
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
-    final bgColor = theme.colorScheme.background;
+    final bgColor = theme.colorScheme.muted;
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -168,40 +166,45 @@ class _ZoraAppShellState extends State<ZoraAppShell>
                   },
                 ),
 
-                // Column 1: Left Sidebar Card (Flat top/bottom, only right corners rounded, borderless)
-                _buildLeftSidebarCard(),
-
-                // Remaining workspace containing floating central card and right panel
                 Expanded(
-                  child: Stack(
+                  child: Row(
                     children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          const SizedBox(width: 10),
+                      // Column 1: Left Sidebar Card (Flat top/bottom, only right corners rounded, borderless)
+                      _buildLeftSidebarCard(),
+                      // Remaining workspace containing floating central card and right panel
+                      Expanded(
+                        child: Stack(
+                          children: [
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                const SizedBox(width: 10),
 
-                          // Column 2: Central Content Card (Floating rounded card with margins, borderless)
-                          Expanded(
-                            child: Padding(
-                              padding: EdgeInsets.only(
-                                top: 12,
-                                bottom: 12,
-                                right: _isRightSidebarOpen ? 10 : 12,
-                              ),
-                              child: _buildCentralContentCard(),
+                                // Column 2: Central Content Card (Floating rounded card with margins, borderless)
+                                Expanded(
+                                  child: Padding(
+                                    padding: EdgeInsets.only(
+                                      top: 12,
+                                      bottom: 12,
+                                      right: _isRightSidebarOpen ? 10 : 12,
+                                    ),
+                                    child: _buildCentralContentCard(),
+                                  ),
+                                ),
+
+                                // Column 3: Right Collapsible Code Helper Card (Flat, flush to top/bottom/right, borderless)
+                                if (_isRightSidebarOpen) ...[
+                                  _buildRightSidebarCard(),
+                                ],
+                              ],
                             ),
-                          ),
 
-                          // Column 3: Right Collapsible Code Helper Card (Flat, flush to top/bottom/right, borderless)
-                          if (_isRightSidebarOpen) ...[
-                            _buildRightSidebarCard(),
+                            // Floating toggle button when right helper collapsed
+                            if (!_isRightSidebarOpen)
+                              _buildFloatingToggleHandle(),
                           ],
-                        ],
+                        ),
                       ),
-
-                      // Floating toggle button when right helper collapsed
-                      if (!_isRightSidebarOpen)
-                        _buildFloatingToggleHandle(),
                     ],
                   ),
                 ),
@@ -481,8 +484,6 @@ class _ZoraAppShellState extends State<ZoraAppShell>
     );
   }
 
-
-
   Widget _buildFloatingToggleHandle() {
     final theme = ShadTheme.of(context);
     final handleBg = theme.colorScheme.card;
@@ -511,7 +512,7 @@ class _ZoraAppShellState extends State<ZoraAppShell>
               ),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.1),
+                  color: Colors.black.withValues(alpha: 0.1),
                   blurRadius: 4,
                   offset: const Offset(-2, 0),
                 ),
@@ -554,9 +555,7 @@ class _ZoraAppShellState extends State<ZoraAppShell>
 
     return Container(
       width: 52,
-      decoration: BoxDecoration(
-        color: theme.colorScheme.muted,
-      ),
+      decoration: BoxDecoration(color: theme.colorScheme.muted),
       child: Column(
         children: [
           const SizedBox(height: 16),
@@ -565,9 +564,11 @@ class _ZoraAppShellState extends State<ZoraAppShell>
             width: 36,
             height: 36,
             decoration: BoxDecoration(
-              color: theme.colorScheme.primary.withOpacity(0.1),
+              color: theme.colorScheme.primary.withValues(alpha: 0.1),
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: theme.colorScheme.primary.withOpacity(0.2)),
+              border: Border.all(
+                color: theme.colorScheme.primary.withValues(alpha: 0.2),
+              ),
             ),
             child: Icon(
               Icons.grid_view_rounded,
@@ -670,7 +671,9 @@ class _ZoraAppShellState extends State<ZoraAppShell>
             ),
             child: Icon(
               isActive ? activeIcon : icon,
-              color: isActive ? theme.colorScheme.primary : theme.colorScheme.mutedForeground,
+              color: isActive
+                  ? theme.colorScheme.primary
+                  : theme.colorScheme.mutedForeground,
               size: 16,
             ),
           ),
@@ -681,19 +684,21 @@ class _ZoraAppShellState extends State<ZoraAppShell>
 
   Widget _buildLeftSidebarCard() {
     final theme = ShadTheme.of(context);
-    final runsList = _runs.map((r) => Map<String, dynamic>.from(r as Map)).toList();
+    final runsList = _runs
+        .map((r) => Map<String, dynamic>.from(r as Map))
+        .toList();
 
     return Container(
       width: 250,
       decoration: BoxDecoration(
         color: theme.colorScheme.card,
         borderRadius: const BorderRadius.only(
-          topRight: Radius.circular(16),
-          bottomRight: Radius.circular(16),
+          topLeft: Radius.circular(16),
+          bottomLeft: Radius.circular(16),
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.015),
+            color: Colors.black.withValues(alpha: 0.015),
             blurRadius: 10,
             offset: const Offset(2, 0),
           ),
@@ -701,8 +706,8 @@ class _ZoraAppShellState extends State<ZoraAppShell>
       ),
       child: ClipRRect(
         borderRadius: const BorderRadius.only(
-          topRight: Radius.circular(16),
-          bottomRight: Radius.circular(16),
+          topLeft: Radius.circular(16),
+          bottomLeft: Radius.circular(16),
         ),
         child: LeftSidebar(
           runs: runsList,
@@ -751,7 +756,7 @@ class _ZoraAppShellState extends State<ZoraAppShell>
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.02),
+            color: Colors.black.withValues(alpha: 0.02),
             blurRadius: 12,
             offset: const Offset(0, 4),
           ),
@@ -763,8 +768,7 @@ class _ZoraAppShellState extends State<ZoraAppShell>
           children: [
             Expanded(child: _buildCentralContentPane()),
             // Integrated bottom terminal output area and prompt input bar
-            if (!_isSettingsOpen && !_isSkillsOpen)
-              _buildBottomInputArea(),
+            if (!_isSettingsOpen && !_isSkillsOpen) _buildBottomInputArea(),
           ],
         ),
       ),
@@ -776,9 +780,7 @@ class _ZoraAppShellState extends State<ZoraAppShell>
     return AnimatedContainer(
       duration: const Duration(milliseconds: 200),
       width: _isRightSidebarOpen ? 280 : 0,
-      decoration: BoxDecoration(
-        color: theme.colorScheme.card,
-      ),
+      decoration: BoxDecoration(color: theme.colorScheme.card),
       child: RightSidebar(
         onClose: () {
           setState(() {
@@ -826,11 +828,13 @@ class _PulsingDotState extends State<PulsingDot>
           width: 8,
           height: 8,
           decoration: BoxDecoration(
-            color: widget.color.withOpacity(0.3 + 0.7 * _controller.value),
+            color: widget.color.withValues(
+              alpha: 0.3 + 0.7 * _controller.value,
+            ),
             shape: BoxShape.circle,
             boxShadow: [
               BoxShadow(
-                color: widget.color.withOpacity(0.4 * _controller.value),
+                color: widget.color.withValues(alpha: 0.4 * _controller.value),
                 blurRadius: 4,
                 spreadRadius: 2,
               ),
@@ -841,4 +845,3 @@ class _PulsingDotState extends State<PulsingDot>
     );
   }
 }
-

@@ -14,12 +14,9 @@ class WelcomeHomeConsole extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = themeModeNotifier.value == ThemeMode.dark;
-    final primaryColor = ShadTheme.of(context).colorScheme.primary;
-    final headingColor = isDark ? Colors.white : const Color(0xFF18181B);
-    final subtitleColor = isDark
-        ? const Color(0xFFA1A1AA)
-        : const Color(0xFF52525B);
+    final theme = ShadTheme.of(context);
+    final headingColor = theme.colorScheme.foreground;
+    final subtitleColor = theme.colorScheme.mutedForeground;
 
     return Center(
       child: SingleChildScrollView(
@@ -33,13 +30,13 @@ class WelcomeHomeConsole extends StatelessWidget {
               width: 56,
               height: 56,
               decoration: BoxDecoration(
-                color: primaryColor.withOpacity(0.1),
+                color: theme.colorScheme.primary.withOpacity(0.1),
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: primaryColor.withOpacity(0.2)),
+                border: Border.all(color: theme.colorScheme.primary.withOpacity(0.2)),
               ),
               child: Icon(
                 Icons.auto_awesome_outlined,
-                color: primaryColor,
+                color: theme.colorScheme.primary,
                 size: 28,
               ),
             ),
@@ -75,17 +72,17 @@ class WelcomeHomeConsole extends StatelessWidget {
               child: Column(
                 children: [
                   _buildSuggestionCard(
+                    context,
                     title: '🧹 磁盘清理建议',
                     prompt: '帮我检查本地 CPU 负载并做一次垃圾清理',
                     color: Colors.amber,
-                    isDark: isDark,
                   ),
                   const SizedBox(height: 12),
                   _buildSuggestionCard(
+                    context,
                     title: '🤖 连接本地 AI 模型',
                     prompt: '启动本地 Ollama 终端并挂载 Llama 模型',
-                    color: const Color(0xFF10B981),
-                    isDark: isDark,
+                    color: theme.colorScheme.primary,
                   ),
                 ],
               ),
@@ -96,22 +93,17 @@ class WelcomeHomeConsole extends StatelessWidget {
     );
   }
 
-  Widget _buildSuggestionCard({
+  Widget _buildSuggestionCard(
+    BuildContext context, {
     required String title,
     required String prompt,
     required Color color,
-    required bool isDark,
   }) {
-    final cardBg = isDark
-        ? const Color(0xFF18181B).withOpacity(0.5)
-        : Colors.white;
-    final cardBorder = isDark
-        ? const Color(0xFF27272A)
-        : const Color(0xFFE4E4E7);
+    final theme = ShadTheme.of(context);
+    final cardBg = theme.colorScheme.card;
+    final cardBorder = theme.colorScheme.border;
     final titleTextColor = color;
-    final bodyTextColor = isDark
-        ? const Color(0xFFA1A1AA)
-        : const Color(0xFF52525B);
+    final bodyTextColor = theme.colorScheme.mutedForeground;
 
     return InkWell(
       onTap: () => onSuggestionClick(prompt),
@@ -126,7 +118,7 @@ class WelcomeHomeConsole extends StatelessWidget {
           border: Border.all(color: cardBorder),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(isDark ? 0.2 : 0.02),
+              color: Colors.black.withOpacity(0.04),
               blurRadius: 4,
               offset: const Offset(0, 2),
             ),
@@ -157,7 +149,7 @@ class WelcomeHomeConsole extends StatelessWidget {
             Icon(
               Icons.chevron_right,
               size: 16,
-              color: isDark ? const Color(0xFF52525B) : const Color(0xFFA1A1AA),
+              color: theme.colorScheme.mutedForeground,
             ),
           ],
         ),
@@ -236,13 +228,6 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
       ).show(const ShadToast(description: Text('请填写所有必要字段。')));
       return;
     }
-
-    setState(() {
-      _isLoadingModels = true;
-    });
-
-    AgentClient().addModel(name, endpoint, apiKey, modelId);
-
     _nameController.clear();
     _endpointController.clear();
     _apiKeyController.clear();
@@ -255,18 +240,11 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = themeModeNotifier.value == ThemeMode.dark;
-    final sidebarBg = isDark
-        ? const Color(0xFF121214).withOpacity(0.6)
-        : const Color(0xFFF4F4F5);
-    final contentBg = isDark ? const Color(0xFF0F0F11) : Colors.white;
-    final borderColor = isDark
-        ? const Color(0xFF27272A)
-        : const Color(0xFFE4E4E7);
-    final headerTextColor = isDark ? Colors.white : const Color(0xFF18181B);
-    final mutedTextColor = isDark
-        ? const Color(0xFFA1A1AA)
-        : const Color(0xFF71717A);
+    final theme = ShadTheme.of(context);
+    final sidebarBg = theme.colorScheme.card;
+    final contentBg = theme.colorScheme.background;
+    final borderColor = theme.colorScheme.border;
+    final mutedTextColor = theme.colorScheme.mutedForeground;
 
     return Row(
       children: [
@@ -310,22 +288,12 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
           ),
         ),
 
-        // Right settings content page
+        // Right settings detailed panel
         Expanded(
           child: Container(
             color: contentBg,
-            padding: const EdgeInsets.all(32),
-            alignment: Alignment.topLeft,
-            child: SingleChildScrollView(
-              child: Container(
-                constraints: const BoxConstraints(maxWidth: 600),
-                child: _buildRightContentPane(
-                  headerTextColor,
-                  mutedTextColor,
-                  borderColor,
-                ),
-              ),
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+            child: _buildRightContentPane(),
           ),
         ),
       ],
@@ -334,12 +302,10 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
 
   Widget _buildSettingsTabButton(String tab, String label) {
     final isSelected = _activeTab == tab;
-    final isDark = themeModeNotifier.value == ThemeMode.dark;
-    final selectedBg = isDark ? const Color(0xFF27272A) : Colors.white;
-    final activeTextColor = isDark ? Colors.white : const Color(0xFF18181B);
-    final inactiveTextColor = isDark
-        ? const Color(0xFFA1A1AA)
-        : const Color(0xFF71717A);
+    final theme = ShadTheme.of(context);
+    final selectedBg = theme.colorScheme.accent;
+    final activeTextColor = theme.colorScheme.foreground;
+    final inactiveTextColor = theme.colorScheme.mutedForeground;
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -357,10 +323,10 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
           decoration: BoxDecoration(
             color: isSelected ? selectedBg : Colors.transparent,
             borderRadius: BorderRadius.circular(8),
-            boxShadow: isSelected && !isDark
+            boxShadow: isSelected
                 ? [
                     BoxShadow(
-                      color: Colors.black.withOpacity(0.05),
+                      color: Colors.black.withOpacity(0.03),
                       blurRadius: 2,
                       offset: const Offset(0, 1),
                     ),
@@ -380,33 +346,23 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
     );
   }
 
-  Widget _buildRightContentPane(
-    Color headerTextColor,
-    Color mutedTextColor,
-    Color borderColor,
-  ) {
+  Widget _buildRightContentPane() {
     switch (_activeTab) {
       case 'general':
-        return _buildGeneralSettings(headerTextColor, mutedTextColor);
+        return _buildGeneralSettings();
       case 'devices':
-        return _buildDevicesSettings(
-          headerTextColor,
-          mutedTextColor,
-          borderColor,
-        );
+        return _buildDevicesSettings();
       case 'models':
-        return _buildModelsSettings(
-          headerTextColor,
-          mutedTextColor,
-          borderColor,
-        );
+        return _buildModelsSettings();
       default:
         return const SizedBox.shrink();
     }
   }
 
-  Widget _buildGeneralSettings(Color headerTextColor, Color mutedTextColor) {
-    final isDark = themeModeNotifier.value == ThemeMode.dark;
+  Widget _buildGeneralSettings() {
+    final theme = ShadTheme.of(context);
+    final headerTextColor = theme.colorScheme.foreground;
+    final mutedTextColor = theme.colorScheme.mutedForeground;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -503,10 +459,10 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
             return Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF1E1E22) : const Color(0xFFF4F4F5),
+                color: theme.colorScheme.muted,
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(
-                  color: isDark ? const Color(0xFF27272A) : const Color(0xFFE4E4E7),
+                  color: theme.colorScheme.border,
                 ),
               ),
               child: Row(
@@ -578,15 +534,12 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
     );
   }
 
-  Widget _buildDevicesSettings(
-    Color headerTextColor,
-    Color mutedTextColor,
-    Color borderColor,
-  ) {
-    final isDark = themeModeNotifier.value == ThemeMode.dark;
-    final cardBg = isDark
-        ? const Color(0xFF18181B).withOpacity(0.4)
-        : const Color(0xFFF9FAFB);
+  Widget _buildDevicesSettings() {
+    final theme = ShadTheme.of(context);
+    final headerTextColor = theme.colorScheme.foreground;
+    final mutedTextColor = theme.colorScheme.mutedForeground;
+    final borderColor = theme.colorScheme.border;
+    final cardBg = theme.colorScheme.card;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -618,7 +571,7 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
             children: [
               Icon(
                 Icons.laptop,
-                color: ShadTheme.of(context).colorScheme.primary,
+                color: theme.colorScheme.primary,
                 size: 20,
               ),
               const SizedBox(width: 16),
@@ -722,15 +675,12 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
     );
   }
 
-  Widget _buildModelsSettings(
-    Color headerTextColor,
-    Color mutedTextColor,
-    Color borderColor,
-  ) {
-    final isDark = themeModeNotifier.value == ThemeMode.dark;
-    final cardBg = isDark
-        ? const Color(0xFF18181B).withOpacity(0.4)
-        : const Color(0xFFF9FAFB);
+  Widget _buildModelsSettings() {
+    final theme = ShadTheme.of(context);
+    final headerTextColor = theme.colorScheme.foreground;
+    final mutedTextColor = theme.colorScheme.mutedForeground;
+    final borderColor = theme.colorScheme.border;
+    final cardBg = theme.colorScheme.card;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1077,18 +1027,12 @@ class _SkillsWorkspaceState extends State<SkillsWorkspace> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = themeModeNotifier.value == ThemeMode.dark;
-    final sidebarBg = isDark
-        ? const Color(0xFF121214).withOpacity(0.6)
-        : const Color(0xFFF4F4F5);
-    final contentBg = isDark ? const Color(0xFF0F0F11) : Colors.white;
-    final borderColor = isDark
-        ? const Color(0xFF27272A)
-        : const Color(0xFFE4E4E7);
-    final headerTextColor = isDark ? Colors.white : const Color(0xFF18181B);
-    final mutedTextColor = isDark
-        ? const Color(0xFFA1A1AA)
-        : const Color(0xFF71717A);
+    final theme = ShadTheme.of(context);
+    final sidebarBg = theme.colorScheme.card;
+    final contentBg = theme.colorScheme.background;
+    final borderColor = theme.colorScheme.border;
+    final headerTextColor = theme.colorScheme.foreground;
+    final mutedTextColor = theme.colorScheme.mutedForeground;
 
     return Row(
       children: [
@@ -1147,9 +1091,7 @@ class _SkillsWorkspaceState extends State<SkillsWorkspace> {
                                 padding: const EdgeInsets.all(10),
                                 decoration: BoxDecoration(
                                   color: isSelected
-                                      ? (isDark
-                                            ? const Color(0xFF27272A)
-                                            : Colors.white)
+                                      ? theme.colorScheme.accent
                                       : Colors.transparent,
                                   borderRadius: BorderRadius.circular(8),
                                   border: isSelected
@@ -1237,10 +1179,6 @@ class _SkillsWorkspaceState extends State<SkillsWorkspace> {
                   )
                 : _buildDetailPane(
                     _skills.firstWhere((s) => s['id'] == _selectedSkillId),
-                    headerTextColor,
-                    mutedTextColor,
-                    borderColor,
-                    isDark,
                   ),
           ),
         ),
@@ -1248,22 +1186,16 @@ class _SkillsWorkspaceState extends State<SkillsWorkspace> {
     );
   }
 
-  Widget _buildDetailPane(
-    dynamic skill,
-    Color headerTextColor,
-    Color mutedTextColor,
-    Color borderColor,
-    bool isDark,
-  ) {
+  Widget _buildDetailPane(dynamic skill) {
+    final theme = ShadTheme.of(context);
+    final headerTextColor = theme.colorScheme.foreground;
+    final mutedTextColor = theme.colorScheme.mutedForeground;
+    final borderColor = theme.colorScheme.border;
+
     final isEnabled = skill['enabled'] == true;
     final triggers =
         (skill['triggers'] as List<dynamic>?)
             ?.map((t) => t.toString())
-            .toList() ??
-        [];
-    final capabilities =
-        (skill['capabilities'] as List<dynamic>?)
-            ?.map((c) => c.toString())
             .toList() ??
         [];
     final tools =
@@ -1332,7 +1264,7 @@ class _SkillsWorkspaceState extends State<SkillsWorkspace> {
             skill['description'] as String,
             style: TextStyle(
               fontSize: 13,
-              color: isDark ? const Color(0xFFD4D4D8) : const Color(0xFF3F3F46),
+              color: theme.colorScheme.foreground,
               height: 1.5,
             ),
           ),
@@ -1340,20 +1272,20 @@ class _SkillsWorkspaceState extends State<SkillsWorkspace> {
           const Divider(height: 32),
 
           // Triggers section
-          _buildSectionHeader('意图触发词 (Triggers)', headerTextColor),
+          _buildSectionHeader('意图触发词 (Triggers)'),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: triggers
-                .map((t) => _buildChip(t, Colors.blue, isDark))
+                .map((t) => _buildChip(t, Colors.blue))
                 .toList(),
           ),
 
           const SizedBox(height: 24),
 
           // Tools section
-          _buildSectionHeader('声明调用工具 (Tools)', headerTextColor),
+          _buildSectionHeader('声明调用工具 (Tools)'),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
@@ -1366,14 +1298,14 @@ class _SkillsWorkspaceState extends State<SkillsWorkspace> {
                     ),
                   ]
                 : tools
-                      .map((t) => _buildChip(t, Colors.indigo, isDark))
+                      .map((t) => _buildChip(t, Colors.indigo))
                       .toList(),
           ),
 
           const SizedBox(height: 24),
 
           // Permissions section
-          _buildSectionHeader('权限声明 (Permissions)', headerTextColor),
+          _buildSectionHeader('权限声明 (Permissions)'),
           const SizedBox(height: 8),
           if (permissions.isEmpty)
             Text(
@@ -1386,20 +1318,18 @@ class _SkillsWorkspaceState extends State<SkillsWorkspace> {
                 final risk = p['risk']?.toString().toLowerCase() ?? 'low';
                 Color riskColor;
                 if (risk == 'high' || risk == 'critical') {
-                  riskColor = Colors.red;
+                  riskColor = theme.colorScheme.destructive;
                 } else if (risk == 'medium') {
-                  riskColor = Colors.amber;
+                  riskColor = theme.colorScheme.ring;
                 } else {
-                  riskColor = Colors.green;
+                  riskColor = theme.colorScheme.primary;
                 }
 
                 return Container(
                   margin: const EdgeInsets.only(bottom: 8),
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: isDark
-                        ? const Color(0xFF18181B)
-                        : const Color(0xFFF9FAFB),
+                    color: theme.colorScheme.muted,
                     borderRadius: BorderRadius.circular(8),
                     border: Border.all(color: borderColor),
                   ),
@@ -1458,24 +1388,23 @@ class _SkillsWorkspaceState extends State<SkillsWorkspace> {
           const SizedBox(height: 24),
 
           // SOP markdown instructions
-          _buildSectionHeader('智能体执行标准 (SOP Instructions)', headerTextColor),
+          _buildSectionHeader('智能体执行标准 (SOP Instructions)'),
           const SizedBox(height: 8),
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF070708) : const Color(0xFFF4F4F5),
+              color: theme.colorScheme.background,
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: borderColor),
             ),
             child: Text(
               instructions,
               style: TextStyle(
-                fontFamily: 'monospace',
+                fontFamily: 'SF Mono',
+                fontFamilyFallback: const ['SF Pro Text', 'PingFang SC', 'Microsoft YaHei'],
                 fontSize: 11,
-                color: isDark
-                    ? const Color(0xFFE4E4E7)
-                    : const Color(0xFF27272A),
+                color: theme.colorScheme.foreground,
                 height: 1.6,
               ),
             ),
@@ -1485,19 +1414,21 @@ class _SkillsWorkspaceState extends State<SkillsWorkspace> {
     );
   }
 
-  Widget _buildSectionHeader(String title, Color textColor) {
+  Widget _buildSectionHeader(String title) {
+    final theme = ShadTheme.of(context);
     return Text(
       title,
       style: TextStyle(
         fontSize: 12,
         fontWeight: FontWeight.bold,
-        color: textColor,
+        color: theme.colorScheme.foreground,
         letterSpacing: 0.5,
       ),
     );
   }
 
-  Widget _buildChip(String label, Color baseColor, bool isDark) {
+  Widget _buildChip(String label, Color baseColor) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(

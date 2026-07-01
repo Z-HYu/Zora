@@ -185,6 +185,8 @@ Bun/TS Agent Runtime 第一阶段不嵌入 iOS/Android。移动端优先作为 Z
 
 ### 5.1 Agent Runtime
 
+详细方案见：[Zora Agent Loop 实现方案](agent-loop.md)。
+
 Agent Runtime 使用 Bun/TypeScript 实现。它是 Zora 的高层编排层，负责理解任务、维护 run 状态、调用模型、选择工具、驱动 skill、发布事件和处理审批结果。
 
 职责：
@@ -896,7 +898,7 @@ Agent prompt：
 Agent prompt：
 
 ```text
-请实现 Zora Bun/TypeScript Agent Runtime 的最小状态机。先不调用真实模型，只做 in-memory run store 和模拟 stream event。通过本地 WebSocket/HTTP command API 暴露 createRun/sendUserMessage/cancelRun/subscribeEvents，并让 Flutter Runs 页面显示 timeline。
+请实现 Zora Bun/TypeScript Agent Runtime 的最小状态机。参考 docs/agent-loop.md 的 Phase L1-L2。先不调用真实模型，只做 in-memory run store 和模拟 stream event。通过本地 WebSocket/HTTP command API 暴露 createRun/sendUserMessage/cancelRun/subscribeEvents，并让 Flutter Runs 页面显示 timeline。
 ```
 
 ### Phase 2.5：Event Protocol MVP

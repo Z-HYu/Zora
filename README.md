@@ -12,6 +12,7 @@ Zora 是一款跨端、离线优先的自动化 AI Agent。它使用 Flutter 构
 ## 文档
 
 - [架构与实现计划](docs/architecture.md)
+- [Agent Loop 实现方案](docs/agent-loop.md)
 - [事件协议方案](docs/event-protocol.md)
 - [Skill 系统方案](docs/skills.md)
 

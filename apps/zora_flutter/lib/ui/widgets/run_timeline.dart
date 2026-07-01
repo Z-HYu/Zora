@@ -149,8 +149,8 @@ class _RunTimelineState extends State<RunTimeline> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = themeModeNotifier.value == ThemeMode.dark;
-    final termBg = isDark ? const Color(0xFF0A0A0B) : const Color(0xFFF9FAFB);
+    final theme = ShadTheme.of(context);
+    final termBg = theme.colorScheme.background;
 
     return Container(
       color: termBg,
@@ -159,16 +159,19 @@ class _RunTimelineState extends State<RunTimeline> {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const CircularProgressIndicator(
+                  CircularProgressIndicator(
                     strokeWidth: 2,
                     valueColor: AlwaysStoppedAnimation<Color>(
-                      Colors.indigoAccent,
+                      theme.colorScheme.primary,
                     ),
                   ),
                   const SizedBox(height: 16),
                   Text(
                     'Initializing agent stream...',
-                    style: TextStyle(color: isDark ? Colors.grey[400] : Colors.grey[600], fontSize: 13),
+                    style: TextStyle(
+                      color: theme.colorScheme.mutedForeground,
+                      fontSize: 13,
+                    ),
                   ),
                 ],
               ),
@@ -188,13 +191,13 @@ class _RunTimelineState extends State<RunTimeline> {
 
   Widget _buildEventItem(ZoraEvent event) {
     final timeStr = _formatTimestamp(event.createdAt);
-    final isDark = themeModeNotifier.value == ThemeMode.dark;
+    final theme = ShadTheme.of(context);
 
-    final infoColor = isDark ? const Color(0xFFA1A1AA) : const Color(0xFF52525B);
-    final runSuccessColor = const Color(0xFF10B981);
-    final runFailedColor = const Color(0xFFEF4444);
-    final toolRunColor = isDark ? const Color(0xFF06B6D4) : const Color(0xFF0891B2);
-    final warnColor = isDark ? const Color(0xFFF59E0B) : const Color(0xFFD97706);
+    final infoColor = theme.colorScheme.mutedForeground;
+    final runSuccessColor = theme.colorScheme.primary;
+    final runFailedColor = theme.colorScheme.destructive;
+    final toolRunColor = theme.colorScheme.secondary;
+    final warnColor = theme.colorScheme.ring;
 
     switch (event.type) {
       case 'run.started':
@@ -358,11 +361,11 @@ class _RunTimelineState extends State<RunTimeline> {
         children: [
           Text(
             timeStr,
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: 'SF Mono',
               fontFamilyFallback: _monoFallbackFonts,
               fontSize: 12,
-              color: Color(0xFF52525B),
+              color: ShadTheme.of(context).colorScheme.mutedForeground,
             ),
           ),
           const SizedBox(width: 8),
@@ -389,16 +392,14 @@ class _RunTimelineState extends State<RunTimeline> {
     }
 
     final isAssistant = role == 'assistant';
-    final isDark = themeModeNotifier.value == ThemeMode.dark;
+    final theme = ShadTheme.of(context);
 
     final bubbleBg = isAssistant
         ? Colors.transparent
-        : (isDark ? const Color(0xFF312E81) : const Color(0xFFEEF2FF));
+        : theme.colorScheme.primary.withOpacity(0.12);
 
-    final bubbleTextColor = isDark ? Colors.white : const Color(0xFF18181B);
-    final bubbleBorder = isDark
-        ? const Color(0xFF27272A)
-        : const Color(0xFFD4D4D8);
+    final bubbleTextColor = theme.colorScheme.foreground;
+    final bubbleBorder = theme.colorScheme.border;
 
     return Align(
       alignment: isAssistant ? Alignment.centerLeft : Alignment.centerRight,
@@ -424,35 +425,35 @@ class _RunTimelineState extends State<RunTimeline> {
           data: text,
           selectable: true,
           useEnhancedComponents: true,
-            styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-              paragraphStyle: TextStyle(
-                color: bubbleTextColor,
-                fontSize: 13,
-                height: 1.5,
-                fontFamilyFallback: _sansFallbackFonts,
-              ),
-              listBulletStyle: TextStyle(color: bubbleTextColor, fontSize: 13),
-              inlineCodeStyle: TextStyle(
-                color: isDark ? const Color(0xFFFDA4AF) : const Color(0xFFBE123C),
-                backgroundColor: isDark ? const Color(0xFF27272A) : const Color(0xFFF4F4F5),
-                fontFamily: 'SF Mono',
-                fontFamilyFallback: _monoFallbackFonts,
-                fontSize: 12,
-              ),
-              codeBlockStyle: TextStyle(
-                color: isDark ? const Color(0xFFE4E4E7) : const Color(0xFF1F2937),
-                fontFamily: 'SF Mono',
-                fontFamilyFallback: _monoFallbackFonts,
-                fontSize: 11.5,
-                height: 1.4,
-              ),
-              codeBlockPadding: const EdgeInsets.all(12),
-              codeBlockDecoration: BoxDecoration(
-                color: isDark ? const Color(0xFF09090B) : const Color(0xFFF1F5F9),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: isDark ? const Color(0xFF27272A) : const Color(0xFFE4E4E7)),
-              ),
-              h1Style: TextStyle(
+          styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+            paragraphStyle: TextStyle(
+              color: bubbleTextColor,
+              fontSize: 13,
+              height: 1.5,
+              fontFamilyFallback: _sansFallbackFonts,
+            ),
+            listBulletStyle: TextStyle(color: bubbleTextColor, fontSize: 13),
+            inlineCodeStyle: TextStyle(
+              color: theme.colorScheme.primary,
+              backgroundColor: theme.colorScheme.muted,
+              fontFamily: 'SF Mono',
+              fontFamilyFallback: _monoFallbackFonts,
+              fontSize: 12,
+            ),
+            codeBlockStyle: TextStyle(
+              color: theme.colorScheme.foreground,
+              fontFamily: 'SF Mono',
+              fontFamilyFallback: _monoFallbackFonts,
+              fontSize: 11.5,
+              height: 1.4,
+            ),
+            codeBlockPadding: const EdgeInsets.all(12),
+            codeBlockDecoration: BoxDecoration(
+              color: theme.colorScheme.muted,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: theme.colorScheme.border),
+            ),
+            h1Style: TextStyle(
                 color: bubbleTextColor,
                 fontSize: 17,
                 fontWeight: FontWeight.bold,
@@ -489,29 +490,19 @@ class _RunTimelineState extends State<RunTimeline> {
                 fontFamilyFallback: _sansFallbackFonts,
               ),
             ),
+          ),
         ),
-      ),
-    );
+      );
   }
 
   Widget _buildApprovalCard(String approvalId, String summary, String command) {
-    final isDark = themeModeNotifier.value == ThemeMode.dark;
+    final theme = ShadTheme.of(context);
 
-    final cardBg = isDark
-        ? const Color(0xFF451A03).withOpacity(0.2)
-        : const Color(0xFFFEF3C7);
-    final cardBorder = isDark
-        ? const Color(0xFFD97706).withOpacity(0.4)
-        : const Color(0xFFF59E0B);
-    final cardTitleColor = isDark
-        ? const Color(0xFFFBBF24)
-        : const Color(0xFFB45309);
-    final codeBlockBg = isDark
-        ? const Color(0xFF070708)
-        : const Color(0xFFF1F5F9);
-    final bodyTextColor = isDark
-        ? const Color(0xFFA1A1AA)
-        : const Color(0xFF374151);
+    final cardBg = theme.colorScheme.destructive.withOpacity(0.08);
+    final cardBorder = theme.colorScheme.destructive.withOpacity(0.3);
+    final cardTitleColor = theme.colorScheme.destructive;
+    final codeBlockBg = theme.colorScheme.muted;
+    final bodyTextColor = theme.colorScheme.mutedForeground;
 
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 12),
@@ -522,7 +513,7 @@ class _RunTimelineState extends State<RunTimeline> {
         border: Border.all(color: cardBorder, width: 1.5),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.05),
+            color: Colors.black.withOpacity(0.03),
             blurRadius: 10,
             spreadRadius: 1,
           ),
@@ -561,7 +552,7 @@ class _RunTimelineState extends State<RunTimeline> {
             style: TextStyle(
               fontWeight: FontWeight.bold,
               fontSize: 12,
-              color: isDark ? Colors.white : Colors.black,
+              color: theme.colorScheme.foreground,
             ),
           ),
           if (command.isNotEmpty) ...[
@@ -577,11 +568,10 @@ class _RunTimelineState extends State<RunTimeline> {
               child: Text(
                 command,
                 style: TextStyle(
-                  fontFamily: 'monospace',
+                  fontFamily: 'SF Mono',
+                  fontFamilyFallback: _monoFallbackFonts,
                   fontSize: 11,
-                  color: isDark
-                      ? const Color(0xFFCBD5E1)
-                      : const Color(0xFF1F2937),
+                  color: theme.colorScheme.foreground,
                 ),
               ),
             ),
@@ -595,10 +585,10 @@ class _RunTimelineState extends State<RunTimeline> {
                 onPressed: () {
                   AgentClient().resolveApproval(approvalId, 'denied');
                 },
-                child: const Text(
+                child: Text(
                   '拒绝驳回',
                   style: TextStyle(
-                    color: Colors.red,
+                    color: theme.colorScheme.destructive,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
@@ -606,15 +596,15 @@ class _RunTimelineState extends State<RunTimeline> {
               const SizedBox(width: 12),
               ShadButton(
                 size: ShadButtonSize.sm,
-                backgroundColor: const Color(0xFFF59E0B),
-                hoverBackgroundColor: const Color(0xFFD97706),
+                backgroundColor: theme.colorScheme.primary,
+                hoverBackgroundColor: theme.colorScheme.primary.withOpacity(0.9),
                 onPressed: () {
                   AgentClient().resolveApproval(approvalId, 'approved');
                 },
-                child: const Text(
+                child: Text(
                   '授权放行并完成',
                   style: TextStyle(
-                    color: Colors.black,
+                    color: theme.colorScheme.primaryForeground,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
