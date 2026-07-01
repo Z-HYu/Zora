@@ -29,11 +29,11 @@
   - `[x]` Write unit test `core/zora_agent/test/skills.test.ts` and verify with `bun test`.
   - `[x]` Verify manually by compiling/running Flutter desktop app.
 
-- `[ ]` **6.6. Timeline Scroll Optimization (Reverse List)**
-  - `[ ]` Refactor `RunTimeline` in `apps/zora_flutter/lib/ui/widgets/run_timeline.dart` to use `ListView.builder(reverse: true)`.
-  - `[ ]` Invert the items parsing/layout index logic inside `itemBuilder` so that oldest events start from top and newest events append at bottom.
-  - `[ ]` Eliminate the need for legacy `jumpTo` and `animateTo` scrolling mechanisms on startup, letting Flutter's native bottom-anchor handle alignment.
-  - `[ ]` Run manual and automated verification to ensure reversed timeline scrolls smoothly.
+- `[x]` **6.6. Timeline Scroll Optimization (Reverse List)**
+  - `[x]` Refactor `RunTimeline` in `apps/zora_flutter/lib/ui/widgets/run_timeline.dart` to use `ListView.builder(reverse: true)`.
+  - `[x]` Invert the items parsing/layout index logic inside `itemBuilder` so that oldest events start from top and newest events append at bottom.
+  - `[x]` Eliminate the need for legacy `jumpTo` and `animateTo` scrolling mechanisms on startup, letting Flutter's native bottom-anchor handle alignment.
+  - `[x]` Run manual and automated verification to ensure reversed timeline scrolls smoothly.
 
 - `[ ]` **7. Phase 7: Desktop Automation MVP**
   - `[ ]` Define cross-platform `AutomationAdapter` interface.

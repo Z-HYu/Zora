@@ -38,7 +38,7 @@ class _RunTimelineState extends State<RunTimeline> {
         bool isAtBottom = true;
         if (_scrollController.hasClients) {
           final pos = _scrollController.position;
-          isAtBottom = pos.pixels >= pos.maxScrollExtent - 1.0;
+          isAtBottom = pos.pixels <= 1.0;
         }
 
         setState(() {
@@ -97,7 +97,7 @@ class _RunTimelineState extends State<RunTimeline> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
         _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
+          0.0,
           duration: const Duration(milliseconds: 300),
           curve: Curves.easeOut,
         );
@@ -108,7 +108,7 @@ class _RunTimelineState extends State<RunTimeline> {
   void _scrollToBottomInstant() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
-        _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+        _scrollController.jumpTo(0.0);
       }
     });
   }
@@ -149,10 +149,11 @@ class _RunTimelineState extends State<RunTimeline> {
             )
           : ListView.builder(
               controller: _scrollController,
+              reverse: true,
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
               itemCount: _events.length,
               itemBuilder: (context, index) {
-                final event = _events[index];
+                final event = _events[_events.length - 1 - index];
                 return _buildEventItem(event);
               },
             ),
