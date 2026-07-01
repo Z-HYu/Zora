@@ -392,7 +392,7 @@ class _RunTimelineState extends State<RunTimeline> {
     final isDark = themeModeNotifier.value == ThemeMode.dark;
 
     final bubbleBg = isAssistant
-        ? (isDark ? const Color(0xFF18181B) : const Color(0xFFE4E4E7))
+        ? Colors.transparent
         : (isDark ? const Color(0xFF312E81) : const Color(0xFFEEF2FF));
 
     final bubbleTextColor = isDark ? Colors.white : const Color(0xFF18181B);
@@ -404,17 +404,21 @@ class _RunTimelineState extends State<RunTimeline> {
       alignment: isAssistant ? Alignment.centerLeft : Alignment.centerRight,
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 8),
-        padding: const EdgeInsets.all(16),
+        padding: isAssistant
+            ? const EdgeInsets.symmetric(vertical: 8)
+            : const EdgeInsets.all(12),
         constraints: const BoxConstraints(maxWidth: 600),
         decoration: BoxDecoration(
           color: bubbleBg,
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(12),
-            topRight: const Radius.circular(12),
-            bottomLeft: Radius.circular(isAssistant ? 2 : 12),
-            bottomRight: Radius.circular(isAssistant ? 12 : 2),
-          ),
-          border: Border.all(color: bubbleBorder),
+          borderRadius: isAssistant
+              ? null
+              : BorderRadius.only(
+                  topLeft: const Radius.circular(12),
+                  topRight: const Radius.circular(12),
+                  bottomLeft: const Radius.circular(12),
+                  bottomRight: const Radius.circular(2),
+                ),
+          border: isAssistant ? null : Border.all(color: bubbleBorder),
         ),
         child: SmoothMarkdown(
           data: text,
