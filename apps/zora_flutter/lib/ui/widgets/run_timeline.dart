@@ -394,6 +394,11 @@ class _RunTimelineState extends State<RunTimeline> {
               fontFamily: 'monospace',
               fontSize: 12,
             ),
+            codeBlockStyle: TextStyle(
+              color: isDark ? const Color(0xFFE4E4E7) : const Color(0xFF1F2937),
+              fontFamily: 'monospace',
+              fontSize: 12,
+            ),
             codeBlockPadding: const EdgeInsets.all(12),
             codeBlockDecoration: BoxDecoration(
               color: isDark ? const Color(0xFF09090B) : const Color(0xFFF1F5F9),
