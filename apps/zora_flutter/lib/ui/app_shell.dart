@@ -495,9 +495,7 @@ class _ZoraAppShellState extends State<ZoraAppShell>
                   '技能管理',
                   isDark,
                   (_selectedRunId == null && !_isSettingsOpen && _isSkillsOpen)
-                      ? (isDark
-                            ? const Color(0xFF818CF8)
-                            : const Color(0xFF4F46E5))
+                      ? ShadTheme.of(context).colorScheme.primary
                       : activeTextColor,
                   onTap: () {
                     setState(() {
@@ -661,23 +659,19 @@ class _ZoraAppShellState extends State<ZoraAppShell>
                           vertical: 4,
                         ),
                         decoration: BoxDecoration(
-                          color: isDark
-                              ? const Color(0xFF312E81)
-                              : const Color(0xFFEEF2FF),
+                          color: ShadTheme.of(context).colorScheme.primary.withOpacity(0.1),
                           borderRadius: BorderRadius.circular(4),
                           border: Border.all(
-                            color: isDark
-                                ? const Color(0xFF4338CA)
-                                : const Color(0xFFC7D2FE),
+                            color: ShadTheme.of(context).colorScheme.primary.withOpacity(0.2),
                           ),
                         ),
-                        child: const Row(
+                        child: Row(
                           children: [
                             Text(
                               '💎 升级 Plus',
                               style: TextStyle(
                                 fontSize: 10,
-                                color: Color(0xFF818CF8),
+                                color: ShadTheme.of(context).colorScheme.primary,
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
@@ -783,9 +777,7 @@ class _ZoraAppShellState extends State<ZoraAppShell>
                       ? Icons.folder_open_outlined
                       : Icons.folder_outlined,
                   size: 14,
-                  color: isDark
-                      ? const Color(0xFF818CF8)
-                      : const Color(0xFF4F46E5),
+                  color: ShadTheme.of(context).colorScheme.primary,
                 ),
                 const SizedBox(width: 6),
                 Text(
@@ -807,14 +799,12 @@ class _ZoraAppShellState extends State<ZoraAppShell>
 
   Widget _buildRunItem(dynamic run, bool isDark) {
     final isSelected = run['id'] == _selectedRunId;
-    final textSelected = isDark
-        ? const Color(0xFF818CF8)
-        : const Color(0xFF4F46E5);
+    final textSelected = ShadTheme.of(context).colorScheme.primary;
     final textNormal = isDark
         ? const Color(0xFFA1A1AA)
         : const Color(0xFF52525B);
     final itemBg = isSelected
-        ? (isDark ? const Color(0xFF1E1E24) : const Color(0xFFEEF2FF))
+        ? ShadTheme.of(context).colorScheme.primary.withOpacity(0.12)
         : Colors.transparent;
 
     Color bulletColor;
@@ -1213,9 +1203,7 @@ class _ZoraAppShellState extends State<ZoraAppShell>
                     children: [
                       Icon(
                         Icons.info_outline,
-                        color: isDark
-                            ? const Color(0xFF818CF8)
-                            : const Color(0xFF4F46E5),
+                        color: ShadTheme.of(context).colorScheme.primary,
                         size: 14,
                       ),
                       const SizedBox(width: 6),

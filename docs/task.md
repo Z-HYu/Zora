@@ -65,6 +65,11 @@
   - `[x]` Attach change listeners to `themeModeNotifier` and `userSelectedImagePathNotifier` to automatically persist settings.
   - `[x]` Verify all widget tests run and compile successfully.
 
+- `[x]` **6.12. Refactor All Hardcoded Accent Colors to Dynamic Theme Colors**
+  - `[x]` Remove all remaining instances of hardcoded Indigo color constants (`Color(0xFF818CF8)` and `Color(0xFF4F46E5)`) inside `app_shell.dart` and `pages.dart`.
+  - `[x]` Use `ShadTheme.of(context).colorScheme.primary` for sidebar selections, folder icons, "💎 升级 Plus" widgets, active AI model outlines, and welcome page decorations.
+  - `[x]` Run widget tests to verify compilation and rendering behaviors.
+
 - `[ ]` **7. Phase 7: Desktop Automation MVP**
   - `[ ]` Define cross-platform `AutomationAdapter` interface.
   - `[ ]` Implement native macOS screen capture tool (`screencapture` execution wrapper or OS API) in Bun runtime sidecar.

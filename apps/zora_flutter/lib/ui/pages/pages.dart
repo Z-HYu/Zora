@@ -15,9 +15,7 @@ class WelcomeHomeConsole extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = themeModeNotifier.value == ThemeMode.dark;
-    final primaryColor = isDark
-        ? const Color(0xFF818CF8)
-        : const Color(0xFF4F46E5);
+    final primaryColor = ShadTheme.of(context).colorScheme.primary;
     final headingColor = isDark ? Colors.white : const Color(0xFF18181B);
     final subtitleColor = isDark
         ? const Color(0xFFA1A1AA)
@@ -620,9 +618,7 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
             children: [
               Icon(
                 Icons.laptop,
-                color: isDark
-                    ? const Color(0xFF818CF8)
-                    : const Color(0xFF4F46E5),
+                color: ShadTheme.of(context).colorScheme.primary,
                 size: 20,
               ),
               const SizedBox(width: 16),
@@ -762,9 +758,7 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
                   final isActive = model['isActive'] == 1;
                   final isMock = model['type'] == 'mock';
                   final highlightBorder = isActive
-                      ? (isDark
-                            ? const Color(0xFF818CF8).withOpacity(0.6)
-                            : const Color(0xFF4F46E5).withOpacity(0.6))
+                      ? ShadTheme.of(context).colorScheme.primary.withOpacity(0.6)
                       : borderColor;
 
                   return Container(
@@ -784,9 +778,7 @@ class _SettingsWorkspaceState extends State<SettingsWorkspace> {
                         Icon(
                           isMock ? Icons.laptop_windows : Icons.cloud_queue,
                           color: isActive
-                              ? (isDark
-                                    ? const Color(0xFF818CF8)
-                                    : const Color(0xFF4F46E5))
+                              ? ShadTheme.of(context).colorScheme.primary
                               : mutedTextColor,
                           size: 24,
                         ),
