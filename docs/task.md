@@ -54,6 +54,11 @@
   - `[x]` Add the "Material You 动态主题取色" form group to general settings workspace inside `apps/zora_flutter/lib/ui/pages/pages.dart`, allowing image file picking and asynchronous M3 ColorScheme derivation via `ColorScheme.fromImageProvider`.
   - `[x]` Verify that all widgets test compiling and running successfully.
 
+- `[x]` **6.10. Refactor Console Theme to Support Light Mode Adaptively**
+  - `[x]` Update central console background color `termBg` inside `apps/zora_flutter/lib/ui/widgets/run_timeline.dart` to render `Color(0xFFF9FAFB)` in light mode, resolving visual split with outer shell.
+  - `[x]` Adjust loading indicator and streaming status indicator contrast mapping (neutral gray, cyan tool state, and warm warning indicator colors) dynamically depending on theme brightness.
+  - `[x]` Run widget tests to verify compilation and rendering behaviors.
+
 - `[ ]` **7. Phase 7: Desktop Automation MVP**
   - `[ ]` Define cross-platform `AutomationAdapter` interface.
   - `[ ]` Implement native macOS screen capture tool (`screencapture` execution wrapper or OS API) in Bun runtime sidecar.

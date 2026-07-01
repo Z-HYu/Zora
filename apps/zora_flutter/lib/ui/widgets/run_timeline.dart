@@ -124,7 +124,7 @@ class _RunTimelineState extends State<RunTimeline> {
   @override
   Widget build(BuildContext context) {
     final isDark = themeModeNotifier.value == ThemeMode.dark;
-    final termBg = isDark ? const Color(0xFF0A0A0B) : const Color(0xFF1E293B);
+    final termBg = isDark ? const Color(0xFF0A0A0B) : const Color(0xFFF9FAFB);
 
     return Container(
       color: termBg,
@@ -142,7 +142,7 @@ class _RunTimelineState extends State<RunTimeline> {
                   const SizedBox(height: 16),
                   Text(
                     'Initializing agent stream...',
-                    style: TextStyle(color: Colors.grey[400], fontSize: 13),
+                    style: TextStyle(color: isDark ? Colors.grey[400] : Colors.grey[600], fontSize: 13),
                   ),
                 ],
               ),
@@ -162,26 +162,33 @@ class _RunTimelineState extends State<RunTimeline> {
 
   Widget _buildEventItem(ZoraEvent event) {
     final timeStr = _formatTimestamp(event.createdAt);
+    final isDark = themeModeNotifier.value == ThemeMode.dark;
+
+    final infoColor = isDark ? const Color(0xFFA1A1AA) : const Color(0xFF52525B);
+    final runSuccessColor = const Color(0xFF10B981);
+    final runFailedColor = const Color(0xFFEF4444);
+    final toolRunColor = isDark ? const Color(0xFF06B6D4) : const Color(0xFF0891B2);
+    final warnColor = isDark ? const Color(0xFFF59E0B) : const Color(0xFFD97706);
 
     switch (event.type) {
       case 'run.started':
         return _buildTerminalLine(
           timeStr,
           'ℹ Run started',
-          const Color(0xFFA1A1AA),
+          infoColor,
         );
       case 'run.completed':
         return _buildTerminalLine(
           timeStr,
           '✔ Run completed successfully',
-          const Color(0xFF10B981),
+          runSuccessColor,
         );
       case 'run.failed':
         final error = event.payload['error'] ?? 'Execution failed';
         return _buildTerminalLine(
           timeStr,
           '✖ Run failed: $error',
-          const Color(0xFFEF4444),
+          runFailedColor,
         );
 
       case 'message.delta':
@@ -217,14 +224,14 @@ class _RunTimelineState extends State<RunTimeline> {
         return _buildTerminalLine(
           timeStr,
           'ℹ Requested tool: $name',
-          const Color(0xFFA1A1AA),
+          infoColor,
         );
 
       case 'tool.started':
         return _buildTerminalLine(
           timeStr,
           '⚡ Running tool...',
-          const Color(0xFF06B6D4),
+          toolRunColor,
         );
 
       case 'tool.completed':
@@ -232,14 +239,14 @@ class _RunTimelineState extends State<RunTimeline> {
           return _buildTerminalLine(
             timeStr,
             '✔ Tool completed',
-            const Color(0xFF10B981),
+            runSuccessColor,
           );
         final payload = event.payload as Map<String, dynamic>;
         final result = payload['result'] as String? ?? 'Completed';
         return _buildTerminalLine(
           timeStr,
           '✔ Tool completed: $result',
-          const Color(0xFF10B981),
+          runSuccessColor,
         );
 
       case 'tool.denied':
@@ -247,14 +254,14 @@ class _RunTimelineState extends State<RunTimeline> {
           return _buildTerminalLine(
             timeStr,
             '✖ Tool denied',
-            const Color(0xFFEF4444),
+            runFailedColor,
           );
         final payload = event.payload as Map<String, dynamic>;
         final reason = payload['reason'] as String? ?? 'Denied';
         return _buildTerminalLine(
           timeStr,
           '✖ Tool denied: $reason',
-          const Color(0xFFEF4444),
+          runFailedColor,
         );
 
       case 'approval.requested':
@@ -273,7 +280,7 @@ class _RunTimelineState extends State<RunTimeline> {
             _buildTerminalLine(
               timeStr,
               '⚠ Security Gate: Action requires administrator approval',
-              const Color(0xFFF59E0B),
+              warnColor,
             ),
             const SizedBox(height: 8),
             _buildApprovalCard(
@@ -295,8 +302,8 @@ class _RunTimelineState extends State<RunTimeline> {
           timeStr,
           decision == 'approved' ? '✔ Action Approved' : '✖ Action Denied',
           decision == 'approved'
-              ? const Color(0xFF10B981)
-              : const Color(0xFFEF4444),
+              ? runSuccessColor
+              : runFailedColor,
         );
 
       case 'skill.activated':
@@ -309,7 +316,7 @@ class _RunTimelineState extends State<RunTimeline> {
         return _buildTerminalLine(
           timeStr,
           '⚡ 技能已激活: $name (v$ver) - 匹配评分: $score%',
-          const Color(0xFF10B981),
+          runSuccessColor,
         );
 
       default:
