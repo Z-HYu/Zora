@@ -5,6 +5,32 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 import '../../agent_client/agent_client.dart';
 import '../../main.dart';
 
+const _sansFallbackFonts = [
+  '-apple-system',
+  'BlinkMacSystemFont',
+  'PingFang SC',
+  'Segoe UI',
+  'Microsoft YaHei',
+  'Roboto',
+  'Ubuntu',
+  'Cantarell',
+  'Noto Sans CJK SC',
+  'sans-serif',
+];
+
+const _monoFallbackFonts = [
+  'SF Mono',
+  'Menlo',
+  'Monaco',
+  'Consolas',
+  'Fira Code',
+  'JetBrains Mono',
+  'Liberation Mono',
+  'DejaVu Sans Mono',
+  'Courier New',
+  'monospace',
+];
+
 class RunTimeline extends StatefulWidget {
   final String? filterRunId;
   final VoidCallback? onCompleted;
@@ -333,7 +359,8 @@ class _RunTimelineState extends State<RunTimeline> {
           Text(
             timeStr,
             style: const TextStyle(
-              fontFamily: 'monospace',
+              fontFamily: 'SF Mono',
+              fontFamilyFallback: _monoFallbackFonts,
               fontSize: 12,
               color: Color(0xFF52525B),
             ),
@@ -343,7 +370,8 @@ class _RunTimelineState extends State<RunTimeline> {
             child: Text(
               text,
               style: TextStyle(
-                fontFamily: 'monospace',
+                fontFamily: 'SF Mono',
+                fontFamilyFallback: _monoFallbackFonts,
                 fontSize: 12,
                 color: color,
                 fontWeight: FontWeight.w500,
@@ -397,20 +425,20 @@ class _RunTimelineState extends State<RunTimeline> {
                 color: bubbleTextColor,
                 fontSize: 13,
                 height: 1.5,
-                fontFamilyFallback: const ['-apple-system', 'BlinkMacSystemFont', 'PingFang SC', 'Segoe UI', 'Microsoft YaHei', 'sans-serif'],
+                fontFamilyFallback: _sansFallbackFonts,
               ),
               listBulletStyle: TextStyle(color: bubbleTextColor, fontSize: 13),
               inlineCodeStyle: TextStyle(
                 color: isDark ? const Color(0xFFFDA4AF) : const Color(0xFFBE123C),
                 backgroundColor: isDark ? const Color(0xFF27272A) : const Color(0xFFF4F4F5),
                 fontFamily: 'SF Mono',
-                fontFamilyFallback: const ['Menlo', 'Monaco', 'Consolas', 'Courier New', 'monospace'],
+                fontFamilyFallback: _monoFallbackFonts,
                 fontSize: 12,
               ),
               codeBlockStyle: TextStyle(
                 color: isDark ? const Color(0xFFE4E4E7) : const Color(0xFF1F2937),
                 fontFamily: 'SF Mono',
-                fontFamilyFallback: const ['Menlo', 'Monaco', 'Consolas', 'Courier New', 'monospace'],
+                fontFamilyFallback: _monoFallbackFonts,
                 fontSize: 11.5,
                 height: 1.4,
               ),
@@ -424,37 +452,37 @@ class _RunTimelineState extends State<RunTimeline> {
                 color: bubbleTextColor,
                 fontSize: 17,
                 fontWeight: FontWeight.bold,
-                fontFamilyFallback: const ['-apple-system', 'BlinkMacSystemFont', 'PingFang SC', 'Segoe UI', 'Microsoft YaHei', 'sans-serif'],
+                fontFamilyFallback: _sansFallbackFonts,
               ),
               h2Style: TextStyle(
                 color: bubbleTextColor,
                 fontSize: 15,
                 fontWeight: FontWeight.bold,
-                fontFamilyFallback: const ['-apple-system', 'BlinkMacSystemFont', 'PingFang SC', 'Segoe UI', 'Microsoft YaHei', 'sans-serif'],
+                fontFamilyFallback: _sansFallbackFonts,
               ),
               h3Style: TextStyle(
                 color: bubbleTextColor,
                 fontSize: 13.5,
                 fontWeight: FontWeight.bold,
-                fontFamilyFallback: const ['-apple-system', 'BlinkMacSystemFont', 'PingFang SC', 'Segoe UI', 'Microsoft YaHei', 'sans-serif'],
+                fontFamilyFallback: _sansFallbackFonts,
               ),
               h4Style: TextStyle(
                 color: bubbleTextColor,
                 fontSize: 13,
                 fontWeight: FontWeight.bold,
-                fontFamilyFallback: const ['-apple-system', 'BlinkMacSystemFont', 'PingFang SC', 'Segoe UI', 'Microsoft YaHei', 'sans-serif'],
+                fontFamilyFallback: _sansFallbackFonts,
               ),
               h5Style: TextStyle(
                 color: bubbleTextColor,
                 fontSize: 13,
                 fontWeight: FontWeight.bold,
-                fontFamilyFallback: const ['-apple-system', 'BlinkMacSystemFont', 'PingFang SC', 'Segoe UI', 'Microsoft YaHei', 'sans-serif'],
+                fontFamilyFallback: _sansFallbackFonts,
               ),
               h6Style: TextStyle(
                 color: bubbleTextColor,
                 fontSize: 12,
                 fontWeight: FontWeight.bold,
-                fontFamilyFallback: const ['-apple-system', 'BlinkMacSystemFont', 'PingFang SC', 'Segoe UI', 'Microsoft YaHei', 'sans-serif'],
+                fontFamilyFallback: _sansFallbackFonts,
               ),
             ),
         ),
