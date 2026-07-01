@@ -59,6 +59,12 @@
   - `[x]` Adjust loading indicator and streaming status indicator contrast mapping (neutral gray, cyan tool state, and warm warning indicator colors) dynamically depending on theme brightness.
   - `[x]` Run widget tests to verify compilation and rendering behaviors.
 
+- `[x]` **6.11. Implement Persistence for ThemeMode and Custom Image Theme**
+  - `[x]` Add `shared_preferences: ^2.5.5` package to `apps/zora_flutter/pubspec.yaml`.
+  - `[x]` Initialize SharedPreferences during startup in `apps/zora_flutter/lib/main.dart`.
+  - `[x]` Attach change listeners to `themeModeNotifier` and `userSelectedImagePathNotifier` to automatically persist settings.
+  - `[x]` Verify all widget tests run and compile successfully.
+
 - `[ ]` **7. Phase 7: Desktop Automation MVP**
   - `[ ]` Define cross-platform `AutomationAdapter` interface.
   - `[ ]` Implement native macOS screen capture tool (`screencapture` execution wrapper or OS API) in Bun runtime sidecar.

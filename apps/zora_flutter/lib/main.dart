@@ -1,6 +1,8 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'agent_client/agent_client.dart';
 import 'theme.dart';
 import 'ui/app_shell.dart';
@@ -12,6 +14,56 @@ final userSelectedImagePathNotifier = ValueNotifier<String?>(null);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // 从 SharedPreferences 中加载缓存的主题模式和图片路径
+  final prefs = await SharedPreferences.getInstance();
+  
+  // 1. 加载 ThemeMode
+  final themeModeStr = prefs.getString('theme_mode');
+  if (themeModeStr == 'light') {
+    themeModeNotifier.value = ThemeMode.light;
+  } else if (themeModeStr == 'dark') {
+    themeModeNotifier.value = ThemeMode.dark;
+  }
+  
+  // 2. 加载图片并提取 Material You 配色
+  final imagePath = prefs.getString('user_image_path');
+  if (imagePath != null && imagePath.isNotEmpty) {
+    try {
+      final file = File(imagePath);
+      if (await file.exists()) {
+        final provider = FileImage(file);
+        final lightScheme = await ColorScheme.fromImageProvider(
+          provider: provider,
+          brightness: Brightness.light,
+        );
+        final darkScheme = await ColorScheme.fromImageProvider(
+          provider: provider,
+          brightness: Brightness.dark,
+        );
+        userLightSchemeNotifier.value = lightScheme;
+        userDarkSchemeNotifier.value = darkScheme;
+        userSelectedImagePathNotifier.value = imagePath;
+      }
+    } catch (e) {
+      debugPrint('Failed to restore custom color scheme from cache: $e');
+    }
+  }
+
+  // 3. 监听状态变化并自动保存
+  themeModeNotifier.addListener(() {
+    final val = themeModeNotifier.value;
+    prefs.setString('theme_mode', val == ThemeMode.light ? 'light' : 'dark');
+  });
+
+  userSelectedImagePathNotifier.addListener(() {
+    final path = userSelectedImagePathNotifier.value;
+    if (path != null && path.isNotEmpty) {
+      prefs.setString('user_image_path', path);
+    } else {
+      prefs.remove('user_image_path');
+    }
+  });
 
   // Initialize and connect to Bun TS Agent Runtime via Local WebSocket
   AgentClient().connect();

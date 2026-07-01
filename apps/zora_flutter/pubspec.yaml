@@ -41,6 +41,7 @@ dependencies:
   flutter_smooth_markdown: ^0.7.4
   dynamic_color: ^1.1.2
   file_picker: ^11.0.2
+  shared_preferences: ^2.5.5
 
 dev_dependencies:
   flutter_test:
