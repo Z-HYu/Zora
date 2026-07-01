@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:flutter_smooth_markdown/flutter_smooth_markdown.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
@@ -7,7 +7,7 @@ import 'package:zora_flutter/theme.dart';
 import 'package:zora_flutter/ui/widgets/run_timeline.dart';
 
 void main() {
-  testWidgets('RunTimeline stream rendering test with MarkdownBody', (WidgetTester tester) async {
+  testWidgets('RunTimeline stream rendering test with SmoothMarkdown', (WidgetTester tester) async {
     // Build our widget tree with ShadApp and RunTimeline
     await tester.pumpWidget(
       ShadApp(
@@ -62,8 +62,8 @@ void main() {
     );
     await tester.pump();
 
-    // Verify MarkdownBody renders the accumulated output
-    expect(find.byType(MarkdownBody), findsOneWidget);
+    // Verify SmoothMarkdown renders the accumulated output
+    expect(find.byType(SmoothMarkdown), findsOneWidget);
     expect(find.textContaining('Hello'), findsOneWidget);
 
     // 3. Simulate message.delta event with further text " **world**"
@@ -86,8 +86,8 @@ void main() {
     await tester.pump();
 
     // The text should be accumulated to "Hello **world**"
-    expect(find.byType(MarkdownBody), findsOneWidget);
-    // When rendered as markdown, the MarkdownBody should render bold world or plain text match
+    expect(find.byType(SmoothMarkdown), findsOneWidget);
+    // When rendered as markdown, the SmoothMarkdown should render bold world or plain text match
     expect(find.textContaining('world'), findsOneWidget);
   });
 }

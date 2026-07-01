@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:flutter_smooth_markdown/flutter_smooth_markdown.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../../agent_client/agent_client.dart';
 import '../../main.dart';
@@ -381,31 +381,31 @@ class _RunTimelineState extends State<RunTimeline> {
           ),
           border: Border.all(color: bubbleBorder),
         ),
-        child: MarkdownBody(
+        child: SmoothMarkdown(
           data: text,
-          shrinkWrap: true,
-          fitContent: true,
+          selectable: true,
+          useEnhancedComponents: true,
           styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-            p: TextStyle(color: bubbleTextColor, fontSize: 13, height: 1.5, fontFamily: 'SF Pro Text'),
-            listBullet: TextStyle(color: bubbleTextColor, fontSize: 13),
-            code: TextStyle(
+            paragraphStyle: TextStyle(color: bubbleTextColor, fontSize: 13, height: 1.5, fontFamily: 'SF Pro Text'),
+            listBulletStyle: TextStyle(color: bubbleTextColor, fontSize: 13),
+            inlineCodeStyle: TextStyle(
               color: isDark ? const Color(0xFFFDA4AF) : const Color(0xFFBE123C),
               backgroundColor: isDark ? const Color(0xFF27272A) : const Color(0xFFF4F4F5),
               fontFamily: 'monospace',
               fontSize: 12,
             ),
-            codeblockPadding: const EdgeInsets.all(12),
-            codeblockDecoration: BoxDecoration(
+            codeBlockPadding: const EdgeInsets.all(12),
+            codeBlockDecoration: BoxDecoration(
               color: isDark ? const Color(0xFF09090B) : const Color(0xFFF1F5F9),
               borderRadius: BorderRadius.circular(8),
               border: Border.all(color: isDark ? const Color(0xFF27272A) : const Color(0xFFE4E4E7)),
             ),
-            h1: TextStyle(color: bubbleTextColor, fontSize: 18, fontWeight: FontWeight.bold, fontFamily: 'SF Pro Display'),
-            h2: TextStyle(color: bubbleTextColor, fontSize: 16, fontWeight: FontWeight.bold, fontFamily: 'SF Pro Display'),
-            h3: TextStyle(color: bubbleTextColor, fontSize: 14, fontWeight: FontWeight.bold, fontFamily: 'SF Pro Display'),
-            h4: TextStyle(color: bubbleTextColor, fontSize: 13, fontWeight: FontWeight.bold, fontFamily: 'SF Pro Text'),
-            h5: TextStyle(color: bubbleTextColor, fontSize: 13, fontWeight: FontWeight.bold, fontFamily: 'SF Pro Text'),
-            h6: TextStyle(color: bubbleTextColor, fontSize: 12, fontWeight: FontWeight.bold, fontFamily: 'SF Pro Text'),
+            h1Style: TextStyle(color: bubbleTextColor, fontSize: 18, fontWeight: FontWeight.bold, fontFamily: 'SF Pro Display'),
+            h2Style: TextStyle(color: bubbleTextColor, fontSize: 16, fontWeight: FontWeight.bold, fontFamily: 'SF Pro Display'),
+            h3Style: TextStyle(color: bubbleTextColor, fontSize: 14, fontWeight: FontWeight.bold, fontFamily: 'SF Pro Display'),
+            h4Style: TextStyle(color: bubbleTextColor, fontSize: 13, fontWeight: FontWeight.bold, fontFamily: 'SF Pro Text'),
+            h5Style: TextStyle(color: bubbleTextColor, fontSize: 13, fontWeight: FontWeight.bold, fontFamily: 'SF Pro Text'),
+            h6Style: TextStyle(color: bubbleTextColor, fontSize: 12, fontWeight: FontWeight.bold, fontFamily: 'SF Pro Text'),
           ),
         ),
       ),

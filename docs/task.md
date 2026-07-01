@@ -35,6 +35,12 @@
   - `[x]` Eliminate the need for legacy `jumpTo` and `animateTo` scrolling mechanisms on startup, letting Flutter's native bottom-anchor handle alignment.
   - `[x]` Run manual and automated verification to ensure reversed timeline scrolls smoothly.
 
+- `[x]` **6.7. Upgrade Markdown Engine to `flutter_smooth_markdown`**
+  - `[x]` Swap `flutter_markdown` dependency with `flutter_smooth_markdown` inside `apps/zora_flutter/pubspec.yaml`.
+  - `[x]` Replace `MarkdownBody` with `SmoothMarkdown` and align the copyWith properties with the new naming conventions (`paragraphStyle`, `h1Style`, etc.) in `apps/zora_flutter/lib/ui/widgets/run_timeline.dart`.
+  - `[x]` Refactor `widget_test.dart` assertions to target `SmoothMarkdown`.
+  - `[x]` Verify that all widgets test compiling and running successfully.
+
 - `[ ]` **7. Phase 7: Desktop Automation MVP**
   - `[ ]` Define cross-platform `AutomationAdapter` interface.
   - `[ ]` Implement native macOS screen capture tool (`screencapture` execution wrapper or OS API) in Bun runtime sidecar.

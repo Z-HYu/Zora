@@ -38,7 +38,7 @@ dependencies:
   widgetbook: any
   rust_lib_zora_flutter:
     path: rust_builder
-  flutter_markdown: ^0.7.7+1
+  flutter_smooth_markdown: ^0.7.4
 
 dev_dependencies:
   flutter_test:
