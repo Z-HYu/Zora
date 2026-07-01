@@ -39,6 +39,7 @@ dependencies:
   rust_lib_zora_flutter:
     path: rust_builder
   flutter_smooth_markdown: ^0.7.4
+  dynamic_color: ^1.1.2
 
 dev_dependencies:
   flutter_test:

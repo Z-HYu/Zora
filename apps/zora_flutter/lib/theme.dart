@@ -15,11 +15,17 @@ class ZoraTheme {
   static const Color blue500 = Color(0xFF3B82F6);
   static const Color blue600 = Color(0xFF2563EB);
 
-  static ShadThemeData get lightTheme {
+  static ShadThemeData get lightTheme => getLightTheme();
+
+  static ShadThemeData getLightTheme({ColorScheme? dynamicScheme}) {
     final scheme = ShadColorScheme.fromName(
       'slate',
       brightness: Brightness.light,
     );
+    final primaryColor = dynamicScheme?.primary ?? blue600;
+    final primaryFgColor = dynamicScheme?.onPrimary ?? Colors.white;
+    final ringColor = dynamicScheme?.primary ?? blue600;
+
     final customScheme = scheme.copyWith(
       background: slate50,
       foreground: slate900,
@@ -27,8 +33,8 @@ class ZoraTheme {
       cardForeground: slate900,
       popover: Colors.white,
       popoverForeground: slate900,
-      primary: blue600,
-      primaryForeground: Colors.white,
+      primary: primaryColor,
+      primaryForeground: primaryFgColor,
       secondary: slate100,
       secondaryForeground: slate900,
       muted: slate100,
@@ -37,7 +43,7 @@ class ZoraTheme {
       accentForeground: slate900,
       border: slate200,
       input: Colors.white,
-      ring: blue600,
+      ring: ringColor,
     );
 
     return ShadThemeData(
@@ -95,11 +101,17 @@ class ZoraTheme {
     );
   }
 
-  static ShadThemeData get darkTheme {
+  static ShadThemeData get darkTheme => getDarkTheme();
+
+  static ShadThemeData getDarkTheme({ColorScheme? dynamicScheme}) {
     final scheme = ShadColorScheme.fromName(
       'slate',
       brightness: Brightness.dark,
     );
+    final primaryColor = dynamicScheme?.primary ?? blue500;
+    final primaryFgColor = dynamicScheme?.onPrimary ?? slate50;
+    final ringColor = dynamicScheme?.primary ?? blue600;
+
     final customScheme = scheme.copyWith(
       background: slate950,
       foreground: slate50,
@@ -107,8 +119,8 @@ class ZoraTheme {
       cardForeground: slate50,
       popover: slate900,
       popoverForeground: slate50,
-      primary: blue500,
-      primaryForeground: slate50,
+      primary: primaryColor,
+      primaryForeground: primaryFgColor,
       secondary: slate800,
       secondaryForeground: slate200,
       muted: slate800,
@@ -117,7 +129,7 @@ class ZoraTheme {
       accentForeground: slate50,
       border: slate800,
       input: slate900,
-      ring: blue600,
+      ring: ringColor,
     );
 
     return ShadThemeData(

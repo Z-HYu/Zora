@@ -41,6 +41,12 @@
   - `[x]` Refactor `widget_test.dart` assertions to target `SmoothMarkdown`.
   - `[x]` Verify that all widgets test compiling and running successfully.
 
+- `[x]` **6.8. Integrate Material You (Dynamic Color) Theme**
+  - `[x]` Add `dynamic_color: ^1.1.2` dependency to `apps/zora_flutter/pubspec.yaml`.
+  - `[x]` Refactor `lightTheme` and `darkTheme` getters inside `apps/zora_flutter/lib/theme.dart` to support optional `dynamicScheme` mapping.
+  - `[x]` Wrap the root `ShadApp` inside `DynamicColorBuilder` in `apps/zora_flutter/lib/main.dart` to resolve dynamic colors at runtime.
+  - `[x]` Verify that all widgets test compiling and running successfully.
+
 - `[ ]` **7. Phase 7: Desktop Automation MVP**
   - `[ ]` Define cross-platform `AutomationAdapter` interface.
   - `[ ]` Implement native macOS screen capture tool (`screencapture` execution wrapper or OS API) in Bun runtime sidecar.

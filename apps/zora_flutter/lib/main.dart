@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:dynamic_color/dynamic_color.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'agent_client/agent_client.dart';
 import 'theme.dart';
@@ -20,15 +21,19 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<ThemeMode>(
-      valueListenable: themeModeNotifier,
-      builder: (context, themeMode, child) {
-        return ShadApp(
-          title: 'Zora',
-          theme: ZoraTheme.lightTheme,
-          darkTheme: ZoraTheme.darkTheme,
-          themeMode: themeMode,
-          home: const ZoraAppShell(),
+    return DynamicColorBuilder(
+      builder: (ColorScheme? lightDynamic, ColorScheme? darkDynamic) {
+        return ValueListenableBuilder<ThemeMode>(
+          valueListenable: themeModeNotifier,
+          builder: (context, themeMode, child) {
+            return ShadApp(
+              title: 'Zora',
+              theme: ZoraTheme.getLightTheme(dynamicScheme: lightDynamic),
+              darkTheme: ZoraTheme.getDarkTheme(dynamicScheme: darkDynamic),
+              themeMode: themeMode,
+              home: const ZoraAppShell(),
+            );
+          },
         );
       },
     );
