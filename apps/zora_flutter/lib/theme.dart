@@ -26,23 +26,30 @@ class ZoraTheme {
     final primaryFgColor = dynamicScheme?.onPrimary ?? Colors.white;
     final ringColor = dynamicScheme?.primary ?? blue600;
 
+    // Use dynamic Material You surface and background colors if available
+    final bgColor = dynamicScheme?.surfaceContainerLowest ?? dynamicScheme?.surface ?? slate50;
+    final cardBg = dynamicScheme?.surfaceContainerLow ?? dynamicScheme?.surfaceVariant ?? Colors.white;
+    final borderColor = dynamicScheme?.outlineVariant ?? dynamicScheme?.outline ?? slate200;
+    final accentBg = dynamicScheme?.secondaryContainer ?? dynamicScheme?.primaryContainer ?? slate100;
+    final accentFg = dynamicScheme?.onSecondaryContainer ?? dynamicScheme?.onPrimaryContainer ?? slate900;
+
     final customScheme = scheme.copyWith(
-      background: slate50,
-      foreground: slate900,
-      card: Colors.white,
-      cardForeground: slate900,
-      popover: Colors.white,
-      popoverForeground: slate900,
+      background: bgColor,
+      foreground: dynamicScheme?.onSurface ?? slate900,
+      card: cardBg,
+      cardForeground: dynamicScheme?.onSurface ?? slate900,
+      popover: cardBg,
+      popoverForeground: dynamicScheme?.onSurface ?? slate900,
       primary: primaryColor,
       primaryForeground: primaryFgColor,
-      secondary: slate100,
-      secondaryForeground: slate900,
-      muted: slate100,
-      mutedForeground: slate500,
-      accent: slate100,
-      accentForeground: slate900,
-      border: slate200,
-      input: Colors.white,
+      secondary: dynamicScheme?.secondary ?? slate100,
+      secondaryForeground: dynamicScheme?.onSecondary ?? slate900,
+      muted: dynamicScheme?.surfaceVariant ?? slate100,
+      mutedForeground: dynamicScheme?.onSurfaceVariant ?? slate500,
+      accent: accentBg,
+      accentForeground: accentFg,
+      border: borderColor,
+      input: cardBg,
       ring: ringColor,
     );
 
@@ -112,23 +119,30 @@ class ZoraTheme {
     final primaryFgColor = dynamicScheme?.onPrimary ?? slate50;
     final ringColor = dynamicScheme?.primary ?? blue600;
 
+    // Use dynamic Material You surface and background colors if available
+    final bgColor = dynamicScheme?.surfaceContainerLowest ?? dynamicScheme?.surface ?? slate950;
+    final cardBg = dynamicScheme?.surfaceContainerLow ?? dynamicScheme?.surfaceVariant ?? slate900;
+    final borderColor = dynamicScheme?.outlineVariant ?? dynamicScheme?.outline ?? slate800;
+    final accentBg = dynamicScheme?.secondaryContainer ?? dynamicScheme?.primaryContainer ?? slate800;
+    final accentFg = dynamicScheme?.onSecondaryContainer ?? dynamicScheme?.onPrimaryContainer ?? slate50;
+
     final customScheme = scheme.copyWith(
-      background: slate950,
-      foreground: slate50,
-      card: slate900,
-      cardForeground: slate50,
-      popover: slate900,
-      popoverForeground: slate50,
+      background: bgColor,
+      foreground: dynamicScheme?.onSurface ?? slate50,
+      card: cardBg,
+      cardForeground: dynamicScheme?.onSurface ?? slate50,
+      popover: cardBg,
+      popoverForeground: dynamicScheme?.onSurface ?? slate50,
       primary: primaryColor,
       primaryForeground: primaryFgColor,
-      secondary: slate800,
-      secondaryForeground: slate200,
-      muted: slate800,
-      mutedForeground: slate400,
-      accent: slate800,
-      accentForeground: slate50,
-      border: slate800,
-      input: slate900,
+      secondary: dynamicScheme?.secondary ?? slate800,
+      secondaryForeground: dynamicScheme?.onSecondary ?? slate200,
+      muted: dynamicScheme?.surfaceVariant ?? slate800,
+      mutedForeground: dynamicScheme?.onSurfaceVariant ?? slate400,
+      accent: accentBg,
+      accentForeground: accentFg,
+      border: borderColor,
+      input: cardBg,
       ring: ringColor,
     );
 

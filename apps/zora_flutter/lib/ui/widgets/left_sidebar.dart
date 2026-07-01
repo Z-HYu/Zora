@@ -1,0 +1,547 @@
+import 'package:flutter/material.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
+
+class LeftSidebar extends StatefulWidget {
+  final List<Map<String, dynamic>> runs;
+  final String? selectedRunId;
+  final bool isSettingsOpen;
+  final bool isSkillsOpen;
+  final void Function(String) onRunSelected;
+  final VoidCallback onNewChatTap;
+  final VoidCallback onSettingsTap;
+  final VoidCallback onSkillsTap;
+  final String Function(int?) onFormatTimeLabel;
+
+  const LeftSidebar({
+    super.key,
+    required this.runs,
+    required this.selectedRunId,
+    required this.isSettingsOpen,
+    required this.isSkillsOpen,
+    required this.onRunSelected,
+    required this.onNewChatTap,
+    required this.onSettingsTap,
+    required this.onSkillsTap,
+    required this.onFormatTimeLabel,
+  });
+
+  @override
+  State<LeftSidebar> createState() => _LeftSidebarState();
+}
+
+class _LeftSidebarState extends State<LeftSidebar> {
+  String _searchQuery = '';
+  final Map<String, bool> _folderExpanded = {
+    'zora': true,
+    'test': true,
+    'security': true,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ShadTheme.of(context);
+    final sidebarBg = theme.colorScheme.card;
+    final borderColor = theme.colorScheme.border;
+    final headingColor = theme.colorScheme.mutedForeground;
+    final activeTextColor = theme.colorScheme.foreground;
+    final inactiveTextColor = theme.colorScheme.mutedForeground;
+
+    // Group runs dynamically
+    final filteredRuns = widget.runs.where((r) {
+      if (_searchQuery.isEmpty) return true;
+      final title = r['title']?.toString().toLowerCase() ?? '';
+      return title.contains(_searchQuery.toLowerCase());
+    }).toList();
+
+    final securityRuns = filteredRuns
+        .where((r) => r['status'] == 'waiting_for_approval')
+        .toList();
+    final cleanupRuns = filteredRuns
+        .where(
+          (r) =>
+              r['status'] != 'waiting_for_approval' &&
+              ((r['title']?.toString().toLowerCase().contains('测试') ?? false) ||
+                  (r['title']?.toString().toLowerCase().contains('清理') ??
+                      false) ||
+                  (r['title']?.toString().toLowerCase().contains('clean') ??
+                      false) ||
+                  (r['title']?.toString().toLowerCase().contains('test') ??
+                      false)),
+        )
+        .toList();
+    final coreRuns = filteredRuns
+        .where(
+          (r) =>
+              r['status'] != 'waiting_for_approval' && !cleanupRuns.contains(r),
+        )
+        .toList();
+
+    final isHomeActive = widget.selectedRunId == null &&
+        !widget.isSettingsOpen &&
+        !widget.isSkillsOpen;
+
+    return Container(
+      color: sidebarBg,
+      child: Column(
+        children: [
+          // Sidebar top tools: New chat, search task input, plugin/automation buttons
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              children: [
+                // New Chat button
+                InkWell(
+                  onTap: widget.onNewChatTap,
+                  mouseCursor: SystemMouseCursors.click,
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isHomeActive ? theme.colorScheme.accent : Colors.transparent,
+                      borderRadius: BorderRadius.circular(8),
+                      border: isHomeActive ? Border.all(color: borderColor) : null,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.add, size: 16, color: activeTextColor),
+                        const SizedBox(width: 8),
+                        Text(
+                          '新对话',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: activeTextColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // Search Input field
+                Container(
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.background,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: borderColor),
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Row(
+                    children: [
+                      Icon(Icons.search, size: 14, color: headingColor),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: TextField(
+                          onChanged: (val) {
+                            setState(() {
+                              _searchQuery = val;
+                            });
+                          },
+                          decoration: const InputDecoration(
+                            hintText: '搜索历史任务...',
+                            hintStyle: TextStyle(
+                              fontSize: 11,
+                              color: Colors.grey,
+                            ),
+                            border: InputBorder.none,
+                            isDense: true,
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: activeTextColor,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // Plugin, Skills & Automation rows
+                _buildSidebarToolLink(
+                  Icons.explore_outlined,
+                  '插件',
+                  activeTextColor,
+                  onTap: () {},
+                ),
+                const SizedBox(height: 2),
+                _buildSidebarToolLink(
+                  Icons.extension_outlined,
+                  '技能管理',
+                  (widget.selectedRunId == null && !widget.isSettingsOpen && widget.isSkillsOpen)
+                      ? theme.colorScheme.primary
+                      : activeTextColor,
+                  onTap: widget.onSkillsTap,
+                ),
+                const SizedBox(height: 2),
+                _buildSidebarToolLink(
+                  Icons.bolt_outlined,
+                  '自动化',
+                  activeTextColor,
+                  onTap: () {},
+                ),
+              ],
+            ),
+          ),
+
+          const Divider(height: 1),
+
+          // Projects/Runs list tree folder accordion
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        '项目 / 运行历史',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: headingColor,
+                          letterSpacing: 1.0,
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.muted,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          'Local',
+                          style: TextStyle(
+                            fontSize: 8,
+                            fontWeight: FontWeight.bold,
+                            color: headingColor,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+
+                // Folder 1: Zora Core Runs
+                _buildFolderSection(
+                  'zora',
+                  'Zora 核心线程',
+                  coreRuns,
+                ),
+                const SizedBox(height: 8),
+
+                // Folder 2: Cleanup Tasks
+                _buildFolderSection(
+                  'test',
+                  '测试与清理任务',
+                  cleanupRuns,
+                ),
+                const SizedBox(height: 8),
+
+                // Folder 3: Security Approvals
+                _buildFolderSection(
+                  'security',
+                  '安全隔离审批 (待授权)',
+                  securityRuns,
+                ),
+              ],
+            ),
+          ),
+
+          // Sidebar bottom Action Center (System Settings, Upgrade Plus)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: borderColor)),
+            ),
+            child: Column(
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    InkWell(
+                      onTap: widget.onSettingsTap,
+                      mouseCursor: SystemMouseCursors.click,
+                      borderRadius: BorderRadius.circular(6),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.settings_outlined,
+                              size: 15,
+                              color: inactiveTextColor,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '系统设置',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: inactiveTextColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    InkWell(
+                      onTap: () {
+                        ShadToaster.of(context).show(
+                          const ShadToast(
+                            description: Text('正在启动 Zora Plus 订阅通道...'),
+                          ),
+                        );
+                      },
+                      mouseCursor: SystemMouseCursors.click,
+                      borderRadius: BorderRadius.circular(6),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.primary.withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(
+                            color: theme.colorScheme.primary.withOpacity(0.2),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Text(
+                              '💎 升级 Plus',
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: theme.colorScheme.primary,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSidebarToolLink(
+    IconData icon,
+    String label,
+    Color activeColor, {
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      mouseCursor: SystemMouseCursors.click,
+      borderRadius: BorderRadius.circular(6),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(
+          children: [
+            Icon(icon, size: 15, color: activeColor),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.normal,
+                color: activeColor,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFolderSection(
+    String key,
+    String title,
+    List<dynamic> runs,
+  ) {
+    final isExpanded = _folderExpanded[key] ?? true;
+    final theme = ShadTheme.of(context);
+
+    return Column(
+      children: [
+        _buildFolderHeader(key, title, runs.length),
+        if (isExpanded)
+          Container(
+            margin: const EdgeInsets.only(left: 12, top: 2),
+            decoration: BoxDecoration(
+              border: Border(left: BorderSide(color: theme.colorScheme.border)),
+            ),
+            child: Column(
+              children: runs.map((run) => _buildRunItem(run)).toList(),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildFolderHeader(String key, String title, int count) {
+    final isExpanded = _folderExpanded[key] ?? true;
+    final theme = ShadTheme.of(context);
+    final headingColor = theme.colorScheme.mutedForeground;
+    final labelColor = theme.colorScheme.foreground;
+
+    return InkWell(
+      onTap: () {
+        setState(() {
+          _folderExpanded[key] = !isExpanded;
+        });
+      },
+      mouseCursor: SystemMouseCursors.click,
+      borderRadius: BorderRadius.circular(4),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  isExpanded
+                      ? Icons.keyboard_arrow_down
+                      : Icons.keyboard_arrow_right,
+                  size: 14,
+                  color: headingColor,
+                ),
+                const SizedBox(width: 4),
+                Icon(
+                  isExpanded
+                      ? Icons.folder_open_outlined
+                      : Icons.folder_outlined,
+                  size: 14,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: labelColor,
+                  ),
+                ),
+              ],
+            ),
+            Text('$count', style: TextStyle(fontSize: 10, color: headingColor)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRunItem(dynamic run) {
+    final isSelected = run['id'] == widget.selectedRunId;
+    final theme = ShadTheme.of(context);
+    final textSelected = theme.colorScheme.primary;
+    final textNormal = theme.colorScheme.mutedForeground;
+    final itemBg = isSelected
+        ? theme.colorScheme.primary.withOpacity(0.12)
+        : Colors.transparent;
+
+    Color bulletColor;
+    switch (run['status']?.toString().toLowerCase()) {
+      case 'running':
+        bulletColor = Colors.blue;
+        break;
+      case 'completed':
+        bulletColor = Colors.green;
+        break;
+      case 'waiting_for_approval':
+        bulletColor = Colors.amber;
+        break;
+      case 'failed':
+        bulletColor = Colors.red;
+        break;
+      default:
+        bulletColor = Colors.grey;
+    }
+
+    return InkWell(
+      onTap: () {
+        widget.onRunSelected(run['id'] as String);
+      },
+      mouseCursor: SystemMouseCursors.click,
+      borderRadius: BorderRadius.circular(4),
+      child: Container(
+        width: double.infinity,
+        margin: const EdgeInsets.symmetric(vertical: 2),
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+        decoration: BoxDecoration(
+          color: itemBg,
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(
+              child: Row(
+                children: [
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      color: bulletColor,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      run['title']?.toString() ?? 'Untitled Run',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: isSelected
+                            ? FontWeight.bold
+                            : FontWeight.normal,
+                        color: isSelected ? textSelected : textNormal,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 4),
+            Text(
+              widget.onFormatTimeLabel(run['createdAt'] as int?),
+              style: TextStyle(
+                fontSize: 9,
+                color: theme.colorScheme.mutedForeground,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
