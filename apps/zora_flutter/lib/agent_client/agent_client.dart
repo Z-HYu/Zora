@@ -63,7 +63,7 @@ class AgentClient {
       _socket != null && _socket!.readyState == WebSocket.open;
 
   Timer? _reconnectTimer;
-  String _serverUrl = 'ws://localhost:8080';
+  String _serverUrl = 'ws://127.0.0.1:8080';
 
   void connect({String? url}) {
     if (url != null) {
@@ -260,13 +260,13 @@ class AgentClient {
     );
   }
 
-  void createRun(String prompt, {String? runId}) {
+  void createRun(String prompt, {String? runId, List<Map<String, dynamic>>? input}) {
     sendCommand(
       type: 'run.create',
       actorId: 'user_local',
       targetDeviceId: 'device_local',
       payload: {
-        'input': [
+        'input': input ?? [
           {'type': 'text', 'text': prompt},
         ],
         'privacy_mode': 'allow_cloud',

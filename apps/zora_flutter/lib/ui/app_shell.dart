@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:file_picker/file_picker.dart';
 import '../agent_client/agent_client.dart';
 import 'pages/pages.dart';
 import 'widgets/run_timeline.dart';
@@ -9,6 +11,8 @@ import 'widgets/top_header.dart';
 import 'widgets/left_navigation_rail.dart';
 import 'widgets/left_sidebar.dart';
 import 'widgets/right_sidebar.dart';
+import '../features/settings/settings_page.dart';
+import '../features/skills/skills_page.dart';
 import '../main.dart';
 
 class ZoraAppShell extends StatefulWidget {
@@ -29,6 +33,18 @@ class _ZoraAppShellState extends State<ZoraAppShell>
   final String _searchQuery = '';
   StreamSubscription<ZoraEvent>? _eventSub;
   StreamSubscription<bool>? _connSub;
+
+  String _cleanTitle(String? rawTitle) {
+    if (rawTitle == null) return 'Untitled Run';
+    String clean = rawTitle.replaceFirst(RegExp(r'^(清理任务|测试任务):\s*'), '');
+    if ((clean.startsWith('"') && clean.endsWith('"')) ||
+        (clean.startsWith("'") && clean.endsWith("'"))) {
+      if (clean.length >= 2) {
+        clean = clean.substring(1, clean.length - 1);
+      }
+    }
+    return clean.trim();
+  }
 
   final _inputController = TextEditingController();
 
@@ -97,11 +113,58 @@ class _ZoraAppShellState extends State<ZoraAppShell>
     super.dispose();
   }
 
-  void _submitPrompt() {
-    final prompt = _inputController.text.trim();
-    if (prompt.isEmpty) return;
+  final List<PlatformFile> _selectedFiles = [];
 
-    AgentClient().createRun(prompt, runId: _selectedRunId);
+  Future<void> _pickFiles() async {
+    try {
+      final result = await FilePicker.pickFiles(
+        allowMultiple: true,
+        type: FileType.any,
+      );
+      if (result != null) {
+        setState(() {
+          _selectedFiles.addAll(result.files);
+        });
+      }
+    } catch (e) {
+      debugPrint('Error picking files: $e');
+    }
+  }
+
+  String _formatFileSize(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  void _submitPrompt() {
+    var prompt = _inputController.text.trim();
+    if (prompt.isEmpty && _selectedFiles.isEmpty) return;
+
+    if (prompt.isEmpty) {
+      prompt = "我上传了文件，请帮我处理。";
+    }
+
+    final inputList = <Map<String, dynamic>>[
+      {'type': 'text', 'text': prompt},
+      ..._selectedFiles.map((f) => {
+        'type': 'file',
+        'name': f.name,
+        'path': f.path,
+        'size': f.size,
+      }),
+    ];
+
+    if (_selectedFiles.isNotEmpty) {
+      final fileInfo = _selectedFiles.map((f) => '- ${f.name} (路径: ${f.path})').join('\n');
+      prompt = '$prompt\n\n【已上传文件】:\n$fileInfo';
+    }
+
+    AgentClient().createRun(prompt, runId: _selectedRunId, input: inputList);
+    
+    setState(() {
+      _selectedFiles.clear();
+    });
     _inputController.clear();
   }
 
@@ -159,10 +222,7 @@ class _ZoraAppShellState extends State<ZoraAppShell>
                     });
                   },
                   onSettingsTap: () {
-                    setState(() {
-                      _isSettingsOpen = true;
-                      _isSkillsOpen = false;
-                    });
+                    _showSettingsDialog();
                   },
                 ),
 
@@ -216,19 +276,52 @@ class _ZoraAppShellState extends State<ZoraAppShell>
     );
   }
 
-  Widget _buildCentralContentPane() {
-    if (_isSettingsOpen) {
-      return SettingsWorkspace(
-        onClose: () {
-          setState(() {
-            _isSettingsOpen = false;
-          });
-        },
-      );
-    }
+  void _showSettingsDialog() {
+    setState(() {
+      _isSettingsOpen = true;
+    });
+    showDialog(
+      context: context,
+      barrierDismissible: true,
+      builder: (context) {
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 40, vertical: 30),
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 800, maxHeight: 600),
+            decoration: BoxDecoration(
+              color: ShadTheme.of(context).colorScheme.background,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: ShadTheme.of(context).colorScheme.border),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.15),
+                  blurRadius: 24,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: SettingsPage(
+                onClose: () {
+                  Navigator.of(context).pop();
+                },
+              ),
+            ),
+          ),
+        );
+      },
+    ).then((_) {
+      setState(() {
+        _isSettingsOpen = false;
+      });
+    });
+  }
 
+  Widget _buildCentralContentPane() {
     if (_isSkillsOpen) {
-      return SkillsWorkspace(
+      return SkillsPage(
         onClose: () {
           setState(() {
             _isSkillsOpen = false;
@@ -284,7 +377,7 @@ class _ZoraAppShellState extends State<ZoraAppShell>
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        runObj != null ? runObj['title'] as String : '运行详情',
+                        runObj != null ? _cleanTitle(runObj['title'] as String) : '运行详情',
                         style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.bold,
@@ -432,46 +525,153 @@ class _ZoraAppShellState extends State<ZoraAppShell>
             children: [
               Expanded(
                 child: Container(
-                  height: 44,
                   decoration: BoxDecoration(
                     color: theme.colorScheme.background,
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: borderColor),
                   ),
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
+                  padding: const EdgeInsets.all(8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _inputController,
-                          onSubmitted: (_) => _submitPrompt(),
-                          decoration: const InputDecoration(
-                            hintText: '输入指令，Agent 会直接加载到左侧树状项目与历史中...',
-                            hintStyle: TextStyle(
-                              fontSize: 12,
-                              color: Colors.grey,
+                      if (_selectedFiles.isNotEmpty)
+                        Container(
+                          height: 64,
+                          margin: const EdgeInsets.only(bottom: 8),
+                          child: ListView.builder(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: _selectedFiles.length,
+                            itemBuilder: (context, index) {
+                              final file = _selectedFiles[index];
+                              final isImage = ['jpg', 'jpeg', 'png', 'gif', 'webp'].contains(file.extension?.toLowerCase());
+                              return Container(
+                                margin: const EdgeInsets.only(right: 8),
+                                padding: const EdgeInsets.all(6),
+                                decoration: BoxDecoration(
+                                  color: theme.colorScheme.muted,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: theme.colorScheme.border),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (isImage && file.path != null)
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(4),
+                                        child: Image.file(
+                                          File(file.path!),
+                                          width: 36,
+                                          height: 36,
+                                          fit: BoxFit.cover,
+                                        ),
+                                      )
+                                    else
+                                      Icon(Icons.insert_drive_file_outlined, size: 24, color: theme.colorScheme.mutedForeground),
+                                    const SizedBox(width: 8),
+                                    Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        Container(
+                                          constraints: const BoxConstraints(maxWidth: 120),
+                                          child: Text(
+                                            file.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w500,
+                                              color: theme.colorScheme.foreground,
+                                            ),
+                                          ),
+                                        ),
+                                        Text(
+                                          _formatFileSize(file.size),
+                                          style: TextStyle(
+                                            fontSize: 9,
+                                            color: theme.colorScheme.mutedForeground,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(width: 4),
+                                    GestureDetector(
+                                      onTap: () {
+                                        setState(() {
+                                          _selectedFiles.removeAt(index);
+                                        });
+                                      },
+                                      child: MouseRegion(
+                                        cursor: SystemMouseCursors.click,
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(2),
+                                          child: Icon(
+                                            Icons.close_rounded,
+                                            size: 14,
+                                            color: theme.colorScheme.mutedForeground,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      Row(
+                        children: [
+                          IconButton(
+                            icon: Icon(
+                              Icons.add_circle_outline_rounded,
+                              color: theme.colorScheme.mutedForeground,
+                              size: 20,
                             ),
-                            border: InputBorder.none,
-                            isDense: true,
-                            contentPadding: EdgeInsets.symmetric(vertical: 12),
+                            padding: const EdgeInsets.all(4),
+                            constraints: const BoxConstraints(),
+                            onPressed: _pickFiles,
+                            hoverColor: theme.colorScheme.accent,
+                            splashRadius: 16,
+                            tooltip: '上传文件与图片',
                           ),
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: theme.colorScheme.foreground,
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: TextField(
+                              controller: _inputController,
+                              onSubmitted: (_) => _submitPrompt(),
+                              decoration: const InputDecoration(
+                                hintText: '输入指令，Agent 会直接加载到左侧树状项目与历史中...',
+                                hintStyle: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.grey,
+                                ),
+                                border: InputBorder.none,
+                                isDense: true,
+                                contentPadding: EdgeInsets.symmetric(vertical: 8),
+                              ),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: theme.colorScheme.foreground,
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      ShadButton(
-                        size: ShadButtonSize.sm,
-                        onPressed: _submitPrompt,
-                        child: const Row(
-                          children: [
-                            Icon(Icons.send_rounded, size: 12),
-                            SizedBox(width: 6),
-                            Text('规划'),
-                          ],
-                        ),
+                          const SizedBox(width: 8),
+                          Container(
+                            width: 28,
+                            height: 28,
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.primary,
+                              shape: BoxShape.circle,
+                            ),
+                            child: IconButton(
+                              icon: Icon(Icons.send_rounded, size: 12, color: theme.colorScheme.primaryForeground),
+                              padding: EdgeInsets.zero,
+                              onPressed: _submitPrompt,
+                              splashRadius: 14,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -729,11 +929,7 @@ class _ZoraAppShellState extends State<ZoraAppShell>
             });
           },
           onSettingsTap: () {
-            setState(() {
-              _isSettingsOpen = true;
-              _selectedRunId = null;
-              _isSkillsOpen = false;
-            });
+            _showSettingsDialog();
           },
           onSkillsTap: () {
             setState(() {

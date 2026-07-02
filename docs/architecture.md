@@ -570,6 +570,7 @@ Zora/
   docs/
     architecture.md
     event-protocol.md
+    flutter-architecture-rules.md
     skills.md
     security.md
     api.md
@@ -629,6 +630,8 @@ Zora/
 ```
 
 ## 7. UI 方案
+
+Flutter 客户端文件结构、分层边界、AgentClient 约束、EventReducer 规则和测试要求见：[Flutter 架构规则](flutter-architecture-rules.md)。
 
 ### 7.1 UI 库选择
 

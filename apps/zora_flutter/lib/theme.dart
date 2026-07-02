@@ -27,11 +27,24 @@ class ZoraTheme {
     final ringColor = dynamicScheme?.primary ?? blue600;
 
     // Use dynamic Material You surface and background colors if available
-    final bgColor = dynamicScheme?.surfaceContainerLowest ?? dynamicScheme?.surface ?? slate50;
-    final cardBg = dynamicScheme?.surfaceContainerLow ?? dynamicScheme?.surfaceVariant ?? Colors.white;
-    final borderColor = dynamicScheme?.outlineVariant ?? dynamicScheme?.outline ?? slate200;
-    final accentBg = dynamicScheme?.secondaryContainer ?? dynamicScheme?.primaryContainer ?? slate100;
-    final accentFg = dynamicScheme?.onSecondaryContainer ?? dynamicScheme?.onPrimaryContainer ?? slate900;
+    final bgColor =
+        dynamicScheme?.surfaceContainerLowest ??
+        dynamicScheme?.surface ??
+        slate50;
+    final cardBg =
+        dynamicScheme?.surfaceContainerLow ??
+        dynamicScheme?.surfaceContainerHighest ??
+        Colors.white;
+    final borderColor =
+        dynamicScheme?.outlineVariant ?? dynamicScheme?.outline ?? slate200;
+    final accentBg =
+        dynamicScheme?.secondaryContainer ??
+        dynamicScheme?.primaryContainer ??
+        slate100;
+    final accentFg =
+        dynamicScheme?.onSecondaryContainer ??
+        dynamicScheme?.onPrimaryContainer ??
+        slate900;
 
     final customScheme = scheme.copyWith(
       background: bgColor,
@@ -44,7 +57,7 @@ class ZoraTheme {
       primaryForeground: primaryFgColor,
       secondary: dynamicScheme?.secondary ?? slate100,
       secondaryForeground: dynamicScheme?.onSecondary ?? slate900,
-      muted: dynamicScheme?.surfaceVariant ?? slate100,
+      muted: dynamicScheme?.surfaceContainerHighest ?? slate100,
       mutedForeground: dynamicScheme?.onSurfaceVariant ?? slate500,
       accent: accentBg,
       accentForeground: accentFg,
@@ -55,6 +68,11 @@ class ZoraTheme {
 
     return ShadThemeData(
       colorScheme: customScheme,
+      selectTheme: ShadSelectTheme(
+        decoration: ShadDecoration(
+          border: ShadBorder.all(color: borderColor, width: 1),
+        ),
+      ),
       textTheme: ShadTextTheme(
         h1: const TextStyle(
           fontSize: 32,
@@ -120,11 +138,24 @@ class ZoraTheme {
     final ringColor = dynamicScheme?.primary ?? blue600;
 
     // Use dynamic Material You surface and background colors if available
-    final bgColor = dynamicScheme?.surfaceContainerLowest ?? dynamicScheme?.surface ?? slate950;
-    final cardBg = dynamicScheme?.surfaceContainerLow ?? dynamicScheme?.surfaceVariant ?? slate900;
-    final borderColor = dynamicScheme?.outlineVariant ?? dynamicScheme?.outline ?? slate800;
-    final accentBg = dynamicScheme?.secondaryContainer ?? dynamicScheme?.primaryContainer ?? slate800;
-    final accentFg = dynamicScheme?.onSecondaryContainer ?? dynamicScheme?.onPrimaryContainer ?? slate50;
+    final bgColor =
+        dynamicScheme?.surfaceContainerLowest ??
+        dynamicScheme?.surface ??
+        slate950;
+    final cardBg =
+        dynamicScheme?.surfaceContainerLow ??
+        dynamicScheme?.surfaceContainerHighest ??
+        slate900;
+    final borderColor =
+        dynamicScheme?.outlineVariant ?? dynamicScheme?.outline ?? slate800;
+    final accentBg =
+        dynamicScheme?.secondaryContainer ??
+        dynamicScheme?.primaryContainer ??
+        slate800;
+    final accentFg =
+        dynamicScheme?.onSecondaryContainer ??
+        dynamicScheme?.onPrimaryContainer ??
+        slate50;
 
     final customScheme = scheme.copyWith(
       background: bgColor,
@@ -137,7 +168,7 @@ class ZoraTheme {
       primaryForeground: primaryFgColor,
       secondary: dynamicScheme?.secondary ?? slate800,
       secondaryForeground: dynamicScheme?.onSecondary ?? slate200,
-      muted: dynamicScheme?.surfaceVariant ?? slate800,
+      muted: dynamicScheme?.surfaceContainerHighest ?? slate800,
       mutedForeground: dynamicScheme?.onSurfaceVariant ?? slate400,
       accent: accentBg,
       accentForeground: accentFg,
@@ -148,6 +179,11 @@ class ZoraTheme {
 
     return ShadThemeData(
       colorScheme: customScheme,
+      selectTheme: ShadSelectTheme(
+        decoration: ShadDecoration(
+          border: ShadBorder.all(color: borderColor, width: 1),
+        ),
+      ),
       textTheme: ShadTextTheme(
         h1: const TextStyle(
           fontSize: 32,

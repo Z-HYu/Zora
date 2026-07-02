@@ -50,7 +50,15 @@ export const messageRepository = {
       role,
       contentJson: JSON.stringify(content),
       createdAt: Date.now()
-    }).run();
+    })
+    .onConflictDoUpdate({
+      target: messages.id,
+      set: {
+        contentJson: JSON.stringify(content),
+        createdAt: Date.now()
+      }
+    })
+    .run();
   }
 };
 

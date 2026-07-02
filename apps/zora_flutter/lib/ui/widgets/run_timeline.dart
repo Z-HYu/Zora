@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_smooth_markdown/flutter_smooth_markdown.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../../agent_client/agent_client.dart';
-import '../../main.dart';
 
 const _sansFallbackFonts = [
   '-apple-system',
@@ -61,10 +60,15 @@ class _RunTimelineState extends State<RunTimeline> {
       }
 
       if (mounted) {
+        // Deduplicate events by eventId to prevent duplicate bubbles from live and replayed streams
+        if (_events.any((e) => e.eventId == event.eventId)) {
+          return;
+        }
+
         bool isAtBottom = true;
         if (_scrollController.hasClients) {
           final pos = _scrollController.position;
-          isAtBottom = pos.pixels <= 1.0;
+          isAtBottom = pos.pixels >= pos.maxScrollExtent - 20.0;
         }
 
         setState(() {
@@ -123,7 +127,7 @@ class _RunTimelineState extends State<RunTimeline> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
         _scrollController.animateTo(
-          0.0,
+          _scrollController.position.maxScrollExtent,
           duration: const Duration(milliseconds: 300),
           curve: Curves.easeOut,
         );
@@ -134,7 +138,7 @@ class _RunTimelineState extends State<RunTimeline> {
   void _scrollToBottomInstant() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
-        _scrollController.jumpTo(0.0);
+        _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
       }
     });
   }
@@ -176,15 +180,27 @@ class _RunTimelineState extends State<RunTimeline> {
                 ],
               ),
             )
-          : ListView.builder(
+          : RawScrollbar(
               controller: _scrollController,
-              reverse: true,
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-              itemCount: _events.length,
-              itemBuilder: (context, index) {
-                final event = _events[_events.length - 1 - index];
-                return _buildEventItem(event);
-              },
+              thumbColor: theme.colorScheme.mutedForeground.withOpacity(
+                Theme.of(context).brightness == Brightness.dark ? 0.45 : 0.65,
+              ),
+              thickness: 6.0,
+              radius: const Radius.circular(3.0),
+              padding: const EdgeInsets.only(right: 2.0),
+              child: ScrollConfiguration(
+                behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+                child: ListView.builder(
+                  controller: _scrollController,
+                  reverse: false,
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+                  itemCount: _events.length,
+                  itemBuilder: (context, index) {
+                    final event = _events[index];
+                    return _buildEventItem(event);
+                  },
+                ),
+              ),
             ),
     );
   }
@@ -221,24 +237,30 @@ class _RunTimelineState extends State<RunTimeline> {
         );
 
       case 'message.delta':
-        if (event.payload is! Map<String, dynamic>)
+        if (event.payload is! Map<String, dynamic>) {
           return const SizedBox.shrink();
+        }
         final payload = event.payload as Map<String, dynamic>;
         final msgId = payload['message_id'] as String?;
-        if (msgId == null) return const SizedBox.shrink();
+        if (msgId == null) {
+          return const SizedBox.shrink();
+        }
         final currentText = _messages[msgId] ?? '';
 
         final isLastDelta =
             _events.lastIndexWhere((e) {
               if (e.type != 'message.delta' ||
-                  e.payload is! Map<String, dynamic>)
+                  e.payload is! Map<String, dynamic>) {
                 return false;
+              }
               final p = e.payload as Map<String, dynamic>;
               return p['message_id'] == msgId;
             }) ==
             _events.indexOf(event);
 
-        if (!isLastDelta) return const SizedBox.shrink();
+        if (!isLastDelta) {
+          return const SizedBox.shrink();
+        }
 
         return _buildMessageBubble(
           currentText,

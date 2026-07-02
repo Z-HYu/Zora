@@ -40,7 +40,8 @@ if (import.meta.main) {
   })();
 
   Bun.serve({
-    port: port,
+    port: Number(port),
+    hostname: "0.0.0.0",
     fetch(req, server) {
       if (server.upgrade(req)) {
         return;
@@ -135,8 +136,10 @@ function handleCommand(ws: any, cmd: any) {
         runId = `run_${Math.random().toString(36).substring(2, 9)}`;
         threadId = `thread_${Math.random().toString(36).substring(2, 9)}`;
         
-        // Store in SQLite database before running
-        const title = `清理任务: "${inputText}"`;
+        let title = inputText.trim();
+        if (title.length > 30) {
+          title = title.substring(0, 28) + "...";
+        }
         runRepository.createRun(runId, "device_local", title, payload.input);
         
         // Save first user prompt to messages table
@@ -455,21 +458,27 @@ async function executeRunFlow(run: ActiveRun) {
     return;
   }
 
-  // 4. Invoke LLM generation stream
-  // Fetch historical messages for this run to build multi-turn context
+  // Fetch historical messages for this run to build multi-turn context (limit to last 3 rounds / 6 messages)
   const historyRows = db.select()
     .from(messages)
     .where(eq(messages.runId, run.runId))
     .orderBy(asc(messages.createdAt))
     .all();
 
-  const modelMessages = historyRows.map(r => {
+  const recentHistoryRows = historyRows.slice(-6);
+
+  const modelMessages = recentHistoryRows.map(r => {
     const contentObj = JSON.parse(r.contentJson);
     return {
       role: r.role as "user" | "assistant",
       content: contentObj.text || ""
     };
   });
+
+  // Ensure LLM context starts with a user message (remove leading assistant messages if sliced history started with assistant)
+  while (modelMessages.length > 0 && modelMessages[0].role === "assistant") {
+    modelMessages.shift();
+  }
 
   if (modelMessages.length === 0) {
     modelMessages.push({ role: "user", content: run.input });
@@ -486,8 +495,7 @@ async function executeRunFlow(run: ActiveRun) {
     }
   }
 
-  const msgIndex = modelMessages.length + 1;
-  const assistantMsgId = `msg_${run.runId}_${msgIndex}`;
+  const assistantMsgId = `msg_${run.runId}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
   await sendEvent(run, "message.started", { message_id: assistantMsgId, role: "assistant" });
 
   const modelReq = {

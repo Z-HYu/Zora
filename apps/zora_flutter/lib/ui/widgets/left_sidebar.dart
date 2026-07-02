@@ -37,6 +37,24 @@ class _LeftSidebarState extends State<LeftSidebar> {
     'security': true,
   };
 
+  String? _hoveredRunId;
+  bool _hoveredNewChat = false;
+  String? _hoveredToolLink;
+  bool _hoveredSettings = false;
+  bool _hoveredUpgrade = false;
+
+  String _cleanTitle(String? rawTitle) {
+    if (rawTitle == null) return 'Untitled Run';
+    String clean = rawTitle.replaceFirst(RegExp(r'^(清理任务|测试任务):\s*'), '');
+    if ((clean.startsWith('"') && clean.endsWith('"')) ||
+        (clean.startsWith("'") && clean.endsWith("'"))) {
+      if (clean.length >= 2) {
+        clean = clean.substring(1, clean.length - 1);
+      }
+    }
+    return clean.trim();
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
@@ -90,33 +108,41 @@ class _LeftSidebarState extends State<LeftSidebar> {
             child: Column(
               children: [
                 // New Chat button
-                InkWell(
-                  onTap: widget.onNewChatTap,
-                  mouseCursor: SystemMouseCursors.click,
-                  borderRadius: BorderRadius.circular(8),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: isHomeActive ? theme.colorScheme.accent : Colors.transparent,
-                      borderRadius: BorderRadius.circular(8),
-                      border: isHomeActive ? Border.all(color: borderColor) : null,
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(Icons.add, size: 16, color: activeTextColor),
-                        const SizedBox(width: 8),
-                        Text(
-                          '新对话',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: activeTextColor,
+                MouseRegion(
+                  onEnter: (_) => setState(() => _hoveredNewChat = true),
+                  onExit: (_) => setState(() => _hoveredNewChat = false),
+                  child: InkWell(
+                    onTap: widget.onNewChatTap,
+                    mouseCursor: SystemMouseCursors.click,
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isHomeActive
+                            ? theme.colorScheme.accent
+                            : (_hoveredNewChat
+                                ? theme.colorScheme.accent.withOpacity(0.7)
+                                : theme.colorScheme.accent.withOpacity(0.0)),
+                        borderRadius: BorderRadius.circular(8),
+                        border: isHomeActive ? Border.all(color: borderColor) : null,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.add, size: 16, color: activeTextColor),
+                          const SizedBox(width: 8),
+                          Text(
+                            '新对话',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: activeTextColor,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -355,25 +381,39 @@ class _LeftSidebarState extends State<LeftSidebar> {
     Color activeColor, {
     required VoidCallback onTap,
   }) {
-    return InkWell(
-      onTap: onTap,
-      mouseCursor: SystemMouseCursors.click,
-      borderRadius: BorderRadius.circular(6),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Row(
-          children: [
-            Icon(icon, size: 15, color: activeColor),
-            const SizedBox(width: 8),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.normal,
-                color: activeColor,
+    final theme = ShadTheme.of(context);
+    final isHovered = _hoveredToolLink == label;
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hoveredToolLink = label),
+      onExit: (_) => setState(() => _hoveredToolLink = null),
+      child: InkWell(
+        onTap: onTap,
+        mouseCursor: SystemMouseCursors.click,
+        borderRadius: BorderRadius.circular(6),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          decoration: BoxDecoration(
+            color: isHovered
+                ? theme.colorScheme.accent.withOpacity(0.8)
+                : theme.colorScheme.accent.withOpacity(0.0),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Row(
+            children: [
+              Icon(icon, size: 15, color: activeColor),
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.normal,
+                  color: activeColor,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -463,9 +503,12 @@ class _LeftSidebarState extends State<LeftSidebar> {
     final theme = ShadTheme.of(context);
     final textSelected = theme.colorScheme.primary;
     final textNormal = theme.colorScheme.mutedForeground;
+    final isHovered = run['id'] == _hoveredRunId;
     final itemBg = isSelected
         ? theme.colorScheme.primary.withOpacity(0.12)
-        : Colors.transparent;
+        : (isHovered
+            ? theme.colorScheme.primary.withOpacity(0.08)
+            : theme.colorScheme.primary.withOpacity(0.0));
 
     Color bulletColor;
     switch (run['status']?.toString().toLowerCase()) {
@@ -485,61 +528,66 @@ class _LeftSidebarState extends State<LeftSidebar> {
         bulletColor = Colors.grey;
     }
 
-    return InkWell(
-      onTap: () {
-        widget.onRunSelected(run['id'] as String);
-      },
-      mouseCursor: SystemMouseCursors.click,
-      borderRadius: BorderRadius.circular(4),
-      child: Container(
-        width: double.infinity,
-        margin: const EdgeInsets.symmetric(vertical: 2),
-        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
-        decoration: BoxDecoration(
-          color: itemBg,
-          borderRadius: BorderRadius.circular(4),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Expanded(
-              child: Row(
-                children: [
-                  Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      color: bulletColor,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      run['title']?.toString() ?? 'Untitled Run',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: isSelected
-                            ? FontWeight.bold
-                            : FontWeight.normal,
-                        color: isSelected ? textSelected : textNormal,
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hoveredRunId = run['id'] as String),
+      onExit: (_) => setState(() => _hoveredRunId = null),
+      child: InkWell(
+        onTap: () {
+          widget.onRunSelected(run['id'] as String);
+        },
+        mouseCursor: SystemMouseCursors.click,
+        borderRadius: BorderRadius.circular(4),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          width: double.infinity,
+          margin: const EdgeInsets.symmetric(vertical: 2),
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+          decoration: BoxDecoration(
+            color: itemBg,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: bulletColor,
+                        shape: BoxShape.circle,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _cleanTitle(run['title']?.toString()),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: isSelected
+                              ? FontWeight.bold
+                              : FontWeight.normal,
+                          color: isSelected ? textSelected : textNormal,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 4),
-            Text(
-              widget.onFormatTimeLabel(run['createdAt'] as int?),
-              style: TextStyle(
-                fontSize: 9,
-                color: theme.colorScheme.mutedForeground,
+              const SizedBox(width: 4),
+              Text(
+                widget.onFormatTimeLabel(run['createdAt'] as int?),
+                style: TextStyle(
+                  fontSize: 9,
+                  color: theme.colorScheme.mutedForeground,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
