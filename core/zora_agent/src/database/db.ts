@@ -152,6 +152,22 @@ export function initDatabase() {
     // Column might already exist, safe to ignore
   }
 
+  const modelEndpointMigrations = [
+    `ALTER TABLE model_endpoints ADD COLUMN provider TEXT NOT NULL DEFAULT 'openai_compatible'`,
+    `ALTER TABLE model_endpoints ADD COLUMN supports_thinking INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE model_endpoints ADD COLUMN supports_disable_thinking INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE model_endpoints ADD COLUMN thinking_control TEXT NOT NULL DEFAULT 'none'`,
+    `ALTER TABLE model_endpoints ADD COLUMN thinking_off_value TEXT`,
+    `ALTER TABLE model_endpoints ADD COLUMN default_thinking TEXT NOT NULL DEFAULT 'off'`
+  ];
+  for (const sql of modelEndpointMigrations) {
+    try {
+      sqlite.run(sql);
+    } catch {
+      // column exists
+    }
+  }
+
   console.log("SQLite database initialized successfully.");
 }
 

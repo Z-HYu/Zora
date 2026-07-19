@@ -9,38 +9,55 @@ describe("Model Router and Privacy Policies", () => {
     initDatabase();
   });
 
-  test("Model Router DB management (add, activate, list, delete)", () => {
-    // 1. Initial list should have at least the default Mock backend
+  test("Model Router DB management (add requires probe, activate, list, delete)", async () => {
     const initialList = modelRouter.getBackends();
     expect(initialList.length).toBeGreaterThanOrEqual(1);
-    expect(initialList[0].type).toBe("mock");
+    expect(initialList[0]!.type).toBe("mock");
 
-    // 2. Add an OpenAI compatible endpoint
-    const name = "Test GPT";
-    const endpoint = "https://api.openai.com/v1";
-    const apiKey = "sk-test-key";
-    const modelId = "gpt-4o";
-    const newId = modelRouter.addEndpoint(name, endpoint, apiKey, modelId);
-    expect(newId).toBeDefined();
+    // Probe mock provider (local, no network)
+    const probe = await modelRouter.testEndpoint({
+      name: "Test Mock Via Probe",
+      provider: "mock",
+      endpoint: "local",
+      apiKey: "",
+      modelId: "mock"
+    });
+    expect((probe.payload as { ok?: boolean }).ok).toBe(true);
+    const probeId = (probe.payload as { probe_id?: string }).probe_id!;
 
-    // 3. Verify it is listed
-    const afterAddList = modelRouter.getBackends();
-    const inserted = afterAddList.find(b => b.id === newId) as OpenAICompatibleBackend;
-    expect(inserted).toBeDefined();
-    expect(inserted.name).toBe(name);
-    expect(inserted.endpoint).toBe(endpoint);
-    expect(inserted.modelId).toBe(modelId);
+    // Add without probe fails
+    const noProbe = modelRouter.addEndpoint({
+      name: "x",
+      endpoint: "local",
+      apiKey: "",
+      modelId: "mock",
+      provider: "mock"
+    });
+    expect(noProbe.ok).toBe(false);
 
-    // 4. Activate the newly added cloud endpoint
-    modelRouter.activateEndpoint(newId);
-    const activeBackend = modelRouter.getActiveBackend();
-    expect(activeBackend.id).toBe(newId);
-    expect(activeBackend.type).toBe("openai-compatible");
+    const added = modelRouter.addEndpoint({
+      name: "Test Mock Stored",
+      endpoint: "local",
+      apiKey: "",
+      modelId: "mock",
+      provider: "mock",
+      probeId
+    });
+    expect(added.ok).toBe(true);
+    if (!added.ok) return;
+    const newId = added.id;
 
-    // 5. Delete and fall back
+    const meta = modelRouter.getBackendMetadataList().find((m: { id: string }) => m.id === newId);
+    expect(meta).toBeDefined();
+    expect(meta.provider).toBe("mock");
+
+    modelRouter.activateEndpoint("mock-backend");
+    expect(modelRouter.getActiveBackend().type).toBe("mock");
+
     modelRouter.deleteEndpoint(newId);
-    const afterDeleteActive = modelRouter.getActiveBackend();
-    expect(afterDeleteActive.type).toBe("mock");
+    expect(
+      modelRouter.getBackendMetadataList().some((m: { id: string }) => m.id === newId)
+    ).toBe(false);
   });
 
   test("Privacy boundary checks (LocalOnly violation)", () => {

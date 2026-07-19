@@ -1,49 +1,36 @@
+/// Agent Runtime 传输层（Flutter ↔ Bun WebSocket）。
+///
+/// # 本文件包含
+/// - [AgentClient] 单例：连接、重连、`sendCommand`、领域快捷方法
+/// - 解析下行 JSON → [ZoraEvent]，广播到 [events]
+/// - re-export：[models]、[event_reducer]（方便一处 import）
+///
+/// # 不包含
+/// - UI 状态（交给 [EventReducer] + feature ViewModel）
+/// - Agent Loop / Policy（在 `core/zora_agent`）
+///
+/// # 未来扩展
+/// - 新 command：在此增加类型安全方法，feature Repository 再包装一层
+/// - 多 endpoint / 鉴权头：改 `_serverUrl` 与 connect 参数，勿散落到 Widget
+/// - Unix socket / named pipe：只改本类 transport，保持 event 模型不变
+/// - 测试：用 [eventController] 注入事件；生产代码勿用
+///
+/// 详见 `lib/README.md`。
+library;
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 
-class ZoraEvent {
-  final String eventId;
-  final String type;
-  final String? runId;
-  final String? threadId;
-  final int seq;
-  final int createdAt;
-  final String source;
-  final String scope;
-  final dynamic payload;
-  final bool isReplay;
+import 'models.dart';
 
-  ZoraEvent({
-    required this.eventId,
-    required this.type,
-    this.runId,
-    this.threadId,
-    required this.seq,
-    required this.createdAt,
-    required this.source,
-    required this.scope,
-    required this.payload,
-    this.isReplay = false,
-  });
+export 'models.dart';
+export 'event_reducer.dart';
 
-  factory ZoraEvent.fromJson(Map<String, dynamic> json) {
-    return ZoraEvent(
-      eventId: json['event_id'] as String,
-      type: json['type'] as String,
-      runId: json['run_id'] as String?,
-      threadId: json['thread_id'] as String?,
-      seq: json['seq'] as int,
-      createdAt: json['created_at'] as int,
-      source: json['source'] as String,
-      scope: json['scope'] as String,
-      payload: json['payload'],
-      isReplay: json['is_replay'] as bool? ?? false,
-    );
-  }
-}
-
+/// 与本地 Bun Agent Runtime 通信的唯一 Client。
+///
+/// Widget 不应直接依赖本类的事件流做 reduce；请经 ViewModel。
 class AgentClient {
   static final AgentClient _instance = AgentClient._internal();
   factory AgentClient() => _instance;
@@ -135,7 +122,6 @@ class AgentClient {
     _socket = null;
     _connectionController.add(false);
 
-    // Auto reconnect in 3 seconds
     _reconnectTimer?.cancel();
     _reconnectTimer = Timer(const Duration(seconds: 3), () {
       if (kDebugMode) {
@@ -145,7 +131,8 @@ class AgentClient {
     });
   }
 
-  void sendCommand({
+  /// Returns false if the command could not be sent (e.g. disconnected).
+  bool sendCommand({
     required String type,
     required String actorId,
     required String targetDeviceId,
@@ -153,9 +140,9 @@ class AgentClient {
   }) {
     if (!isConnected) {
       if (kDebugMode) {
-        print('Cannot send command. Not connected.');
+        print('Cannot send command. Not connected. type=$type');
       }
-      return;
+      return false;
     }
 
     final command = {
@@ -172,6 +159,7 @@ class AgentClient {
       print('Sending command: $message');
     }
     _socket!.add(message);
+    return true;
   }
 
   void fetchRuns() {
@@ -219,7 +207,38 @@ class AgentClient {
     );
   }
 
-  void addModel(String name, String endpoint, String apiKey, String modelId) {
+  void testModel({
+    required String name,
+    required String endpoint,
+    required String apiKey,
+    required String modelId,
+    String? provider,
+    String? existingId,
+  }) {
+    sendCommand(
+      type: 'model.test',
+      actorId: 'user_local',
+      targetDeviceId: 'device_local',
+      payload: {
+        'name': name,
+        'endpoint': endpoint,
+        'api_key': apiKey,
+        'model_id': modelId,
+        if (provider != null) 'provider': provider,
+        if (existingId != null) 'id': existingId,
+      },
+    );
+  }
+
+  void addModel({
+    required String name,
+    required String endpoint,
+    required String apiKey,
+    required String modelId,
+    required String probeId,
+    String? provider,
+    Map<String, dynamic>? capability,
+  }) {
     sendCommand(
       type: 'model.add',
       actorId: 'user_local',
@@ -229,6 +248,36 @@ class AgentClient {
         'endpoint': endpoint,
         'api_key': apiKey,
         'model_id': modelId,
+        'probe_id': probeId,
+        if (provider != null) 'provider': provider,
+        if (capability != null) 'capability': capability,
+      },
+    );
+  }
+
+  void updateModel({
+    required String id,
+    required String name,
+    required String endpoint,
+    required String apiKey,
+    required String modelId,
+    required String probeId,
+    String? provider,
+    Map<String, dynamic>? capability,
+  }) {
+    sendCommand(
+      type: 'model.update',
+      actorId: 'user_local',
+      targetDeviceId: 'device_local',
+      payload: {
+        'id': id,
+        'name': name,
+        'endpoint': endpoint,
+        'api_key': apiKey,
+        'model_id': modelId,
+        'probe_id': probeId,
+        if (provider != null) 'provider': provider,
+        if (capability != null) 'capability': capability,
       },
     );
   }
@@ -260,15 +309,22 @@ class AgentClient {
     );
   }
 
-  void createRun(String prompt, {String? runId, List<Map<String, dynamic>>? input}) {
-    sendCommand(
+  /// Returns false if not connected (command not sent).
+  bool createRun(
+    String prompt, {
+    String? runId,
+    List<Map<String, dynamic>>? input,
+  }) {
+    return sendCommand(
       type: 'run.create',
       actorId: 'user_local',
       targetDeviceId: 'device_local',
       payload: {
-        'input': input ?? [
-          {'type': 'text', 'text': prompt},
-        ],
+        'input':
+            input ??
+            [
+              {'type': 'text', 'text': prompt},
+            ],
         'privacy_mode': 'allow_cloud',
         if (runId != null) 'run_id': runId,
       },

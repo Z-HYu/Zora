@@ -1,3 +1,14 @@
+/// 右侧辅助栏（代码片段 / 帮助占位）。
+///
+/// # 本文件包含
+/// - 与当前 run 弱相关的静态帮助内容、复制代码
+///
+/// # 未来扩展
+/// - 绑定选中 run 的 tool 输入/输出预览（数据从 RunViewModel 注入）
+/// - 上下文文档 / skill 资源浏览器
+/// - 保持为壳层 panel，重业务 UI 仍归 features
+library;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';

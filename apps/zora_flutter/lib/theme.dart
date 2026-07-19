@@ -1,3 +1,16 @@
+/// Zora 全局主题与色板。
+///
+/// # 本文件包含
+/// - Slate / 品牌色常量
+/// - [ZoraTheme.getLightTheme] / [getDarkTheme]（含 dynamic Material You）
+/// - 兼容别名 lightTheme / darkTheme
+///
+/// # 未来扩展
+/// - 迁到 `ui/theme/theme.dart` + `tokens.dart`（design tokens）
+/// - 组件级变体（RiskBadge 色）可放同目录
+/// - 勿在业务 feature 内复制 ThemeData
+library;
+
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 

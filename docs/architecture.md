@@ -88,7 +88,7 @@ Flutter shell + Bun/TS runtime + Native Kernel on supported devices
         +-- Skill System
         +-- Policy Engine
         +-- Tool Registry
-        +-- Memory Store
+        +-- Memory Store  （详见 docs/memory.md）
         +-- Audit Log
         |
         +-- Local Model Backends

@@ -1,3 +1,18 @@
+/// 技能管理页面（View）。
+///
+/// # 本文件包含
+/// - 技能列表 / 详情 UI，状态来自 [SkillsViewModel]
+///
+/// # 同目录
+/// - `skills_view_model.dart`：列表与 toggle
+/// - `skills_repository.dart`：skill.list / skill.toggle 命令
+///
+/// # 未来扩展
+/// - 安装 / 卸载 skill 包：Repository 加 API，Page 加入口
+/// - 触发词编辑、测试样例：保持 VM 无 Widget
+/// - 模板对齐 runs：禁止在 Page 内直接 AgentClient.events.listen
+library;
+
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'skills_view_model.dart';

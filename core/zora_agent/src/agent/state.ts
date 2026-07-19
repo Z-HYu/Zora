@@ -1,0 +1,115 @@
+import type { ContentPart, PrivacyMode } from "../events/protocol";
+
+export type RunStatus =
+  | "pending"
+  | "running"
+  | "waiting_for_approval"
+  | "waiting_for_user_input"
+  | "paused"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export type RiskLevel = "low" | "medium" | "high";
+
+export type AgentMessageRole = "system" | "user" | "assistant" | "tool";
+
+export interface AgentMessage {
+  id: string;
+  role: AgentMessageRole;
+  content: string;
+  toolCallId?: string;
+  toolName?: string;
+  createdAt: number;
+}
+
+export type ObservationKind =
+  | "tool_result"
+  | "tool_denied"
+  | "tool_failed"
+  | "user_denied"
+  | "budget"
+  | "error";
+
+export interface Observation {
+  id: string;
+  kind: ObservationKind;
+  toolCallId?: string;
+  toolName?: string;
+  summary: string;
+  data?: unknown;
+  createdAt: number;
+}
+
+export interface RunBudgets {
+  maxSteps: number;
+  maxToolCalls: number;
+  maxRuntimeMs: number;
+  maxModelCalls: number;
+  toolTimeoutMs: number;
+}
+
+export interface RunCounters {
+  steps: number;
+  toolCalls: number;
+  modelCalls: number;
+  startedAt: number;
+}
+
+export interface ToolCallRequest {
+  id: string;
+  runId: string;
+  toolName: string;
+  input: unknown;
+  skillId?: string;
+  riskHint?: RiskLevel;
+  createdAt: number;
+}
+
+export interface RunState {
+  id: string;
+  threadId?: string;
+  userId: string;
+  deviceId: string;
+  status: RunStatus;
+  input: ContentPart[];
+  messages: AgentMessage[];
+  observations: Observation[];
+  activeSkillId?: string;
+  skillActivationId?: string;
+  pendingApprovalId?: string;
+  pendingToolCall?: ToolCallRequest;
+  privacyMode: PrivacyMode;
+  budgets: RunBudgets;
+  counters: RunCounters;
+  error?: string;
+  title?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type AgentModelResult =
+  | { type: "message_delta"; messageId: string; delta: string }
+  | { type: "tool_call"; toolCall: ToolCallRequest }
+  | { type: "final"; messageId: string; text: string };
+
+export const DEFAULT_BUDGETS: RunBudgets = {
+  maxSteps: 20,
+  maxToolCalls: 10,
+  maxRuntimeMs: 5 * 60 * 1000,
+  maxModelCalls: 20,
+  toolTimeoutMs: 30 * 1000
+};
+
+export function createDefaultCounters(now = Date.now()): RunCounters {
+  return {
+    steps: 0,
+    toolCalls: 0,
+    modelCalls: 0,
+    startedAt: now
+  };
+}
+
+export function newId(prefix: string): string {
+  return `${prefix}_${Math.random().toString(36).substring(2, 10)}`;
+}

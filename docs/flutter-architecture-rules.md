@@ -7,6 +7,9 @@
 
 这份文档规定 Zora Flutter 客户端的文件结构、分层边界、命名规则、测试规则和禁止项。它的目标是让不同 coding agent 新增页面、组件、状态和 Agent Runtime 通信代码时，不会破坏架构边界。
 
+**落地结构速查（含扩展指引）：** [`apps/zora_flutter/lib/README.md`](../apps/zora_flutter/lib/README.md)。  
+各关键源文件顶部有「本文件包含 / 未来扩展」注释，改代码前请先读文件头。
+
 一句话原则：
 
 ```text
@@ -96,6 +99,36 @@ apps/zora_flutter/lib/
 ```
 
 当前项目已有一些文件仍在 `ui/pages/pages.dart` 和 `ui/widgets/`。后续新增复杂功能时，优先放入 `features/<feature>/`；不要继续扩大巨型聚合文件。
+
+### 已落地（2026-07-18）
+
+```text
+agent_client/
+  models.dart
+  event_reducer.dart      # 统一 reduce timeline + workspace lists
+  agent_client.dart       # 仅 transport + commands
+features/runs/
+  run_repository.dart
+  run_view_model.dart     # 唯一订阅 ZoraEvent 的 runs/workspace 路径
+  run_page.dart           # 中栏 home / detail + composer
+  widgets/
+    run_timeline.dart
+    run_detail_pane.dart
+    run_composer.dart
+    run_list_sidebar.dart
+features/approvals/
+  approvals_repository.dart
+  approvals_sheet.dart
+  widgets/
+    approvals_badge.dart
+    approvals_panel.dart
+ui/app_shell.dart         # 仅 chrome：header / rail / 布局 / 导航
+ui/widgets/pulsing_dot.dart
+```
+
+兼容 re-export：`ui/widgets/run_timeline.dart`、`ui/widgets/left_sidebar.dart`。
+
+`app_shell` 不应再增长业务逻辑；新 runs/approvals UI 放对应 feature 目录。
 
 ## 4. 文件放置规则
 

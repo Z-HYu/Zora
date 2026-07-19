@@ -15,7 +15,17 @@ export const runRepository = {
       inputJson: JSON.stringify(input),
       createdAt: now,
       updatedAt: now
-    }).run();
+    })
+    .onConflictDoUpdate({
+      target: runs.id,
+      set: {
+        status: "running",
+        title,
+        inputJson: JSON.stringify(input),
+        updatedAt: now
+      }
+    })
+    .run();
   },
 
   updateRunStatus(id: string, status: string) {

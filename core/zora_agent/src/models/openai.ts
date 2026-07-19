@@ -1,4 +1,11 @@
 import type { ModelBackend, ModelRequest, ModelStreamEvent } from "./types";
+import type { ModelProvider } from "./capability";
+import {
+  applyThinkingToRequestBody,
+  extractReasoningFromChunk,
+  extractTextFromChunk,
+  type RequestStyle
+} from "./adapters/thinking";
 
 export class OpenAICompatibleBackend implements ModelBackend {
   type = "openai-compatible" as const;
@@ -8,21 +15,41 @@ export class OpenAICompatibleBackend implements ModelBackend {
     public name: string,
     public endpoint: string,
     public apiKey: string,
-    public modelId: string
+    public modelId: string,
+    /** Optional provider for vendor thinking params (overrides policy when set). */
+    public provider?: ModelProvider
   ) {}
 
-  async *generateStream(request: ModelRequest): AsyncGenerator<ModelStreamEvent, void, unknown> {
+  async *generateStream(
+    request: ModelRequest
+  ): AsyncGenerator<ModelStreamEvent, void, unknown> {
     try {
-      // Normalize endpoint trailing slashes
-      const baseUrl = this.endpoint.endsWith("/") ? this.endpoint.slice(0, -1) : this.endpoint;
-      const isAnthropic = baseUrl.includes("anthropic.com") || this.name.toLowerCase().includes("anthropic");
+      const baseUrl = this.endpoint.endsWith("/")
+        ? this.endpoint.slice(0, -1)
+        : this.endpoint;
+      const policy = request.policy;
+      const provider: ModelProvider =
+        this.provider ||
+        policy?.capability.provider ||
+        (baseUrl.includes("anthropic.com") ||
+        this.name.toLowerCase().includes("anthropic")
+          ? "anthropic"
+          : "openai_compatible");
+
+      const isAnthropic =
+        provider === "anthropic" ||
+        baseUrl.includes("anthropic.com") ||
+        this.name.toLowerCase().includes("anthropic");
+      const style: RequestStyle = isAnthropic
+        ? "anthropic_messages"
+        : "openai_chat";
 
       let url = `${baseUrl}/chat/completions`;
       let headers: Record<string, string> = {
         "Content-Type": "application/json",
-        "Authorization": `Bearer ${this.apiKey}`
+        Authorization: `Bearer ${this.apiKey}`
       };
-      let body: any = {
+      let body: Record<string, unknown> = {
         model: this.modelId,
         messages: request.messages,
         stream: true,
@@ -36,12 +63,13 @@ export class OpenAICompatibleBackend implements ModelBackend {
           "x-api-key": this.apiKey,
           "anthropic-version": "2023-06-01"
         };
-        // Extract system prompt if present, map roles to user/assistant only
-        const systemMessage = request.messages.find(m => m.role === "system");
-        const userAssistantMessages = request.messages.filter(m => m.role !== "system");
+        const systemMessage = request.messages.find((m) => m.role === "system");
+        const userAssistantMessages = request.messages.filter(
+          (m) => m.role !== "system"
+        );
         body = {
           model: this.modelId,
-          messages: userAssistantMessages.map(m => ({
+          messages: userAssistantMessages.map((m) => ({
             role: m.role === "assistant" ? "assistant" : "user",
             content: m.content
           })),
@@ -52,11 +80,33 @@ export class OpenAICompatibleBackend implements ModelBackend {
         };
       }
 
-      const response = await fetch(url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body)
-      });
+      if (policy) {
+        applyThinkingToRequestBody({
+          body,
+          style,
+          provider,
+          thinking: policy.thinking,
+          capability: policy.capability,
+          modelId: this.modelId,
+          endpoint: this.endpoint
+        });
+      }
+
+      const controller = new AbortController();
+      const timeoutMs = 90_000;
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+      let response: Response;
+      try {
+        response = await fetch(url, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+          signal: controller.signal
+        });
+      } finally {
+        clearTimeout(timer);
+      }
 
       if (!response.ok) {
         const errorText = await response.text();
@@ -86,20 +136,17 @@ export class OpenAICompatibleBackend implements ModelBackend {
 
           if (cleaned.startsWith("data: ")) {
             try {
-              const data = JSON.parse(cleaned.slice(6));
-              let chunkText = "";
-              if (isAnthropic) {
-                if (data.type === "content_block_delta" && data.delta?.type === "text_delta") {
-                  chunkText = data.delta.text || "";
-                }
-              } else {
-                chunkText = data.choices?.[0]?.delta?.content || "";
+              const data = JSON.parse(cleaned.slice(6)) as Record<string, unknown>;
+              const reasoningText = extractReasoningFromChunk(data, style);
+              const chunkText = extractTextFromChunk(data, style);
+              if (reasoningText) {
+                yield { reasoning: reasoningText, done: false };
               }
               if (chunkText) {
                 yield { text: chunkText, done: false };
               }
-            } catch (e) {
-              // Wait for more data buffer
+            } catch {
+              // incomplete JSON buffer
             }
           }
         }

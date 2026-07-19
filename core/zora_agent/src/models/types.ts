@@ -7,15 +7,27 @@ export interface ModelMessage {
   content: string | ContentPart[];
 }
 
+import type { InferencePolicy } from "./policy";
+
 export interface ModelRequest {
   model: string;
   messages: ModelMessage[];
   temperature?: number;
   stream?: boolean;
+  /** Routing / thinking policy for adapters */
+  policy?: InferencePolicy;
 }
 
 export interface ModelStreamEvent {
   text?: string;
+  /** Visible reasoning summary chunk (not raw CoT). Maps to reasoning.message.delta. */
+  reasoning?: string;
+  /** Structured tool call emitted by the backend (preferred over text markers). */
+  toolCall?: {
+    id?: string;
+    name: string;
+    arguments: unknown;
+  };
   done: boolean;
   error?: string;
 }

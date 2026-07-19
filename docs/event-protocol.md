@@ -1,7 +1,7 @@
 # Zora Event Protocol 方案
 
-日期：2026-05-29  
-状态：v0.1，可交给 coding agent 分阶段实现
+日期：2026-05-29（修订：2026-07-19）  
+状态：v0.1.1 — 在 v0.1 方案上增量对齐 [AG-UI Events](https://docs.ag-ui.com/concepts/events)（Reasoning / Step / 映射补全）；**不推翻原架构**
 
 ## 1. 目标
 
@@ -19,6 +19,7 @@ Zora Event Protocol = AG-UI-compatible profile + Zora custom events + transport 
 - 模型 token 如何流式输出到前端。
 - 工具调用、审批、结果如何同步。
 - Skill 激活和执行过程如何展示。
+- **模型推理摘要（Reasoning）如何按事件展示（禁止客户端伪造「思考中」）**。
 - A2UI/GenUI 动态 UI 如何安全传递。
 - 手机/Web 如何远程指挥桌面节点。
 - 断线重连后如何回放事件。
@@ -238,13 +239,15 @@ MVP command 列表：
 
 | Event | 用途 |
 |---|---|
-| `run.started` | run 已开始 |
+| `run.started` | run 已开始（多轮同 `run_id` 时再次发出，逻辑终态应重置） |
 | `run.status_changed` | 状态变化 |
 | `run.paused` | 暂停 |
 | `run.resumed` | 恢复 |
 | `run.cancelled` | 取消 |
 | `run.completed` | 完成 |
 | `run.failed` | 失败 |
+| `step.started` | 可选：子步骤开始（对齐 AG-UI `STEP_STARTED`） |
+| `step.finished` | 可选：子步骤结束（对齐 AG-UI `STEP_FINISHED`） |
 
 示例：
 
@@ -258,6 +261,8 @@ MVP command 列表：
   }
 }
 ```
+
+`step.*` payload 建议：`{ "step_name": "model_call", "step_id": "step_1" }`。复杂 loop 可选用；MVP 可不发。
 
 ### 8.2 Message 和模型流
 
@@ -284,6 +289,52 @@ MVP command 列表：
     "delta": "我先检查 Downloads 目录。"
   }
 }
+```
+
+UI 约定：`message.delta` 按 `message_id` 拼接；**尚无任何正文时不要渲染空的「生成中」气泡**。
+
+### 8.2.1 Reasoning（推理可见性，对齐 AG-UI）
+
+AG-UI 将原 `THINKING_*` **废弃**，统一为 `REASONING_*`。Zora 用点分名，边界层再映射 SCREAMING_SNAKE。
+
+| Event | AG-UI | 用途 |
+|---|---|---|
+| `reasoning.started` | `REASONING_START` | 开始一段推理上下文 |
+| `reasoning.message.started` | `REASONING_MESSAGE_START` | 开始可展示的推理消息 |
+| `reasoning.message.delta` | `REASONING_MESSAGE_CONTENT` | 推理摘要文本增量（非 raw CoT） |
+| `reasoning.message.completed` | `REASONING_MESSAGE_END` | 推理消息结束 |
+| `reasoning.completed` | `REASONING_END` | 推理上下文结束 |
+| `reasoning.encrypted` | `REASONING_ENCRYPTED_VALUE` | 加密推理态透传；**前端不解密、不展示明文** |
+
+示例：
+
+```json
+{
+  "type": "reasoning.message.delta",
+  "run_id": "run_123",
+  "seq": 10,
+  "payload": {
+    "message_id": "reason_1",
+    "delta": "先确认用户意图，再决定是否调用工具。"
+  }
+}
+```
+
+**产品硬规则（相对 v0.1 明确化）：**
+
+1. **只有** Runtime 发出 `reasoning.*` 时，UI 才展示推理区。
+2. **禁止** Flutter 在无事件时合成「正在思考…」过程卡。
+3. 模型不提供 reasoning stream 时：**不发** 这些事件，时间线保持安静（用户 → 已开始 → 助手 message / tool）。
+4. 展示内容仅为可公开摘要；密文只走 `reasoning.encrypted`。
+
+典型序列：
+
+```text
+reasoning.started
+  → reasoning.message.started
+  → reasoning.message.delta*
+  → reasoning.message.completed
+→ reasoning.completed
 ```
 
 ### 8.3 Tool events
@@ -434,25 +485,43 @@ MVP command 列表：
 
 ## 9. AG-UI Mapping
 
-Zora 使用 AG-UI-compatible 语义：
+Zora 使用 AG-UI-compatible 语义。Wire 继续用 **点分名**；导出/对接 AG-UI client 时转为 **SCREAMING_SNAKE**。
 
-| Zora Event | AG-UI 对应 |
-|---|---|
-| `run.started` | `RUN_STARTED` |
-| `run.completed` | `RUN_FINISHED` |
-| `run.failed` | `RUN_ERROR` |
-| `message.started` | `TEXT_MESSAGE_START` |
-| `message.delta` | `TEXT_MESSAGE_CONTENT` |
-| `message.completed` | `TEXT_MESSAGE_END` |
-| `tool.requested` | `TOOL_CALL_START` |
-| `tool.progress` | `TOOL_CALL_ARGS` / custom |
-| `tool.completed` | `TOOL_CALL_RESULT` |
-| `skill.*` | AG-UI custom |
-| `approval.*` | AG-UI custom / interrupt |
-| `ui.render_requested` | AG-UI custom |
-| `device.*` | AG-UI custom |
+| Zora Event | AG-UI 对应 | 备注 |
+|---|---|---|
+| `run.started` | `RUN_STARTED` | 可选扩展 `parentRunId` / `input`（AG-UI draft） |
+| `run.completed` | `RUN_FINISHED` | 可带 `outcome: success \| interrupt` |
+| `run.failed` | `RUN_ERROR` | `message` / `code` |
+| `step.started` | `STEP_STARTED` | 可选 |
+| `step.finished` | `STEP_FINISHED` | 可选 |
+| `message.started` | `TEXT_MESSAGE_START` | |
+| `message.delta` | `TEXT_MESSAGE_CONTENT` | `delta` 非空 |
+| `message.completed` | `TEXT_MESSAGE_END` | |
+| `tool.requested` | `TOOL_CALL_START` | |
+| `tool.args_delta`（可选） | `TOOL_CALL_ARGS` | 参数流式；MVP 可省略 |
+| `tool.progress` | custom / activity | |
+| `tool.completed` | `TOOL_CALL_END` + `TOOL_CALL_RESULT` | 可合并实现 |
+| `reasoning.started` | `REASONING_START` | 见 §8.2.1；**勿用已废弃 THINKING_*** |
+| `reasoning.message.started` | `REASONING_MESSAGE_START` | |
+| `reasoning.message.delta` | `REASONING_MESSAGE_CONTENT` | |
+| `reasoning.message.completed` | `REASONING_MESSAGE_END` | |
+| `reasoning.completed` | `REASONING_END` | |
+| `reasoning.encrypted` | `REASONING_ENCRYPTED_VALUE` | 客户端透传 |
+| `state.snapshot`（可选） | `STATE_SNAPSHOT` | 后续；MVP 用 replay |
+| `state.delta`（可选） | `STATE_DELTA` | JSON Patch |
+| `activity.*`（可选） | `ACTIVITY_*` | 结构化进度 |
+| `skill.*` | AG-UI `CUSTOM` | `name` = zora 类型 |
+| `approval.*` | AG-UI custom / interrupt | HITL |
+| `ui.render_requested` | AG-UI custom | GenUI |
+| `device.*` | AG-UI custom | |
 
 实现时可以先在 TypeScript 内部使用 Zora event name，边界层再转换 AG-UI event name。这样能保留 Zora 语义，同时兼容 AG-UI 生态。
+
+**过程卡 / 推理区展示原则（与 AG-UI 一致）：**
+
+- 过程卡：来自 **真实** tool / skill / approval / step / activity 事件。
+- 推理区：来自 **真实** `reasoning.*` 事件。
+- 二者都 **不是** 客户端在 `run.started` 后自动填的占位。
 
 ## 10. 传输层
 
@@ -654,13 +723,22 @@ EventStream
 Reducer 负责：
 
 - 拼接 `message.delta`。
-- 更新 run status。
+- 更新 run status；**收到 `run.started` 时清除终态**（支持同 run 多轮）。
 - 更新 tool call 状态。
+- 拼接 / 开关 `reasoning.*`（无事件则不展示推理 UI）。
 - 显示 approval。
 - 渲染 A2UI panel。
 - 合并 device status。
 - 对重复 `event_id` 去重。
 - 检测 seq 缺口并触发 replay。
+
+Timeline 构建约定：
+
+```text
+按 run.started 切 turn
+轮内：用户消息 → 已开始 →（过程卡：仅真实过程事件）→（推理区：仅 reasoning.*）→ 助手消息 → 完成/失败
+禁止：无 reasoning 事件时合成「正在思考…」；禁止空助手气泡占位
+```
 
 ## 16. 分阶段实现计划
 
@@ -754,7 +832,27 @@ Agent prompt：
 Agent prompt：
 
 ```text
-请实现 AG-UI compatibility adapter。保留 ZoraEvent 作为内部事件格式，在边界层提供 AG-UI event mapping。run/message/tool 映射为标准 AG-UI 事件，skill/approval/ui/device 映射为 custom events。
+请实现 AG-UI compatibility adapter。保留 ZoraEvent 作为内部事件格式，在边界层提供 AG-UI event mapping。run/message/tool 映射为标准 AG-UI 事件；reasoning 映射为 REASONING_*；skill/approval/ui/device 映射为 custom events。不要使用已废弃的 THINKING_*。
+```
+
+### Phase E6：Reasoning 事件（AG-UI REASONING_*）
+
+目标：
+
+- Runtime 在模型提供推理摘要时发出 `reasoning.*`。
+- Flutter 仅依据这些事件渲染推理区。
+- 删除/禁止任何客户端合成的 thinking 过程卡。
+
+验收：
+
+- 无 `reasoning.*` 时 timeline **没有**「正在思考…」卡片。
+- 有 `reasoning.message.delta` 时出现可折叠推理摘要，结束后可收起。
+- `reasoning.encrypted` 仅存储透传，不在 UI 展示明文。
+
+Agent prompt：
+
+```text
+请按 docs/event-protocol.md §8.2.1 实现 reasoning 事件：Agent Runtime 在支持时发布 reasoning.started / reasoning.message.* / reasoning.completed；Flutter EventReducer 与 timeline 只消费真实 reasoning 事件。禁止客户端伪造 thinking 过程卡。映射 AG-UI 时使用 REASONING_*，不要使用 THINKING_*。
 ```
 
 ## 17. MVP 范围
@@ -779,6 +877,7 @@ basic AG-UI mapping
 多前端并发编辑
 第三方动态 UI 代码执行
 开放式 event plugin
+强制所有模型都发 reasoning（无则安静）
 ```
 
 ## 18. Coding Agent 全局规则
@@ -791,20 +890,39 @@ basic AG-UI mapping
 必须遵守：
 1. 前端发 command，Agent 回 event，不要让前端直接改 run 内部状态。
 2. 每个事件必须有 event_id、type、seq、created_at、source、scope。
-3. 每个 run 内 seq 必须单调递增。
+3. 每个 run 内 seq 必须单调递增；run.started 应清除逻辑终态以支持多轮。
 4. 工具、审批、skill、policy 相关事件必须写 event_log，关键安全事件也要写 audit_events。
 5. 远程 command 必须签名和加密。
 6. A2UI/GenUI payload 只能渲染注册组件，不能执行代码。
 7. local-only 模式不能通过事件 payload 泄露敏感数据。
 8. Flutter 必须通过 reducer 消费事件，不能到处散落订阅逻辑。
 9. 新事件类型需要补 schema、reducer 和最小验收路径。
+10. 禁止客户端合成 thinking/reasoning UI；推理只展示 reasoning.* 事件内容。
+11. AG-UI 对齐使用 REASONING_*，不要使用已废弃的 THINKING_*。
 ```
 
 ## 19. 外部参考
 
 - AG-UI Overview: https://docs.ag-ui.com/
 - AG-UI Events: https://docs.ag-ui.com/concepts/events
+- AG-UI Reasoning（REASONING_* 取代 THINKING_*）: https://docs.ag-ui.com/concepts/events
 - JSON-RPC 2.0: https://www.jsonrpc.org/specification
 - WebSocket RFC 6455: https://www.rfc-editor.org/rfc/rfc6455
 - Server-Sent Events: https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events
 - Bun WebSocket: https://bun.com/docs/api/websockets
+
+## 20. v0.1.1 修订摘要（相对 v0.1）
+
+在 **不改变** 原文档架构、传输、表结构、E1–E5 阶段与示例的前提下，增量补充：
+
+| 变更 | 说明 |
+|---|---|
+| §8.1 | 补充 `step.started` / `step.finished`；多轮 `run.started` 终态说明 |
+| §8.2 | 空 message 不渲染气泡 |
+| **§8.2.1** | 新增 Reasoning 事件与产品硬规则 |
+| §9 | 扩展 AG-UI 映射（reasoning / step / state / activity）；过程卡展示原则 |
+| §15 | reducer 多轮终态、reasoning、timeline 约定 |
+| **§16 E6** | Reasoning 实现阶段 + agent prompt |
+| §18 | 规则 10–11：禁止合成 thinking；用 REASONING_* |
+
+**未改动：** envelope、command 列表、tool/approval/skill/ui/device、传输层、event_log SQL、E1–E5 目标与验收正文（仅 E5 prompt 补了 reasoning 一句）。

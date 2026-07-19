@@ -1,3 +1,18 @@
+/// 应用入口。
+///
+/// # 本文件包含
+/// - 全局主题相关 [ValueNotifier]（mode / Material You / 取色图）
+/// - `main()`：SharedPreferences 恢复主题、[AgentClient.connect]、[runApp]
+/// - [MyApp]：组装 [ShadApp] + [ZoraAppShell]
+///
+/// # 未来扩展
+/// - 主题 notifier 迁到 `app/theme_controller.dart`，本文件只 bootstrap
+/// - 依赖注入（Provider/Riverpod）在此挂 root，向 shell 注入 ViewModel
+/// - 多窗口 / 深度链接：在此初始化 router
+///
+/// 目录说明见 `lib/README.md`。
+library;
+
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:dynamic_color/dynamic_color.dart';
@@ -7,6 +22,9 @@ import 'agent_client/agent_client.dart';
 import 'theme.dart';
 import 'ui/app_shell.dart';
 
+// ---------------------------------------------------------------------------
+// 全局主题状态（临时放在 main；后续应迁到 app/theme_controller.dart）
+// ---------------------------------------------------------------------------
 final themeModeNotifier = ValueNotifier<ThemeMode>(ThemeMode.dark);
 final userLightSchemeNotifier = ValueNotifier<ColorScheme?>(null);
 final userDarkSchemeNotifier = ValueNotifier<ColorScheme?>(null);

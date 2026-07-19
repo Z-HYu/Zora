@@ -1,0 +1,556 @@
+/// Runs 工作区状态中枢（ViewModel）。
+///
+/// # 本文件包含
+/// - 订阅 [RunRepository.events]（全 app runs 路径应只有这一处订阅）
+/// - 用 [EventReducer] 维护：
+///   - workspace：`runs` / `approvals` 列表
+///   - 每 run 的 [RunTimelineState]
+/// - 选中 run、createRun、resolveApproval、loadTimeline / replay
+///
+/// # 谁消费
+/// - [RunListSidebar]、[RunPage]、[RunTimeline]、[ApprovalsPanel]（经 shell）
+///
+/// # 未来扩展
+/// - 拆 `WorkspaceViewModel`（列表）与 `RunDetailViewModel`（单 run）若本类过大
+/// - 强类型 `RunSummary` / `ApprovalSummary` 替换 `List<dynamic>`
+/// - cancel / pause / resume：加 action 方法并转 Repository
+/// - **禁止**再让 Widget 直接 `AgentClient().events.listen`
+///
+/// 详见 `lib/README.md` §4 事件流。
+library;
+
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+import '../../agent_client/agent_client.dart';
+import 'run_repository.dart';
+import 'widgets/timeline_builder.dart';
+
+/// Owns runs list, approvals list, selection, and per-run timeline state.
+///
+/// All [ZoraEvent] reduction happens here via [EventReducer] — widgets only render.
+class RunViewModel extends ChangeNotifier {
+  RunViewModel({
+    RunRepository? repository,
+    EventReducer reducer = const EventReducer(),
+  })  : _repository = repository ?? RunRepository(),
+        _reducer = reducer;
+
+  final RunRepository _repository;
+  final EventReducer _reducer;
+
+  StreamSubscription<ZoraEvent>? _eventSub;
+  StreamSubscription<bool>? _connSub;
+
+  WorkspaceEventState _workspace = const WorkspaceEventState();
+  final Map<String, RunTimelineState> _timelines = {};
+  String? _selectedRunId;
+  bool _started = false;
+  bool _disposed = false;
+  bool _notifyScheduled = false;
+
+  /// Optimistic event ids (stripped when real server events arrive).
+  final Set<String> _optimisticEventIds = {};
+
+  List<dynamic> get runs => _workspace.runs;
+  List<dynamic> get approvals => _workspace.approvals;
+  String? get selectedRunId => _selectedRunId;
+
+  RunTimelineState timelineFor(String runId) =>
+      _timelines[runId] ?? const RunTimelineState();
+
+  /// Defer [notifyListeners] so callers (e.g. [RunTimeline.initState]) never
+  /// trigger parent [setState] during an active build.
+  void _notifyLater() {
+    if (_disposed || _notifyScheduled) return;
+    _notifyScheduled = true;
+    scheduleMicrotask(() {
+      _notifyScheduled = false;
+      if (_disposed) return;
+      notifyListeners();
+    });
+  }
+
+  void start() {
+    if (_started) return;
+    _started = true;
+
+    _eventSub = _repository.events.listen(_onEvent);
+    _connSub = _repository.connectionStatus.listen((connected) {
+      if (connected) {
+        _repository.fetchRuns();
+        _repository.fetchPendingApprovals();
+      }
+    });
+
+    if (_repository.isConnected) {
+      _repository.fetchRuns();
+      _repository.fetchPendingApprovals();
+    }
+  }
+
+  void _onEvent(ZoraEvent event) {
+    // Replay events only update timeline; coalesce notifies via _notifyLater.
+    if (event.isReplay) {
+      if (_applyTimelineEvent(event)) {
+        _notifyLater();
+      }
+      return;
+    }
+
+    var changed = false;
+
+    final nextWorkspace = _reducer.reduceWorkspace(_workspace, event);
+    if (nextWorkspace != null) {
+      _workspace = nextWorkspace;
+      changed = true;
+    }
+
+    // Lifecycle: refresh lists; auto-select new runs
+    if (event.type == 'run.started') {
+      _repository.fetchRuns();
+      if (event.runId != null) {
+        _selectedRunId = event.runId;
+        changed = true;
+      }
+    } else if (event.type == 'run.completed' ||
+        event.type == 'run.failed' ||
+        event.type == 'run.status_changed') {
+      _repository.fetchRuns();
+    } else if (event.type == 'approval.requested' ||
+        event.type == 'approval.resolved') {
+      _repository.fetchPendingApprovals();
+      _repository.fetchRuns();
+    }
+
+    if (_applyTimelineEvent(event)) {
+      changed = true;
+    }
+
+    if (changed) _notifyLater();
+  }
+
+  bool _applyTimelineEvent(ZoraEvent event) {
+    final runId = event.runId;
+    if (runId == null) return false;
+
+    // Peel optimistic stubs as real server events arrive (avoid flicker/dupes).
+    if (!event.eventId.startsWith('opt_')) {
+      if (event.type == 'run.started') {
+        // Keep optimistic user bubble; only remove optimistic "started".
+        _rebuildTimelineWithout(
+          runId,
+          (e) => e.eventId.startsWith('opt_') && e.type == 'run.started',
+        );
+      } else if (event.type == 'message.delta' ||
+          event.type == 'message.started' ||
+          event.type == 'message.completed') {
+        final payload = event.payload;
+        if (payload is Map && payload['role']?.toString() == 'user') {
+          // Real user message replaces all optimistic stubs for this run.
+          _rebuildTimelineWithout(
+            runId,
+            (e) => e.eventId.startsWith('opt_'),
+          );
+        }
+      }
+    }
+
+    final current = _timelines[runId] ?? const RunTimelineState();
+    final next = _reducer.reduceTimeline(current, event);
+    if (next == null) return false;
+    _timelines[runId] = next;
+    return true;
+  }
+
+  void _rebuildTimelineWithout(
+    String runId,
+    bool Function(ZoraEvent e) removeIf,
+  ) {
+    final current = _timelines[runId];
+    if (current == null) return;
+    final kept = current.events.where((e) => !removeIf(e)).toList();
+    if (kept.length == current.events.length) return;
+
+    var rebuilt = const RunTimelineState();
+    for (final e in kept) {
+      rebuilt = _reducer.reduceTimeline(rebuilt, e) ?? rebuilt;
+    }
+    _timelines[runId] = rebuilt;
+  }
+
+  void selectRun(String? runId) {
+    if (_selectedRunId == runId) return;
+    _selectedRunId = runId;
+    if (runId != null) {
+      _ensureTimelineLoaded(runId);
+    }
+    _notifyLater();
+  }
+
+  /// Prepare timeline for [runId] (safe during widget build/initState).
+  ///
+  /// Keeps already-buffered live/optimistic events. Only requests replay when
+  /// empty (or [forceReplay]). Notifications are always deferred.
+  void loadTimeline(String runId, {bool forceReplay = false}) {
+    final changed = _ensureTimelineLoaded(runId, forceReplay: forceReplay);
+    if (changed || forceReplay) {
+      _notifyLater();
+    }
+  }
+
+  /// Returns true if state changed (cleared buffer / started replay).
+  bool _ensureTimelineLoaded(String runId, {bool forceReplay = false}) {
+    final existing = _timelines[runId];
+    if (!forceReplay && existing != null && existing.events.isNotEmpty) {
+      return false;
+    }
+    // Do not wipe optimistic-only timelines with a destructive clear unless forced.
+    if (forceReplay) {
+      _timelines[runId] = const RunTimelineState();
+      _repository.replayRun(runId);
+      return true;
+    }
+    if (existing == null || existing.events.isEmpty) {
+      _timelines.putIfAbsent(runId, () => const RunTimelineState());
+      // Skip replay for brand-new local runs that have no server history yet;
+      // live stream will fill. Replay is still useful for older runs.
+      final hasOptimisticOnly = existing?.events
+              .every((e) => e.eventId.startsWith('opt_')) ??
+          false;
+      if (!hasOptimisticOnly) {
+        _repository.replayRun(runId);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  String _newLocalId(String prefix) =>
+      '${prefix}_${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}';
+
+  /// Immediately show the user bubble (and optional run.started) before the
+  /// server stream arrives.
+  void _injectOptimisticUserTurn(String runId, String prompt, {required bool isNewRun}) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    var state = _timelines[runId] ?? const RunTimelineState();
+
+    void apply(ZoraEvent e) {
+      _optimisticEventIds.add(e.eventId);
+      state = _reducer.reduceTimeline(state, e) ?? state;
+    }
+
+    // New run, empty timeline, or a follow-up after the previous turn finished:
+    // emit run.started so isTerminal clears and the turn splits correctly.
+    if (isNewRun || state.events.isEmpty || state.isTerminal) {
+      apply(
+        ZoraEvent(
+          eventId: _newLocalId('opt_start'),
+          type: 'run.started',
+          runId: runId,
+          seq: 0,
+          createdAt: now,
+          source: 'system',
+          scope: 'local',
+          payload: {'status': 'running', 'optimistic': true},
+        ),
+      );
+    }
+
+    final msgId = _newLocalId('opt_msg');
+    apply(
+      ZoraEvent(
+        eventId: _newLocalId('opt_ms'),
+        type: 'message.started',
+        runId: runId,
+        seq: 0,
+        createdAt: now + 1,
+        source: 'agent',
+        scope: 'local',
+        payload: {'message_id': msgId, 'role': 'user', 'optimistic': true},
+      ),
+    );
+    apply(
+      ZoraEvent(
+        eventId: _newLocalId('opt_md'),
+        type: 'message.delta',
+        runId: runId,
+        seq: 0,
+        createdAt: now + 2,
+        source: 'agent',
+        scope: 'local',
+        payload: {
+          'message_id': msgId,
+          'role': 'user',
+          'delta': prompt,
+          'optimistic': true,
+        },
+      ),
+    );
+    apply(
+      ZoraEvent(
+        eventId: _newLocalId('opt_mc'),
+        type: 'message.completed',
+        runId: runId,
+        seq: 0,
+        createdAt: now + 3,
+        source: 'agent',
+        scope: 'local',
+        payload: {'message_id': msgId, 'role': 'user', 'optimistic': true},
+      ),
+    );
+
+    _timelines[runId] = state;
+
+    // Ensure workspace list shows this run immediately.
+    final exists = _workspace.runs.any((r) => r is Map && r['id'] == runId);
+    if (!exists) {
+      final title =
+          prompt.trim().length > 30 ? '${prompt.trim().substring(0, 28)}...' : prompt.trim();
+      _workspace = _workspace.copyWith(
+        runs: [
+          {
+            'id': runId,
+            'status': 'running',
+            'title': title,
+            'createdAt': now,
+            'updatedAt': now,
+          },
+          ..._workspace.runs,
+        ],
+      );
+    }
+  }
+
+  void createRun(
+    String prompt, {
+    String? runId,
+    List<Map<String, dynamic>>? input,
+  }) {
+    // Client-generated id so UI can bind timeline before the first server event.
+    final isNew = runId == null && _selectedRunId == null;
+    final effectiveId = runId ?? _selectedRunId ?? _newLocalId('run');
+    final text = prompt.trim().isEmpty ? '（空消息）' : prompt;
+
+    _selectedRunId = effectiveId;
+    _injectOptimisticUserTurn(effectiveId, text, isNewRun: isNew);
+
+    final sent = _repository.createRun(text, runId: effectiveId, input: input);
+    if (!sent) {
+      _injectRunFailed(
+        effectiveId,
+        '未连接到 Agent Runtime（ws://127.0.0.1:8080）。请先 make dev-agent / pnpm dev:agent。',
+      );
+    }
+    _notifyLater();
+  }
+
+  void _injectRunFailed(String runId, String error) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    var state = _timelines[runId] ?? const RunTimelineState();
+    final failed = ZoraEvent(
+      eventId: _newLocalId('opt_fail'),
+      type: 'run.failed',
+      runId: runId,
+      seq: 0,
+      createdAt: now,
+      source: 'system',
+      scope: 'local',
+      payload: {'status': 'failed', 'error': error},
+    );
+    state = _reducer.reduceTimeline(state, failed) ?? state;
+    _timelines[runId] = state;
+  }
+
+  void resolveApproval(String approvalId, String decision) {
+    _repository.resolveApproval(approvalId, decision);
+  }
+
+  String cleanTitle(String? rawTitle) {
+    if (rawTitle == null) return 'Untitled Run';
+    var clean = rawTitle.replaceFirst(RegExp(r'^(清理任务|测试任务):\s*'), '');
+    if ((clean.startsWith('"') && clean.endsWith('"')) ||
+        (clean.startsWith("'") && clean.endsWith("'"))) {
+      if (clean.length >= 2) {
+        clean = clean.substring(1, clean.length - 1);
+      }
+    }
+    return clean.trim();
+  }
+
+  String formatTimeLabel(int? timestamp) {
+    if (timestamp == null) return '';
+    final dt = DateTime.fromMillisecondsSinceEpoch(timestamp);
+    final now = DateTime.now();
+    final diff = now.difference(dt);
+    if (diff.inSeconds < 10) return '1秒前';
+    if (diff.inMinutes < 1) return '刚刚';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}分钟前';
+    if (diff.inHours < 24) return '${diff.inHours}小时前';
+    return '${dt.month}-${dt.day}';
+  }
+
+  /// Snapshot for the session debug panel (current selection + workspace).
+  Map<String, dynamic> debugSnapshot({String? runId}) {
+    final id = runId ?? _selectedRunId;
+    Map<String, dynamic>? runRow;
+    if (id != null) {
+      for (final r in _workspace.runs) {
+        if (r is Map && r['id'] == id) {
+          runRow = Map<String, dynamic>.from(r);
+          break;
+        }
+      }
+    }
+    final timeline = id != null ? timelineFor(id) : const RunTimelineState();
+    final items = id != null ? buildTimelineItems(timeline) : <TimelineItem>[];
+
+    final typeHistogram = <String, int>{};
+    for (final e in timeline.events) {
+      typeHistogram[e.type] = (typeHistogram[e.type] ?? 0) + 1;
+    }
+
+    return {
+      'captured_at': DateTime.now().toIso8601String(),
+      'connection': {
+        'is_connected': _repository.isConnected,
+        // AgentClient is a singleton; surface live flag for debug.
+        'agent_client_connected': AgentClient().isConnected,
+      },
+      'workspace': {
+        'selected_run_id': _selectedRunId,
+        'runs_count': _workspace.runs.length,
+        'approvals_count': _workspace.approvals.length,
+        'runs': _workspace.runs,
+        'approvals': _workspace.approvals,
+        'cached_timeline_run_ids': _timelines.keys.toList(),
+      },
+      'selected_run': {
+        'run_id': id,
+        'run_row': runRow,
+        'title': runRow != null ? cleanTitle(runRow['title']?.toString()) : null,
+        'status': runRow?['status'],
+      },
+      'timeline_state': {
+        'event_count': timeline.events.length,
+        'message_ids': timeline.messages.keys.toList(),
+        'messages': timeline.messages,
+        'pending_approval_ids': timeline.pendingApprovals.keys.toList(),
+        'is_terminal': timeline.isTerminal,
+        'seen_event_ids_count': timeline.seenEventIds.length,
+        'event_type_histogram': typeHistogram,
+      },
+      'events': timeline.events.map((e) => e.toJson()).toList(),
+      'timeline_items': items.map(_timelineItemDebug).toList(),
+    };
+  }
+
+  Map<String, dynamic> _timelineItemDebug(TimelineItem item) {
+    return switch (item) {
+      TimelineUserMessage(:final messageId, :final text, :final createdAt) => {
+          'kind': 'user_message',
+          'message_id': messageId,
+          'text': text,
+          'created_at': createdAt,
+        },
+      TimelineAssistantMessage(
+        :final messageId,
+        :final text,
+        :final createdAt,
+        :final streaming,
+      ) =>
+        {
+          'kind': 'assistant_message',
+          'message_id': messageId,
+          'text': text,
+          'created_at': createdAt,
+          'streaming': streaming,
+        },
+      TimelineMetaStarted(:final createdAt, :final live) => {
+          'kind': 'meta_started',
+          'created_at': createdAt,
+          'live': live,
+        },
+      TimelineMetaCompleted(:final createdAt, :final durationMs) => {
+          'kind': 'meta_completed',
+          'created_at': createdAt,
+          'duration_ms': durationMs,
+        },
+      TimelineMetaFailed(:final createdAt, :final error) => {
+          'kind': 'meta_failed',
+          'created_at': createdAt,
+          'error': error,
+        },
+      TimelineReasoning(
+        :final messageId,
+        :final text,
+        :final createdAt,
+        :final streaming,
+      ) =>
+        {
+          'kind': 'reasoning',
+          'message_id': messageId,
+          'text': text,
+          'created_at': createdAt,
+          'streaming': streaming,
+        },
+      TimelineProcess(
+        :final steps,
+        :final isRunning,
+        :final forceExpand,
+        :final turnKey,
+      ) =>
+        {
+          'kind': 'process',
+          'turn_key': turnKey,
+          'is_running': isRunning,
+          'force_expand': forceExpand,
+          'steps': steps
+              .map(
+                (s) => {
+                  'id': s.id,
+                  'kind': s.kind.name,
+                  'status': s.status.name,
+                  'title': s.title,
+                  'detail': s.detail,
+                  'created_at': s.createdAt,
+                  if (s.approvalId != null) 'approval_id': s.approvalId,
+                },
+              )
+              .toList(),
+        },
+    };
+  }
+
+  String debugSnapshotJson({String? runId, bool pretty = true}) {
+    final map = debugSnapshot(runId: runId);
+    final safe = _jsonSafe(map);
+    return pretty
+        ? const JsonEncoder.withIndent('  ').convert(safe)
+        : jsonEncode(safe);
+  }
+
+  /// Best-effort JSON-safe conversion (payloads may contain odd types).
+  static dynamic _jsonSafe(dynamic value) {
+    if (value == null || value is num || value is String || value is bool) {
+      return value;
+    }
+    if (value is Map) {
+      return value.map((k, v) => MapEntry(k.toString(), _jsonSafe(v)));
+    }
+    if (value is Iterable) {
+      return value.map(_jsonSafe).toList();
+    }
+    return value.toString();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _eventSub?.cancel();
+    _connSub?.cancel();
+    super.dispose();
+  }
+}

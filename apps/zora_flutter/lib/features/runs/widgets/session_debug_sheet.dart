@@ -1,0 +1,693 @@
+/// 会话调试弹窗：展示当前选中 run 的原始数据、事件与 UI 派生项。
+library;
+
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
+
+import '../run_view_model.dart';
+
+/// Opens a multi-tab debug dialog bound to [viewModel] (live updates).
+Future<void> showSessionDebugSheet({
+  required BuildContext context,
+  required RunViewModel viewModel,
+}) async {
+  try {
+    // Touch snapshot once so any crash happens before the route is pushed.
+    viewModel.debugSnapshot();
+
+    if (!context.mounted) return;
+
+    await showDialog<void>(
+      context: context,
+      useRootNavigator: true,
+      barrierDismissible: true,
+      barrierColor: Colors.black54,
+      builder: (ctx) {
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 28, vertical: 28),
+          child: Material(
+            type: MaterialType.transparency,
+            child: ListenableBuilder(
+              listenable: viewModel,
+              builder: (context, _) {
+                return _SessionDebugPanel(
+                  viewModel: viewModel,
+                  onClose: () => Navigator.of(ctx, rootNavigator: true).pop(),
+                );
+              },
+            ),
+          ),
+        );
+      },
+    );
+  } catch (e, st) {
+    debugPrint('showSessionDebugSheet failed: $e\n$st');
+    if (!context.mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text('打开调试面板失败: $e'),
+        duration: const Duration(seconds: 4),
+      ),
+    );
+  }
+}
+
+class _SessionDebugPanel extends StatefulWidget {
+  final RunViewModel viewModel;
+  final VoidCallback onClose;
+
+  const _SessionDebugPanel({
+    required this.viewModel,
+    required this.onClose,
+  });
+
+  @override
+  State<_SessionDebugPanel> createState() => _SessionDebugPanelState();
+}
+
+class _SessionDebugPanelState extends State<_SessionDebugPanel>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabs;
+
+  static const _tabLabels = [
+    '概览',
+    '会话行',
+    '事件',
+    '消息',
+    'UI 项',
+    'JSON',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _tabs = TabController(length: _tabLabels.length, vsync: this);
+  }
+
+  @override
+  void dispose() {
+    _tabs.dispose();
+    super.dispose();
+  }
+
+  Map<String, dynamic> get _snap {
+    try {
+      return widget.viewModel.debugSnapshot();
+    } catch (e, st) {
+      debugPrint('debugSnapshot failed: $e\n$st');
+      return {
+        'error': e.toString(),
+        'captured_at': DateTime.now().toIso8601String(),
+      };
+    }
+  }
+
+  String get _json {
+    try {
+      return widget.viewModel.debugSnapshotJson();
+    } catch (e) {
+      return 'JSON encode failed: $e';
+    }
+  }
+
+  Future<void> _copy(String text, String label) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text('已复制 $label'),
+        duration: const Duration(seconds: 1),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ShadTheme.of(context);
+    final snap = _snap;
+    final runId = (snap['selected_run'] is Map)
+        ? (snap['selected_run'] as Map)['run_id']?.toString()
+        : null;
+
+    return Material(
+      color: theme.colorScheme.background,
+      elevation: 12,
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: Container(
+        width: 720,
+        height: 640,
+        decoration: BoxDecoration(
+          border: Border.all(color: theme.colorScheme.border),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.bug_report_outlined,
+                    size: 18,
+                    color: theme.colorScheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '会话调试',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            color: theme.colorScheme.foreground,
+                          ),
+                        ),
+                        Text(
+                          runId ?? '未选中 run（仍可查看工作区）',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontFamily: 'monospace',
+                            color: theme.colorScheme.mutedForeground,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => _copy(_json, '完整 JSON'),
+                    icon: const Icon(Icons.copy_all_outlined, size: 16),
+                    label: const Text('复制全部'),
+                  ),
+                  IconButton(
+                    onPressed: widget.onClose,
+                    icon: const Icon(Icons.close, size: 18),
+                    tooltip: '关闭',
+                  ),
+                ],
+              ),
+            ),
+            Material(
+              color: theme.colorScheme.background,
+              child: TabBar(
+                controller: _tabs,
+                isScrollable: true,
+                tabAlignment: TabAlignment.start,
+                labelStyle: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+                tabs: [for (final t in _tabLabels) Tab(text: t)],
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: TabBarView(
+                controller: _tabs,
+                children: [
+                  _OverviewTab(snap: snap),
+                  _RunRowTab(snap: snap),
+                  _EventsTab(
+                    events: (snap['events'] as List?) ?? const [],
+                    onCopyEvent: (json) => _copy(json, '事件'),
+                  ),
+                  _MessagesTab(
+                    messages: ((snap['timeline_state'] as Map?)?['messages']
+                            as Map?) ??
+                        const {},
+                  ),
+                  _UiItemsTab(
+                    items: (snap['timeline_items'] as List?) ?? const [],
+                  ),
+                  _JsonTab(
+                    json: _json,
+                    onCopy: () => _copy(_json, '完整 JSON'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─── Tabs ──────────────────────────────────────────────────────────
+
+class _OverviewTab extends StatelessWidget {
+  final Map<String, dynamic> snap;
+  const _OverviewTab({required this.snap});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ShadTheme.of(context);
+    if (snap['error'] != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            '快照失败: ${snap['error']}',
+            style: TextStyle(color: theme.colorScheme.destructive),
+          ),
+        ),
+      );
+    }
+    final conn = snap['connection'] as Map? ?? {};
+    final ws = snap['workspace'] as Map? ?? {};
+    final sel = snap['selected_run'] as Map? ?? {};
+    final tl = snap['timeline_state'] as Map? ?? {};
+    final hist = (tl['event_type_histogram'] as Map?) ?? {};
+    final cached = ((ws['cached_timeline_run_ids'] as List?) ?? const [])
+        .map((e) => e.toString())
+        .join(', ');
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        _Section(
+          title: '建议关注',
+          child: Text(
+            '连接 · run_id/status · 事件数/类型 · messages · UI 项顺序 · is_replay',
+            style: TextStyle(
+              fontSize: 12,
+              height: 1.45,
+              color: theme.colorScheme.mutedForeground,
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        _kv(theme, '采集时间', snap['captured_at']?.toString() ?? '—'),
+        _kv(
+          theme,
+          'WebSocket',
+          (conn['is_connected'] == true ||
+                  conn['agent_client_connected'] == true)
+              ? '已连接'
+              : '未连接',
+        ),
+        _kv(theme, '选中 run', sel['run_id']?.toString() ?? '（无）'),
+        _kv(theme, '标题', sel['title']?.toString() ?? '—'),
+        _kv(theme, 'status（列表行）', sel['status']?.toString() ?? '—'),
+        _kv(theme, '事件数', '${tl['event_count'] ?? 0}'),
+        _kv(theme, '消息条数', '${(tl['message_ids'] as List?)?.length ?? 0}'),
+        _kv(theme, 'terminal', '${tl['is_terminal'] ?? false}'),
+        _kv(theme, 'pending approvals', '${ws['approvals_count'] ?? 0}'),
+        _kv(theme, 'workspace runs', '${ws['runs_count'] ?? 0}'),
+        _kv(theme, '缓存 timeline 的 run', cached.isEmpty ? '—' : cached),
+        const SizedBox(height: 12),
+        _Section(
+          title: '事件类型直方图',
+          child: hist.isEmpty
+              ? Text(
+                  '无事件',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: theme.colorScheme.mutedForeground,
+                  ),
+                )
+              : Column(
+                  children: hist.entries
+                      .map((e) => _kv(theme, e.key.toString(), '${e.value}'))
+                      .toList(),
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+class _RunRowTab extends StatelessWidget {
+  final Map<String, dynamic> snap;
+  const _RunRowTab({required this.snap});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ShadTheme.of(context);
+    final row = (snap['selected_run'] as Map?)?['run_row'];
+    if (row == null) {
+      return Center(
+        child: Text(
+          '未选中会话，或列表中找不到该 run',
+          style: TextStyle(color: theme.colorScheme.mutedForeground),
+        ),
+      );
+    }
+    final map =
+        row is Map ? Map<String, dynamic>.from(row) : <String, dynamic>{'value': row};
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        _Section(
+          title: 'run.list 原始行（workspace）',
+          child: Text(
+            '来自 run.list_response，用于核对侧栏与 timeline 是否脱节。',
+            style: TextStyle(
+              fontSize: 11,
+              color: theme.colorScheme.mutedForeground,
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        ...map.entries.map((e) => _kv(theme, e.key, _fmt(e.value))),
+      ],
+    );
+  }
+}
+
+class _EventsTab extends StatelessWidget {
+  final List events;
+  final void Function(String json) onCopyEvent;
+
+  const _EventsTab({required this.events, required this.onCopyEvent});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ShadTheme.of(context);
+    if (events.isEmpty) {
+      return Center(
+        child: Text(
+          '当前 run 无内存事件（可重新打开会话触发 replay）',
+          style: TextStyle(
+            color: theme.colorScheme.mutedForeground,
+            fontSize: 12,
+          ),
+        ),
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.all(12),
+      itemCount: events.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (context, i) {
+        final e = Map<String, dynamic>.from(events[i] as Map);
+        final type = e['type']?.toString() ?? '?';
+        final seq = e['seq'];
+        final replay = e['is_replay'] == true;
+        return Material(
+          color: theme.colorScheme.muted.withValues(alpha: 0.35),
+          borderRadius: BorderRadius.circular(10),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => onCopyEvent(
+              const JsonEncoder.withIndent('  ').convert(e),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.primary
+                              .withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          'seq $seq',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontFamily: 'monospace',
+                            color: theme.colorScheme.primary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          type,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: theme.colorScheme.foreground,
+                          ),
+                        ),
+                      ),
+                      if (replay)
+                        Text(
+                          'replay',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: theme.colorScheme.mutedForeground,
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'id=${e['event_id']}  src=${e['source']}  t=${e['created_at']}',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontFamily: 'monospace',
+                      color: theme.colorScheme.mutedForeground,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _fmt(e['payload']),
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontFamily: 'monospace',
+                      color: theme.colorScheme.foreground,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _MessagesTab extends StatelessWidget {
+  final Map messages;
+  const _MessagesTab({required this.messages});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ShadTheme.of(context);
+    if (messages.isEmpty) {
+      return Center(
+        child: Text(
+          '无聚合消息（reducer messages map 为空）',
+          style: TextStyle(color: theme.colorScheme.mutedForeground),
+        ),
+      );
+    }
+    final entries = messages.entries.toList();
+    return ListView.separated(
+      padding: const EdgeInsets.all(12),
+      itemCount: entries.length,
+      separatorBuilder: (_, _) => const Divider(height: 16),
+      itemBuilder: (context, i) {
+        final e = entries[i];
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              e.key.toString(),
+              style: TextStyle(
+                fontSize: 11,
+                fontFamily: 'monospace',
+                fontWeight: FontWeight.w600,
+                color: theme.colorScheme.primary,
+              ),
+            ),
+            const SizedBox(height: 4),
+            SelectableText(
+              e.value?.toString() ?? '',
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.4,
+                color: theme.colorScheme.foreground,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _UiItemsTab extends StatelessWidget {
+  final List items;
+  const _UiItemsTab({required this.items});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ShadTheme.of(context);
+    if (items.isEmpty) {
+      return Center(
+        child: Text(
+          '无 UI 派生项',
+          style: TextStyle(color: theme.colorScheme.mutedForeground),
+        ),
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.all(12),
+      itemCount: items.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 6),
+      itemBuilder: (context, i) {
+        final m = Map<String, dynamic>.from(items[i] as Map);
+        final kind = m['kind']?.toString() ?? '?';
+        return Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            border: Border.all(color: theme.colorScheme.border),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${i + 1}.',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: theme.colorScheme.mutedForeground,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '$kind  ${_fmt(m)}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontFamily: 'monospace',
+                    color: theme.colorScheme.foreground,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _JsonTab extends StatelessWidget {
+  final String json;
+  final VoidCallback onCopy;
+  const _JsonTab({required this.json, required this.onCopy});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ShadTheme.of(context);
+    return Column(
+      children: [
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            onPressed: onCopy,
+            icon: const Icon(Icons.copy, size: 14),
+            label: const Text('复制'),
+          ),
+        ),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+            child: SelectableText(
+              json,
+              style: TextStyle(
+                fontSize: 10.5,
+                height: 1.35,
+                fontFamily: 'monospace',
+                color: theme.colorScheme.foreground,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ─── helpers ───────────────────────────────────────────────────────
+
+class _Section extends StatelessWidget {
+  final String title;
+  final Widget child;
+  const _Section({required this.title, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ShadTheme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.bold,
+            color: theme.colorScheme.foreground,
+          ),
+        ),
+        const SizedBox(height: 6),
+        child,
+      ],
+    );
+  }
+}
+
+Widget _kv(ShadThemeData theme, String k, String v) {
+  return Padding(
+    padding: const EdgeInsets.symmetric(vertical: 3),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 140,
+          child: Text(
+            k,
+            style: TextStyle(
+              fontSize: 11,
+              color: theme.colorScheme.mutedForeground,
+            ),
+          ),
+        ),
+        Expanded(
+          child: SelectableText(
+            v,
+            style: TextStyle(
+              fontSize: 11,
+              fontFamily: 'monospace',
+              color: theme.colorScheme.foreground,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+String _fmt(dynamic v) {
+  if (v == null) return 'null';
+  if (v is String) return v;
+  try {
+    return const JsonEncoder.withIndent('  ').convert(v);
+  } catch (_) {
+    return v.toString();
+  }
+}

@@ -1,7 +1,18 @@
+/// 轻量静态页面集合（非 feature 状态页）。
+///
+/// # 本文件包含
+/// - [WelcomeHomeConsole]：无选中 run 时的欢迎区与建议 prompt
+///
+/// # 未来扩展
+/// - 更多「无状态」落地页可放此文件或拆 `ui/pages/`
+/// - 有 ViewModel 的页面请建 `features/<name>/`，不要继续堆进本文件
+/// - 建议词配置化：从 JSON / Remote Config 注入
+library;
+
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
-/// 欢迎主页控制台组件 (Welcome Console)
+/// 欢迎主页控制台（无选中 run 时展示）。
 class WelcomeHomeConsole extends StatelessWidget {
   final ValueChanged<String> onSuggestionClick;
 

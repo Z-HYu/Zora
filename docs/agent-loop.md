@@ -1,7 +1,7 @@
 # Zora Agent Loop 实现方案
 
 日期：2026-06-24  
-状态：v0.1，可交给 coding agent 分阶段实现
+状态：v0.2，核心 loop 已落地（L1–L5 级别 MVP，见 `core/zora_agent/src/agent/`）
 
 ## 1. 目标
 
@@ -372,6 +372,7 @@ available tool specs
 - Tool specs 只暴露本 run 允许的工具。
 - local-only 模式下，不把敏感文件原文放入 cloud backend context。
 - observation 应简短、结构化，避免把工具大输出原样塞回模型。
+- `relevant memory` 的来源、预算与隐私规则见 [Memory 系统方案](memory.md)。
 
 ## 8. Event 要求
 

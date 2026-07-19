@@ -1,0 +1,102 @@
+# Zora Flutter `lib/` 架构说明
+
+> 更完整的规则见仓库根目录 `docs/flutter-architecture-rules.md`。  
+> 本文描述**当前落地结构**、各目录职责，以及**以后该怎么扩展**。
+
+## 1. 一句话原则
+
+```text
+Flutter 只负责 UI、交互与状态展示。
+Agent 编排 / Tool / Policy / Loop 全部在 Bun Runtime（core/zora_agent）。
+```
+
+依赖只能向下：
+
+```text
+Widget (View)
+  → ViewModel
+    → Repository
+      → AgentClient  →  WebSocket  →  Bun Agent
+           ↑
+      EventReducer（唯一把 ZoraEvent 收成 UI 状态的地方）
+```
+
+## 2. 目录地图
+
+```text
+lib/
+├── main.dart                 # 进程入口：主题缓存、连接 Agent、runApp
+├── theme.dart                # 全局主题 / Material You
+├── main.widgetbook.dart      # 组件目录（Widgetbook）
+│
+├── agent_client/             # ★ Runtime 通信边界（禁止在 Widget 里再造一套）
+│   ├── models.dart           # ZoraEvent 等协议模型
+│   ├── event_reducer.dart    # Event → TimelineState / WorkspaceState
+│   └── agent_client.dart     # WebSocket 连接、发 command、收 event 流
+│
+├── features/                 # ★ 按业务域拆分（优先往这里加功能）
+│   ├── runs/                 # 运行 / 对话主工作区
+│   ├── approvals/            # 审批 UI（数据仍由 RunViewModel 工作区状态提供）
+│   ├── skills/               # 技能管理（Page + VM + Repo）
+│   └── settings/             # 设置（Page + VM + Repo）
+│
+├── ui/                       # ★ 壳层与无业务共享组件
+│   ├── app_shell.dart        # 窗口布局：header / rail / 左右栏 / 中栏槽位
+│   ├── pages/pages.dart      # 欢迎页等轻量静态页
+│   └── widgets/              # 仅 chrome / 通用控件；业务组件勿再往这塞
+│
+└── src/rust/                 # flutter_rust_bridge 生成代码（禁止手改）
+```
+
+## 3. 扩展指南（按场景）
+
+| 你想做… | 应该… | 不要… |
+|---------|--------|--------|
+| 新页面（如 Devices） | 建 `features/devices/`：page + view_model + repository | 在 `app_shell` 里堆 setState 业务 |
+| 新事件类型进时间线 | 改 `EventReducer` + `RunTimeline` 渲染分支 | 在 Widget 里 `events.listen` 自己拼状态 |
+| 新 Agent 命令 | `AgentClient` 加方法 → feature Repository 包装 | Widget 直接 `sendCommand` |
+| 新审批交互 | `features/approvals/widgets/` | 在 timeline 里复制一套审批卡逻辑（可复用 panel） |
+| 新共享按钮/徽章 | `ui/widgets/`（无 runId/业务语义） | 把带 `runId` 的组件塞进 ui/widgets |
+| 改主题 | `theme.dart`（未来可迁到 `ui/theme/`） | 在业务页硬编码整套 ThemeData |
+| Native / FRB | 只通过 `src/rust` 生成 API | 手改 `frb_generated*.dart` |
+
+## 4. 事件流（必读）
+
+```text
+Bun 发布 ZoraEvent
+  → AgentClient.events
+  → RunViewModel（订阅一次）
+  → EventReducer.reduceTimeline / reduceWorkspace
+  → notifyListeners
+  → RunTimeline / RunListSidebar / ApprovalsPanel 只读 state 渲染
+```
+
+**禁止**：`RunTimeline`、Sidebar、多个 Page 各自 `AgentClient().events.listen`。
+
+## 5. Feature 内部约定
+
+```text
+features/<name>/
+  <name>_page.dart           # 布局组合
+  <name>_view_model.dart     # ChangeNotifier，无 Widget
+  <name>_repository.dart     # 只谈 AgentClient / 本地存储
+  widgets/                   # 本 feature 专用 UI
+```
+
+- ViewModel 可依赖 Repository，**不可** import 其他 feature 的 widgets。  
+- Feature A 需要 B 的数据：通过上层 shell 注入，或抽到 `agent_client` / 共享 app state（未来 `app/`）。
+
+## 6. 已知后续工作（扩展优先级）
+
+1. Composer 假 terminal 状态 → 绑定 `AgentClient.connectionStatus`  
+2. `theme.dart` → `ui/theme/`；全局 notifier → `app/theme_controller.dart`  
+3. Approvals 乐观更新（resolve 后本地先摘掉，再等 list 刷新）  
+4. 强类型 model 替换 `Map<String, dynamic>` runs/approvals  
+5. `app/router.dart` 替代 bool 导航标志  
+
+## 7. 兼容 re-export
+
+旧路径仍可用，**新代码请用 feature 路径**：
+
+- `ui/widgets/run_timeline.dart` → `features/runs/widgets/run_timeline.dart`  
+- `ui/widgets/left_sidebar.dart` → `features/runs/widgets/run_list_sidebar.dart`  

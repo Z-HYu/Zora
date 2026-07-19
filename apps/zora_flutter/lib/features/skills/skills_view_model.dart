@@ -1,3 +1,10 @@
+/// Skills 页面状态：列表、选中项、toggle 乐观更新。
+///
+/// # 未来扩展
+/// - 搜索 / 按 capability 过滤
+/// - 与 run 激活 skill 高亮联动（只读 RunViewModel 注入，勿循环依赖）
+library;
+
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'skills_repository.dart';

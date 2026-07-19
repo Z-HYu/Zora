@@ -1,0 +1,186 @@
+import type { ContentPart, PrivacyMode } from "../events/protocol";
+import { runRepository } from "../database/repository";
+import {
+  DEFAULT_BUDGETS,
+  createDefaultCounters,
+  newId,
+  type AgentMessage,
+  type Observation,
+  type RunBudgets,
+  type RunState,
+  type RunStatus,
+  type ToolCallRequest
+} from "./state";
+
+export interface CreateRunInput {
+  runId?: string;
+  threadId?: string;
+  userId?: string;
+  deviceId?: string;
+  input: ContentPart[];
+  privacyMode?: PrivacyMode;
+  title?: string;
+  budgets?: Partial<RunBudgets>;
+}
+
+export class RunStore {
+  private runs = new Map<string, RunState>();
+
+  create(input: CreateRunInput): RunState {
+    const now = Date.now();
+    const id = input.runId ?? newId("run");
+    const text =
+      input.input.find((p): p is { type: "text"; text: string } => p.type === "text")?.text ??
+      "";
+    let title = input.title;
+    if (!title) {
+      title = text.trim();
+      if (title.length > 30) title = title.substring(0, 28) + "...";
+    }
+
+    const existing = this.runs.get(id);
+    if (existing) {
+      // Continue conversation on existing run
+      const userMsg: AgentMessage = {
+        id: newId("msg"),
+        role: "user",
+        content: text,
+        createdAt: now
+      };
+      existing.messages.push(userMsg);
+      existing.input = input.input;
+      existing.status = "running";
+      existing.updatedAt = now;
+      existing.error = undefined;
+      existing.pendingApprovalId = undefined;
+      existing.pendingToolCall = undefined;
+      // Reset step counters for a new user turn but keep history
+      existing.counters.steps = 0;
+      existing.counters.modelCalls = 0;
+      existing.counters.toolCalls = 0;
+      existing.counters.startedAt = now;
+      runRepository.updateRunStatus(id, "running");
+      return existing;
+    }
+
+    const state: RunState = {
+      id,
+      threadId: input.threadId ?? newId("thread"),
+      userId: input.userId ?? "user_local",
+      deviceId: input.deviceId ?? "device_local",
+      status: "pending",
+      input: input.input,
+      messages: text
+        ? [
+            {
+              id: newId("msg"),
+              role: "user",
+              content: text,
+              createdAt: now
+            }
+          ]
+        : [],
+      observations: [],
+      privacyMode: input.privacyMode ?? "local_only",
+      budgets: { ...DEFAULT_BUDGETS, ...input.budgets },
+      counters: createDefaultCounters(now),
+      title,
+      createdAt: now,
+      updatedAt: now
+    };
+
+    this.runs.set(id, state);
+    runRepository.createRun(id, state.deviceId, title ?? id, input.input);
+    return state;
+  }
+
+  get(runId: string): RunState | undefined {
+    return this.runs.get(runId);
+  }
+
+  require(runId: string): RunState {
+    const state = this.runs.get(runId);
+    if (!state) throw new Error(`Run not found: ${runId}`);
+    return state;
+  }
+
+  list(): RunState[] {
+    return Array.from(this.runs.values()).sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  update(runId: string, patch: Partial<RunState>): RunState {
+    const state = this.require(runId);
+    Object.assign(state, patch, { updatedAt: Date.now() });
+    this.runs.set(runId, state);
+    return state;
+  }
+
+  setStatus(runId: string, status: RunStatus, error?: string): RunState {
+    const state = this.require(runId);
+    state.status = status;
+    state.updatedAt = Date.now();
+    if (error !== undefined) state.error = error;
+    runRepository.updateRunStatus(runId, status);
+    return state;
+  }
+
+  addMessage(runId: string, message: AgentMessage): void {
+    const state = this.require(runId);
+    state.messages.push(message);
+    state.updatedAt = Date.now();
+  }
+
+  addObservation(runId: string, observation: Observation): void {
+    const state = this.require(runId);
+    state.observations.push(observation);
+    state.updatedAt = Date.now();
+  }
+
+  incrementSteps(runId: string): void {
+    const state = this.require(runId);
+    state.counters.steps += 1;
+    state.updatedAt = Date.now();
+  }
+
+  incrementModelCalls(runId: string): void {
+    const state = this.require(runId);
+    state.counters.modelCalls += 1;
+    state.updatedAt = Date.now();
+  }
+
+  incrementToolCalls(runId: string): void {
+    const state = this.require(runId);
+    state.counters.toolCalls += 1;
+    state.updatedAt = Date.now();
+  }
+
+  setWaitingForApproval(
+    runId: string,
+    approvalId: string,
+    toolCall: ToolCallRequest
+  ): RunState {
+    return this.update(runId, {
+      status: "waiting_for_approval",
+      pendingApprovalId: approvalId,
+      pendingToolCall: toolCall
+    });
+  }
+
+  clearPendingApproval(runId: string): RunState {
+    const state = this.require(runId);
+    state.pendingApprovalId = undefined;
+    state.pendingToolCall = undefined;
+    state.updatedAt = Date.now();
+    return state;
+  }
+
+  /** Hydrate from DB list is UI-only; active loop state is memory-backed. */
+  findByApprovalId(approvalId: string): RunState | undefined {
+    for (const run of this.runs.values()) {
+      if (run.pendingApprovalId === approvalId) return run;
+    }
+    return undefined;
+  }
+}
+
+export const runStore = new RunStore();

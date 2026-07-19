@@ -1,3 +1,15 @@
+/// 最左侧图标导航轨（Home / Skills / Settings）。
+///
+/// # 本文件包含
+/// - 纯 UI 导航项与 active 态
+/// - 所有跳转通过 callback 交给 [ZoraAppShell]
+///
+/// # 未来扩展
+/// - 增加 Devices / Models / Audit 入口：加 icon + callback，shell 负责路由
+/// - 角标（如未读审批）可通过 optional badge 参数扩展
+/// - 保持无业务数据依赖
+library;
+
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 

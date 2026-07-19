@@ -72,6 +72,12 @@ export const modelEndpoints = sqliteTable('model_endpoints', {
   modelId: text('model_id').notNull(),
   isActive: integer('is_active').notNull(), // 0 = inactive, 1 = active
   createdAt: integer('created_at').notNull(),
+  provider: text('provider').notNull().default('openai_compatible'),
+  supportsThinking: integer('supports_thinking').notNull().default(0),
+  supportsDisableThinking: integer('supports_disable_thinking').notNull().default(0),
+  thinkingControl: text('thinking_control').notNull().default('none'),
+  thinkingOffValue: text('thinking_off_value'),
+  defaultThinking: text('default_thinking').notNull().default('off'),
 });
 
 export const skills = sqliteTable('skills', {
