@@ -190,6 +190,21 @@ class RunViewModel extends ChangeNotifier {
     _notifyLater();
   }
 
+  /// Delete a session/run. Clears local timeline cache and selection if needed.
+  void deleteRun(String runId) {
+    if (_selectedRunId == runId) {
+      _selectedRunId = null;
+    }
+    _timelines.remove(runId);
+    // Optimistic remove from workspace list
+    final nextRuns = _workspace.runs
+        .where((r) => !(r is Map && r['id'] == runId))
+        .toList();
+    _workspace = _workspace.copyWith(runs: nextRuns);
+    _repository.deleteRun(runId);
+    _notifyLater();
+  }
+
   /// Prepare timeline for [runId] (safe during widget build/initState).
   ///
   /// Keeps already-buffered live/optimistic events. Only requests replay when

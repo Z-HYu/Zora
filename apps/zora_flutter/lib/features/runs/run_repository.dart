@@ -28,6 +28,8 @@ class RunRepository {
 
   void fetchRuns() => _client.fetchRuns();
 
+  void deleteRun(String runId) => _client.deleteRun(runId);
+
   void fetchPendingApprovals() => _client.fetchPendingApprovals();
 
   void replayRun(String runId) => _client.replayRun(runId);

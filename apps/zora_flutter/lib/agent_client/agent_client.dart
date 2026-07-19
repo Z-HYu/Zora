@@ -171,6 +171,15 @@ class AgentClient {
     );
   }
 
+  void deleteRun(String runId) {
+    sendCommand(
+      type: 'run.delete',
+      actorId: 'user_local',
+      targetDeviceId: 'device_local',
+      payload: {'run_id': runId},
+    );
+  }
+
   void fetchPendingApprovals() {
     sendCommand(
       type: 'approval.list',

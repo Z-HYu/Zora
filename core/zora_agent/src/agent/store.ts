@@ -108,6 +108,12 @@ export class RunStore {
     return Array.from(this.runs.values()).sort((a, b) => b.createdAt - a.createdAt);
   }
 
+  delete(runId: string): boolean {
+    const existed = this.runs.has(runId);
+    this.runs.delete(runId);
+    return existed;
+  }
+
   update(runId: string, patch: Partial<RunState>): RunState {
     const state = this.require(runId);
     Object.assign(state, patch, { updatedAt: Date.now() });

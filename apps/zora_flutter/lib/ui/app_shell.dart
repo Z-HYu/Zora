@@ -280,6 +280,9 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
             });
             _runVm.selectRun(runId);
           },
+          onRunDeleted: (runId) {
+            _runVm.deleteRun(runId);
+          },
           onNewChatTap: () {
             setState(() {
               _isSettingsOpen = false;

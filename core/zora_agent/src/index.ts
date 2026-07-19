@@ -170,6 +170,61 @@ async function handleCommand(ws: any, cmd: { type: string; payload: any }): Prom
       break;
     }
 
+    case "run.delete": {
+      const runId = String(payload.run_id ?? payload.id ?? "");
+      if (!runId) {
+        ws.send(
+          JSON.stringify({
+            schema_version: "zora.event.v1",
+            event_id: `evt_run_del_${Date.now()}`,
+            type: "run.delete_response",
+            seq: 0,
+            created_at: Date.now(),
+            source: "system",
+            scope: "local",
+            payload: {
+              ok: false,
+              error: { code: "INVALID_INPUT", message: "run_id required" }
+            }
+          })
+        );
+        break;
+      }
+      const deleted = runner.deleteRun(runId);
+      // Broadcast updated list to all clients
+      const list = runRepository.getRuns();
+      const listMsg = JSON.stringify({
+        schema_version: "zora.event.v1",
+        event_id: `evt_list_${Date.now()}`,
+        type: "run.list_response",
+        seq: 0,
+        created_at: Date.now(),
+        source: "system",
+        scope: "local",
+        payload: { runs: list }
+      });
+      for (const client of allSockets) {
+        try {
+          client.send(listMsg);
+        } catch {
+          // ignore dead sockets
+        }
+      }
+      ws.send(
+        JSON.stringify({
+          schema_version: "zora.event.v1",
+          event_id: `evt_run_del_${Date.now()}`,
+          type: "run.delete_response",
+          seq: 0,
+          created_at: Date.now(),
+          source: "system",
+          scope: "local",
+          payload: { ok: deleted, run_id: runId }
+        })
+      );
+      break;
+    }
+
     case "events.replay": {
       const { run_id, from_seq } = payload;
       const events = eventRepository.getEventsForRun(run_id, from_seq || 0);

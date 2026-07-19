@@ -49,6 +49,19 @@ export const runRepository = {
       createdAt: r.createdAt,
       updatedAt: r.updatedAt
     }));
+  },
+
+  /** Delete run and related rows (messages, events, tools, approvals, skill activations). */
+  deleteRun(id: string): boolean {
+    const existing = db.select().from(runs).where(eq(runs.id, id)).all();
+    if (existing.length === 0) return false;
+    db.delete(messages).where(eq(messages.runId, id)).run();
+    db.delete(eventLog).where(eq(eventLog.runId, id)).run();
+    db.delete(toolCalls).where(eq(toolCalls.runId, id)).run();
+    db.delete(approvals).where(eq(approvals.runId, id)).run();
+    db.delete(skillActivations).where(eq(skillActivations.runId, id)).run();
+    db.delete(runs).where(eq(runs.id, id)).run();
+    return true;
   }
 };
 

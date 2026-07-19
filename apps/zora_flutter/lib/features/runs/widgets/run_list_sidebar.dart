@@ -23,6 +23,7 @@ class RunListSidebar extends StatefulWidget {
   final bool isSettingsOpen;
   final bool isSkillsOpen;
   final void Function(String) onRunSelected;
+  final void Function(String)? onRunDeleted;
   final VoidCallback onNewChatTap;
   final VoidCallback onSettingsTap;
   final VoidCallback onSkillsTap;
@@ -35,6 +36,7 @@ class RunListSidebar extends StatefulWidget {
     required this.isSettingsOpen,
     required this.isSkillsOpen,
     required this.onRunSelected,
+    this.onRunDeleted,
     required this.onNewChatTap,
     required this.onSettingsTap,
     required this.onSkillsTap,
@@ -441,17 +443,13 @@ class _RunListSidebarState extends State<RunListSidebar> {
     List<dynamic> runs,
   ) {
     final isExpanded = _folderExpanded[key] ?? true;
-    final theme = ShadTheme.of(context);
 
     return Column(
       children: [
         _buildFolderHeader(key, title, runs.length),
         if (isExpanded)
-          Container(
-            margin: const EdgeInsets.only(left: 12, top: 2),
-            decoration: BoxDecoration(
-              border: Border(left: BorderSide(color: theme.colorScheme.border)),
-            ),
+          Padding(
+            padding: const EdgeInsets.only(left: 12, top: 2),
             child: Column(
               children: runs.map((run) => _buildRunItem(run)).toList(),
             ),
@@ -514,6 +512,59 @@ class _RunListSidebarState extends State<RunListSidebar> {
     );
   }
 
+  Future<void> _confirmDeleteRun(dynamic run) async {
+    final id = run['id']?.toString();
+    if (id == null || widget.onRunDeleted == null) return;
+    final title = _cleanTitle(run['title']?.toString());
+    final theme = ShadTheme.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          title: const Text(
+            '确认删除会话？',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          ),
+          content: Text(
+            '将永久删除「$title」及其全部消息与事件记录。\n此操作不可恢复。',
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.45,
+              color: theme.colorScheme.mutedForeground,
+            ),
+          ),
+          actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(
+                '取消',
+                style: TextStyle(color: theme.colorScheme.mutedForeground),
+              ),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(
+                '确认删除',
+                style: TextStyle(
+                  color: theme.colorScheme.destructive,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    if (ok == true && mounted) {
+      widget.onRunDeleted!(id);
+    }
+  }
+
   Widget _buildRunItem(dynamic run) {
     final isSelected = run['id'] == widget.selectedRunId;
     final theme = ShadTheme.of(context);
@@ -521,10 +572,10 @@ class _RunListSidebarState extends State<RunListSidebar> {
     final textNormal = theme.colorScheme.mutedForeground;
     final isHovered = run['id'] == _hoveredRunId;
     final itemBg = isSelected
-        ? theme.colorScheme.primary.withOpacity(0.12)
+        ? theme.colorScheme.primary.withValues(alpha: 0.12)
         : (isHovered
-            ? theme.colorScheme.primary.withOpacity(0.08)
-            : theme.colorScheme.primary.withOpacity(0.0));
+            ? theme.colorScheme.primary.withValues(alpha: 0.08)
+            : theme.colorScheme.primary.withValues(alpha: 0.0));
 
     Color bulletColor;
     switch (run['status']?.toString().toLowerCase()) {
@@ -544,28 +595,26 @@ class _RunListSidebarState extends State<RunListSidebar> {
         bulletColor = Colors.grey;
     }
 
+    // One hover background only (AnimatedContainer). No Material/InkWell splash.
     return MouseRegion(
       onEnter: (_) => setState(() => _hoveredRunId = run['id'] as String),
       onExit: (_) => setState(() => _hoveredRunId = null),
-      child: InkWell(
-        onTap: () {
-          widget.onRunSelected(run['id'] as String);
-        },
-        mouseCursor: SystemMouseCursors.click,
-        borderRadius: BorderRadius.circular(4),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          width: double.infinity,
-          margin: const EdgeInsets.symmetric(vertical: 2),
-          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
-          decoration: BoxDecoration(
-            color: itemBg,
-            borderRadius: BorderRadius.circular(4),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
+      cursor: SystemMouseCursors.click,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        width: double.infinity,
+        margin: const EdgeInsets.symmetric(vertical: 2),
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+        decoration: BoxDecoration(
+          color: itemBg,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => widget.onRunSelected(run['id'] as String),
                 child: Row(
                   children: [
                     Container(
@@ -582,9 +631,8 @@ class _RunListSidebarState extends State<RunListSidebar> {
                         _cleanTitle(run['title']?.toString()),
                         style: TextStyle(
                           fontSize: 11.5,
-                          fontWeight: isSelected
-                              ? FontWeight.bold
-                              : FontWeight.normal,
+                          fontWeight:
+                              isSelected ? FontWeight.w600 : FontWeight.normal,
                           color: isSelected ? textSelected : textNormal,
                         ),
                         maxLines: 1,
@@ -594,7 +642,24 @@ class _RunListSidebarState extends State<RunListSidebar> {
                   ],
                 ),
               ),
-              const SizedBox(width: 4),
+            ),
+            if (isHovered && widget.onRunDeleted != null)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _confirmDeleteRun(run),
+                child: Tooltip(
+                  message: '删除会话',
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 6),
+                    child: Icon(
+                      Icons.delete_outline_rounded,
+                      size: 14,
+                      color: theme.colorScheme.destructive,
+                    ),
+                  ),
+                ),
+              )
+            else
               Text(
                 widget.onFormatTimeLabel(run['createdAt'] as int?),
                 style: TextStyle(
@@ -602,8 +667,7 @@ class _RunListSidebarState extends State<RunListSidebar> {
                   color: theme.colorScheme.mutedForeground,
                 ),
               ),
-            ],
-          ),
+          ],
         ),
       ),
     );

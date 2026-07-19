@@ -3,7 +3,8 @@ import {
   messageRepository,
   toolCallRepository,
   approvalRepository,
-  skillRepository
+  skillRepository,
+  runRepository
 } from "../database/repository";
 import { modelRouter } from "../models/router";
 import { policyEngine } from "../policies/engine";
@@ -80,6 +81,20 @@ export class AgentRunner {
   cancelRun(runId: string): RunState {
     const state = runStore.setStatus(runId, "cancelled");
     return state;
+  }
+
+  /** Cancel in-memory run (if any) and remove from store + DB. */
+  deleteRun(runId: string): boolean {
+    try {
+      const existing = runStore.get(runId);
+      if (existing && existing.status === "running") {
+        runStore.setStatus(runId, "cancelled");
+      }
+    } catch {
+      // ignore
+    }
+    runStore.delete(runId);
+    return runRepository.deleteRun(runId);
   }
 
   async startRun(runId: string): Promise<void> {
