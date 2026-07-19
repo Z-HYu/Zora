@@ -13,6 +13,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
+import 'app_toast.dart';
+
 class RightSidebar extends StatelessWidget {
   final VoidCallback onClose;
 
@@ -23,9 +25,7 @@ class RightSidebar extends StatelessWidget {
 
   void _copyToClipboard(BuildContext context, String text, String label) {
     Clipboard.setData(ClipboardData(text: text));
-    ShadToaster.of(context).show(
-      ShadToast(description: Text('已复制代码段: $label')),
-    );
+    AppToast.success(context, '已复制代码段: $label');
   }
 
   @override

@@ -17,6 +17,8 @@ library;
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
+import '../../../ui/widgets/app_toast.dart';
+
 class RunListSidebar extends StatefulWidget {
   final List<Map<String, dynamic>> runs;
   final String? selectedRunId;
@@ -349,10 +351,10 @@ class _RunListSidebarState extends State<RunListSidebar> {
                     ),
                     InkWell(
                       onTap: () {
-                        ShadToaster.of(context).show(
-                          const ShadToast(
-                            description: Text('正在启动 Zora Plus 订阅通道...'),
-                          ),
+                        AppToast.loading(
+                          context,
+                          '正在启动订阅通道…',
+                          title: 'Zora Plus',
                         );
                       },
                       mouseCursor: SystemMouseCursors.click,

@@ -86,6 +86,35 @@ class ZoraTheme {
           border: ShadBorder.all(color: borderColor, width: 1),
         ),
       ),
+      // Note: ShadToastTheme.offset is used as EdgeInsets.symmetric(h,v) padding
+      // around the toast — values must be non-negative (not a Transform offset).
+      primaryToastTheme: ShadToastTheme(
+        alignment: Alignment.bottomCenter,
+        offset: const Offset(16, 24),
+        duration: const Duration(seconds: 3),
+        radius: BorderRadius.circular(12),
+        border: ShadBorder.all(color: borderColor, width: 1),
+        backgroundColor: cardBg,
+        padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+        shadows: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.08),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+        titleStyle: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+          color: customScheme.foreground,
+        ),
+        descriptionStyle: TextStyle(
+          fontSize: 12.5,
+          height: 1.35,
+          color: customScheme.mutedForeground,
+        ),
+        constraints: const BoxConstraints(minWidth: 280, maxWidth: 360),
+      ),
       textTheme: ShadTextTheme(
         h1: const TextStyle(
           fontSize: 32,
@@ -196,6 +225,34 @@ class ZoraTheme {
         decoration: ShadDecoration(
           border: ShadBorder.all(color: borderColor, width: 1),
         ),
+      ),
+      // offset = outer padding (must be ≥ 0), not Transform offset
+      primaryToastTheme: ShadToastTheme(
+        alignment: Alignment.bottomCenter,
+        offset: const Offset(16, 24),
+        duration: const Duration(seconds: 3),
+        radius: BorderRadius.circular(12),
+        border: ShadBorder.all(color: borderColor, width: 1),
+        backgroundColor: cardBg,
+        padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+        shadows: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.35),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+        ],
+        titleStyle: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+          color: customScheme.foreground,
+        ),
+        descriptionStyle: TextStyle(
+          fontSize: 12.5,
+          height: 1.35,
+          color: customScheme.mutedForeground,
+        ),
+        constraints: const BoxConstraints(minWidth: 280, maxWidth: 360),
       ),
       textTheme: ShadTextTheme(
         h1: const TextStyle(

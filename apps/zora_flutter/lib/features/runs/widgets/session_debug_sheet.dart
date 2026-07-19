@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
+import '../../../ui/widgets/app_toast.dart';
 import '../run_view_model.dart';
 
 /// Opens a multi-tab debug dialog bound to [viewModel] (live updates).
@@ -49,13 +50,7 @@ Future<void> showSessionDebugSheet({
   } catch (e, st) {
     debugPrint('showSessionDebugSheet failed: $e\n$st');
     if (!context.mounted) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    messenger?.showSnackBar(
-      SnackBar(
-        content: Text('打开调试面板失败: $e'),
-        duration: const Duration(seconds: 4),
-      ),
-    );
+    AppToast.error(context, '打开调试面板失败: $e');
   }
 }
 
@@ -120,12 +115,7 @@ class _SessionDebugPanelState extends State<_SessionDebugPanel>
   Future<void> _copy(String text, String label) async {
     await Clipboard.setData(ClipboardData(text: text));
     if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: Text('已复制 $label'),
-        duration: const Duration(seconds: 1),
-      ),
-    );
+    AppToast.success(context, '已复制 $label');
   }
 
   @override

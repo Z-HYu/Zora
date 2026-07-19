@@ -43,7 +43,8 @@ lib/
 ├── ui/                       # ★ 壳层与无业务共享组件
 │   ├── app_shell.dart        # 窗口布局：header / rail / 左右栏 / 中栏槽位
 │   ├── pages/pages.dart      # 欢迎页等轻量静态页
-│   └── widgets/              # 仅 chrome / 通用控件；业务组件勿再往这塞
+│   └── widgets/              # 仅 chrome / 通用控件（含 app_toast.dart）
+│                             # 业务组件（带 runId 等）勿再往这塞
 │
 └── src/rust/                 # flutter_rust_bridge 生成代码（禁止手改）
 ```
@@ -56,8 +57,8 @@ lib/
 | 新事件类型进时间线 | 改 `EventReducer` + `RunTimeline` 渲染分支 | 在 Widget 里 `events.listen` 自己拼状态 |
 | 新 Agent 命令 | `AgentClient` 加方法 → feature Repository 包装 | Widget 直接 `sendCommand` |
 | 新审批交互 | `features/approvals/widgets/` | 在 timeline 里复制一套审批卡逻辑（可复用 panel） |
-| 新共享按钮/徽章 | `ui/widgets/`（无 runId/业务语义） | 把带 `runId` 的组件塞进 ui/widgets |
-| 改主题 | `theme.dart`（未来可迁到 `ui/theme/`） | 在业务页硬编码整套 ThemeData |
+| 新共享按钮/徽章/Toast | `ui/widgets/`（无 runId/业务语义）；Toast 用 [AppToast] | 业务页直接 `ShadToast` / `SnackBar` 各写一套样式 |
+| 改主题 / Toast 全局外观 | `theme.dart` 的 `primaryToastTheme`（未来可迁 `ui/theme/`） | 在业务页硬编码 ThemeData 或零散 toast 样式 |
 | Native / FRB | 只通过 `src/rust` 生成 API | 手改 `frb_generated*.dart` |
 
 ## 4. 事件流（必读）

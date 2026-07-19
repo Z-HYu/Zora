@@ -18,6 +18,7 @@ import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../../main.dart';
+import '../../ui/widgets/app_toast.dart';
 import 'settings_view_model.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -237,15 +238,11 @@ class _SettingsPageState extends State<SettingsPage> {
     final editing = _editingModelId;
 
     if (name.isEmpty || endpoint.isEmpty || modelId.isEmpty) {
-      ShadToaster.of(context).show(
-        const ShadToast(description: Text('请填写名称、接口地址与模型 ID。')),
-      );
+      AppToast.info(context, '请填写名称、接口地址与模型 ID。');
       return;
     }
     if (provider != 'mock' && apiKey.isEmpty && editing == null) {
-      ShadToaster.of(context).show(
-        const ShadToast(description: Text('请填写 API Key。')),
-      );
+      AppToast.info(context, '请填写 API Key。');
       return;
     }
 
@@ -270,18 +267,13 @@ class _SettingsPageState extends State<SettingsPage> {
     final editing = _editingModelId;
 
     if (name.isEmpty || endpoint.isEmpty || modelId.isEmpty) {
-      ShadToaster.of(context).show(
-        const ShadToast(description: Text('请填写所有必要字段。')),
-      );
+      AppToast.info(context, '请填写所有必要字段。');
       return;
     }
     if (!_viewModel.testPassed || _viewModel.probeId == null) {
-      ShadToaster.of(context).show(
-        ShadToast(
-          description: Text(
-            editing != null ? '请先点击「测试」并通过后再保存。' : '请先点击「测试」并通过后再添加。',
-          ),
-        ),
+      AppToast.info(
+        context,
+        editing != null ? '请先点击「测试」并通过后再保存。' : '请先点击「测试」并通过后再添加。',
       );
       return;
     }
@@ -295,9 +287,7 @@ class _SettingsPageState extends State<SettingsPage> {
         modelId: modelId,
         provider: provider,
       );
-      ShadToaster.of(context).show(
-        ShadToast(description: Text('正在保存模型 "$name"...')),
-      );
+      AppToast.loading(context, '正在保存模型 "$name"...');
       _cancelEdit();
     } else {
       _viewModel.addModel(
@@ -307,9 +297,7 @@ class _SettingsPageState extends State<SettingsPage> {
         modelId: modelId,
         provider: provider,
       );
-      ShadToaster.of(context).show(
-        ShadToast(description: Text('正在添加模型 "$name"...')),
-      );
+      AppToast.loading(context, '正在添加模型 "$name"...');
     }
   }
 
