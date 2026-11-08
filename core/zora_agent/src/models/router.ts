@@ -27,6 +27,34 @@ function rowToCapability(r: typeof modelEndpoints.$inferSelect): ModelCapability
 }
 
 export const modelRouter = {
+  getBackend(id?: string): ModelBackend {
+    if (!id) return this.getActiveBackend();
+    if (id === "mock-backend") return new MockBackend();
+    const row = db.select().from(modelEndpoints).where(eq(modelEndpoints.id, id)).all()[0];
+    if (!row) return this.getActiveBackend();
+    if (row.provider === "mock" || row.endpoint === "local") return new MockBackend();
+    return new OpenAICompatibleBackend(
+      row.id,
+      row.name,
+      row.endpoint,
+      row.apiKey,
+      row.modelId,
+      (row.provider as ModelProvider) || "openai_compatible"
+    );
+  },
+
+  getCapability(id?: string): ModelCapability {
+    if (!id) return this.getActiveCapability();
+    if (id === "mock-backend") return mergeCapability({ provider: "mock" });
+    const row = db.select().from(modelEndpoints).where(eq(modelEndpoints.id, id)).all()[0];
+    return row ? rowToCapability(row) : this.getActiveCapability();
+  },
+
+  hasBackend(id: string): boolean {
+    if (id === "mock-backend") return true;
+    return db.select().from(modelEndpoints).where(eq(modelEndpoints.id, id)).all().length > 0;
+  },
+
   getBackends(): ModelBackend[] {
     const list: ModelBackend[] = [new MockBackend()];
     const rows = db.select().from(modelEndpoints).all();

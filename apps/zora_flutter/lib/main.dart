@@ -31,6 +31,42 @@ final userDarkSchemeNotifier = ValueNotifier<ColorScheme?>(null);
 final userSelectedImagePathNotifier = ValueNotifier<String?>(null);
 final useMaterialYouNotifier = ValueNotifier<bool>(true);
 
+/// 从本地图片提取 Material You 浅/深配色并写入全局 notifier。
+///
+/// 返回是否成功。失败时不修改现有 scheme（路径也不会写入）。
+Future<bool> applyMaterialYouFromImagePath(String imagePath) async {
+  try {
+    final file = File(imagePath);
+    if (!await file.exists()) {
+      debugPrint('Material You image not found: $imagePath');
+      return false;
+    }
+    final provider = FileImage(file);
+    final lightScheme = await ColorScheme.fromImageProvider(
+      provider: provider,
+      brightness: Brightness.light,
+    );
+    final darkScheme = await ColorScheme.fromImageProvider(
+      provider: provider,
+      brightness: Brightness.dark,
+    );
+    userLightSchemeNotifier.value = lightScheme;
+    userDarkSchemeNotifier.value = darkScheme;
+    userSelectedImagePathNotifier.value = imagePath;
+    return true;
+  } catch (e) {
+    debugPrint('Failed to extract color scheme from image: $e');
+    return false;
+  }
+}
+
+/// 清除用户自定义取色图与配色。
+void clearMaterialYouImage() {
+  userLightSchemeNotifier.value = null;
+  userDarkSchemeNotifier.value = null;
+  userSelectedImagePathNotifier.value = null;
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -48,24 +84,9 @@ Future<void> main() async {
   // 2. 加载图片并提取 Material You 配色
   final imagePath = prefs.getString('user_image_path');
   if (imagePath != null && imagePath.isNotEmpty) {
-    try {
-      final file = File(imagePath);
-      if (await file.exists()) {
-        final provider = FileImage(file);
-        final lightScheme = await ColorScheme.fromImageProvider(
-          provider: provider,
-          brightness: Brightness.light,
-        );
-        final darkScheme = await ColorScheme.fromImageProvider(
-          provider: provider,
-          brightness: Brightness.dark,
-        );
-        userLightSchemeNotifier.value = lightScheme;
-        userDarkSchemeNotifier.value = darkScheme;
-        userSelectedImagePathNotifier.value = imagePath;
-      }
-    } catch (e) {
-      debugPrint('Failed to restore custom color scheme from cache: $e');
+    final ok = await applyMaterialYouFromImagePath(imagePath);
+    if (!ok) {
+      debugPrint('Failed to restore custom color scheme from cache');
     }
   }
 

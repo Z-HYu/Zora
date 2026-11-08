@@ -34,6 +34,15 @@ class RunRepository {
 
   void replayRun(String runId) => _client.replayRun(runId);
 
+  void fetchModels() => _client.fetchModels();
+
+  void pauseRun(String runId) => _client.pauseRun(runId);
+
+  void resumeRun(String runId) => _client.resumeRun(runId);
+
+  void setRunModel(String runId, String modelId) =>
+      _client.setRunModel(runId, modelId);
+
   bool createRun(
     String prompt, {
     String? runId,

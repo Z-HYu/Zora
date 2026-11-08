@@ -80,6 +80,8 @@ export interface RunState {
   pendingApprovalId?: string;
   pendingToolCall?: ToolCallRequest;
   privacyMode: PrivacyMode;
+  /** Model pinned to this conversation. Undefined follows the global default. */
+  modelId?: string;
   budgets: RunBudgets;
   counters: RunCounters;
   error?: string;

@@ -35,8 +35,8 @@ class RunViewModel extends ChangeNotifier {
   RunViewModel({
     RunRepository? repository,
     EventReducer reducer = const EventReducer(),
-  })  : _repository = repository ?? RunRepository(),
-        _reducer = reducer;
+  }) : _repository = repository ?? RunRepository(),
+       _reducer = reducer;
 
   final RunRepository _repository;
   final EventReducer _reducer;
@@ -46,6 +46,7 @@ class RunViewModel extends ChangeNotifier {
 
   WorkspaceEventState _workspace = const WorkspaceEventState();
   final Map<String, RunTimelineState> _timelines = {};
+  List<Map<String, dynamic>> _models = const [];
   String? _selectedRunId;
   bool _started = false;
   bool _disposed = false;
@@ -56,6 +57,7 @@ class RunViewModel extends ChangeNotifier {
 
   List<dynamic> get runs => _workspace.runs;
   List<dynamic> get approvals => _workspace.approvals;
+  List<Map<String, dynamic>> get models => List.unmodifiable(_models);
   String? get selectedRunId => _selectedRunId;
 
   RunTimelineState timelineFor(String runId) =>
@@ -82,12 +84,14 @@ class RunViewModel extends ChangeNotifier {
       if (connected) {
         _repository.fetchRuns();
         _repository.fetchPendingApprovals();
+        _repository.fetchModels();
       }
     });
 
     if (_repository.isConnected) {
       _repository.fetchRuns();
       _repository.fetchPendingApprovals();
+      _repository.fetchModels();
     }
   }
 
@@ -101,6 +105,19 @@ class RunViewModel extends ChangeNotifier {
     }
 
     var changed = false;
+
+    if (event.type == 'model.list_response' && event.payload is Map) {
+      final entries = (event.payload as Map)['models'];
+      if (entries is List) {
+        _models = entries
+            .whereType<Map>()
+            .map((model) => Map<String, dynamic>.from(model))
+            .toList(growable: false);
+        changed = true;
+      }
+    }
+
+    if (_applyRunPatch(event)) changed = true;
 
     final nextWorkspace = _reducer.reduceWorkspace(_workspace, event);
     if (nextWorkspace != null) {
@@ -132,6 +149,32 @@ class RunViewModel extends ChangeNotifier {
     if (changed) _notifyLater();
   }
 
+  bool _applyRunPatch(ZoraEvent event) {
+    final runId = event.runId;
+    if (runId == null || event.payload is! Map) return false;
+    if (event.type != 'run.status_changed' &&
+        event.type != 'run.model_changed') {
+      return false;
+    }
+
+    final index = _workspace.runs.indexWhere(
+      (run) => run is Map && run['id']?.toString() == runId,
+    );
+    if (index < 0) return false;
+
+    final updated = Map<String, dynamic>.from(_workspace.runs[index] as Map);
+    final payload = Map<String, dynamic>.from(event.payload as Map);
+    if (event.type == 'run.status_changed') {
+      updated['status'] = payload['status'];
+    } else {
+      updated['modelId'] = payload['model_id'];
+    }
+    updated['updatedAt'] = event.createdAt;
+    final nextRuns = [..._workspace.runs]..[index] = updated;
+    _workspace = _workspace.copyWith(runs: nextRuns);
+    return true;
+  }
+
   bool _applyTimelineEvent(ZoraEvent event) {
     final runId = event.runId;
     if (runId == null) return false;
@@ -150,10 +193,7 @@ class RunViewModel extends ChangeNotifier {
         final payload = event.payload;
         if (payload is Map && payload['role']?.toString() == 'user') {
           // Real user message replaces all optimistic stubs for this run.
-          _rebuildTimelineWithout(
-            runId,
-            (e) => e.eventId.startsWith('opt_'),
-          );
+          _rebuildTimelineWithout(runId, (e) => e.eventId.startsWith('opt_'));
         }
       }
     }
@@ -205,6 +245,18 @@ class RunViewModel extends ChangeNotifier {
     _notifyLater();
   }
 
+  void pauseRun(String runId) {
+    _repository.pauseRun(runId);
+  }
+
+  void resumeRun(String runId) {
+    _repository.resumeRun(runId);
+  }
+
+  void setRunModel(String runId, String modelId) {
+    _repository.setRunModel(runId, modelId);
+  }
+
   /// Prepare timeline for [runId] (safe during widget build/initState).
   ///
   /// Keeps already-buffered live/optimistic events. Only requests replay when
@@ -232,9 +284,8 @@ class RunViewModel extends ChangeNotifier {
       _timelines.putIfAbsent(runId, () => const RunTimelineState());
       // Skip replay for brand-new local runs that have no server history yet;
       // live stream will fill. Replay is still useful for older runs.
-      final hasOptimisticOnly = existing?.events
-              .every((e) => e.eventId.startsWith('opt_')) ??
-          false;
+      final hasOptimisticOnly =
+          existing?.events.every((e) => e.eventId.startsWith('opt_')) ?? false;
       if (!hasOptimisticOnly) {
         _repository.replayRun(runId);
       }
@@ -248,7 +299,11 @@ class RunViewModel extends ChangeNotifier {
 
   /// Immediately show the user bubble (and optional run.started) before the
   /// server stream arrives.
-  void _injectOptimisticUserTurn(String runId, String prompt, {required bool isNewRun}) {
+  void _injectOptimisticUserTurn(
+    String runId,
+    String prompt, {
+    required bool isNewRun,
+  }) {
     final now = DateTime.now().millisecondsSinceEpoch;
     var state = _timelines[runId] ?? const RunTimelineState();
 
@@ -322,8 +377,9 @@ class RunViewModel extends ChangeNotifier {
     // Ensure workspace list shows this run immediately.
     final exists = _workspace.runs.any((r) => r is Map && r['id'] == runId);
     if (!exists) {
-      final title =
-          prompt.trim().length > 30 ? '${prompt.trim().substring(0, 28)}...' : prompt.trim();
+      final title = prompt.trim().length > 30
+          ? '${prompt.trim().substring(0, 28)}...'
+          : prompt.trim();
       _workspace = _workspace.copyWith(
         runs: [
           {
@@ -445,7 +501,9 @@ class RunViewModel extends ChangeNotifier {
       'selected_run': {
         'run_id': id,
         'run_row': runRow,
-        'title': runRow != null ? cleanTitle(runRow['title']?.toString()) : null,
+        'title': runRow != null
+            ? cleanTitle(runRow['title']?.toString())
+            : null,
         'status': runRow?['status'],
       },
       'timeline_state': {
@@ -465,11 +523,11 @@ class RunViewModel extends ChangeNotifier {
   Map<String, dynamic> _timelineItemDebug(TimelineItem item) {
     return switch (item) {
       TimelineUserMessage(:final messageId, :final text, :final createdAt) => {
-          'kind': 'user_message',
-          'message_id': messageId,
-          'text': text,
-          'created_at': createdAt,
-        },
+        'kind': 'user_message',
+        'message_id': messageId,
+        'text': text,
+        'created_at': createdAt,
+      },
       TimelineAssistantMessage(
         :final messageId,
         :final text,
@@ -484,20 +542,20 @@ class RunViewModel extends ChangeNotifier {
           'streaming': streaming,
         },
       TimelineMetaStarted(:final createdAt, :final live) => {
-          'kind': 'meta_started',
-          'created_at': createdAt,
-          'live': live,
-        },
+        'kind': 'meta_started',
+        'created_at': createdAt,
+        'live': live,
+      },
       TimelineMetaCompleted(:final createdAt, :final durationMs) => {
-          'kind': 'meta_completed',
-          'created_at': createdAt,
-          'duration_ms': durationMs,
-        },
+        'kind': 'meta_completed',
+        'created_at': createdAt,
+        'duration_ms': durationMs,
+      },
       TimelineMetaFailed(:final createdAt, :final error) => {
-          'kind': 'meta_failed',
-          'created_at': createdAt,
-          'error': error,
-        },
+        'kind': 'meta_failed',
+        'created_at': createdAt,
+        'error': error,
+      },
       TimelineReasoning(
         :final messageId,
         :final text,

@@ -563,9 +563,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     ShadButton.outline(
                       size: ShadButtonSize.sm,
                       onPressed: () {
-                        userLightSchemeNotifier.value = null;
-                        userDarkSchemeNotifier.value = null;
-                        userSelectedImagePathNotifier.value = null;
+                        clearMaterialYouImage();
                       },
                       child: const Text('清除'),
                     ),
@@ -578,12 +576,26 @@ class _SettingsPageState extends State<SettingsPage> {
                         final result = await FilePicker.pickFiles(
                           type: FileType.image,
                         );
-                        if (result != null && result.files.single.path != null) {
-                          userSelectedImagePathNotifier.value = result.files.single.path;
+                        final path = result?.files.single.path;
+                        if (path == null) return;
+
+                        final ok = await applyMaterialYouFromImagePath(path);
+                        if (!context.mounted) return;
+                        if (ok) {
+                          // 确保取色结果能立刻生效
+                          if (!useMaterialYouNotifier.value) {
+                            useMaterialYouNotifier.value = true;
+                          }
+                          AppToast.success(context, '已根据图片更新主题配色');
+                        } else {
+                          AppToast.error(context, '无法从该图片提取配色，请换一张试试');
                         }
                       } catch (e) {
                         if (kDebugMode) {
                           print('Error picking wallpaper: $e');
+                        }
+                        if (context.mounted) {
+                          AppToast.error(context, '选择图片失败: $e');
                         }
                       }
                     },

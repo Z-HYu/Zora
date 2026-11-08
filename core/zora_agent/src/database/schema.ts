@@ -6,6 +6,7 @@ export const runs = sqliteTable('runs', {
   status: text('status').notNull(),
   title: text('title'),
   inputJson: text('input_json').notNull(),
+  modelId: text('model_id'),
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
 });
@@ -102,4 +103,3 @@ export const skillActivations = sqliteTable('skill_activations', {
   createdAt: integer('created_at').notNull(),
   completedAt: integer('completed_at'),
 });
-

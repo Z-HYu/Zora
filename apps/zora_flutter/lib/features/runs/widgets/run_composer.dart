@@ -1,4 +1,4 @@
-/// 底部指令输入区：附件、发送、装饰性 terminal 状态条。
+/// 底部指令输入区：附件与发送。
 ///
 /// # 本文件包含
 /// - 文本输入 + 多文件选择预览
@@ -6,7 +6,6 @@
 /// - [RunComposerState.setPrompt]：欢迎页建议词回填
 ///
 /// # 未来扩展
-/// - 顶部假 shell 状态改为绑定 `connectionStatus` / 设备名
 /// - 支持语音：[VoiceInputWidget] 结果写入 controller
 /// - 草稿持久化、@文件 提及：状态放本 State 或抽 ComposerViewModel
 /// - 提交策略（隐私模式 allow_cloud）应从 Settings 注入，勿写死在 AgentClient  alone
@@ -27,11 +26,7 @@ class RunComposer extends StatefulWidget {
   final RunViewModel viewModel;
   final TextEditingController? controller;
 
-  const RunComposer({
-    super.key,
-    required this.viewModel,
-    this.controller,
-  });
+  const RunComposer({super.key, required this.viewModel, this.controller});
 
   @override
   State<RunComposer> createState() => RunComposerState();
@@ -105,18 +100,14 @@ class RunComposerState extends State<RunComposer>
     final inputList = <Map<String, dynamic>>[
       {'type': 'text', 'text': prompt},
       ..._selectedFiles.map(
-        (f) => {
-          'type': 'file',
-          'name': f.name,
-          'path': f.path,
-          'size': f.size,
-        },
+        (f) => {'type': 'file', 'name': f.name, 'path': f.path, 'size': f.size},
       ),
     ];
 
     if (_selectedFiles.isNotEmpty) {
-      final fileInfo =
-          _selectedFiles.map((f) => '- ${f.name} (路径: ${f.path})').join('\n');
+      final fileInfo = _selectedFiles
+          .map((f) => '- ${f.name} (路径: ${f.path})')
+          .join('\n');
       prompt = '$prompt\n\n【已上传文件】:\n$fileInfo';
     }
 
@@ -143,7 +134,6 @@ class RunComposerState extends State<RunComposer>
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
     final areaBg = theme.colorScheme.card;
-    final terminalBg = theme.colorScheme.background;
     final borderColor = theme.colorScheme.border;
 
     return Container(
@@ -154,74 +144,6 @@ class RunComposerState extends State<RunComposer>
       ),
       child: Column(
         children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: terminalBg,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: borderColor),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        'Shell status: main [!]',
-                        style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 10,
-                          color: theme.colorScheme.mutedForeground,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        'zora_flutter Engine Terminal',
-                        style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 10,
-                          color: theme.colorScheme.primary,
-                          fontWeight: FontWeight.bold,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  '\$ git push origin main (100% complete)',
-                  style: TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 11,
-                    color: Colors.green,
-                  ),
-                ),
-                const Text(
-                  '\$ zora-node-agent --sandbox=active',
-                  style: TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 11,
-                    color: Colors.grey,
-                  ),
-                ),
-                Text(
-                  '✔ node online | device mapping verified',
-                  style: TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 10,
-                    color: theme.colorScheme.mutedForeground,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
@@ -310,7 +232,8 @@ class RunComposerState extends State<RunComposer>
                                           style: TextStyle(
                                             fontSize: 9,
                                             color: theme
-                                                .colorScheme.mutedForeground,
+                                                .colorScheme
+                                                .mutedForeground,
                                           ),
                                         ),
                                       ],
@@ -330,7 +253,8 @@ class RunComposerState extends State<RunComposer>
                                             Icons.close_rounded,
                                             size: 14,
                                             color: theme
-                                                .colorScheme.mutedForeground,
+                                                .colorScheme
+                                                .mutedForeground,
                                           ),
                                         ),
                                       ),
@@ -362,16 +286,16 @@ class RunComposerState extends State<RunComposer>
                               controller: _controller,
                               onSubmitted: (_) => _submit(),
                               decoration: const InputDecoration(
-                                hintText:
-                                    '输入指令，Agent 会直接加载到左侧树状项目与历史中...',
+                                hintText: '给 Zora 发送消息…',
                                 hintStyle: TextStyle(
                                   fontSize: 12,
                                   color: Colors.grey,
                                 ),
                                 border: InputBorder.none,
                                 isDense: true,
-                                contentPadding:
-                                    EdgeInsets.symmetric(vertical: 8),
+                                contentPadding: EdgeInsets.symmetric(
+                                  vertical: 8,
+                                ),
                               ),
                               style: TextStyle(
                                 fontSize: 12,
@@ -383,18 +307,24 @@ class RunComposerState extends State<RunComposer>
                           ScaleTransition(
                             scale: TweenSequence<double>([
                               TweenSequenceItem(
-                                tween: Tween<double>(begin: 1.0, end: 0.86)
-                                    .chain(CurveTween(curve: Curves.easeOut)),
+                                tween: Tween<double>(
+                                  begin: 1.0,
+                                  end: 0.86,
+                                ).chain(CurveTween(curve: Curves.easeOut)),
                                 weight: 40,
                               ),
                               TweenSequenceItem(
-                                tween: Tween<double>(begin: 0.86, end: 1.08)
-                                    .chain(CurveTween(curve: Curves.easeOut)),
+                                tween: Tween<double>(
+                                  begin: 0.86,
+                                  end: 1.08,
+                                ).chain(CurveTween(curve: Curves.easeOut)),
                                 weight: 35,
                               ),
                               TweenSequenceItem(
-                                tween: Tween<double>(begin: 1.08, end: 1.0)
-                                    .chain(CurveTween(curve: Curves.easeOut)),
+                                tween: Tween<double>(
+                                  begin: 1.08,
+                                  end: 1.0,
+                                ).chain(CurveTween(curve: Curves.easeOut)),
                                 weight: 25,
                               ),
                             ]).animate(_sendPulse),
@@ -404,14 +334,16 @@ class RunComposerState extends State<RunComposer>
                               height: 32,
                               decoration: BoxDecoration(
                                 color: _sending
-                                    ? theme.colorScheme.primary
-                                        .withValues(alpha: 0.75)
+                                    ? theme.colorScheme.primary.withValues(
+                                        alpha: 0.75,
+                                      )
                                     : theme.colorScheme.primary,
                                 shape: BoxShape.circle,
                                 boxShadow: [
                                   BoxShadow(
-                                    color: theme.colorScheme.primary
-                                        .withValues(alpha: 0.35),
+                                    color: theme.colorScheme.primary.withValues(
+                                      alpha: 0.35,
+                                    ),
                                     blurRadius: _sending ? 12 : 6,
                                     offset: const Offset(0, 2),
                                   ),

@@ -246,6 +246,7 @@ async function handleCommand(ws: any, cmd: { type: string; payload: any }): Prom
           threadId: payload.thread_id,
           input: inputParts,
           privacyMode,
+          modelId: payload.model_id ? String(payload.model_id) : undefined,
           deviceId: payload.device_id || "device_local"
         });
 
@@ -309,6 +310,51 @@ async function handleCommand(ws: any, cmd: { type: string; payload: any }): Prom
         );
       } catch (err) {
         console.error("cancel failed:", err);
+      }
+      break;
+    }
+
+    case "run.pause": {
+      const runId = String(payload.run_id ?? "");
+      if (!runId) break;
+      bindSocket(runId, ws);
+      try {
+        const state = runner.pauseRun(runId);
+        await eventBus.publish(
+          "run.status_changed",
+          { status: "paused" },
+          { runId, threadId: state.threadId, source: "system" }
+        );
+      } catch (err) {
+        console.error("pause failed:", err);
+      }
+      break;
+    }
+
+    case "run.resume": {
+      const runId = String(payload.run_id ?? "");
+      if (!runId) break;
+      bindSocket(runId, ws);
+      void runner.resumeRun(runId).catch((err) => {
+        console.error("resume failed:", err);
+      });
+      break;
+    }
+
+    case "run.model.set": {
+      const runId = String(payload.run_id ?? "");
+      const modelId = String(payload.model_id ?? "");
+      if (!runId || !modelId) break;
+      bindSocket(runId, ws);
+      try {
+        const state = runner.setRunModel(runId, modelId);
+        await eventBus.publish(
+          "run.model_changed",
+          { model_id: modelId },
+          { runId, threadId: state.threadId, source: "system" }
+        );
+      } catch (err) {
+        console.error("model selection failed:", err);
       }
       break;
     }

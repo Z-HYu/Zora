@@ -37,6 +37,53 @@ class RunDetailPane extends StatelessWidget {
     return null;
   }
 
+  Color _statusColor(String status) {
+    switch (status) {
+      case 'running':
+        return Colors.blue;
+      case 'paused':
+        return Colors.orange;
+      case 'waiting_for_approval':
+        return Colors.amber.shade700;
+      case 'failed':
+        return Colors.red;
+      case 'completed':
+        return Colors.green;
+      default:
+        return Colors.grey;
+    }
+  }
+
+  String _statusLabel(String status) {
+    switch (status) {
+      case 'running':
+        return '正在回复';
+      case 'paused':
+        return '已暂停';
+      case 'waiting_for_approval':
+        return '等待确认';
+      case 'completed':
+        return '已完成';
+      case 'failed':
+        return '运行失败';
+      default:
+        return '会话';
+    }
+  }
+
+  String _modelName(Map<String, dynamic>? runObj) {
+    final pinnedId = runObj?['modelId']?.toString();
+    Map<String, dynamic>? selected;
+    for (final model in viewModel.models) {
+      if (model['id']?.toString() == pinnedId ||
+          (pinnedId == null && model['isActive'] == 1)) {
+        selected = model;
+        break;
+      }
+    }
+    return selected?['name']?.toString() ?? '选择模型';
+  }
+
   @override
   Widget build(BuildContext context) {
     final runObj = _findRun();
@@ -44,11 +91,15 @@ class RunDetailPane extends StatelessWidget {
     final headerBg = theme.colorScheme.card;
     final borderColor = theme.colorScheme.border;
     final labelColor = theme.colorScheme.foreground;
+    final status = runObj?['status']?.toString() ?? 'unknown';
+    final isRunning = status == 'running';
+    final isPaused = status == 'paused';
+    final modelName = _modelName(runObj);
 
     return Column(
       children: [
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+          padding: const EdgeInsets.fromLTRB(24, 14, 20, 14),
           decoration: BoxDecoration(
             color: headerBg,
             border: Border(bottom: BorderSide(color: borderColor)),
@@ -61,13 +112,12 @@ class RunDetailPane extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Container(
-                        width: 8,
-                        height: 8,
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        width: 9,
+                        height: 9,
                         decoration: BoxDecoration(
-                          color: runObj != null && runObj['status'] == 'running'
-                              ? Colors.blue
-                              : Colors.green,
+                          color: _statusColor(status),
                           shape: BoxShape.circle,
                         ),
                       ),
@@ -80,6 +130,15 @@ class RunDetailPane extends StatelessWidget {
                           fontSize: 14,
                           fontWeight: FontWeight.bold,
                           color: labelColor,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        _statusLabel(status),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: _statusColor(status),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -104,16 +163,117 @@ class RunDetailPane extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 4),
-                  const Text(
-                    '本地运行宿主：Apple M2 Macbook Engine (127.0.0.1)',
-                    style: TextStyle(fontSize: 11, color: Colors.grey),
+                  Text(
+                    runObj?['modelId'] == null
+                        ? '跟随默认模型 · 可随时切换此会话的模型'
+                        : '此会话已固定模型 · 新回复将使用当前选择',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: theme.colorScheme.mutedForeground,
+                    ),
                   ),
                 ],
               ),
-              ShadButton.outline(
-                size: ShadButtonSize.sm,
-                onPressed: () => viewModel.selectRun(null),
-                child: const Text('返回主控台'),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  PopupMenuButton<String>(
+                    enabled: viewModel.models.isNotEmpty,
+                    tooltip: '切换此会话的模型',
+                    onSelected: (modelId) =>
+                        viewModel.setRunModel(runId, modelId),
+                    itemBuilder: (context) => viewModel.models
+                        .map(
+                          (model) => PopupMenuItem<String>(
+                            value: model['id']?.toString(),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  model['id']?.toString() ==
+                                          runObj?['modelId']?.toString()
+                                      ? Icons.check_rounded
+                                      : Icons.smart_toy_outlined,
+                                  size: 16,
+                                  color: theme.colorScheme.primary,
+                                ),
+                                const SizedBox(width: 10),
+                                Text(model['name']?.toString() ?? '未命名模型'),
+                              ],
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    child: Container(
+                      constraints: const BoxConstraints(maxWidth: 180),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.muted.withValues(alpha: 0.55),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: borderColor),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.auto_awesome_outlined,
+                            size: 15,
+                            color: theme.colorScheme.mutedForeground,
+                          ),
+                          const SizedBox(width: 7),
+                          Flexible(
+                            child: Text(
+                              modelName,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: labelColor,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 16,
+                            color: theme.colorScheme.mutedForeground,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  ShadButton.outline(
+                    size: ShadButtonSize.sm,
+                    onPressed: isRunning
+                        ? () => viewModel.pauseRun(runId)
+                        : isPaused
+                        ? () => viewModel.resumeRun(runId)
+                        : null,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          isPaused
+                              ? Icons.play_arrow_rounded
+                              : Icons.pause_rounded,
+                          size: 16,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(isPaused ? '继续' : '暂停'),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    tooltip: '返回主控台',
+                    onPressed: () => viewModel.selectRun(null),
+                    icon: const Icon(Icons.close_rounded, size: 19),
+                    color: theme.colorScheme.mutedForeground,
+                  ),
+                ],
               ),
             ],
           ),

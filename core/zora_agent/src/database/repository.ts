@@ -5,7 +5,7 @@ import type { ZoraEvent } from "../events/protocol";
 
 
 export const runRepository = {
-  createRun(id: string, deviceId: string, title: string, input: any) {
+  createRun(id: string, deviceId: string, title: string, input: any, modelId?: string) {
     const now = Date.now();
     db.insert(runs).values({
       id,
@@ -13,6 +13,7 @@ export const runRepository = {
       status: "running",
       title,
       inputJson: JSON.stringify(input),
+      modelId: modelId ?? null,
       createdAt: now,
       updatedAt: now
     })
@@ -22,6 +23,7 @@ export const runRepository = {
         status: "running",
         title,
         inputJson: JSON.stringify(input),
+        modelId: modelId ?? null,
         updatedAt: now
       }
     })
@@ -38,6 +40,13 @@ export const runRepository = {
       .run();
   },
 
+  updateRunModel(id: string, modelId?: string) {
+    db.update(runs)
+      .set({ modelId: modelId ?? null, updatedAt: Date.now() })
+      .where(eq(runs.id, id))
+      .run();
+  },
+
   getRuns() {
     const rows = db.select().from(runs).orderBy(desc(runs.createdAt)).all();
     return rows.map(r => ({
@@ -46,6 +55,7 @@ export const runRepository = {
       status: r.status,
       title: r.title,
       input: JSON.parse(r.inputJson),
+      modelId: r.modelId,
       createdAt: r.createdAt,
       updatedAt: r.updatedAt
     }));

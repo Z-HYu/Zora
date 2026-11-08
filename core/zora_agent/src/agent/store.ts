@@ -19,6 +19,7 @@ export interface CreateRunInput {
   deviceId?: string;
   input: ContentPart[];
   privacyMode?: PrivacyMode;
+  modelId?: string;
   title?: string;
   budgets?: Partial<RunBudgets>;
 }
@@ -54,12 +55,19 @@ export class RunStore {
       existing.error = undefined;
       existing.pendingApprovalId = undefined;
       existing.pendingToolCall = undefined;
+      if (input.modelId !== undefined) existing.modelId = input.modelId;
       // Reset step counters for a new user turn but keep history
       existing.counters.steps = 0;
       existing.counters.modelCalls = 0;
       existing.counters.toolCalls = 0;
       existing.counters.startedAt = now;
-      runRepository.updateRunStatus(id, "running");
+      runRepository.createRun(
+        id,
+        existing.deviceId,
+        existing.title ?? id,
+        existing.input,
+        existing.modelId
+      );
       return existing;
     }
 
@@ -82,6 +90,7 @@ export class RunStore {
         : [],
       observations: [],
       privacyMode: input.privacyMode ?? "local_only",
+      modelId: input.modelId,
       budgets: { ...DEFAULT_BUDGETS, ...input.budgets },
       counters: createDefaultCounters(now),
       title,
@@ -90,7 +99,7 @@ export class RunStore {
     };
 
     this.runs.set(id, state);
-    runRepository.createRun(id, state.deviceId, title ?? id, input.input);
+    runRepository.createRun(id, state.deviceId, title ?? id, input.input, state.modelId);
     return state;
   }
 
@@ -127,6 +136,14 @@ export class RunStore {
     state.updatedAt = Date.now();
     if (error !== undefined) state.error = error;
     runRepository.updateRunStatus(runId, status);
+    return state;
+  }
+
+  setModelId(runId: string, modelId?: string): RunState {
+    const state = this.require(runId);
+    state.modelId = modelId;
+    state.updatedAt = Date.now();
+    runRepository.updateRunModel(runId, modelId);
     return state;
   }
 

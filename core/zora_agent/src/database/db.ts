@@ -31,6 +31,7 @@ export function initDatabase() {
       status TEXT NOT NULL,
       title TEXT,
       input_json TEXT NOT NULL,
+      model_id TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
@@ -150,6 +151,12 @@ export function initDatabase() {
     console.log("Database migration: Added skill_id column to tool_calls.");
   } catch (e) {
     // Column might already exist, safe to ignore
+  }
+
+  try {
+    sqlite.run(`ALTER TABLE runs ADD COLUMN model_id TEXT`);
+  } catch {
+    // Column already exists.
   }
 
   const modelEndpointMigrations = [

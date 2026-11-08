@@ -318,11 +318,39 @@ class AgentClient {
     );
   }
 
+  void pauseRun(String runId) {
+    sendCommand(
+      type: 'run.pause',
+      actorId: 'user_local',
+      targetDeviceId: 'device_local',
+      payload: {'run_id': runId},
+    );
+  }
+
+  void resumeRun(String runId) {
+    sendCommand(
+      type: 'run.resume',
+      actorId: 'user_local',
+      targetDeviceId: 'device_local',
+      payload: {'run_id': runId},
+    );
+  }
+
+  void setRunModel(String runId, String modelId) {
+    sendCommand(
+      type: 'run.model.set',
+      actorId: 'user_local',
+      targetDeviceId: 'device_local',
+      payload: {'run_id': runId, 'model_id': modelId},
+    );
+  }
+
   /// Returns false if not connected (command not sent).
   bool createRun(
     String prompt, {
     String? runId,
     List<Map<String, dynamic>>? input,
+    String? modelId,
   }) {
     return sendCommand(
       type: 'run.create',
@@ -336,6 +364,7 @@ class AgentClient {
             ],
         'privacy_mode': 'allow_cloud',
         if (runId != null) 'run_id': runId,
+        if (modelId != null) 'model_id': modelId,
       },
     );
   }

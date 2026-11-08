@@ -114,7 +114,8 @@ class _RunListSidebarState extends State<RunListSidebar> {
         )
         .toList();
 
-    final isHomeActive = widget.selectedRunId == null &&
+    final isHomeActive =
+        widget.selectedRunId == null &&
         !widget.isSettingsOpen &&
         !widget.isSkillsOpen;
 
@@ -144,10 +145,12 @@ class _RunListSidebarState extends State<RunListSidebar> {
                         color: isHomeActive
                             ? theme.colorScheme.accent
                             : (_hoveredNewChat
-                                ? theme.colorScheme.accent.withOpacity(0.7)
-                                : theme.colorScheme.accent.withOpacity(0.0)),
+                                  ? theme.colorScheme.accent.withOpacity(0.7)
+                                  : theme.colorScheme.accent.withOpacity(0.0)),
                         borderRadius: BorderRadius.circular(8),
-                        border: isHomeActive ? Border.all(color: borderColor) : null,
+                        border: isHomeActive
+                            ? Border.all(color: borderColor)
+                            : null,
                       ),
                       child: Row(
                         children: [
@@ -220,7 +223,9 @@ class _RunListSidebarState extends State<RunListSidebar> {
                 _buildSidebarToolLink(
                   Icons.extension_outlined,
                   '技能管理',
-                  (widget.selectedRunId == null && !widget.isSettingsOpen && widget.isSkillsOpen)
+                  (widget.selectedRunId == null &&
+                          !widget.isSettingsOpen &&
+                          widget.isSkillsOpen)
                       ? theme.colorScheme.primary
                       : activeTextColor,
                   onTap: widget.onSkillsTap,
@@ -284,27 +289,15 @@ class _RunListSidebarState extends State<RunListSidebar> {
                 const SizedBox(height: 8),
 
                 // Folder 1: Zora Core Runs
-                _buildFolderSection(
-                  'zora',
-                  'Zora 核心线程',
-                  coreRuns,
-                ),
+                _buildFolderSection('zora', 'Zora 核心线程', coreRuns),
                 const SizedBox(height: 8),
 
                 // Folder 2: Cleanup Tasks
-                _buildFolderSection(
-                  'test',
-                  '测试与清理任务',
-                  cleanupRuns,
-                ),
+                _buildFolderSection('test', '测试与清理任务', cleanupRuns),
                 const SizedBox(height: 8),
 
                 // Folder 3: Security Approvals
-                _buildFolderSection(
-                  'security',
-                  '安全隔离审批 (待授权)',
-                  securityRuns,
-                ),
+                _buildFolderSection('security', '安全隔离审批 (待授权)', securityRuns),
               ],
             ),
           ),
@@ -439,11 +432,7 @@ class _RunListSidebarState extends State<RunListSidebar> {
     );
   }
 
-  Widget _buildFolderSection(
-    String key,
-    String title,
-    List<dynamic> runs,
-  ) {
+  Widget _buildFolderSection(String key, String title, List<dynamic> runs) {
     final isExpanded = _folderExpanded[key] ?? true;
 
     return Column(
@@ -576,13 +565,16 @@ class _RunListSidebarState extends State<RunListSidebar> {
     final itemBg = isSelected
         ? theme.colorScheme.primary.withValues(alpha: 0.12)
         : (isHovered
-            ? theme.colorScheme.primary.withValues(alpha: 0.08)
-            : theme.colorScheme.primary.withValues(alpha: 0.0));
+              ? theme.colorScheme.primary.withValues(alpha: 0.08)
+              : theme.colorScheme.primary.withValues(alpha: 0.0));
 
     Color bulletColor;
     switch (run['status']?.toString().toLowerCase()) {
       case 'running':
         bulletColor = Colors.blue;
+        break;
+      case 'paused':
+        bulletColor = Colors.orange;
         break;
       case 'completed':
         bulletColor = Colors.green;
@@ -633,8 +625,9 @@ class _RunListSidebarState extends State<RunListSidebar> {
                         _cleanTitle(run['title']?.toString()),
                         style: TextStyle(
                           fontSize: 11.5,
-                          fontWeight:
-                              isSelected ? FontWeight.w600 : FontWeight.normal,
+                          fontWeight: isSelected
+                              ? FontWeight.w600
+                              : FontWeight.normal,
                           color: isSelected ? textSelected : textNormal,
                         ),
                         maxLines: 1,

@@ -239,6 +239,37 @@ describe("agent loop happy path", () => {
     await runner.startRun(state.id);
     expect(runner.getRun(state.id)?.status).toBe("cancelled");
   });
+
+  test("pause stops the active stream and resume continues the same session", async () => {
+    const { runner, collected } = makeRunner();
+    const state = runner.createRun({
+      input: [{ type: "text", text: "tell me a short story" }],
+      privacyMode: "local_only"
+    });
+
+    const execution = runner.startRun(state.id);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(runner.getRun(state.id)?.status).toBe("running");
+
+    runner.pauseRun(state.id);
+    await execution;
+    expect(runner.getRun(state.id)?.status).toBe("paused");
+    expect(collected.some((event) => event.type === "run.completed")).toBe(false);
+
+    await runner.resumeRun(state.id);
+    expect(runner.getRun(state.id)?.status).toBe("completed");
+  });
+
+  test("pins a model to one session without changing the global default", () => {
+    const { runner } = makeRunner();
+    const state = runner.createRun({
+      input: [{ type: "text", text: "model preference" }]
+    });
+
+    runner.setRunModel(state.id, "mock-backend");
+    expect(runner.getRun(state.id)?.modelId).toBe("mock-backend");
+    expect(modelRouter.getActiveBackend().id).toBe("mock-backend");
+  });
 });
 
 describe("run store", () => {

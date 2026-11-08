@@ -43,6 +43,8 @@ function truncate(value: unknown, max = 4000): string {
   return text.slice(0, max) + "…[truncated]";
 }
 
+class RunPausedError extends Error {}
+
 export class AgentRunner {
   private eventDelayMs: number;
 
@@ -81,6 +83,30 @@ export class AgentRunner {
   cancelRun(runId: string): RunState {
     const state = runStore.setStatus(runId, "cancelled");
     return state;
+  }
+
+  pauseRun(runId: string): RunState {
+    const state = runStore.require(runId);
+    if (state.status !== "running") {
+      throw new Error(`Only a running session can be paused (current: ${state.status})`);
+    }
+    return runStore.setStatus(runId, "paused");
+  }
+
+  async resumeRun(runId: string): Promise<RunState> {
+    const state = runStore.require(runId);
+    if (state.status !== "paused") {
+      throw new Error(`Only a paused session can be resumed (current: ${state.status})`);
+    }
+    await this.executeRun(runId);
+    return runStore.require(runId);
+  }
+
+  setRunModel(runId: string, modelId: string): RunState {
+    if (!modelRouter.hasBackend(modelId)) {
+      throw new Error(`Model ${modelId} was not found`);
+    }
+    return runStore.setModelId(runId, modelId);
   }
 
   /** Cancel in-memory run (if any) and remove from store + DB. */
@@ -151,7 +177,7 @@ export class AgentRunner {
       return;
     }
 
-    const wasPending = state.status === "pending" || state.status === "paused";
+    const wasPending = state.status === "pending";
     runStore.setStatus(runId, "running");
     state = runStore.require(runId);
 
@@ -191,7 +217,7 @@ export class AgentRunner {
         const l2 = await this.classifyTaskWithModel(state);
         if (l2) route = l2;
       }
-      const capability = modelRouter.getActiveCapability();
+      const capability = modelRouter.getCapability(state.modelId);
       policy = buildInferencePolicy(route.complexity, capability);
       await this.emit(
         state,
@@ -221,7 +247,7 @@ export class AgentRunner {
         return;
       }
     } else {
-      policy = buildInferencePolicy("complex", modelRouter.getActiveCapability());
+      policy = buildInferencePolicy("complex", modelRouter.getCapability(state.modelId));
     }
 
     while (true) {
@@ -248,7 +274,7 @@ export class AgentRunner {
       runStore.incrementSteps(runId);
       state = runStore.require(runId);
 
-      const backend = modelRouter.getActiveBackend();
+      const backend = modelRouter.getBackend(state.modelId);
       const allowed = modelRouter.validatePrivacyPolicy(backend, state.privacyMode);
       if (!allowed) {
         const err = `Security Policy Violation: Cloud model "${backend.name}" is blocked under LocalOnly mode.`;
@@ -262,12 +288,13 @@ export class AgentRunner {
       }
 
       // After first tool, stay complex
-      policy = buildInferencePolicy("complex", modelRouter.getActiveCapability());
+      policy = buildInferencePolicy("complex", modelRouter.getCapability(state.modelId));
       const context = contextBuilder.build(state, policy);
       runStore.incrementModelCalls(runId);
 
       const modelResult = await this.streamAssistant(runId, context.messages, policy);
       if (modelResult.kind === "failed") return;
+      if (modelResult.kind === "paused") return;
 
       if (modelResult.kind === "final") {
         await this.completeRun(runId, modelResult.text);
@@ -284,7 +311,7 @@ export class AgentRunner {
 
   /** L2 model route for gray-zone prompts. Falls back to null on failure. */
   private async classifyTaskWithModel(state: RunState): Promise<RouteResult | null> {
-    const backend = modelRouter.getActiveBackend();
+    const backend = modelRouter.getBackend(state.modelId);
     // Skip extra model call on mock — L1 default simple is enough for tests/dev.
     if (backend.type === "mock") {
       return null;
@@ -296,7 +323,7 @@ export class AgentRunner {
       [...state.messages].reverse().find((m) => m.role === "user")?.content ?? "";
     if (!lastUser.trim()) return null;
 
-    const capability = modelRouter.getActiveCapability();
+    const capability = modelRouter.getCapability(state.modelId);
     const routePolicy = buildInferencePolicy("simple", {
       ...capability,
       supportsDisableThinking: capability.supportsDisableThinking,
@@ -346,12 +373,13 @@ export class AgentRunner {
       await this.emit(state, "run.cancelled", { status: "cancelled" }, "system");
       return;
     }
+    if (state.status === "paused") return;
     const budget = checkBudgets(state);
     if (!budget.ok) {
       await this.failRun(runId, budget.reason ?? "Budget exceeded");
       return;
     }
-    const backend = modelRouter.getActiveBackend();
+    const backend = modelRouter.getBackend(state.modelId);
     if (!modelRouter.validatePrivacyPolicy(backend, state.privacyMode)) {
       await this.failRun(
         runId,
@@ -366,6 +394,7 @@ export class AgentRunner {
     const context = contextBuilder.buildSimple(state, policy);
     const modelResult = await this.streamAssistant(runId, context.messages, policy);
     if (modelResult.kind === "failed") return;
+    if (modelResult.kind === "paused") return;
 
     if (modelResult.kind === "tool_call") {
       // Escalate to ReAct
@@ -386,9 +415,11 @@ export class AgentRunner {
     | { kind: "final"; text: string }
     | { kind: "tool_call"; toolCall: ToolCallRequest }
     | { kind: "failed" }
+    | { kind: "paused" }
   > {
     let state = runStore.require(runId);
-    const backend = modelRouter.getActiveBackend();
+    if (state.status === "paused") return { kind: "paused" };
+    const backend = modelRouter.getBackend(state.modelId);
     const assistantMsgId = newId("msg");
     const reasoningMsgId = newId("reason");
     let reasoningOpen = false;
@@ -429,6 +460,7 @@ export class AgentRunner {
           messageId: assistantMsgId,
           skillId: state.activeSkillId,
           onReasoningDelta: async (delta) => {
+            if (runStore.require(runId).status === "paused") throw new RunPausedError();
             // Model produced thinking → show in UI as 思考中
             await openReasoning();
             await this.emit(state, "reasoning.message.delta", {
@@ -437,6 +469,7 @@ export class AgentRunner {
             });
           },
           onDelta: async (messageId, delta) => {
+            if (runStore.require(runId).status === "paused") throw new RunPausedError();
             await closeReasoning();
             await this.emit(state, "message.delta", {
               message_id: messageId,
@@ -453,6 +486,10 @@ export class AgentRunner {
         })
       ]);
       await closeReasoning();
+
+      if (runStore.require(runId).status === "paused") {
+        return { kind: "paused" };
+      }
 
       if (result.type === "tool_call") {
         const planText = `Calling tool ${result.toolCall.toolName}…`;
@@ -498,6 +535,9 @@ export class AgentRunner {
       messageRepository.addMessage(assistantMsgId, runId, "assistant", { text });
       return { kind: "final", text };
     } catch (err: unknown) {
+      if (err instanceof RunPausedError || runStore.require(runId).status === "paused") {
+        return { kind: "paused" };
+      }
       const message = err instanceof Error ? err.message : "Model inference failed";
       console.error(`[runner] model error run=${runId}:`, message);
       await closeReasoning();
@@ -759,5 +799,3 @@ export class AgentRunner {
     }
   }
 }
-
-
