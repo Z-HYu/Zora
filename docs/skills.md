@@ -340,6 +340,8 @@ Agent activates skill
 
 ## 8. 与 MCP / AG-UI / A2UI 的关系
 
+完整任务工作区、插件安装和 UI 生命周期见 [工作区插件方案](workspace-plugins.md)。Skill 的 UI 声明引用已注册 renderer/catalog/action，不在加载 SKILL.md 时执行插件代码。下文旧 `zora.ui.a2ui` 示例属于 Zora 自定义描述；正式 A2UI 兼容通过版本化 adapter 实现。
+
 ```text
 Skill
   描述“如何完成某类任务”

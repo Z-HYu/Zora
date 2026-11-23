@@ -63,6 +63,8 @@ Tool Schema:
 
 ## 3. 架构位置
 
+工作区扩展见 [任务工作区插件方案](workspace-plugins.md#84-command-和-event)：增加 workspace/document/job 事件，文档操作采用 revision 与幂等 ID，手工编辑使用独立 workspace stream。本文原有 run stream 保留；禁止将文档更新编码成 message.delta，或为每次编辑伪造 run。
+
 ```text
 Flutter UI / Web Control / Mobile Control
         |

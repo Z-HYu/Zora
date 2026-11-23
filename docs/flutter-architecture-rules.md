@@ -50,6 +50,8 @@ Feature A -> Feature B internal widget
 
 ## 3. 推荐目录结构
 
+任务工作区扩展遵循 [Workspace Plugin 方案](workspace-plugins.md)：WorkspaceHost 负责注册和挂载，插件主视图可替代聊天时间线；新增 `workspace_host/`、`plugins/` 与 workspace/artifact features 按需落地。编辑器可在本地处理输入、选区、拖拽与 undo，通过 Document Service 提交持久化操作；Agent 编排与工具权限仍由 Runtime 管理。
+
 目标结构：
 
 ```text

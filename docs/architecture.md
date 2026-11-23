@@ -83,6 +83,8 @@ Zora Node
 Flutter shell + Bun/TS runtime + Native Kernel on supported devices
         |
         +-- Event Protocol
+        +-- Workspace Plugin System (UI host + documents + artifacts)
+        +-- Observability (local-first traces, metrics, logs)
         +-- Bun/TS Agent Runtime
         +-- Model Router
         +-- Skill System
@@ -561,6 +563,36 @@ PDF/文件
   -> 时间轴摘要
 ```
 
+### 5.9 Observability
+
+详细方案见：[可观测性架构与开发计划](observability.md)。这是连接 Runtime、模型、工具、事件协议和 Flutter 运行详情的横向基础设施。
+
+- 沿用 event_log 作为业务事件记录、audit_events 作为审计记录；性能遥测独立存储和清理。
+- 每次实际启动/恢复执行分配 execution_id 和 trace，通过 run_id 与 span links 关联历史。
+- 记录暂停请求与实际生效、模型选择更新与每次调用实际模型快照。
+- trace/span/command 关联字段贯穿 EventBus、持久化、回放与结构化日志。
+- 本地优先；遥测有界批量写入，可选远程导出服从隐私策略。
+- UI 回放和业务执行不依赖监控服务；必要审计失败不能被遥测容错吞掉。
+
+具体字段、迁移、采样、脱敏、指标、查询接口及验收以该子文档为准，均为待实现设计。
+
+### 5.10 Workspace Plugin System
+
+详细方案见：[任务工作区插件架构](workspace-plugins.md)。支持翻译、图片生成、PPT 和画板等任务的完整主界面扩展。
+
+- Flutter WorkspaceHost 挂载插件主视图、工具栏、资源导航与属性面板；聊天作为默认插件和可选助手面板。
+- Bun 侧注册插件能力、路由动作、管理文档 revision、artifact 和异步 job；工具执行复用已有 Policy/Approval。
+- workspace/document 与 run 分离，一份文档可经历多次任务；Agent 以基于 revision 的 proposal 修改文档。
+- UI 分为内置 Flutter、受控声明式 Surface、隔离 Web 编辑器三种；不承诺任意下载 Dart 代码直接加载。
+- Web 工作区是开放 UI 的主要扩展方式，支持 .zoraplug 独立下载/导入、启停和卸载；用户通过框架无关 SDK 编写界面，无需修改宿主核心。
+- 默认开发方式为原位对话：说“开发插件”即新增持久化空白入口，主区域预览、右侧描述需求；不引入独立 IDE。Development Service 复用 Agent Loop，编排草稿、受控构建、自测和启用。
+- draft revision、last-good preview 和 installed version 分离；仅当前 revision/generation 的成功候选可切换预览，失败保留上一版。预览用隔离测试文档，启用复用安装器并固定产物摘要。
+- MVP 必须交付可独立安装的翻译 Web 插件、SDK 和安装器；活动工作区固定版本，升级不热替换正在编辑的代码，卸载保留成果。
+- 用户编辑也产生 workspace/document 事件，不伪造 run；保留现有 run stream 与 AG-UI 边界兼容。
+- Plugin 是任务产品/UI 能力包，Skill 是任务方法。Skill 只能引用已注册插件能力。
+
+目标目录、SDK、版本迁移、跨端降级与阶段验收以子文档为准，均为待实现设计。
+
 ## 6. 推荐仓库结构
 
 ```text
@@ -570,6 +602,8 @@ Zora/
   docs/
     architecture.md
     event-protocol.md
+    observability.md
+    workspace-plugins.md
     flutter-architecture-rules.md
     skills.md
     security.md
@@ -590,6 +624,7 @@ Zora/
       src/
         agent/
         events/
+        observability/
         model/
         policy/
         skills/
@@ -695,6 +730,16 @@ Bottom tabs
   Skills
   Settings
 ```
+
+### 7.3 任务工作区与 UI 扩展
+
+主区域逐步由固定 RunTimeline 改为 WorkspaceHost：翻译双栏、图片候选与版本、PPT 页编辑器、画板画布。保留聊天工作区，助手面板按任务需要开启。全局审批、连接、模型和暂停控制归宿主所有。
+
+用户可配置默认插件、面板位置/宽度和助手可见性；具体槽位、文档状态、撤销和响应式规则见 [工作区插件方案](workspace-plugins.md)。复杂编辑器使用成熟引擎，A2UI/GenUI 用于受控组件组合。
+
+开放自定义默认路径：对话创建空白插件入口，在同一页面右侧提出需求、主区域逐版预览，通过对话自测后点击启用。已启用插件可进入编辑态，更新不替换活动业务实例。代码/日志/导出置于更多菜单；窄屏切换预览与对话。详细状态与权限边界见 [对话开发流程](workspace-plugins.md#121-默认流程原位对话开发)。
+
+高级路径保留 React/Vue/HTML + Host SDK 与可选 CLI；声明式可视化 Builder 延后实现。插件可独立分享，不依赖 marketplace 上线。移动端未配置开发执行器时只保留草稿/可用预览，不宣称本机 Bun 构建。
 
 ## 8. 数据模型
 
@@ -975,6 +1020,25 @@ Agent prompt：
 请为 Zora Bun/TS Agent Runtime 加入 SQLite 持久化。实现 migrations、repositories，并把 runs/messages/event_log/audit_events 落库。实现 replayEvents(runId, fromSeq)。Flutter 启动后从 agent runtime 加载历史 runs 并回放 timeline。不要改变 Phase 2.5 的事件协议。
 ```
 
+### Phase 3.5：可观测性基础与后续接入
+
+实施步骤见 [可观测性方案第 11 节](observability.md#11-分阶段开发步骤)。
+
+- Phase 2.5 定义可选关联字段，Phase 3 后执行 O1：贯穿事件/回放、版本化迁移、脱敏结构化日志。
+- Phase 4/6 接入 O2：模型和工具调用 span；暂停恢复及模型选择接入 O3。
+- O4/O5 实现本地诊断存储、指标和 Flutter 运行详情，构成本地 MVP。
+- Phase 8 接入 O6 可选远程遥测；断网和 local-only 下仍可本地诊断。
+
+验收重点：并发不串链路、历史模型归属准确、暂停请求与生效可区分、遥测故障不阻塞执行、审计保证不退化。
+
+Agent prompt：
+
+```text
+依据 docs/observability.md，从 O1 开始增量接入现有代码。
+不要重建 EventBus 或业务存储；新增关联字段必须覆盖迁移、写入和回放。
+后续按 O2-O6 接模型/工具/暂停恢复、详情 UI 和可选导出，每阶段完成行为测试并报告结果。
+```
+
 ### Phase 4：Model Router
 
 目标：
@@ -1106,6 +1170,30 @@ Agent prompt：
 
 ```text
 请实现 Zora Skill System MVP。依据 docs/skills.md 和 docs/architecture.md 的 Phase 6.5，在 core/zora_agent 中新增 skills 模块，支持扫描本地 skills/*/skill.json、读取 SKILL.md、规则匹配、启用/禁用、run timeline 中发送 zora.skill.activated 事件。Flutter 增加 Skills 页面。Skill 不能直接执行工具，所有工具调用必须走现有 Tool Registry、Policy Engine 和 Approval flow。
+```
+
+### Phase 6.7：任务工作区插件 MVP
+
+依赖现有 Runtime、事件流和 Policy/Approval。按 [工作区插件 P0-P4](workspace-plugins.md#13-分阶段实现计划) 实施：
+
+- P0 定义 manifest、Host SDK、workspace/document/artifact 标识、文档操作及开发会话 revision/generation 协议。
+- P1 引入 WorkspaceHost、registry 和文档服务，将现有聊天包装为默认插件，兼容历史 run。
+- P2 实现 Web Host、桥接 SDK 和通用任务/文档 API；P3a 安装核心，P3b 空白草稿与右侧对话，P3c 受控构建/预览，P3d 自测/启用。CLI 为可选高级入口。
+- P4 通过对话创建并发布独立翻译 Web 包，完成两轮 UI 修改、自测、启用、导出，以及保存恢复、局部生成、proposal、revision 冲突和撤销。
+- P5 声明式界面构建；P6 图片；P7 PPT/画板；P8 完善分发升级与平台认证。
+
+验收：无需重编译 App 即可安装新翻译工作区；禁用/卸载保留成果；切换或重启不丢文档；Agent 不覆盖并发用户编辑；原暂停/换模型/审批行为正常。
+
+开发体验验收：无需独立 IDE/终端；入口先于生成出现；失败保留可操作旧预览；过时构建不能抢占；草稿可恢复；预览隔离生产数据；启用产物与已确认测试版本一致。
+
+Agent prompt：
+
+```text
+按 docs/workspace-plugins.md v0.3 完成 P0-P4，复用已有 RunPage 和 AgentClient。
+引入 WorkspaceHost、Web Host/SDK、安装器与带 revision 的 Document Service。
+默认交付原位对话开发：空白入口、右侧对话、主区域预览、自测和启用，不先做独立 IDE。
+Development Service 复用 Agent Loop；隔离草稿/预览/正式版本和数据，拒绝过时构建，失败保留旧预览。
+交付内置 chat 和独立 translation .zoraplug，通过安装/卸载、文档冲突、恢复和旧会话回归测试。
 ```
 
 ### Phase 7：桌面自动化 MVP
