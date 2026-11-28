@@ -4,6 +4,7 @@
   "private": true,
   "description": "Zora Monorepo workspace configuration",
   "scripts": {
+    "link:core": "bun scripts/link_zora_core.ts",
     "dev:agent": "pnpm --filter zora_agent run dev",
     "start:agent": "pnpm --filter zora_agent run start",
     "dev": "pnpm dev:agent & make run",

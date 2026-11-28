@@ -1,9 +1,12 @@
 import { getHealthStatus } from "./index";
+import { getListenHostname, getListenPort } from "./host";
 
-const port = Number(Bun.env['ZORA_AGENT_PORT'] ?? 4767);
+const port = getListenPort();
+const hostname = getListenHostname();
 
 const server = Bun.serve({
   port,
+  hostname,
   fetch(request) {
     const url = new URL(request.url);
 
@@ -21,4 +24,6 @@ const server = Bun.serve({
   }
 });
 
-console.log(`Zora agent runtime listening on http://localhost:${server.port}`);
+console.log(
+  `Zora agent runtime listening on http://${hostname}:${server.port}`
+);

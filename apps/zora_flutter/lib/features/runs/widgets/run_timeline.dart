@@ -10,6 +10,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -1235,6 +1236,26 @@ class _ProcessStepRow extends StatelessWidget {
                       fontFamilyFallback: step.kind == ProcessStepKind.tool
                           ? _monoFallbackFonts
                           : null,
+                    ),
+                  ),
+                ],
+                if (step.imagePath != null && step.imagePath!.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.file(
+                      File(step.imagePath!),
+                      height: 160,
+                      fit: BoxFit.contain,
+                      errorBuilder: (context, error, stackTrace) {
+                        return Text(
+                          step.imagePath!,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: theme.colorScheme.mutedForeground,
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ],

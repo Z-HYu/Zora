@@ -9,7 +9,7 @@ set(PROJECT_NAME "rust_lib_zora_flutter")
 project(${PROJECT_NAME} LANGUAGES CXX)
 
 include("../cargokit/cmake/cargokit.cmake")
-apply_cargokit(${PROJECT_NAME} ../../../../../../apps/zora_flutter/rust_builder/zora_core_link zora_core "")
+apply_cargokit(${PROJECT_NAME} ../zora_core_link zora_core "")
 
 # List of absolute paths to libraries that should be bundled with the plugin.
 # This list could contain prebuilt libraries, or libraries created by an

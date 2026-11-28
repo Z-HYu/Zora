@@ -1,4 +1,17 @@
-import { Tool } from "./types";
+import { abortedError, throwIfAborted, type Tool } from "./types";
+import { planShellCommand } from "../host";
+
+function killProcess(proc: { kill: (signal?: number | "SIGKILL" | "SIGTERM") => void }): void {
+  try {
+    proc.kill("SIGKILL");
+  } catch {
+    try {
+      proc.kill();
+    } catch {
+      // already exited
+    }
+  }
+}
 
 export class ShellRunTool implements Tool {
   name = "shell.run";
@@ -7,32 +20,57 @@ export class ShellRunTool implements Tool {
   inputSchema = {
     type: "object",
     properties: {
-      command: { type: "string", description: "The exact shell command line string to run." }
+      command: {
+        type: "string",
+        description: "The exact shell command line string to run."
+      }
     },
     required: ["command"]
   };
 
-  async execute(input: { command: string }): Promise<any> {
-    const workspaceRoot = "/Users/a1111/workspace/Zora";
-    
-    // Use Bun's native subprocess spawning API
+  async execute(
+    input: { command: string },
+    signal?: AbortSignal
+  ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+    throwIfAborted(signal);
+    const invocation = planShellCommand(input.command);
     const proc = Bun.spawn({
-      cmd: ["zsh", "-c", input.command],
-      cwd: workspaceRoot,
+      cmd: invocation.argv,
+      cwd: invocation.cwd,
       stdout: "pipe",
       stderr: "pipe"
     });
 
-    const stdoutText = await new Response(proc.stdout).text();
-    const stderrText = await new Response(proc.stderr).text();
-    
-    // Wait for exit code
-    const exitCode = await proc.exited;
+    const onAbort = () => killProcess(proc);
+    if (signal?.aborted) {
+      killProcess(proc);
+      await proc.exited.catch(() => undefined);
+      throw abortedError();
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) {
+      killProcess(proc);
+      await proc.exited.catch(() => undefined);
+      throw abortedError();
+    }
 
-    return {
-      exitCode,
-      stdout: stdoutText,
-      stderr: stderrText
-    };
+    try {
+      const stdoutText = new Response(proc.stdout).text().catch(() => "");
+      const stderrText = new Response(proc.stderr).text().catch(() => "");
+      const exitCode = await proc.exited;
+      throwIfAborted(signal);
+      return {
+        exitCode,
+        stdout: await stdoutText,
+        stderr: await stderrText
+      };
+    } catch (err) {
+      killProcess(proc);
+      await proc.exited.catch(() => undefined);
+      throwIfAborted(signal);
+      throw err;
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+    }
   }
 }

@@ -257,6 +257,23 @@ class RunViewModel extends ChangeNotifier {
     _repository.setRunModel(runId, modelId);
   }
 
+  String? _modelIdForCreate(String runId) {
+    final existing = _workspace.runs.whereType<Map>().where(
+      (run) => run['id']?.toString() == runId,
+    );
+    for (final run in existing) {
+      final id = run['modelId']?.toString();
+      if (id != null && id.isNotEmpty) return id;
+    }
+    for (final model in _models) {
+      if (model['isActive'] == 1 || model['isActive'] == true) {
+        final id = model['id']?.toString();
+        if (id != null && id.isNotEmpty) return id;
+      }
+    }
+    return null;
+  }
+
   /// Prepare timeline for [runId] (safe during widget build/initState).
   ///
   /// Keeps already-buffered live/optimistic events. Only requests replay when
@@ -407,15 +424,28 @@ class RunViewModel extends ChangeNotifier {
 
     _selectedRunId = effectiveId;
     _injectOptimisticUserTurn(effectiveId, text, isNewRun: isNew);
+    unawaited(_dispatchCreateRun(effectiveId, text, input));
+    _notifyLater();
+  }
 
-    final sent = _repository.createRun(text, runId: effectiveId, input: input);
+  Future<void> _dispatchCreateRun(
+    String runId,
+    String text,
+    List<Map<String, dynamic>>? input,
+  ) async {
+    final sent = await _repository.createRun(
+      text,
+      runId: runId,
+      input: input,
+      modelId: _modelIdForCreate(runId),
+    );
     if (!sent) {
       _injectRunFailed(
-        effectiveId,
-        '未连接到 Agent Runtime（ws://127.0.0.1:8080）。请先 make dev-agent / pnpm dev:agent。',
+        runId,
+        '未连接到 Agent Runtime（${_repository.agentUrl}）。请先 make dev-agent / pnpm dev:agent。',
       );
+      _notifyLater();
     }
-    _notifyLater();
   }
 
   void _injectRunFailed(String runId, String error) {

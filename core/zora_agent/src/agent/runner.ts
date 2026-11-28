@@ -12,6 +12,11 @@ import { skillMatcher } from "../skills/matcher";
 import { skillRegistry } from "../skills/registry";
 import { toolRegistry } from "../tools/registry";
 import { dispatchTool } from "../tools/dispatcher";
+import {
+  detectInjection,
+  getKillAbortSignal,
+  isKillSwitchEngaged
+} from "../security";
 import { checkBudgets } from "./budgets";
 import { contextBuilder } from "./context";
 import type { EventBus } from "./events";
@@ -126,7 +131,24 @@ export class AgentRunner {
   async startRun(runId: string): Promise<void> {
     const state = runStore.require(runId);
     await this.bootstrapSkill(state);
+    await this.emitInjectionHints(runId);
     await this.executeRun(runId);
+  }
+
+  private async emitInjectionHints(runId: string): Promise<void> {
+    const state = runStore.require(runId);
+    const userText =
+      state.messages.filter((m) => m.role === "user").at(-1)?.content ??
+      state.input.find((p): p is { type: "text"; text: string } => p.type === "text")?.text ??
+      "";
+    const hints = detectInjection(userText);
+    if (hints.length === 0) return;
+    await this.emit(
+      state,
+      "security.injection_hint",
+      { matches: hints },
+      "system"
+    );
   }
 
   private async bootstrapSkill(state: RunState): Promise<void> {
@@ -571,12 +593,27 @@ export class AgentRunner {
       toolCall.skillId
     );
 
-    const decision = policyEngine.evaluate(toolCall.toolName, risk, state.privacyMode);
+    const decision = policyEngine.evaluate(
+      toolCall.toolName,
+      risk,
+      state.privacyMode,
+      { remote: state.remote }
+    );
 
     const preview =
       toolCall.input && typeof toolCall.input === "object"
         ? toolCall.input
         : { value: toolCall.input };
+
+    if (isKillSwitchEngaged()) {
+      await this.rejectTool(runId, toolCall, "kill_switch_engaged");
+      return true;
+    }
+
+    if (decision === "denied") {
+      await this.rejectTool(runId, toolCall, "tool_denied");
+      return true;
+    }
 
     if (decision === "requires_approval") {
       const approvalId = newId("appr");
@@ -638,12 +675,75 @@ export class AgentRunner {
     return true;
   }
 
+  private async rejectTool(
+    runId: string,
+    toolCall: ToolCallRequest,
+    error: string,
+    extra: Record<string, unknown> = {}
+  ): Promise<void> {
+    const state = runStore.require(runId);
+    const errPayload = { error, ...extra };
+    toolCallRepository.completeToolCall(toolCall.id, errPayload, "failed");
+    await this.emit(
+      state,
+      "tool.failed",
+      { tool_call_id: toolCall.id, result: errPayload },
+      "tool"
+    );
+    const obs: Observation = {
+      id: newId("obs"),
+      kind: error === "tool_denied" ? "tool_denied" : "tool_failed",
+      toolCallId: toolCall.id,
+      toolName: toolCall.toolName,
+      summary: error,
+      data: errPayload,
+      createdAt: Date.now()
+    };
+    runStore.addObservation(runId, obs);
+    const toolMsgId = newId("msg");
+    runStore.addMessage(runId, {
+      id: toolMsgId,
+      role: "tool",
+      content: `ERROR: ${error}`,
+      toolCallId: toolCall.id,
+      toolName: toolCall.toolName,
+      createdAt: Date.now()
+    });
+    messageRepository.addMessage(toolMsgId, runId, "tool", {
+      text: `ERROR: ${error}`,
+      tool_call_id: toolCall.id
+    });
+  }
+
   private async executeToolAndRecord(runId: string, toolCall: ToolCallRequest): Promise<void> {
     const state = runStore.require(runId);
     await this.emit(state, "tool.started", { tool_call_id: toolCall.id }, "tool");
 
+    if (isKillSwitchEngaged()) {
+      await this.rejectTool(runId, toolCall, "kill_switch_engaged", {
+        alreadyStarted: true
+      });
+      return;
+    }
+
+    const tool = toolRegistry.getTool(toolCall.toolName);
+    const risk = toolCall.riskHint ?? tool?.risk ?? "medium";
+    const decision = policyEngine.evaluate(
+      toolCall.toolName,
+      risk,
+      state.privacyMode,
+      { remote: state.remote }
+    );
+    if (decision === "denied") {
+      await this.rejectTool(runId, toolCall, "tool_denied", {
+        alreadyStarted: true
+      });
+      return;
+    }
+
     const dispatch = await dispatchTool(toolCall, {
-      timeoutMs: state.budgets.toolTimeoutMs
+      timeoutMs: state.budgets.toolTimeoutMs,
+      signal: getKillAbortSignal()
     });
 
     if (dispatch.ok) {

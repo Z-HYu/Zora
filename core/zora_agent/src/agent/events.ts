@@ -1,5 +1,6 @@
 import { createZoraEvent, type EventSource, type ZoraEvent } from "../events/protocol";
 import { auditRepository, eventRepository } from "../database/repository";
+import { redactValue } from "../security/redact";
 
 export type EventListener = (event: ZoraEvent) => void | Promise<void>;
 
@@ -50,9 +51,15 @@ export class EventBus {
       options.audit === true ||
       type.startsWith("tool.") ||
       type.startsWith("approval.") ||
-      type.startsWith("policy.");
+      type.startsWith("policy.") ||
+      type.startsWith("security.");
     if (shouldAudit) {
-      auditRepository.addAuditEvent(options.runId, "user_local", type, payload);
+      auditRepository.addAuditEvent(
+        options.runId,
+        "user_local",
+        type,
+        redactValue(payload)
+      );
     }
 
     for (const listener of this.listeners) {

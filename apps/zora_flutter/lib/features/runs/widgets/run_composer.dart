@@ -19,6 +19,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
+import '../../../ui/shell_layout.dart';
 import '../run_view_model.dart';
 
 /// Bottom prompt bar: attachments + send via [RunViewModel.createRun].
@@ -135,9 +136,17 @@ class RunComposerState extends State<RunComposer>
     final theme = ShadTheme.of(context);
     final areaBg = theme.colorScheme.card;
     final borderColor = theme.colorScheme.border;
+    final compact = ShellLayout.isCompact(MediaQuery.sizeOf(context).width);
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final pad = compact ? 10.0 : 16.0;
 
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(
+        pad,
+        pad,
+        pad,
+        pad + (keyboard > 0 && compact ? 4 : 0),
+      ),
       decoration: BoxDecoration(
         color: areaBg,
         border: Border(top: BorderSide(color: borderColor)),

@@ -6,6 +6,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
+import '../../agent_client/agent_client.dart';
 import '../../features/approvals/widgets/approvals_badge.dart';
 import '../../main.dart';
 
@@ -64,7 +65,7 @@ class TopHeader extends StatelessWidget {
                     const SizedBox(width: 8),
                     Flexible(
                       child: Text(
-                        '本地节点状态: 正常运行 (127.0.0.1)',
+                        '本地节点状态: 正常运行 (${AgentEndpoint.displayHost(AgentClient().serverUrl)})',
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 12,
@@ -83,10 +84,7 @@ class TopHeader extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (approvalsCount > 0) ...[
-                  ApprovalsBadge(
-                    count: approvalsCount,
-                    onTap: onApprovalsTap,
-                  ),
+                  ApprovalsBadge(count: approvalsCount, onTap: onApprovalsTap),
                   const SizedBox(width: 4),
                 ],
                 if (onDebugTap != null) ...[
@@ -198,11 +196,7 @@ class _HeaderIconButtonState extends State<_HeaderIconButton> {
               color: _hovered ? hoverBg : idleBg,
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Icon(
-              widget.icon,
-              size: 16,
-              color: widget.color,
-            ),
+            child: Icon(widget.icon, size: 16, color: widget.color),
           ),
         ),
       ),

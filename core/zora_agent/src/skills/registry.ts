@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { zoraPaths } from "../utils/paths";
+import { zoraPaths } from "../host";
 import { skillRepository } from "../database/repository";
 
 export interface SkillMetadata {

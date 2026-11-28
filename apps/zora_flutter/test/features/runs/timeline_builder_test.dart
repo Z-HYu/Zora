@@ -449,4 +449,55 @@ void main() {
     expect(L.indexOf('PROC'), lessThan(L.indexOf('A:done')));
     expect(L.last, 'DONE:6');
   });
+
+  test('screen.capture result exposes imagePath on the process step', () {
+    final state = reduceAll([
+      ZoraEvent(
+        eventId: 's1',
+        type: 'run.started',
+        runId: 'r',
+        seq: 1,
+        createdAt: 1,
+        source: 'system',
+        scope: 'local',
+        payload: {},
+      ),
+      ZoraEvent(
+        eventId: 't1',
+        type: 'tool.requested',
+        runId: 'r',
+        seq: 2,
+        createdAt: 2,
+        source: 'agent',
+        scope: 'local',
+        payload: {
+          'tool_call_id': 'tc_1',
+          'tool_name': 'screen.capture',
+        },
+      ),
+      ZoraEvent(
+        eventId: 't2',
+        type: 'tool.completed',
+        runId: 'r',
+        seq: 3,
+        createdAt: 3,
+        source: 'tool',
+        scope: 'local',
+        payload: {
+          'tool_call_id': 'tc_1',
+          'result': {
+            'ok': true,
+            'path': '/tmp/zora-cap/shot.png',
+            'mime': 'image/png',
+            'bytes': 2048,
+          },
+        },
+      ),
+    ]);
+
+    final proc = buildTimelineItems(state).whereType<TimelineProcess>().single;
+    expect(proc.steps, hasLength(1));
+    expect(proc.steps.first.imagePath, '/tmp/zora-cap/shot.png');
+    expect(proc.steps.first.detail, 'PNG · 2048 bytes');
+  });
 }

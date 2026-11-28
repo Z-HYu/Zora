@@ -13,6 +13,11 @@ export interface DispatchResult {
   timedOut?: boolean;
 }
 
+/**
+ * Run the tool with a combined abort (caller kill-switch + timeout).
+ * Waits until execute returns after cancel so subprocesses are actually dead
+ * before the dispatcher reports aborted/timed out.
+ */
 export async function dispatchTool(
   toolCall: ToolCallRequest,
   options: DispatchOptions
@@ -22,30 +27,49 @@ export async function dispatchTool(
     return { ok: false, error: `Tool not found: ${toolCall.toolName}` };
   }
 
+  if (options.signal?.aborted) {
+    return { ok: false, error: "Tool aborted" };
+  }
+
   const timeoutMs = options.timeoutMs;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const combined = new AbortController();
+  let timedOut = false;
+  const onParentAbort = () => combined.abort();
+  options.signal?.addEventListener("abort", onParentAbort, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    combined.abort();
+  }, timeoutMs);
 
   try {
-    const result = await Promise.race([
-      tool.execute(toolCall.input),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          reject(Object.assign(new Error(`Tool timed out after ${timeoutMs}ms`), { timedOut: true }));
-        }, timeoutMs);
-        options.signal?.addEventListener("abort", () => {
-          reject(Object.assign(new Error("Tool aborted"), { aborted: true }));
-        });
-      })
-    ]);
+    const result = await tool.execute(toolCall.input, combined.signal);
+    if (combined.signal.aborted) {
+      return {
+        ok: false,
+        error: timedOut
+          ? `Tool timed out after ${timeoutMs}ms`
+          : "Tool aborted",
+        timedOut
+      };
+    }
     return { ok: true, result };
   } catch (err: unknown) {
-    const e = err as { message?: string; timedOut?: boolean };
+    const e = err as { message?: string; aborted?: boolean };
+    if (combined.signal.aborted || e.aborted) {
+      return {
+        ok: false,
+        error: timedOut
+          ? `Tool timed out after ${timeoutMs}ms`
+          : (e.message ?? "Tool aborted"),
+        timedOut
+      };
+    }
     return {
       ok: false,
-      error: e.message ?? "Tool execution failed",
-      timedOut: Boolean(e.timedOut)
+      error: e.message ?? "Tool execution failed"
     };
   } finally {
-    if (timer) clearTimeout(timer);
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", onParentAbort);
   }
 }

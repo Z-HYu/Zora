@@ -1,9 +1,10 @@
 /// 应用外壳（Chrome）：布局与导航，不承载领域业务逻辑。
 ///
 /// # 本文件包含
-/// - 顶栏 [TopHeader]、左侧 [LeftNavigationRail]、[RunListSidebar]
+/// - 宽屏：顶栏 [TopHeader]、左侧 [LeftNavigationRail]、[RunListSidebar]
+/// - 窄屏：[CompactChrome] 底栏五个 Control tab
 /// - 中栏槽位：Skills / [RunPage]
-/// - 右侧 helper 栏；审批弹层入口
+/// - 右侧 helper 栏（窄窗按 [ShellLayout] 自动收起）；审批弹层入口
 /// - 持有并启动 [RunViewModel]（工作区唯一事件订阅源）
 ///
 /// # 状态更新
@@ -14,7 +15,6 @@
 /// 总览见 `lib/README.md`。
 library;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
@@ -26,6 +26,8 @@ import '../features/runs/widgets/run_list_sidebar.dart';
 import '../features/runs/widgets/session_debug_sheet.dart';
 import '../features/settings/settings_page.dart';
 import '../features/skills/skills_page.dart';
+import 'compact_chrome.dart';
+import 'shell_layout.dart';
 import 'widgets/left_navigation_rail.dart';
 import 'widgets/right_sidebar.dart';
 import 'widgets/top_header.dart';
@@ -46,6 +48,11 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
   bool _isSettingsOpen = false;
   bool _isSkillsOpen = false;
   bool _isRightSidebarOpen = true;
+
+  /// User explicitly opened the inspector on a narrow window.
+  bool _inspectorPinned = false;
+
+  CompactTab _compactTab = CompactTab.control;
 
   @override
   void initState() {
@@ -88,15 +95,18 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
       builder: (context) {
         return Dialog(
           backgroundColor: Colors.transparent,
-          insetPadding:
-              const EdgeInsets.symmetric(horizontal: 40, vertical: 30),
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 40,
+            vertical: 30,
+          ),
           child: Container(
             constraints: const BoxConstraints(maxWidth: 800, maxHeight: 600),
             decoration: BoxDecoration(
               color: ShadTheme.of(context).colorScheme.background,
               borderRadius: BorderRadius.circular(16),
-              border:
-                  Border.all(color: ShadTheme.of(context).colorScheme.border),
+              border: Border.all(
+                color: ShadTheme.of(context).colorScheme.border,
+              ),
               boxShadow: [
                 BoxShadow(
                   color: Colors.black.withValues(alpha: 0.15),
@@ -107,9 +117,7 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(16),
-              child: SettingsPage(
-                onClose: () => Navigator.of(context).pop(),
-              ),
+              child: SettingsPage(onClose: () => Navigator.of(context).pop()),
             ),
           ),
         );
@@ -159,10 +167,43 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
     showSessionDebugSheet(context: context, viewModel: _runVm);
   }
 
+  void _toggleInspector() {
+    final width = MediaQuery.sizeOf(context).width;
+    final showing = ShellLayout.showInspector(
+      width: width,
+      userOpen: _isRightSidebarOpen,
+      userPinned: _inspectorPinned,
+    );
+    setState(() {
+      if (showing) {
+        _isRightSidebarOpen = false;
+        _inspectorPinned = false;
+      } else {
+        _isRightSidebarOpen = true;
+        _inspectorPinned = true;
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
     final bgColor = theme.colorScheme.muted;
+    final width = MediaQuery.sizeOf(context).width;
+    if (ShellLayout.isCompact(width)) {
+      return CompactChrome(
+        runVm: _runVm,
+        composerKey: _composerKey,
+        tab: _compactTab,
+        onTabChanged: (tab) => setState(() => _compactTab = tab),
+      );
+    }
+    final showInspector = ShellLayout.showInspector(
+      width: width,
+      userOpen: _isRightSidebarOpen,
+      userPinned: _inspectorPinned,
+    );
+    final showRunList = ShellLayout.showRunList(width);
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -174,10 +215,8 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
             builder: (context, _) {
               return TopHeader(
                 approvalsCount: _runVm.approvals.length,
-                isRightSidebarOpen: _isRightSidebarOpen,
-                onToggleRightSidebar: () {
-                  setState(() => _isRightSidebarOpen = !_isRightSidebarOpen);
-                },
+                isRightSidebarOpen: showInspector,
+                onToggleRightSidebar: _toggleInspector,
                 onApprovalsTap: _showApprovalsSheet,
                 onDebugTap: _onDebugTap,
               );
@@ -201,7 +240,7 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
                     builder: (context, _) {
                       return Row(
                         children: [
-                          _buildLeftSidebarCard(theme),
+                          if (showRunList) _buildLeftSidebarCard(theme),
                           Expanded(
                             child: Stack(
                               children: [
@@ -215,16 +254,16 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
                                         padding: EdgeInsets.only(
                                           top: 12,
                                           bottom: 12,
-                                          right: _isRightSidebarOpen ? 10 : 12,
+                                          right: showInspector ? 10 : 12,
                                         ),
                                         child: _buildCentralCard(theme),
                                       ),
                                     ),
-                                    if (_isRightSidebarOpen)
+                                    if (showInspector)
                                       _buildRightSidebarCard(theme),
                                   ],
                                 ),
-                                if (!_isRightSidebarOpen)
+                                if (!showInspector)
                                   _buildFloatingToggleHandle(theme),
                               ],
                             ),
@@ -314,9 +353,7 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(16),
         child: _isSkillsOpen
-            ? SkillsPage(
-                onClose: () => setState(() => _isSkillsOpen = false),
-              )
+            ? SkillsPage(onClose: () => setState(() => _isSkillsOpen = false))
             : RunPage(
                 viewModel: _runVm,
                 composerKey: _composerKey,
@@ -332,7 +369,10 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
       width: _isRightSidebarOpen ? 280 : 0,
       decoration: BoxDecoration(color: theme.colorScheme.card),
       child: RightSidebar(
-        onClose: () => setState(() => _isRightSidebarOpen = false),
+        onClose: () => setState(() {
+          _isRightSidebarOpen = false;
+          _inspectorPinned = false;
+        }),
       ),
     );
   }
@@ -348,7 +388,12 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         child: GestureDetector(
-          onTap: () => setState(() => _isRightSidebarOpen = true),
+          onTap: () {
+            setState(() {
+              _isRightSidebarOpen = true;
+              _inspectorPinned = true;
+            });
+          },
           child: Container(
             padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
             decoration: BoxDecoration(

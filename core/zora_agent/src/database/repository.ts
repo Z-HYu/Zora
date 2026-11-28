@@ -146,6 +146,29 @@ export const auditRepository = {
       payloadJson: JSON.stringify(payload),
       createdAt: Date.now()
     }).run();
+  },
+
+  listAuditEvents(opts: { since?: number; until?: number; limit?: number } = {}) {
+    const rows = db
+      .select()
+      .from(auditEvents)
+      .orderBy(desc(auditEvents.createdAt))
+      .all();
+    const since = opts.since ?? 0;
+    const until = opts.until ?? Number.MAX_SAFE_INTEGER;
+    const limited = rows.filter(
+      (r) => r.createdAt >= since && r.createdAt <= until
+    );
+    const sliced =
+      typeof opts.limit === "number" ? limited.slice(0, opts.limit) : limited;
+    return sliced.map((r) => ({
+      id: r.id,
+      runId: r.runId,
+      actorId: r.actorId,
+      eventType: r.eventType,
+      payload: JSON.parse(r.payloadJson),
+      createdAt: r.createdAt
+    }));
   }
 };
 

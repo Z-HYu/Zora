@@ -2,7 +2,7 @@
 ///
 /// # 本文件包含
 /// - 全局主题相关 [ValueNotifier]（mode / Material You / 取色图）
-/// - `main()`：SharedPreferences 恢复主题、[AgentClient.connect]、[runApp]
+/// - `main()`：SharedPreferences 恢复主题、桌面 sidecar、[AgentClient.connect]、[runApp]
 /// - [MyApp]：组装 [ShadApp] + [ZoraAppShell]
 ///
 /// # 未来扩展
@@ -19,6 +19,8 @@ import 'package:dynamic_color/dynamic_color.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'agent_client/agent_client.dart';
+import 'features/devices/devices_repository.dart';
+import 'sidecar/agent_sidecar.dart';
 import 'theme.dart';
 import 'ui/app_shell.dart';
 
@@ -72,7 +74,7 @@ Future<void> main() async {
 
   // 从 SharedPreferences 中加载缓存的主题模式和图片路径
   final prefs = await SharedPreferences.getInstance();
-  
+
   // 1. 加载 ThemeMode
   final themeModeStr = prefs.getString('theme_mode');
   if (themeModeStr == 'light') {
@@ -80,7 +82,7 @@ Future<void> main() async {
   } else if (themeModeStr == 'dark') {
     themeModeNotifier.value = ThemeMode.dark;
   }
-  
+
   // 2. 加载图片并提取 Material You 配色
   final imagePath = prefs.getString('user_image_path');
   if (imagePath != null && imagePath.isNotEmpty) {
@@ -113,8 +115,16 @@ Future<void> main() async {
     prefs.setBool('use_material_you', useMaterialYouNotifier.value);
   });
 
-  // Initialize and connect to Bun TS Agent Runtime via Local WebSocket
-  AgentClient().connect();
+  final storedAgentUrl = prefs.getString(AgentEndpoint.prefsKey);
+  var agentUrl = storedAgentUrl ?? AgentEndpoint.defaultUrl();
+  if (AgentSidecar.supported) {
+    WidgetsBinding.instance.addObserver(AgentSidecar.instance);
+    agentUrl = await AgentSidecar.instance.ensureStarted(
+      preferredUrl: storedAgentUrl,
+    );
+  }
+  await DevicesRepository().restore();
+  AgentClient().connect(url: AgentEndpoint.normalize(agentUrl));
 
   runApp(const MyApp());
 }
@@ -138,12 +148,20 @@ class MyApp extends StatelessWidget {
                     return ValueListenableBuilder<ColorScheme?>(
                       valueListenable: userDarkSchemeNotifier,
                       builder: (context, userDark, child) {
-                        final dynamicLight = useMaterialYou ? (userLight ?? lightDynamic) : null;
-                        final dynamicDark = useMaterialYou ? (userDark ?? darkDynamic) : null;
+                        final dynamicLight = useMaterialYou
+                            ? (userLight ?? lightDynamic)
+                            : null;
+                        final dynamicDark = useMaterialYou
+                            ? (userDark ?? darkDynamic)
+                            : null;
                         return ShadApp(
                           title: 'Zora',
-                          theme: ZoraTheme.getLightTheme(dynamicScheme: dynamicLight),
-                          darkTheme: ZoraTheme.getDarkTheme(dynamicScheme: dynamicDark),
+                          theme: ZoraTheme.getLightTheme(
+                            dynamicScheme: dynamicLight,
+                          ),
+                          darkTheme: ZoraTheme.getDarkTheme(
+                            dynamicScheme: dynamicDark,
+                          ),
                           themeMode: themeMode,
                           home: const ZoraAppShell(),
                         );

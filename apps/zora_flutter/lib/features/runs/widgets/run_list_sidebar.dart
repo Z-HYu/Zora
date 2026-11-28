@@ -31,6 +31,9 @@ class RunListSidebar extends StatefulWidget {
   final VoidCallback onSkillsTap;
   final String Function(int?) onFormatTimeLabel;
 
+  /// Compact Control 底栏已有技能/设置入口时关掉侧栏重复链接。
+  final bool showChromeLinks;
+
   const RunListSidebar({
     super.key,
     required this.runs,
@@ -43,6 +46,7 @@ class RunListSidebar extends StatefulWidget {
     required this.onSettingsTap,
     required this.onSkillsTap,
     required this.onFormatTimeLabel,
+    this.showChromeLinks = true,
   });
 
   @override
@@ -210,33 +214,33 @@ class _RunListSidebarState extends State<RunListSidebar> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 12),
-
-                // Plugin, Skills & Automation rows
-                _buildSidebarToolLink(
-                  Icons.explore_outlined,
-                  '插件',
-                  activeTextColor,
-                  onTap: () {},
-                ),
-                const SizedBox(height: 2),
-                _buildSidebarToolLink(
-                  Icons.extension_outlined,
-                  '技能管理',
-                  (widget.selectedRunId == null &&
-                          !widget.isSettingsOpen &&
-                          widget.isSkillsOpen)
-                      ? theme.colorScheme.primary
-                      : activeTextColor,
-                  onTap: widget.onSkillsTap,
-                ),
-                const SizedBox(height: 2),
-                _buildSidebarToolLink(
-                  Icons.bolt_outlined,
-                  '自动化',
-                  activeTextColor,
-                  onTap: () {},
-                ),
+                if (widget.showChromeLinks) ...[
+                  const SizedBox(height: 12),
+                  _buildSidebarToolLink(
+                    Icons.explore_outlined,
+                    '插件',
+                    activeTextColor,
+                    onTap: () {},
+                  ),
+                  const SizedBox(height: 2),
+                  _buildSidebarToolLink(
+                    Icons.extension_outlined,
+                    '技能管理',
+                    (widget.selectedRunId == null &&
+                            !widget.isSettingsOpen &&
+                            widget.isSkillsOpen)
+                        ? theme.colorScheme.primary
+                        : activeTextColor,
+                    onTap: widget.onSkillsTap,
+                  ),
+                  const SizedBox(height: 2),
+                  _buildSidebarToolLink(
+                    Icons.bolt_outlined,
+                    '自动化',
+                    activeTextColor,
+                    onTap: () {},
+                  ),
+                ],
               ],
             ),
           ),
@@ -302,87 +306,87 @@ class _RunListSidebarState extends State<RunListSidebar> {
             ),
           ),
 
-          // Sidebar bottom Action Center (System Settings, Upgrade Plus)
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              border: Border(top: BorderSide(color: borderColor)),
-            ),
-            child: Column(
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    InkWell(
-                      onTap: widget.onSettingsTap,
-                      mouseCursor: SystemMouseCursors.click,
-                      borderRadius: BorderRadius.circular(6),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 6,
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.settings_outlined,
-                              size: 15,
-                              color: inactiveTextColor,
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              '系统设置',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
+          if (widget.showChromeLinks)
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: borderColor)),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      InkWell(
+                        onTap: widget.onSettingsTap,
+                        mouseCursor: SystemMouseCursors.click,
+                        borderRadius: BorderRadius.circular(6),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.settings_outlined,
+                                size: 15,
                                 color: inactiveTextColor,
                               ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    InkWell(
-                      onTap: () {
-                        AppToast.loading(
-                          context,
-                          '正在启动订阅通道…',
-                          title: 'Zora Plus',
-                        );
-                      },
-                      mouseCursor: SystemMouseCursors.click,
-                      borderRadius: BorderRadius.circular(6),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.primary.withOpacity(0.1),
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(
-                            color: theme.colorScheme.primary.withOpacity(0.2),
+                              const SizedBox(width: 8),
+                              Text(
+                                '系统设置',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: inactiveTextColor,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        child: Row(
-                          children: [
-                            Text(
-                              '💎 升级 Plus',
-                              style: TextStyle(
-                                fontSize: 10,
-                                color: theme.colorScheme.primary,
-                                fontWeight: FontWeight.bold,
-                              ),
+                      ),
+                      InkWell(
+                        onTap: () {
+                          AppToast.loading(
+                            context,
+                            '正在启动订阅通道…',
+                            title: 'Zora Plus',
+                          );
+                        },
+                        mouseCursor: SystemMouseCursors.click,
+                        borderRadius: BorderRadius.circular(6),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.primary.withOpacity(0.1),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(
+                              color: theme.colorScheme.primary.withOpacity(0.2),
                             ),
-                          ],
+                          ),
+                          child: Row(
+                            children: [
+                              Text(
+                                '💎 升级 Plus',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: theme.colorScheme.primary,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              ],
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
         ],
       ),
     );

@@ -8,11 +8,10 @@ export interface AppPaths {
 }
 
 /**
- * Returns OS-specific standard directory paths for the application.
- * Conforms to:
- * - macOS: ~/Library/Application Support/AppName, ~/Library/Logs/AppName
- * - Windows: LocalAppData/AppName, LocalAppData/AppName/Logs
- * - Linux: ~/.local/share/AppName, ~/.local/share/AppName/logs
+ * OS-standard application directories.
+ * - macOS: ~/Library/Application Support/AppName
+ * - Windows: %LOCALAPPDATA%/AppName
+ * - Linux: $XDG_DATA_HOME/AppName or ~/.local/share/AppName
  */
 export function getAppPaths(appName: string): AppPaths {
   const homedir = os.homedir();
@@ -27,13 +26,16 @@ export function getAppPaths(appName: string): AppPaths {
     logDir = path.join(homedir, "Library", "Logs", appName);
     cacheDir = path.join(homedir, "Library", "Caches", appName);
   } else if (platform === "win32") {
-    const localAppData = process.env.LOCALAPPDATA || path.join(homedir, "AppData", "Local");
+    const localAppData =
+      process.env.LOCALAPPDATA || path.join(homedir, "AppData", "Local");
     dataDir = path.join(localAppData, appName);
     logDir = path.join(localAppData, appName, "Logs");
     cacheDir = path.join(localAppData, appName, "Cache");
   } else {
-    const xdgData = process.env.XDG_DATA_HOME || path.join(homedir, ".local", "share");
-    const xdgCache = process.env.XDG_CACHE_HOME || path.join(homedir, ".cache");
+    const xdgData =
+      process.env.XDG_DATA_HOME || path.join(homedir, ".local", "share");
+    const xdgCache =
+      process.env.XDG_CACHE_HOME || path.join(homedir, ".cache");
     dataDir = path.join(xdgData, appName);
     logDir = path.join(xdgData, appName, "logs");
     cacheDir = path.join(xdgCache, appName);
@@ -42,9 +44,8 @@ export function getAppPaths(appName: string): AppPaths {
   return {
     data: dataDir,
     log: logDir,
-    cache: cacheDir,
+    cache: cacheDir
   };
 }
 
-// Global path singleton configuration for Zora
 export const zoraPaths = getAppPaths("Zora");

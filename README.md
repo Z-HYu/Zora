@@ -89,20 +89,60 @@ M0-M4 按依赖推进；首版不建设独立 IDE、默认文件树/终端、插
 
 ## 运行应用程序
 
-先启动 Bun/TypeScript Agent Runtime：
+桌面端 Flutter 会在本机没有 Agent 时自动拉起 Bun sidecar。也可以继续手动启动以便热重载 TypeScript：
 
 ```bash
 make dev-agent
+make run
 ```
 
-再启动 Flutter 客户端：
+只开 UI（sidecar 随进程退出）：
 
 ```bash
 make run
 ```
 
-如果想指定运行的设备平台（例如 macOS），可以传入 `DEVICE` 参数：
+Windows：
+
+```powershell
+./scripts/dev.ps1
+```
+
+如果想指定运行的设备平台（例如 macOS / windows），可以传入 `DEVICE` 参数：
 
 ```bash
 make run DEVICE=macos
+make run DEVICE=windows
 ```
+
+Agent Runtime 默认只监听 `127.0.0.1:8080`。局域网调试需要显式打开：
+
+```bash
+ZORA_BIND_LAN=1 make dev-agent
+```
+
+工作区沙箱默认是仓库根目录（开发）或 `%LOCALAPPDATA%/Zora/workspace`（安装后）。可用 `ZORA_WORKSPACE` 覆盖。Flutter 客户端的连接地址在设置 → 常规 → Agent Runtime 地址。
+
+### 移动端 Control
+
+手机和模拟器不内嵌 Bun，只作为 Control：时间线、审批、技能、设置。窗口宽度小于 840 时走底栏五个 tab。
+
+| 客户端 | 默认 Agent 地址 |
+|--------|-----------------|
+| Android 模拟器 | `ws://10.0.2.2:8080` |
+| iOS 模拟器 | `ws://127.0.0.1:8080` |
+| 真机（同一 Wi-Fi） | 设置里填 `ws://<桌面局域网 IP>:8080`，桌面需 `ZORA_BIND_LAN=1` |
+
+先在桌面启动 Agent（模拟器可只绑 loopback；真机必须 LAN），再 `make run DEVICE=android` 或 `DEVICE=ios`。
+
+### 设备配对
+
+桌面 Node 在 **设置 → 设备** 生成 6 位配对码和二维码。手机在同一页输入配对码（P3 不扫码）。配对后手机发签名的 `CommandEnvelope`（`device.command`），桌面 Node 创建 remote run 并走审批；审批事件会广播到所有已连接客户端。
+
+局域网二维码里的地址来自 Agent 的 advertised URL。桌面需要：
+
+```bash
+ZORA_BIND_LAN=1 make dev-agent
+```
+
+P3 的 relay 就是 Agent 自己的 WebSocket，没有单独进程，也还没有 E2E 加密（P4）。

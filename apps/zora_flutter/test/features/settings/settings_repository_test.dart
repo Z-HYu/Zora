@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
 import 'package:zora_flutter/features/settings/settings_repository.dart';
 
@@ -7,6 +8,7 @@ void main() {
     late SettingsRepository repository;
 
     setUp(() {
+      SharedPreferences.setMockInitialValues({});
       repository = SettingsRepository();
     });
 
@@ -27,8 +29,8 @@ void main() {
               'modelId': 'deepseek-chat',
               'isActive': 1,
               'type': 'cloud',
-            }
-          ]
+            },
+          ],
         },
       );
 
@@ -44,6 +46,16 @@ void main() {
 
       // Push the event into AgentClient event controller
       AgentClient().eventController.add(mockEvent);
+    });
+
+    test('loadAgentUrl returns platform default when unset', () async {
+      expect(await repository.loadAgentUrl(), AgentEndpoint.defaultUrl());
+    });
+
+    test('saveAgentUrl persists a normalized websocket url', () async {
+      final saved = await repository.saveAgentUrl('10.0.2.2');
+      expect(saved, 'ws://10.0.2.2:8080');
+      expect(await repository.loadAgentUrl(), 'ws://10.0.2.2:8080');
     });
   });
 }

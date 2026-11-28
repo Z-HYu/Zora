@@ -17,6 +17,7 @@ export interface CreateRunInput {
   threadId?: string;
   userId?: string;
   deviceId?: string;
+  remote?: boolean;
   input: ContentPart[];
   privacyMode?: PrivacyMode;
   modelId?: string;
@@ -56,6 +57,7 @@ export class RunStore {
       existing.pendingApprovalId = undefined;
       existing.pendingToolCall = undefined;
       if (input.modelId !== undefined) existing.modelId = input.modelId;
+      if (input.remote === true) existing.remote = true;
       // Reset step counters for a new user turn but keep history
       existing.counters.steps = 0;
       existing.counters.modelCalls = 0;
@@ -76,6 +78,7 @@ export class RunStore {
       threadId: input.threadId ?? newId("thread"),
       userId: input.userId ?? "user_local",
       deviceId: input.deviceId ?? "device_local",
+      remote: input.remote === true,
       status: "pending",
       input: input.input,
       messages: text

@@ -12,6 +12,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
+import '../../ui/shell_layout.dart';
 import 'widgets/approvals_panel.dart';
 
 /// Modal host for [ApprovalsPanel], rebuilds when [listenable] notifies.
@@ -22,49 +23,71 @@ Future<void> showApprovalsSheet({
   required void Function(String approvalId, String decision) onResolve,
   void Function(String runId)? onOpenRun,
 }) {
+  Widget panel(BuildContext ctx) {
+    return ListenableBuilder(
+      listenable: listenable,
+      builder: (context, _) {
+        final approvals = approvalsOf();
+        return ApprovalsPanel(
+          approvals: approvals,
+          onResolve: onResolve,
+          onOpenRun: onOpenRun == null
+              ? null
+              : (runId) {
+                  Navigator.of(ctx).pop();
+                  onOpenRun(runId);
+                },
+          onClose: () => Navigator.of(ctx).pop(),
+        );
+      },
+    );
+  }
+
+  final compact = ShellLayout.isCompact(MediaQuery.sizeOf(context).width);
+  if (compact) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: ShadTheme.of(context).colorScheme.background,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) {
+        return SizedBox(
+          height: MediaQuery.sizeOf(ctx).height * 0.8,
+          child: panel(ctx),
+        );
+      },
+    );
+  }
+
   return showDialog<void>(
     context: context,
     barrierDismissible: true,
     builder: (ctx) {
-      return ListenableBuilder(
-        listenable: listenable,
-        builder: (context, _) {
-          final approvals = approvalsOf();
-          return Dialog(
-            backgroundColor: Colors.transparent,
-            insetPadding:
-                const EdgeInsets.symmetric(horizontal: 48, vertical: 48),
-            child: Container(
-              constraints: const BoxConstraints(maxWidth: 480, maxHeight: 560),
-              decoration: BoxDecoration(
-                color: ShadTheme.of(ctx).colorScheme.background,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: ShadTheme.of(ctx).colorScheme.border),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.15),
-                    blurRadius: 24,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
+      return Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 48, vertical: 48),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 480, maxHeight: 560),
+          decoration: BoxDecoration(
+            color: ShadTheme.of(ctx).colorScheme.background,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: ShadTheme.of(ctx).colorScheme.border),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.15),
+                blurRadius: 24,
+                offset: const Offset(0, 8),
               ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: ApprovalsPanel(
-                  approvals: approvals,
-                  onResolve: onResolve,
-                  onOpenRun: onOpenRun == null
-                      ? null
-                      : (runId) {
-                          Navigator.of(ctx).pop();
-                          onOpenRun(runId);
-                        },
-                  onClose: () => Navigator.of(ctx).pop(),
-                ),
-              ),
-            ),
-          );
-        },
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: panel(ctx),
+          ),
+        ),
       );
     },
   );

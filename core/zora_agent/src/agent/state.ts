@@ -71,6 +71,8 @@ export interface RunState {
   threadId?: string;
   userId: string;
   deviceId: string;
+  /** True when created from a paired Control CommandEnvelope. */
+  remote: boolean;
   status: RunStatus;
   input: ContentPart[];
   messages: AgentMessage[];

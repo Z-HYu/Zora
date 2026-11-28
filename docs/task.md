@@ -70,11 +70,26 @@
   - `[x]` Use `ShadTheme.of(context).colorScheme.primary` for sidebar selections, folder icons, "💎 升级 Plus" widgets, active AI model outlines, and welcome page decorations.
   - `[x]` Run widget tests to verify compilation and rendering behaviors.
 
-- `[ ]` **7. Phase 7: Desktop Automation MVP**
-  - `[ ]` Define cross-platform `AutomationAdapter` interface.
-  - `[ ]` Implement native macOS screen capture tool (`screencapture` execution wrapper or OS API) in Bun runtime sidecar.
-  - `[ ]` Implement Windows/Linux automation adapter stubs returning `unsupported`.
-  - `[ ]` Register `screen.capture` tool inside `ToolRegistry` and configure its risk level in `PolicyEngine`.
-  - `[ ]` Support displaying captured screenshots inside Flutter run timeline console chat bubbles.
-  - `[ ]` Write automated tests for `screen.capture` tool in `core/zora_agent/test/automation.test.ts`.
+- `[x]` **7. Phase 7: Desktop Automation MVP**
+  - `[x]` Define cross-platform `AutomationAdapter` interface.
+  - `[x]` Implement native macOS screen capture tool (`screencapture` execution wrapper or OS API) in Bun runtime sidecar.
+  - `[x]` Implement Windows screen capture (PowerShell) and Linux `unsupported` stub.
+  - `[x]` Register `screen.capture` tool inside `ToolRegistry` and configure its risk level in `PolicyEngine`.
+  - `[x]` Support displaying captured screenshots inside Flutter run timeline process steps.
+  - `[x]` Write automated tests for `screen.capture` tool in `core/zora_agent/test/automation.test.ts`.
   - `[ ]` Verify screen capture manually by running `run screen.capture` from the client.
+
+- `[x]` **8. Phase 8: Remote command MVP (P3)**
+  - `[x]` Device identity in `core/zora_agent/src/devices/`.
+  - `[x]` 6-digit pairing + QR payload; phone types the code.
+  - `[x]` HMAC-SHA256 CommandEnvelope (`run.create` unwraps to a remote run).
+  - `[x]` In-process WebSocket relay (no separate Relay process).
+  - `[x]` Remote runs bump medium+ tools to approval; events broadcast to all clients.
+  - `[x]` E2E encryption, signing keys, kill switch (P4).
+
+- `[x]` **11. Phase 11: Security hardening (P4)**
+  - `[x]` CommandEnvelope v2 Ed25519 + AES-GCM ciphertext (HMAC v1 still accepted).
+  - `[x]` Relay/logs see metadata + ciphertext only.
+  - `[x]` Tool timeout + global kill switch with persist.
+  - `[x]` Allowlist/denylist, injection hints, audit export, sensitive redaction.
+  - `[x]` Settings → 安全 tab.

@@ -25,23 +25,34 @@ Widget (View)
 
 ```text
 lib/
-├── main.dart                 # 进程入口：主题缓存、连接 Agent、runApp
+├── main.dart                 # 进程入口：主题缓存、sidecar、连接 Agent、runApp
 ├── theme.dart                # 全局主题 / Material You
 ├── main.widgetbook.dart      # 组件目录（Widgetbook）
+│
+├── sidecar/                  # 桌面 Bun Agent 拉起 / 复用 lock（手机不走）
+│   ├── agent_sidecar.dart
+│   ├── sidecar_paths.dart    # 与 core/zora_agent/src/host/paths.ts 对齐
+│   ├── sidecar_lock.dart
+│   └── sidecar_process.dart
 │
 ├── agent_client/             # ★ Runtime 通信边界（禁止在 Widget 里再造一套）
 │   ├── models.dart           # ZoraEvent 等协议模型
 │   ├── event_reducer.dart    # Event → TimelineState / WorkspaceState
+│   ├── agent_endpoint.dart   # 默认 URL（桌面 loopback / Android 模拟器 10.0.2.2）
+│   ├── command_envelope.dart # HMAC CommandEnvelope（与 Agent Runtime 对齐）
 │   └── agent_client.dart     # WebSocket 连接、发 command、收 event 流
 │
 ├── features/                 # ★ 按业务域拆分（优先往这里加功能）
 │   ├── runs/                 # 运行 / 对话主工作区
 │   ├── approvals/            # 审批 UI（数据仍由 RunViewModel 工作区状态提供）
+│   ├── devices/              # 本机 Node、6 位配对、已配对 Control
 │   ├── skills/               # 技能管理（Page + VM + Repo）
-│   └── settings/             # 设置（Page + VM + Repo）
+│   └── settings/             # 设置（Page + VM + Repo；设备 tab 挂 DevicesPanel）
 │
 ├── ui/                       # ★ 壳层与无业务共享组件
-│   ├── app_shell.dart        # 窗口布局：header / rail / 左右栏 / 中栏槽位
+│   ├── shell_layout.dart     # 断点（compact 840 / inspector 1100）
+│   ├── app_shell.dart        # 宽屏三栏；窄屏交给 CompactChrome
+│   ├── compact_chrome.dart   # 手机 Control：底栏 助手/会话/审批/技能/设置
 │   ├── pages/pages.dart      # 欢迎页等轻量静态页
 │   └── widgets/              # 仅 chrome / 通用控件（含 app_toast.dart）
 │                             # 业务组件（带 runId 等）勿再往这塞

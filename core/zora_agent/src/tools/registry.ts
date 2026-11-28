@@ -1,6 +1,7 @@
 import type { Tool } from "./types";
 import { FileReadTool } from "./fileRead";
 import { FileWriteTool } from "./fileWrite";
+import { ScreenCaptureTool } from "./screenCapture";
 import { ShellRunTool } from "./shellRun";
 
 export class ToolRegistry {
@@ -8,10 +9,10 @@ export class ToolRegistry {
   private toolsMap = new Map<string, Tool>();
 
   private constructor() {
-    // Register default tools
     this.register(new FileReadTool());
     this.register(new FileWriteTool());
     this.register(new ShellRunTool());
+    this.register(new ScreenCaptureTool());
   }
 
   static getInstance(): ToolRegistry {

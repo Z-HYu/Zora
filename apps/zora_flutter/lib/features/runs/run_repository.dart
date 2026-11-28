@@ -25,6 +25,7 @@ class RunRepository {
   Stream<ZoraEvent> get events => _client.events;
   Stream<bool> get connectionStatus => _client.connectionStatus;
   bool get isConnected => _client.isConnected;
+  String get agentUrl => _client.serverUrl;
 
   void fetchRuns() => _client.fetchRuns();
 
@@ -43,12 +44,20 @@ class RunRepository {
   void setRunModel(String runId, String modelId) =>
       _client.setRunModel(runId, modelId);
 
-  bool createRun(
+  Future<bool> createRun(
     String prompt, {
     String? runId,
     List<Map<String, dynamic>>? input,
+    String? modelId,
+    String privacyMode = 'allow_cloud',
   }) {
-    return _client.createRun(prompt, runId: runId, input: input);
+    return _client.createRun(
+      prompt,
+      runId: runId,
+      input: input,
+      modelId: modelId,
+      privacyMode: privacyMode,
+    );
   }
 
   void resolveApproval(String approvalId, String decision) {

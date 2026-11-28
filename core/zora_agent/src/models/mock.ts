@@ -54,6 +54,13 @@ function parseHeuristicTool(prompt: string): { name: string; input: unknown } | 
     const command = prompt.substring(prompt.indexOf(" ") + 1).trim();
     return { name: "shell.run", input: { command } };
   }
+  if (
+    lower.startsWith("screenshot") ||
+    lower.startsWith("screen.capture") ||
+    lower.includes("截图")
+  ) {
+    return { name: "screen.capture", input: {} };
+  }
   return null;
 }
 

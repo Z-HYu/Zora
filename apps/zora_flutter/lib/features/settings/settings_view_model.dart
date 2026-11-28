@@ -12,10 +12,14 @@ class SettingsViewModel extends ChangeNotifier {
   StreamSubscription<bool>? _connectionSubscription;
   StreamSubscription? _testSubscription;
   StreamSubscription? _addErrorSubscription;
+  StreamSubscription? _securitySubscription;
+  StreamSubscription? _auditSubscription;
+  StreamSubscription? _securityErrorSubscription;
 
   String _activeTab = 'general';
   List<dynamic> _models = [];
   bool _isLoadingModels = true;
+  String _agentUrl = AgentEndpoint.defaultUrl();
 
   bool _isTesting = false;
   String? _probeId;
@@ -23,19 +27,35 @@ class SettingsViewModel extends ChangeNotifier {
   String? _testMessage;
   bool _testPassed = false;
 
+  bool _killEngaged = false;
+  List<String> _denylist = const [];
+  List<String>? _allowlist;
+  bool _securityLoading = false;
+  bool _exporting = false;
+  Map<String, dynamic>? _lastAuditExport;
+  String? _securityMessage;
+
   SettingsViewModel({SettingsRepository? repository})
-      : _repository = repository ?? SettingsRepository() {
+    : _repository = repository ?? SettingsRepository() {
     _init();
   }
 
   String get activeTab => _activeTab;
   List<dynamic> get models => _models;
   bool get isLoadingModels => _isLoadingModels;
+  String get agentUrl => _agentUrl;
   bool get isTesting => _isTesting;
   bool get testPassed => _testPassed;
   String? get probeId => _probeId;
   Map<String, dynamic>? get probeCapability => _probeCapability;
   String? get testMessage => _testMessage;
+  bool get killEngaged => _killEngaged;
+  List<String> get denylist => _denylist;
+  List<String>? get allowlist => _allowlist;
+  bool get securityLoading => _securityLoading;
+  bool get exporting => _exporting;
+  Map<String, dynamic>? get lastAuditExport => _lastAuditExport;
+  String? get securityMessage => _securityMessage;
 
   void _init() {
     _modelsSubscription = _repository.modelsStream.listen(
@@ -59,8 +79,7 @@ class SettingsViewModel extends ChangeNotifier {
       if (ok) {
         _probeId = p['probe_id']?.toString();
         final cap = p['capability'];
-        _probeCapability =
-            cap is Map ? Map<String, dynamic>.from(cap) : null;
+        _probeCapability = cap is Map ? Map<String, dynamic>.from(cap) : null;
         final ms = p['latency_ms'];
         _testMessage = '测试通过${ms != null ? ' · ${ms}ms' : ''}';
       } else {
@@ -89,15 +108,81 @@ class SettingsViewModel extends ChangeNotifier {
       }
     });
 
-    _connectionSubscription = AgentClient().connectionStatus.listen((connected) {
+    _connectionSubscription = AgentClient().connectionStatus.listen((
+      connected,
+    ) {
       if (connected) {
         _repository.fetchModels();
+        if (_activeTab == 'security') {
+          _repository.fetchSecurityStatus();
+        }
       }
+    });
+
+    _securitySubscription = _repository.securityStatusStream.listen((event) {
+      _applySecurityPayload(event.payload);
+      _securityLoading = false;
+      notifyListeners();
+    });
+
+    _auditSubscription = _repository.auditExportStream.listen((event) {
+      if (event.payload is Map) {
+        _lastAuditExport = Map<String, dynamic>.from(event.payload as Map);
+      }
+      _exporting = false;
+      notifyListeners();
+    });
+
+    _securityErrorSubscription = _repository.securityErrorStream.listen((
+      event,
+    ) {
+      final p = event.payload;
+      _securityMessage = p is Map
+          ? p['error']?.toString() ?? '安全操作失败'
+          : '安全操作失败';
+      _securityLoading = false;
+      _exporting = false;
+      notifyListeners();
     });
 
     if (AgentClient().isConnected) {
       _repository.fetchModels();
     }
+  }
+
+  void _applySecurityPayload(dynamic raw) {
+    if (raw is! Map) return;
+    final p = Map<String, dynamic>.from(raw);
+    final kill = p['kill'];
+    if (kill is Map) {
+      _killEngaged = kill['engaged'] == true;
+    } else if (p['engaged'] is bool) {
+      _killEngaged = p['engaged'] == true;
+    }
+    final policy = p['policy'] is Map
+        ? Map<String, dynamic>.from(p['policy'] as Map)
+        : p;
+    if (policy.containsKey('denylist') && policy['denylist'] is List) {
+      _denylist = (policy['denylist'] as List).map((e) => e.toString()).toList();
+    }
+    if (policy.containsKey('allowlist')) {
+      final allow = policy['allowlist'];
+      _allowlist = allow is List
+          ? allow.map((e) => e.toString()).toList()
+          : null;
+    }
+  }
+
+  Future<void> loadLocalSettings() async {
+    _agentUrl = await _repository.loadAgentUrl();
+    notifyListeners();
+  }
+
+  Future<void> applyAgentUrl(String raw) async {
+    final url = await _repository.saveAgentUrl(raw);
+    _repository.reconnectAgent(url);
+    _agentUrl = url;
+    notifyListeners();
   }
 
   void changeTab(String tab) {
@@ -107,8 +192,37 @@ class SettingsViewModel extends ChangeNotifier {
         _isLoadingModels = true;
         _repository.fetchModels();
       }
+      if (tab == 'security') {
+        fetchSecurityStatus();
+      }
       notifyListeners();
     }
+  }
+
+  void fetchSecurityStatus() {
+    _securityLoading = true;
+    _securityMessage = null;
+    notifyListeners();
+    _repository.fetchSecurityStatus();
+  }
+
+  void setKillSwitch(bool engaged) {
+    _securityLoading = true;
+    _securityMessage = null;
+    notifyListeners();
+    _repository.setKillSwitch(engaged);
+  }
+
+  void requestAuditExport() {
+    _exporting = true;
+    _lastAuditExport = null;
+    _securityMessage = null;
+    notifyListeners();
+    _repository.exportAudit();
+  }
+
+  void clearLastAuditExport() {
+    _lastAuditExport = null;
   }
 
   void invalidateProbe() {
@@ -206,6 +320,9 @@ class SettingsViewModel extends ChangeNotifier {
     _connectionSubscription?.cancel();
     _testSubscription?.cancel();
     _addErrorSubscription?.cancel();
+    _securitySubscription?.cancel();
+    _auditSubscription?.cancel();
+    _securityErrorSubscription?.cancel();
     super.dispose();
   }
 }

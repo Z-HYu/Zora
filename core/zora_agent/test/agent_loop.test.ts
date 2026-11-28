@@ -1,4 +1,4 @@
-import { describe, expect, test, beforeEach } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { EventBus } from "../src/agent/events";
 import { AgentRunner } from "../src/agent/runner";
 import { RunStore } from "../src/agent/store";
@@ -7,7 +7,9 @@ import { collectModelResult } from "../src/agent/output_parser";
 import { DEFAULT_BUDGETS, createDefaultCounters, type RunState } from "../src/agent/state";
 import { modelRouter } from "../src/models/router";
 import type { ZoraEvent } from "../src/events/protocol";
+import { getWorkspaceRoot, setWorkspaceRoot } from "../src/host";
 import fs from "fs";
+import os from "os";
 import path from "path";
 
 function makeRunner() {
@@ -111,9 +113,19 @@ describe("output_parser", () => {
 });
 
 describe("agent loop happy path", () => {
+  let tmpDir: string;
+
   beforeEach(() => {
-    // Ensure mock backend is active
     modelRouter.activateEndpoint("mock-backend");
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "zora-loop-"));
+    setWorkspaceRoot(tmpDir);
+  });
+
+  afterEach(() => {
+    setWorkspaceRoot(null);
+    if (fs.existsSync(tmpDir)) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   test("text-only run completes with streaming events", async () => {
@@ -146,7 +158,7 @@ describe("agent loop happy path", () => {
     const { runner, collected } = makeRunner();
     // Complex tool path: mock emits reasoning before tool_call
     const tmp = `reason_probe_${Date.now()}.txt`;
-    const abs = path.resolve("/Users/a1111/workspace/Zora", tmp);
+    const abs = path.join(getWorkspaceRoot(), tmp);
     fs.writeFileSync(abs, "x");
     try {
       const state = runner.createRun({
@@ -164,7 +176,7 @@ describe("agent loop happy path", () => {
   test("low-risk tool call loops: tool then final", async () => {
     const { runner, collected } = makeRunner();
     const tmp = `agent_loop_tmp_${Date.now()}.txt`;
-    const abs = path.resolve("/Users/a1111/workspace/Zora", tmp);
+    const abs = path.join(getWorkspaceRoot(), tmp);
     fs.writeFileSync(abs, "loop-content");
 
     try {

@@ -15,16 +15,22 @@
 /// - Unix socket / named pipe：只改本类 transport，保持 event 模型不变
 /// - 测试：用 [eventController] 注入事件；生产代码勿用
 ///
+/// 默认 URL 见 [AgentEndpoint]。用户覆盖保存在 Settings。
+///
 /// 详见 `lib/README.md`。
 library;
 
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'package:flutter/foundation.dart';
 
+import 'agent_endpoint.dart';
+import 'command_envelope.dart';
 import 'models.dart';
 
+export 'agent_endpoint.dart';
 export 'models.dart';
 export 'event_reducer.dart';
 
@@ -50,53 +56,136 @@ class AgentClient {
       _socket != null && _socket!.readyState == WebSocket.open;
 
   Timer? _reconnectTimer;
-  String _serverUrl = 'ws://127.0.0.1:8080';
+  int _generation = 0;
+  String _serverUrl = AgentEndpoint.defaultUrl();
+  String _actorId = 'user_local';
+  String _targetDeviceId = 'device_local';
+  String? _pairingToken;
+  List<int>? _signingSeed;
+  List<int>? _ecdhSeed;
+  List<int>? _nodeEcdhPublicKey;
+
+  /// Tests disable this so a failed handshake does not leak a pending Timer.
+  @visibleForTesting
+  static bool autoReconnect = true;
+
+  String get serverUrl => _serverUrl;
+
+  @visibleForTesting
+  void debugReset() {
+    _generation++;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _socket?.close();
+    _socket = null;
+    _serverUrl = AgentEndpoint.defaultUrl();
+    _actorId = 'user_local';
+    _targetDeviceId = 'device_local';
+    _pairingToken = null;
+    _signingSeed = null;
+    _ecdhSeed = null;
+    _nodeEcdhPublicKey = null;
+  }
+
+  String get actorId => _actorId;
+  String get targetDeviceId => _targetDeviceId;
+  bool get isPaired => _pairingToken != null && _pairingToken!.isNotEmpty;
+
+  void setActor(String clientId) {
+    _actorId = clientId;
+  }
+
+  void setPairing({
+    required String clientId,
+    required String token,
+    required String deviceId,
+    List<int>? signingSeed,
+    List<int>? ecdhSeed,
+    List<int>? nodeEcdhPublicKey,
+  }) {
+    _actorId = clientId;
+    _pairingToken = token;
+    _targetDeviceId = deviceId;
+    if (signingSeed != null) _signingSeed = signingSeed;
+    if (ecdhSeed != null) _ecdhSeed = ecdhSeed;
+    if (nodeEcdhPublicKey != null) _nodeEcdhPublicKey = nodeEcdhPublicKey;
+  }
+
+  void clearPairing({String? clientId}) {
+    _pairingToken = null;
+    _signingSeed = null;
+    _ecdhSeed = null;
+    _nodeEcdhPublicKey = null;
+    _targetDeviceId = 'device_local';
+    if (clientId != null) _actorId = clientId;
+  }
 
   void connect({String? url}) {
     if (url != null) {
-      _serverUrl = url;
+      _serverUrl = AgentEndpoint.normalize(url);
     }
+    _generation++;
     _reconnectTimer?.cancel();
-    _connect();
+    final previous = _socket;
+    _socket = null;
+    if (previous != null && !_connectionController.isClosed) {
+      _connectionController.add(false);
+    }
+    previous?.close();
+    _connect(_generation);
   }
 
-  Future<void> _connect() async {
+  Future<void> _connect(int generation) async {
+    if (generation != _generation) return;
     if (isConnected) return;
 
+    final url = _serverUrl;
     try {
       if (kDebugMode) {
-        print('Connecting to Zora Agent Runtime at $_serverUrl...');
+        print('Connecting to Zora Agent Runtime at $url...');
       }
-      _socket = await WebSocket.connect(
-        _serverUrl,
+      final socket = await WebSocket.connect(
+        url,
       ).timeout(const Duration(seconds: 5));
+      if (generation != _generation) {
+        try {
+          await socket.close();
+        } catch (_) {}
+        return;
+      }
+      _socket = socket;
       _connectionController.add(true);
       if (kDebugMode) {
         print('Connected to Zora Agent Runtime.');
       }
 
-      _socket!.listen(
+      socket.listen(
         (data) {
+          if (generation != _generation) return;
           _handleMessage(data);
         },
         onError: (err) {
+          if (generation != _generation) return;
           if (kDebugMode) {
             print('WebSocket Error: $err');
           }
-          _handleDisconnect();
+          _handleDisconnect(generation);
         },
         onDone: () {
+          if (generation != _generation) return;
           if (kDebugMode) {
             print('WebSocket connection closed.');
           }
-          _handleDisconnect();
+          _handleDisconnect(generation);
         },
       );
+      helloDevice();
     } catch (e) {
+      if (generation != _generation) return;
       if (kDebugMode) {
         print('Failed to connect to agent: $e');
       }
-      _handleDisconnect();
+      _handleDisconnect(generation);
     }
   }
 
@@ -118,16 +207,22 @@ class AgentClient {
     }
   }
 
-  void _handleDisconnect() {
+  void _handleDisconnect([int? generation]) {
+    if (generation != null && generation != _generation) return;
     _socket = null;
-    _connectionController.add(false);
+    if (!_connectionController.isClosed) {
+      _connectionController.add(false);
+    }
 
     _reconnectTimer?.cancel();
+    if (!autoReconnect) return;
+    final gen = generation ?? _generation;
     _reconnectTimer = Timer(const Duration(seconds: 3), () {
+      if (gen != _generation) return;
       if (kDebugMode) {
         print('Attempting to reconnect...');
       }
-      _connect();
+      _connect(gen);
     });
   }
 
@@ -156,7 +251,7 @@ class AgentClient {
 
     final message = jsonEncode(command);
     if (kDebugMode) {
-      print('Sending command: $message');
+      print('Sending command: $type');
     }
     _socket!.add(message);
     return true;
@@ -346,35 +441,238 @@ class AgentClient {
   }
 
   /// Returns false if not connected (command not sent).
-  bool createRun(
+  Future<bool> createRun(
     String prompt, {
     String? runId,
     List<Map<String, dynamic>>? input,
     String? modelId,
+    String privacyMode = 'allow_cloud',
   }) {
+    final parts =
+        input ??
+        [
+          {'type': 'text', 'text': prompt},
+        ];
+    if (isPaired) {
+      return sendRemoteRun(
+        prompt: prompt,
+        runId: runId,
+        input: parts,
+        modelId: modelId,
+        privacyMode: privacyMode,
+      );
+    }
+    return Future.value(
+      sendCommand(
+        type: 'run.create',
+        actorId: _actorId,
+        targetDeviceId: _targetDeviceId,
+        payload: {
+          'input': parts,
+          'privacy_mode': privacyMode,
+          if (runId != null) 'run_id': runId,
+          if (modelId != null) 'model_id': modelId,
+        },
+      ),
+    );
+  }
+
+  Future<bool> sendRemoteRun({
+    required String prompt,
+    String? runId,
+    List<Map<String, dynamic>>? input,
+    String? modelId,
+    String privacyMode = 'allow_cloud',
+  }) async {
+    final token = _pairingToken;
+    if (token == null || token.isEmpty) return false;
+    final parts =
+        input ??
+        [
+          {'type': 'text', 'text': prompt},
+        ];
+    final commandId =
+        'cmd_${DateTime.now().microsecondsSinceEpoch}_${Random().nextInt(1 << 32).toRadixString(16)}';
+    final expiresAt = DateTime.now().millisecondsSinceEpoch + 60 * 1000;
+    final seed = _signingSeed;
+    final ecdhSeed = _ecdhSeed;
+    final nodeEcdh = _nodeEcdhPublicKey;
+    if (seed != null &&
+        seed.length == 32 &&
+        ecdhSeed != null &&
+        ecdhSeed.length == 32 &&
+        nodeEcdh != null &&
+        nodeEcdh.length == 32) {
+      return _sendSealedRemoteRun(
+        commandId: commandId,
+        parts: parts,
+        privacyMode: privacyMode,
+        expiresAt: expiresAt,
+        seed: seed,
+        ecdhSeed: ecdhSeed,
+        nodeEcdhPublicKey: nodeEcdh,
+        modelId: modelId,
+        runId: runId,
+      );
+    }
+    final env = CommandEnvelope.sign(
+      commandId: commandId,
+      actorId: _actorId,
+      targetDeviceId: _targetDeviceId,
+      intent: 'run.create',
+      content: parts,
+      requestedPrivacy: privacyMode,
+      expiresAt: expiresAt,
+      secret: token,
+      modelId: modelId,
+      runId: runId,
+    );
     return sendCommand(
-      type: 'run.create',
-      actorId: 'user_local',
-      targetDeviceId: 'device_local',
+      type: 'device.command',
+      actorId: _actorId,
+      targetDeviceId: _targetDeviceId,
+      payload: env.toJson(),
+    );
+  }
+
+  Future<bool> _sendSealedRemoteRun({
+    required String commandId,
+    required List<Map<String, dynamic>> parts,
+    required String privacyMode,
+    required int expiresAt,
+    required List<int> seed,
+    required List<int> ecdhSeed,
+    required List<int> nodeEcdhPublicKey,
+    String? modelId,
+    String? runId,
+  }) async {
+    try {
+      final env = await CommandEnvelope.seal(
+        commandId: commandId,
+        actorId: _actorId,
+        targetDeviceId: _targetDeviceId,
+        intent: 'run.create',
+        content: parts,
+        requestedPrivacy: privacyMode,
+        expiresAt: expiresAt,
+        privateKeySeed: seed,
+        ecdhPrivateSeed: ecdhSeed,
+        peerEcdhPublicKey: nodeEcdhPublicKey,
+        modelId: modelId,
+        runId: runId,
+      );
+      return sendCommand(
+        type: 'device.command',
+        actorId: _actorId,
+        targetDeviceId: _targetDeviceId,
+        payload: env.toJson(),
+      );
+    } catch (err) {
+      if (kDebugMode) {
+        print('Failed to seal remote command: $err');
+      }
+      return false;
+    }
+  }
+
+  void fetchDevices() {
+    sendCommand(
+      type: 'device.list',
+      actorId: _actorId,
+      targetDeviceId: _targetDeviceId,
+      payload: {},
+    );
+  }
+
+  void startPairing() {
+    sendCommand(
+      type: 'device.pairing.start',
+      actorId: _actorId,
+      targetDeviceId: _targetDeviceId,
+      payload: {},
+    );
+  }
+
+  void pairDevice({
+    required String code,
+    required String clientId,
+    required String clientName,
+    String? clientPublicKey,
+    String? clientEcdhPublicKey,
+  }) {
+    sendCommand(
+      type: 'device.pair',
+      actorId: clientId,
+      targetDeviceId: _targetDeviceId,
       payload: {
-        'input':
-            input ??
-            [
-              {'type': 'text', 'text': prompt},
-            ],
-        'privacy_mode': 'allow_cloud',
-        if (runId != null) 'run_id': runId,
-        if (modelId != null) 'model_id': modelId,
+        'code': code,
+        'client_id': clientId,
+        'client_name': clientName,
+        if (clientPublicKey != null && clientPublicKey.isNotEmpty)
+          'client_public_key': clientPublicKey,
+        if (clientEcdhPublicKey != null && clientEcdhPublicKey.isNotEmpty)
+          'client_ecdh_public_key': clientEcdhPublicKey,
       },
+    );
+  }
+
+  void helloDevice() {
+    final token = _pairingToken;
+    if (token == null || token.isEmpty) return;
+    sendCommand(
+      type: 'device.hello',
+      actorId: _actorId,
+      targetDeviceId: _targetDeviceId,
+      payload: {'token': token, 'client_id': _actorId},
+    );
+  }
+
+  void revokeDevice(String clientId) {
+    sendCommand(
+      type: 'device.revoke',
+      actorId: _actorId,
+      targetDeviceId: _targetDeviceId,
+      payload: {'client_id': clientId},
     );
   }
 
   void resolveApproval(String approvalId, String decision) {
     sendCommand(
       type: 'approval.resolve',
-      actorId: 'user_local',
-      targetDeviceId: 'device_local',
+      actorId: _actorId,
+      targetDeviceId: _targetDeviceId,
       payload: {'approval_id': approvalId, 'decision': decision},
+    );
+  }
+
+  void fetchSecurityStatus() {
+    sendCommand(
+      type: 'security.status',
+      actorId: _actorId,
+      targetDeviceId: _targetDeviceId,
+      payload: {},
+    );
+  }
+
+  void setKillSwitch(bool engaged, {String? reason}) {
+    sendCommand(
+      type: engaged ? 'security.kill' : 'security.resume',
+      actorId: _actorId,
+      targetDeviceId: _targetDeviceId,
+      payload: engaged && reason != null ? {'reason': reason} : {},
+    );
+  }
+
+  void exportAudit({int? since, int? until, int? limit}) {
+    sendCommand(
+      type: 'audit.export',
+      actorId: _actorId,
+      targetDeviceId: _targetDeviceId,
+      payload: {
+        if (since != null) 'since': since,
+        if (until != null) 'until': until,
+        if (limit != null) 'limit': limit,
+      },
     );
   }
 

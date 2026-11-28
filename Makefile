@@ -50,8 +50,7 @@ check-flutter-env:
 
 generate: check-env
 	@echo "Creating cargokit path bridge..."
-	@rm -f apps/zora_flutter/rust_builder/zora_core_link
-	@ln -s $(shell pwd)/core/zora_core apps/zora_flutter/rust_builder/zora_core_link
+	$(BUN) scripts/link_zora_core.ts
 	@echo "Generating Flutter <-> Rust FFI bindings..."
 	$(FRB_CODEGEN) generate \
 		--rust-root $(RUST_ROOT) \

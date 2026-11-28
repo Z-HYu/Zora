@@ -13,8 +13,28 @@ import db from "./database/db";
 import { eventLog } from "./database/schema";
 import { eq, desc } from "drizzle-orm";
 import type { ContentPart, PrivacyMode } from "./events/protocol";
+import {
+  assertLockAvailable,
+  currentLock,
+  ensureWorkspaceRoot,
+  getListenHostname,
+  getListenPort,
+  lockUrl,
+  removeAgentLockIfOwner,
+  writeAgentLock
+} from "./host";
+import {
+  authorizeWsCommand,
+  forEachAuthorizedSocket,
+  handleDeviceCommand,
+  loadOrCreateIdentity,
+  noteSocketClose,
+  noteSocketOpen
+} from "./devices";
+import { handleSecurityCommand, redactValue } from "./security";
 
-const port = process.env["PORT"] || 8080;
+const port = getListenPort();
+const hostname = getListenHostname();
 
 /** WebSocket bindings for active runs (delivery only; loop state lives in RunStore). */
 const runSockets = new Map<string, Set<any>>();
@@ -27,21 +47,22 @@ const runner = new AgentRunner({ events: eventBus, eventDelayMs: 50 });
 function deliverEvent(event: ZoraEvent): void {
   if (!event.run_id) return;
   const payload = JSON.stringify(event);
-  const targeted = runSockets.get(event.run_id);
-  // Prefer run-bound sockets; if none, broadcast so UI never silently stalls.
-  const targets =
-    targeted && targeted.size > 0 ? targeted : allSockets;
-  if (targets.size === 0) {
-    console.warn(`No websocket clients for event ${event.type} run=${event.run_id}`);
-    return;
-  }
-  for (const ws of targets) {
+  let delivered = 0;
+  forEachAuthorizedSocket((ws) => {
     try {
-      ws.send(payload);
+      (ws as { send: (data: string) => void }).send(payload);
+      delivered += 1;
     } catch (err) {
       console.error("Failed to send event to client:", err);
     }
+  });
+  if (delivered === 0) {
+    console.warn(`No websocket clients for event ${event.type} run=${event.run_id}`);
   }
+}
+
+function broadcastJson(evt: Record<string, unknown>): void {
+  forEachAuthorizedSocket((client) => sendJson(client, evt));
 }
 
 eventBus.subscribe(async (event: ZoraEvent) => {
@@ -71,7 +92,23 @@ function getNextSeqForRun(runId: string): number {
 }
 
 if (import.meta.main) {
-  console.log(`Starting Zora Agent local server on port ${port}...`);
+  const workspaceRoot = ensureWorkspaceRoot();
+  const existing = assertLockAvailable();
+  if (existing) {
+    console.error(
+      `Zora Agent already running pid=${existing.pid} at ${existing.url}`
+    );
+    process.exit(1);
+  }
+
+  console.log(
+    `Starting Zora Agent local server on ${hostname}:${port} (workspace=${workspaceRoot})...`
+  );
+  if (hostname === "0.0.0.0") {
+    console.warn(
+      "LAN bind enabled (ZORA_BIND_LAN / ZORA_BIND_HOST). Agent is reachable on all interfaces."
+    );
+  }
 
   (async () => {
     try {
@@ -81,10 +118,14 @@ if (import.meta.main) {
     }
   })();
 
-  Bun.serve({
-    port: Number(port),
-    hostname: "0.0.0.0",
+  const server = Bun.serve({
+    port,
+    hostname,
     fetch(req, server) {
+      const url = new URL(req.url);
+      if (url.pathname === "/health" || url.pathname === "/version") {
+        return Response.json(getHealthStatus());
+      }
       if (server.upgrade(req)) {
         return undefined;
       }
@@ -95,6 +136,7 @@ if (import.meta.main) {
     websocket: {
       open(ws) {
         allSockets.add(ws);
+        noteSocketOpen(ws);
         console.log(`Flutter UI Client connected. clients=${allSockets.size}`);
       },
       message(ws, rawMessage) {
@@ -106,7 +148,7 @@ if (import.meta.main) {
               : new TextDecoder().decode(rawMessage);
           const json = JSON.parse(text);
 
-          console.log("Received raw command:", json);
+          console.log("Received command:", summarizeIncomingCommand(json));
           const result = ZoraCommandSchema.safeParse(json);
           if (!result.success) {
             console.error("Invalid command payload:", result.error);
@@ -139,6 +181,7 @@ if (import.meta.main) {
       },
       close(ws, code) {
         allSockets.delete(ws);
+        noteSocketClose(ws);
         for (const [runId, set] of runSockets) {
           set.delete(ws);
           if (set.size === 0) runSockets.delete(runId);
@@ -147,10 +190,161 @@ if (import.meta.main) {
       }
     }
   });
+
+  const lock = {
+    ...currentLock(),
+    port: server.port,
+    url: lockUrl(hostname, server.port)
+  };
+  writeAgentLock(lock);
+  console.log(`Agent lock ${lock.url} pid=${lock.pid}`);
+
+  const cleanup = () => removeAgentLockIfOwner(process.pid);
+  process.on("exit", cleanup);
+  process.on("SIGINT", () => {
+    cleanup();
+    process.exit(0);
+  });
+  process.on("SIGTERM", () => {
+    cleanup();
+    process.exit(0);
+  });
 }
 
-async function handleCommand(ws: any, cmd: { type: string; payload: any }): Promise<void> {
+function summarizeIncomingCommand(json: Record<string, unknown>): Record<string, unknown> {
+  const type = String(json.type ?? "");
+  const payload = (json.payload ?? {}) as Record<string, unknown>;
+  if (type === "device.command") {
+    const env = (payload.envelope ?? payload) as Record<string, unknown>;
+    return {
+      type,
+      command_id: json.command_id,
+      actor_id: json.actor_id,
+      envelope: {
+        version: env.version ?? (env.ciphertext ? 2 : 1),
+        commandId: env.commandId ?? env.command_id,
+        intent: env.intent,
+        hasCiphertext: Boolean(env.ciphertext),
+        hasContent: Array.isArray(env.content)
+      }
+    };
+  }
+  return redactValue({
+    type,
+    command_id: json.command_id,
+    actor_id: json.actor_id
+  });
+}
+
+function sendJson(ws: any, event: Record<string, unknown>): void {
+  try {
+    ws.send(JSON.stringify(event));
+  } catch {
+    // ignore dead sockets
+  }
+}
+
+function startCreatedRun(
+  ws: any,
+  args: {
+    inputParts: ContentPart[];
+    privacyMode: PrivacyMode;
+    runId?: string;
+    threadId?: string;
+    modelId?: string;
+    actorId?: string;
+    remote?: boolean;
+  }
+): void {
+  const node = loadOrCreateIdentity();
+  const state = runner.createRun({
+    runId: args.runId,
+    threadId: args.threadId,
+    input: args.inputParts,
+    privacyMode: args.privacyMode,
+    modelId: args.modelId,
+    deviceId: node.deviceId,
+    userId: args.actorId ?? "user_local",
+    remote: args.remote === true
+  });
+
+  eventBus.seedSeq(state.id, getNextSeqForRun(state.id));
+  bindSocket(state.id, ws);
+  allSockets.add(ws);
+
+  console.log(
+    `run.create id=${state.id} privacy=${args.privacyMode} remote=${Boolean(args.remote)} input=${JSON.stringify(args.inputParts).slice(0, 120)}`
+  );
+
+  void runner.startRun(state.id).catch(async (err) => {
+    console.error(`Run ${state.id} failed:`, err);
+    try {
+      await eventBus.publish(
+        "run.failed",
+        {
+          status: "failed",
+          error: err instanceof Error ? err.message : String(err)
+        },
+        { runId: state.id, threadId: state.threadId, source: "system" }
+      );
+    } catch (publishErr) {
+      console.error("Failed to publish run.failed:", publishErr);
+    }
+  });
+}
+
+async function handleCommand(ws: any, cmd: { type: string; payload: any; actor_id?: string; target_device_id?: string }): Promise<void> {
   const { type, payload } = cmd;
+
+  const auth = authorizeWsCommand(ws, type);
+  if (!auth.ok) {
+    sendJson(ws, {
+      schema_version: "zora.event.v1",
+      event_id: `evt_auth_${Date.now()}`,
+      type: "error",
+      seq: 0,
+      created_at: Date.now(),
+      source: "system",
+      scope: "remote",
+      payload: { code: "FORBIDDEN", message: auth.error }
+    });
+    return;
+  }
+
+  if (
+    handleDeviceCommand(ws, cmd as import("./events/protocol").ZoraCommand, {
+      send: sendJson,
+      broadcast: broadcastJson,
+      createRemoteRun: ({
+        actorId,
+        input,
+        privacyMode,
+        runId,
+        modelId,
+        ws: client
+      }) => {
+        startCreatedRun(client, {
+          inputParts: input,
+          privacyMode,
+          runId,
+          modelId,
+          actorId,
+          remote: true
+        });
+      }
+    })
+  ) {
+    return;
+  }
+
+  if (
+    handleSecurityCommand(ws, cmd as import("./events/protocol").ZoraCommand, {
+      send: sendJson,
+      broadcast: broadcastJson
+    })
+  ) {
+    return;
+  }
 
   switch (type) {
     case "run.list": {
@@ -203,13 +397,13 @@ async function handleCommand(ws: any, cmd: { type: string; payload: any }): Prom
         scope: "local",
         payload: { runs: list }
       });
-      for (const client of allSockets) {
+      forEachAuthorizedSocket((client) => {
         try {
-          client.send(listMsg);
+          (client as { send: (data: string) => void }).send(listMsg);
         } catch {
           // ignore dead sockets
         }
-      }
+      });
       ws.send(
         JSON.stringify({
           schema_version: "zora.event.v1",
@@ -241,38 +435,14 @@ async function handleCommand(ws: any, cmd: { type: string; payload: any }): Prom
       const privacyMode = (payload.privacy_mode || "local_only") as PrivacyMode;
 
       try {
-        const state = runner.createRun({
+        startCreatedRun(ws, {
+          inputParts,
+          privacyMode,
           runId: payload.run_id,
           threadId: payload.thread_id,
-          input: inputParts,
-          privacyMode,
           modelId: payload.model_id ? String(payload.model_id) : undefined,
-          deviceId: payload.device_id || "device_local"
-        });
-
-        eventBus.seedSeq(state.id, getNextSeqForRun(state.id));
-        bindSocket(state.id, ws);
-        allSockets.add(ws);
-
-        console.log(
-          `run.create id=${state.id} privacy=${privacyMode} input=${JSON.stringify(inputParts).slice(0, 120)}`
-        );
-
-        // Fire-and-forget loop
-        void runner.startRun(state.id).catch(async (err) => {
-          console.error(`Run ${state.id} failed:`, err);
-          try {
-            await eventBus.publish(
-              "run.failed",
-              {
-                status: "failed",
-                error: err instanceof Error ? err.message : String(err)
-              },
-              { runId: state.id, threadId: state.threadId, source: "system" }
-            );
-          } catch (publishErr) {
-            console.error("Failed to publish run.failed:", publishErr);
-          }
+          actorId: cmd.actor_id,
+          remote: false
         });
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
@@ -683,12 +853,17 @@ async function handleCommand(ws: any, cmd: { type: string; payload: any }): Prom
   }
 }
 
+export { summarizeIncomingCommand };
+
 export function getHealthStatus() {
   return {
     ok: true,
     name: "@zora/agent",
     version: "0.1.0",
-    runtime: "bun"
+    runtime: "bun",
+    pid: process.pid,
+    port: getListenPort(),
+    hostname: getListenHostname()
   };
 }
 

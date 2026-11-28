@@ -73,6 +73,8 @@ class ProcessStep {
   final String? approvalId;
   final String? approvalSummary;
   final String? approvalCommand;
+  /// Local PNG path from `screen.capture`. Exists on the Node filesystem.
+  final String? imagePath;
 
   const ProcessStep({
     required this.id,
@@ -84,7 +86,26 @@ class ProcessStep {
     this.approvalId,
     this.approvalSummary,
     this.approvalCommand,
+    this.imagePath,
   });
+}
+
+/// Pull a local image path out of a tool result payload.
+String? imagePathFromToolResult(dynamic result) {
+  if (result is! Map) return null;
+  if (result['ok'] == false) return null;
+  final path = result['path']?.toString();
+  if (path == null || path.isEmpty) return null;
+  final mime = result['mime']?.toString() ?? '';
+  final lower = path.toLowerCase();
+  if (mime.startsWith('image/') ||
+      lower.endsWith('.png') ||
+      lower.endsWith('.jpg') ||
+      lower.endsWith('.jpeg') ||
+      lower.endsWith('.webp')) {
+    return path;
+  }
+  return null;
 }
 
 class TimelineProcess extends TimelineItem {
@@ -180,6 +201,7 @@ List<TimelineItem> _buildTurn(
   final toolTitles = <String, String>{};
   final toolStatus = <String, ProcessStepStatus>{};
   final toolDetail = <String, String>{};
+  final toolImage = <String, String>{};
   final toolOrder = <String>[];
   final toolAt = <String, int>{};
   final skillSteps = <ProcessStep>[];
@@ -293,7 +315,18 @@ List<TimelineItem> _buildTurn(
         if (tid == null) break;
         toolStatus[tid] = ProcessStepStatus.done;
         final result = p['result'];
-        if (result != null) {
+        final image = imagePathFromToolResult(result);
+        if (image != null) {
+          toolImage[tid] = image;
+          if (result is Map && result['bytes'] != null) {
+            toolDetail[tid] = 'PNG · ${result['bytes']} bytes';
+          } else {
+            toolDetail[tid] = 'PNG';
+          }
+        } else if (result is Map && result['unsupported'] == true) {
+          toolDetail[tid] =
+              result['error']?.toString() ?? 'unsupported on this platform';
+        } else if (result != null) {
           final s = result.toString();
           toolDetail[tid] = s.length > 200 ? '${s.substring(0, 200)}…' : s;
         }
@@ -407,6 +440,7 @@ List<TimelineItem> _buildTurn(
         title: '工具 · ${toolTitles[tid] ?? tid}',
         detail: toolDetail[tid],
         createdAt: toolAt[tid] ?? 0,
+        imagePath: toolImage[tid],
       ),
     ...approvalSteps,
   ];

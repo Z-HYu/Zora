@@ -362,9 +362,9 @@ Widgetbook
 断点建议：
 
 ```text
-compact: < 700
-medium: 700 - 1100
-expanded: > 1100
+compact: < 840   （底栏 Control tab，单列）
+medium: 840 - 1100 （rail + 会话列表 + 主区；inspector 可钉住）
+expanded: > 1100 （三栏，inspector 默认打开）
 ```
 
 布局规则：

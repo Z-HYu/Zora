@@ -8,28 +8,32 @@
 /// - `settings_repository.dart`（model.list / add / activate / delete）
 ///
 /// # 未来扩展
-/// - 隐私模式默认值、Agent 地址：写入 settings store，Composer/Client 读取
+/// - 隐私模式默认值：写入 settings store，Composer 读取
 /// - 主题相关 notifier 从 main 注入，减少对 `main.dart` 的直接依赖
 /// - 新设置分区用 Tab，逻辑放 VM，勿堆进 app_shell
 library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import '../../agent_client/agent_endpoint.dart';
 import '../../main.dart';
+import '../../ui/shell_layout.dart';
 import '../../ui/widgets/app_toast.dart';
+import '../devices/widgets/devices_panel.dart';
+import '../security/security_panel.dart';
 import 'settings_view_model.dart';
 
 class SettingsPage extends StatefulWidget {
-  final VoidCallback onClose;
+  final VoidCallback? onClose;
   final SettingsViewModel? viewModel;
 
-  const SettingsPage({
-    super.key,
-    required this.onClose,
-    this.viewModel,
-  });
+  const SettingsPage({super.key, this.onClose, this.viewModel});
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -40,10 +44,10 @@ class _SettingsPageState extends State<SettingsPage> {
   final _scrollController = ScrollController();
   String? _hoveredTab;
 
-  final _hostnameController = TextEditingController(text: 'Zora-Redesign-Macbook');
-  final _portController = TextEditingController(text: '8080');
+  late final TextEditingController _agentUrlController;
 
   String? _selectedProvider;
+
   /// When non-null, form is editing this stored model id.
   String? _editingModelId;
   final _nameController = TextEditingController();
@@ -53,7 +57,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   /// UI label → (provider enum, endpoint, modelId)
   static const Map<String, ({String provider, String endpoint, String modelId})>
-      _providerPresets = {
+  _providerPresets = {
     'OpenAI': (
       provider: 'openai',
       endpoint: 'https://api.openai.com/v1',
@@ -116,7 +120,12 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     _viewModel = widget.viewModel ?? SettingsViewModel();
+    _agentUrlController = TextEditingController(text: _viewModel.agentUrl);
     _viewModel.addListener(_onViewModelChanged);
+    _viewModel.loadLocalSettings().then((_) {
+      if (!mounted) return;
+      _agentUrlController.text = _viewModel.agentUrl;
+    });
     for (final c in [
       _nameController,
       _endpointController,
@@ -142,8 +151,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (widget.viewModel == null) {
       _viewModel.dispose();
     }
-    _hostnameController.dispose();
-    _portController.dispose();
+    _agentUrlController.dispose();
     _nameController.dispose();
     _endpointController.dispose();
     _apiKeyController.dispose();
@@ -152,13 +160,45 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _onViewModelChanged() {
-    if (mounted) {
-      setState(() {});
+    if (!mounted) return;
+    final export = _viewModel.lastAuditExport;
+    if (export != null) {
+      final snapshot = Map<String, dynamic>.from(export);
+      _viewModel.clearLastAuditExport();
+      unawaited(_saveAuditExport(snapshot));
+    }
+    setState(() {});
+  }
+
+  Future<void> _saveAuditExport(Map<String, dynamic> data) async {
+    try {
+      final bytes = Uint8List.fromList(
+        utf8.encode(const JsonEncoder.withIndent('  ').convert(data)),
+      );
+      final path = await FilePicker.saveFile(
+        dialogTitle: '导出审计日志',
+        fileName: 'zora-audit.json',
+        bytes: bytes,
+      );
+      if (!mounted) return;
+      if (path != null || kIsWeb) {
+        AppToast.success(context, '已导出审计日志');
+      }
+    } catch (err) {
+      if (!mounted) return;
+      AppToast.error(context, '导出失败：$err');
     }
   }
 
   void _onFormChanged() {
     _viewModel.invalidateProbe();
+  }
+
+  Future<void> _applyAgentUrl() async {
+    await _viewModel.applyAgentUrl(_agentUrlController.text);
+    if (!mounted) return;
+    _agentUrlController.text = _viewModel.agentUrl;
+    AppToast.success(context, '已连接到 ${_viewModel.agentUrl}');
   }
 
   /// Map stored provider enum / endpoint / name → UI preset label.
@@ -301,6 +341,8 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  bool get _compact => ShellLayout.isCompact(MediaQuery.sizeOf(context).width);
+
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
@@ -309,10 +351,64 @@ class _SettingsPageState extends State<SettingsPage> {
     final borderColor = theme.colorScheme.border;
     final mutedTextColor = theme.colorScheme.mutedForeground;
 
+    final pane = Container(
+      color: contentBg,
+      padding: EdgeInsets.only(
+        left: _compact ? 16 : 32,
+        top: _compact ? 16 : 24,
+        bottom: _compact ? 16 : 24,
+        right: 0,
+      ),
+      child: _buildRightContentPane(),
+    );
+
+    if (_compact) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Material(
+            color: sidebarBg,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '设置',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: theme.colorScheme.foreground,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _buildSettingsTabButton('general', '常规', expand: false),
+                        const SizedBox(width: 8),
+                        _buildSettingsTabButton('devices', '设备', expand: false),
+                        const SizedBox(width: 8),
+                        _buildSettingsTabButton('models', '模型', expand: false),
+                        const SizedBox(width: 8),
+                        _buildSettingsTabButton('security', '安全', expand: false),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Divider(height: 1, color: borderColor),
+          Expanded(child: pane),
+        ],
+      );
+    }
+
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Left settings menu tabs
         Container(
           width: 180,
           decoration: BoxDecoration(
@@ -336,23 +432,20 @@ class _SettingsPageState extends State<SettingsPage> {
               _buildSettingsTabButton('general', '常规设置'),
               _buildSettingsTabButton('devices', '设备管理 (Devices)'),
               _buildSettingsTabButton('models', '模型大脑 (Models)'),
+              _buildSettingsTabButton('security', '安全 (Security)'),
             ],
           ),
         ),
-
-        // Right settings detailed panel
-        Expanded(
-          child: Container(
-            color: contentBg,
-            padding: const EdgeInsets.only(left: 32, top: 24, bottom: 24, right: 0),
-            child: _buildRightContentPane(),
-          ),
-        ),
+        Expanded(child: pane),
       ],
     );
   }
 
-  Widget _buildSettingsTabButton(String tab, String label) {
+  Widget _buildSettingsTabButton(
+    String tab,
+    String label, {
+    bool expand = true,
+  }) {
     final isSelected = _viewModel.activeTab == tab;
     final theme = ShadTheme.of(context);
     final selectedBg = theme.colorScheme.accent;
@@ -369,15 +462,15 @@ class _SettingsPageState extends State<SettingsPage> {
         },
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
-          width: double.infinity,
-          margin: const EdgeInsets.symmetric(vertical: 4),
+          width: expand ? double.infinity : null,
+          margin: EdgeInsets.symmetric(vertical: expand ? 4 : 0),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
             color: isSelected
                 ? selectedBg
                 : (_hoveredTab == tab
-                    ? selectedBg.withOpacity(0.7)
-                    : selectedBg.withOpacity(0.0)),
+                      ? selectedBg.withOpacity(0.7)
+                      : selectedBg.withOpacity(0.0)),
             borderRadius: BorderRadius.circular(8),
             boxShadow: isSelected
                 ? [
@@ -414,6 +507,17 @@ class _SettingsPageState extends State<SettingsPage> {
       case 'models':
         content = _buildModelsSettings();
         break;
+      case 'security':
+        content = SecurityPanel(
+          killEngaged: _viewModel.killEngaged,
+          denylist: _viewModel.denylist,
+          allowlist: _viewModel.allowlist,
+          loading: _viewModel.securityLoading,
+          exporting: _viewModel.exporting,
+          onToggleKill: _viewModel.setKillSwitch,
+          onExport: _viewModel.requestAuditExport,
+        );
+        break;
       default:
         content = const SizedBox.shrink();
     }
@@ -433,7 +537,7 @@ class _SettingsPageState extends State<SettingsPage> {
         child: SingleChildScrollView(
           controller: _scrollController,
           clipBehavior: Clip.none,
-          padding: const EdgeInsets.only(right: 32.0),
+          padding: EdgeInsets.only(right: _compact ? 16.0 : 32.0),
           child: content,
         ),
       ),
@@ -463,26 +567,32 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         const SizedBox(height: 32),
         Text(
-          'Node 自定义主机名',
+          'Agent Runtime 地址',
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.bold,
             color: headerTextColor,
           ),
         ),
-        const SizedBox(height: 8),
-        ShadInput(controller: _hostnameController),
-        const SizedBox(height: 24),
+        const SizedBox(height: 4),
         Text(
-          'Flutter API 连接监听端口',
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.bold,
-            color: headerTextColor,
-          ),
+          '桌面默认 ws://127.0.0.1:8080；Android 模拟器 ws://10.0.2.2:8080。真机请填桌面 Node 的局域网地址。',
+          style: TextStyle(fontSize: 11, color: mutedTextColor),
         ),
         const SizedBox(height: 8),
-        ShadInput(controller: _portController),
+        ShadInput(
+          controller: _agentUrlController,
+          placeholder: Text(AgentEndpoint.defaultUrl()),
+        ),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: ShadButton(
+            size: ShadButtonSize.sm,
+            onPressed: _applyAgentUrl,
+            child: const Text('应用并重连'),
+          ),
+        ),
         const SizedBox(height: 24),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -542,15 +652,15 @@ class _SettingsPageState extends State<SettingsPage> {
               decoration: BoxDecoration(
                 color: theme.colorScheme.muted,
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: theme.colorScheme.border,
-                ),
+                border: Border.all(color: theme.colorScheme.border),
               ),
               child: Row(
                 children: [
                   Expanded(
                     child: Text(
-                      hasImage ? '已选图片: ${imagePath.split('/').last}' : '尚未选择图片（使用系统或默认主题）',
+                      hasImage
+                          ? '已选图片: ${imagePath.split('/').last}'
+                          : '尚未选择图片（使用系统或默认主题）',
                       style: TextStyle(
                         fontSize: 12,
                         color: hasImage ? headerTextColor : mutedTextColor,
@@ -611,145 +721,9 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget _buildDevicesSettings() {
-    final theme = ShadTheme.of(context);
-    final headerTextColor = theme.colorScheme.foreground;
-    final mutedTextColor = theme.colorScheme.mutedForeground;
-    final borderColor = theme.colorScheme.border;
-    final cardBg = theme.colorScheme.card;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          '本地与多终端边缘设备',
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-            color: headerTextColor,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          '此处聚合了连通在同一局域网下的智能终端，Agent 可以通过通道操作设备。',
-          style: TextStyle(fontSize: 12, color: mutedTextColor),
-        ),
-        const SizedBox(height: 32),
-
-        // Host card (Online)
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: cardBg,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: borderColor),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                Icons.laptop,
-                color: theme.colorScheme.primary,
-                size: 20,
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'MacBook Pro Host (当前物理端)',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.bold,
-                        color: headerTextColor,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '127.0.0.1 (本地)',
-                      style: TextStyle(fontSize: 11, color: mutedTextColor),
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.green.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: const Text(
-                  '在线',
-                  style: TextStyle(
-                    color: Colors.green,
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-
-        // Companion Mobile card (Offline)
-        Opacity(
-          opacity: 0.5,
-          child: Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: cardBg,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: borderColor),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.smartphone, color: mutedTextColor, size: 20),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Companion Mobile iPad',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: headerTextColor,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '192.168.1.102',
-                        style: TextStyle(fontSize: 11, color: mutedTextColor),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: mutedTextColor.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    '离线',
-                    style: TextStyle(
-                      color: mutedTextColor,
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
+    return const DevicesPanel();
   }
+
 
   Widget _buildModelCard(
     Map<String, dynamic> model, {
@@ -763,8 +737,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final isMock = model['type'] == 'mock';
     final name = model['name']?.toString() ?? '未命名';
     final endpoint = model['endpoint']?.toString() ?? '—';
-    final modelId =
-        (model['modelId'] ?? model['model_id'])?.toString() ?? '—';
+    final modelId = (model['modelId'] ?? model['model_id'])?.toString() ?? '—';
     final provider = model['provider']?.toString();
     final primary = theme.colorScheme.primary;
     final isEditing = _editingModelId == model['id']?.toString();
@@ -777,15 +750,15 @@ class _SettingsPageState extends State<SettingsPage> {
         color: isActive
             ? primary.withValues(alpha: 0.04)
             : isEditing
-                ? mutedTextColor.withValues(alpha: 0.04)
-                : cardBg,
+            ? mutedTextColor.withValues(alpha: 0.04)
+            : cardBg,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: isActive
               ? primary.withValues(alpha: 0.45)
               : isEditing
-                  ? primary.withValues(alpha: 0.25)
-                  : borderColor.withValues(alpha: 0.85),
+              ? primary.withValues(alpha: 0.25)
+              : borderColor.withValues(alpha: 0.85),
           width: isActive ? 1.5 : 1,
         ),
       ),
@@ -1134,10 +1107,9 @@ class _SettingsPageState extends State<SettingsPage> {
               child: MouseRegion(
                 cursor: SystemMouseCursors.click,
                 child: ShadButton(
-                  onPressed:
-                      _viewModel.testPassed && !_viewModel.isTesting
-                          ? _submitModel
-                          : null,
+                  onPressed: _viewModel.testPassed && !_viewModel.isTesting
+                      ? _submitModel
+                      : null,
                   child: Text(_editingModelId != null ? '保存修改' : '添加模型'),
                 ),
               ),
@@ -1169,8 +1141,8 @@ class _StatusPill extends StatelessWidget {
     final fg = active
         ? activeColor
         : subtle
-            ? mutedColor.withValues(alpha: 0.85)
-            : mutedColor;
+        ? mutedColor.withValues(alpha: 0.85)
+        : mutedColor;
     final bg = active
         ? activeColor.withValues(alpha: 0.12)
         : mutedColor.withValues(alpha: 0.08);
