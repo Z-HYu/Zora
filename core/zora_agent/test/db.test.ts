@@ -81,15 +81,15 @@ describe("Database Repositories", () => {
     // Fetch and check order
     const events = eventRepository.getEventsForRun(runId, 0);
     expect(events.length).toBe(2);
-    expect(events[0].event_id).toBe(event1.event_id);
-    expect(events[1].event_id).toBe(event2.event_id);
-    expect(events[0].seq).toBe(1);
-    expect(events[1].seq).toBe(2);
+    expect(events[0]?.event_id).toBe(event1.event_id);
+    expect(events[1]?.event_id).toBe(event2.event_id);
+    expect(events[0]?.seq).toBe(1);
+    expect(events[1]?.seq).toBe(2);
 
     // Test fromSeq filtering
     const filteredEvents = eventRepository.getEventsForRun(runId, 2);
     expect(filteredEvents.length).toBe(1);
-    expect(filteredEvents[0].event_id).toBe(event2.event_id);
+    expect(filteredEvents[0]?.event_id).toBe(event2.event_id);
   });
 
   test("Audit Repository Operations", () => {

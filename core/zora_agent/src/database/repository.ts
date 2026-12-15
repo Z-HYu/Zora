@@ -1,7 +1,12 @@
 import db from "./db";
 import { eq, and, gte, asc, desc } from "drizzle-orm";
 import { runs, messages, eventLog, auditEvents, toolCalls, approvals, skills, skillActivations } from "./schema";
-import type { ZoraEvent } from "../events/protocol";
+import {
+  EventScopeSchema,
+  EventSourceSchema,
+  ZoraEventTypeSchema,
+  type ZoraEvent
+} from "../events/protocol";
 
 
 export const runRepository = {
@@ -122,14 +127,14 @@ export const eventRepository = {
       .all();
 
     return rows.map(r => ({
-      schema_version: "zora.event.v1",
+      schema_version: "zora.event.v1" as const,
       event_id: r.id,
-      type: r.type,
+      type: ZoraEventTypeSchema.parse(r.type),
       run_id: r.runId || undefined,
       seq: r.seq,
       created_at: r.createdAt,
-      source: r.source,
-      scope: r.scope,
+      source: EventSourceSchema.parse(r.source),
+      scope: EventScopeSchema.parse(r.scope),
       payload: JSON.parse(r.payloadJson)
     }));
   }

@@ -179,14 +179,14 @@ export async function runModelTest(input: ModelTestInput): Promise<{
       }
     };
   }
-  checks.connectivity = { ok: true };
-  checks.streaming = { ok: true };
-  checks.sample_reply = t1.text.slice(0, 200);
+  checks["connectivity"] = { ok: true };
+  checks["streaming"] = { ok: true };
+  checks["sample_reply"] = t1.text.slice(0, 200);
 
   // T3: thinking observed on a tiny prompt without suppress
   const t3 = await collectShort(backend, "Say hi in one word.");
   const thinkingObserved = t3.hadReasoning;
-  checks.thinking_observed = thinkingObserved;
+  checks["thinking_observed"] = thinkingObserved;
   if (thinkingObserved) {
     capability = { ...capability, supportsThinking: true };
   }
@@ -207,7 +207,7 @@ export async function runModelTest(input: ModelTestInput): Promise<{
           capability.thinkingControl === "ollama_think"
           ? capability.supportsDisableThinking
           : false;
-    checks.disable_thinking = {
+    checks["disable_thinking"] = {
       ok: !t4.error,
       supported: disableSupported,
       detail: t4.error || (disableSupported ? "param_accepted" : "no_reliable_disable")
@@ -217,7 +217,7 @@ export async function runModelTest(input: ModelTestInput): Promise<{
       supportsDisableThinking: disableSupported
     };
   } else {
-    checks.disable_thinking = {
+    checks["disable_thinking"] = {
       ok: true,
       supported: false,
       detail: "provider_default_no_disable"
@@ -247,7 +247,7 @@ export async function runModelTest(input: ModelTestInput): Promise<{
       }
     };
   }
-  checks.simple_task = { ok: true, sample: t5.text.slice(0, 120) };
+  checks["simple_task"] = { ok: true, sample: t5.text.slice(0, 120) };
 
   const probeId = newProbeId();
   const now = Date.now();

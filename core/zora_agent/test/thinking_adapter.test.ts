@@ -17,7 +17,7 @@ describe("thinking adapter R4", () => {
         thinkingOffValue: "none"
       })
     });
-    expect(body.reasoning_effort).toBe("none");
+    expect(body["reasoning_effort"]).toBe("none");
   });
 
   test("anthropic on enables thinking block", () => {
@@ -32,7 +32,7 @@ describe("thinking adapter R4", () => {
         supportsThinking: true
       })
     });
-    expect((body.thinking as { type: string }).type).toBe("enabled");
+    expect((body["thinking"] as { type: string }).type).toBe("enabled");
   });
 
   test("anthropic off omits thinking", () => {
@@ -46,7 +46,7 @@ describe("thinking adapter R4", () => {
       thinking: "off",
       capability: mergeCapability({ provider: "anthropic" })
     });
-    expect(body.thinking).toBeUndefined();
+    expect(body["thinking"]).toBeUndefined();
   });
 
   test("deepseek off sets enable_thinking false", () => {
@@ -58,7 +58,7 @@ describe("thinking adapter R4", () => {
       thinking: "off",
       capability: mergeCapability({ provider: "deepseek" })
     });
-    expect(body.enable_thinking).toBe(false);
+    expect(body["enable_thinking"]).toBe(false);
   });
 
   test("qwen on sets enable_thinking true", () => {
@@ -70,7 +70,7 @@ describe("thinking adapter R4", () => {
       thinking: "on",
       capability: mergeCapability({ provider: "qwen", supportsThinking: true })
     });
-    expect(body.enable_thinking).toBe(true);
+    expect(body["enable_thinking"]).toBe(true);
   });
 
   test("zhipu off uses thinking.disabled", () => {
@@ -82,7 +82,7 @@ describe("thinking adapter R4", () => {
       thinking: "off",
       capability: mergeCapability({ provider: "zhipu" })
     });
-    expect((body.thinking as { type: string }).type).toBe("disabled");
+    expect((body["thinking"] as { type: string }).type).toBe("disabled");
   });
 
   test("ollama think flag", () => {
@@ -94,7 +94,7 @@ describe("thinking adapter R4", () => {
       thinking: "on",
       capability: mergeCapability({ provider: "ollama" })
     });
-    expect(body.think).toBe(true);
+    expect(body["think"]).toBe(true);
   });
 
   test("gemini never sends enable_thinking or reasoning_effort", () => {
@@ -107,8 +107,8 @@ describe("thinking adapter R4", () => {
       capability: mergeCapability({ provider: "gemini" }),
       endpoint: "https://generativelanguage.googleapis.com/v1beta/openai"
     });
-    expect(body.enable_thinking).toBeUndefined();
-    expect(body.reasoning_effort).toBeUndefined();
+    expect(body["enable_thinking"]).toBeUndefined();
+    expect(body["reasoning_effort"]).toBeUndefined();
   });
 
   test("openai_compatible without control does not inject enable_thinking", () => {
@@ -124,7 +124,7 @@ describe("thinking adapter R4", () => {
       }),
       endpoint: "https://generativelanguage.googleapis.com/v1beta/openai"
     });
-    expect(body.enable_thinking).toBeUndefined();
+    expect(body["enable_thinking"]).toBeUndefined();
   });
 
   test("endpoint host infers gemini even if provider wrong", () => {
@@ -141,7 +141,7 @@ describe("thinking adapter R4", () => {
       }),
       endpoint: "https://generativelanguage.googleapis.com/v1beta/openai"
     });
-    expect(body.enable_thinking).toBeUndefined();
+    expect(body["enable_thinking"]).toBeUndefined();
   });
 });
 

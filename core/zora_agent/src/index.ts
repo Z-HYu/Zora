@@ -191,10 +191,11 @@ if (import.meta.main) {
     }
   });
 
+  const boundPort = server.port ?? port;
   const lock = {
     ...currentLock(),
-    port: server.port,
-    url: lockUrl(hostname, server.port)
+    port: boundPort,
+    url: lockUrl(hostname, boundPort)
   };
   writeAgentLock(lock);
   console.log(`Agent lock ${lock.url} pid=${lock.pid}`);
@@ -212,27 +213,27 @@ if (import.meta.main) {
 }
 
 function summarizeIncomingCommand(json: Record<string, unknown>): Record<string, unknown> {
-  const type = String(json.type ?? "");
-  const payload = (json.payload ?? {}) as Record<string, unknown>;
+  const type = String(json["type"] ?? "");
+  const payload = (json["payload"] ?? {}) as Record<string, unknown>;
   if (type === "device.command") {
-    const env = (payload.envelope ?? payload) as Record<string, unknown>;
+    const env = (payload["envelope"] ?? payload) as Record<string, unknown>;
     return {
       type,
-      command_id: json.command_id,
-      actor_id: json.actor_id,
+      command_id: json["command_id"],
+      actor_id: json["actor_id"],
       envelope: {
-        version: env.version ?? (env.ciphertext ? 2 : 1),
-        commandId: env.commandId ?? env.command_id,
-        intent: env.intent,
-        hasCiphertext: Boolean(env.ciphertext),
-        hasContent: Array.isArray(env.content)
+        version: env["version"] ?? (env["ciphertext"] ? 2 : 1),
+        commandId: env["commandId"] ?? env["command_id"],
+        intent: env["intent"],
+        hasCiphertext: Boolean(env["ciphertext"]),
+        hasContent: Array.isArray(env["content"])
       }
     };
   }
   return redactValue({
     type,
-    command_id: json.command_id,
-    actor_id: json.actor_id
+    command_id: json["command_id"],
+    actor_id: json["actor_id"]
   });
 }
 
@@ -293,8 +294,8 @@ function startCreatedRun(
   });
 }
 
-async function handleCommand(ws: any, cmd: { type: string; payload: any; actor_id?: string; target_device_id?: string }): Promise<void> {
-  const { type, payload } = cmd;
+async function handleCommand(ws: any, cmd: { type: string; payload?: any; actor_id?: string; target_device_id?: string }): Promise<void> {
+  const { type, payload = {} } = cmd;
 
   const auth = authorizeWsCommand(ws, type);
   if (!auth.ok) {

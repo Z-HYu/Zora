@@ -265,7 +265,7 @@ describe("P4 security", () => {
       }),
       deps
     );
-    const paired = sent.find((e) => e.type === "device.paired") as {
+    const paired = sent.find((e) => e["type"] === "device.paired") as {
       payload: {
         token: string;
         device_id: string;
@@ -297,8 +297,8 @@ describe("P4 security", () => {
     sent.length = 0;
     handleDeviceCommand(ws, cmd("device.command", sealed), deps);
     expect(runs).toHaveLength(1);
-    expect(runs[0]?.input).toEqual([{ type: "text", text: "do not leak" }]);
-    expect(sent.some((e) => e.type === "device.command_accepted")).toBe(true);
+    expect(runs[0]?.["input"]).toEqual([{ type: "text", text: "do not leak" }]);
+    expect(sent.some((e) => e["type"] === "device.command_accepted")).toBe(true);
   });
 
   test("kill switch persists and blocks tools", async () => {
@@ -339,7 +339,7 @@ describe("P4 security", () => {
     };
     handleSecurityCommand(local, cmd("security.kill", { reason: "pause" }), deps);
     expect(isKillSwitchEngaged()).toBe(true);
-    expect(broadcasts.some((e) => e.type === "security.kill_changed")).toBe(true);
+    expect(broadcasts.some((e) => e["type"] === "security.kill_changed")).toBe(true);
 
     const lan = { remoteAddress: "203.0.113.10", id: "lan" };
     noteSocketOpen(lan);
@@ -349,8 +349,8 @@ describe("P4 security", () => {
     expect(
       sent.some(
         (e) =>
-          e.type === "security.error" &&
-          (e.payload as { error?: string }).error === "local_admin_required"
+          e["type"] === "security.error" &&
+          (e["payload"] as { error?: string }).error === "local_admin_required"
       )
     ).toBe(true);
   });
@@ -582,12 +582,12 @@ describe("P4 security", () => {
   test("EventBus audits security events with redaction", async () => {
     const bus = new EventBus();
     await bus.publish(
-      "security.kill",
+      "security.kill_changed",
       { token: "should-not-leak-secret", engaged: true },
       { runId: "run_sec", audit: true }
     );
     const exported = exportAudit();
-    const row = exported.events.find((e) => e.eventType === "security.kill");
+    const row = exported.events.find((e) => e.eventType === "security.kill_changed");
     expect(row).toBeDefined();
     expect(JSON.stringify(row)).not.toContain("should-not-leak-secret");
   });

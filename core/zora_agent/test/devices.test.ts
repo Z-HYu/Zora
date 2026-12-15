@@ -84,11 +84,11 @@ describe("device command handler", () => {
       deps
     );
 
-    const paired = sent.find((e) => e.type === "device.paired") as {
+    const paired = sent.find((e) => e["type"] === "device.paired") as {
       payload: { ok: boolean; token: string; device_id: string };
     };
     expect(paired.payload.ok).toBe(true);
-    expect(broadcasts.some((e) => e.type === "device.list_response")).toBe(
+    expect(broadcasts.some((e) => e["type"] === "device.list_response")).toBe(
       true
     );
 
@@ -108,9 +108,9 @@ describe("device command handler", () => {
     sent.length = 0;
     handleDeviceCommand(ws, cmd("device.command", env), deps);
     expect(runs).toHaveLength(1);
-    expect(runs[0]?.actorId).toBe("phone_1");
-    expect(runs[0]?.privacyMode).toBe("local_only");
-    expect(sent.some((e) => e.type === "device.command_accepted")).toBe(true);
+    expect(runs[0]?.["actorId"]).toBe("phone_1");
+    expect(runs[0]?.["privacyMode"]).toBe("local_only");
+    expect(sent.some((e) => e["type"] === "device.command_accepted")).toBe(true);
   });
 
   test("rejects a tampered CommandEnvelope", () => {
@@ -135,7 +135,7 @@ describe("device command handler", () => {
       }),
       deps
     );
-    const paired = sent.find((e) => e.type === "device.paired") as {
+    const paired = sent.find((e) => e["type"] === "device.paired") as {
       payload: { token: string; device_id: string };
     };
     const env = signEnvelope(
@@ -163,8 +163,8 @@ describe("device command handler", () => {
     expect(
       sent.some(
         (e) =>
-          e.type === "device.command_rejected" &&
-          (e.payload as { error: string }).error === "bad_signature"
+          e["type"] === "device.command_rejected" &&
+          (e["payload"] as { error: string }).error === "bad_signature"
       )
     ).toBe(true);
   });
@@ -177,8 +177,8 @@ describe("device command handler", () => {
         throw new Error("should not run");
       }
     });
-    expect(sent[0]?.type).toBe("device.error");
-    expect((sent[0]?.payload as { error: string }).error).toBe(
+    expect(sent[0]?.["type"]).toBe("device.error");
+    expect((sent[0]?.["payload"] as { error: string }).error).toBe(
       "local_admin_required"
     );
   });
@@ -191,8 +191,8 @@ describe("device command handler", () => {
         throw new Error("should not run");
       }
     });
-    expect(sent[0]?.type).toBe("device.pairing_started");
-    expect((sent[0]?.payload as { code: string }).code).toMatch(/^\d{6}$/);
+    expect(sent[0]?.["type"]).toBe("device.pairing_started");
+    expect((sent[0]?.["payload"] as { code: string }).code).toMatch(/^\d{6}$/);
   });
 
   test("signed modelId is forwarded and replays do not re-run", () => {
@@ -218,7 +218,7 @@ describe("device command handler", () => {
       }),
       deps
     );
-    const paired = sent.find((e) => e.type === "device.paired") as {
+    const paired = sent.find((e) => e["type"] === "device.paired") as {
       payload: { token: string; device_id: string };
     };
     const env = signEnvelope(
@@ -240,10 +240,10 @@ describe("device command handler", () => {
     handleDeviceCommand(ws, cmd("device.command", env), deps);
     handleDeviceCommand(ws, cmd("device.command", env), deps);
     expect(runs).toHaveLength(1);
-    expect(runs[0]?.modelId).toBe("model_gpt");
-    expect(runs[0]?.runId).toBe("run_9");
-    expect(runs[0]?.privacyMode).toBe("allow_cloud");
-    expect(sent.filter((e) => e.type === "device.command_accepted")).toHaveLength(
+    expect(runs[0]?.["modelId"]).toBe("model_gpt");
+    expect(runs[0]?.["runId"]).toBe("run_9");
+    expect(runs[0]?.["privacyMode"]).toBe("allow_cloud");
+    expect(sent.filter((e) => e["type"] === "device.command_accepted")).toHaveLength(
       2
     );
   });
@@ -258,7 +258,7 @@ describe("device command handler", () => {
         createRemoteRun: () => undefined
       }
     );
-    expect(sent[0]?.type).toBe("device.hello_ok");
-    expect((sent[0]?.payload as { ok: boolean }).ok).toBe(false);
+    expect(sent[0]?.["type"]).toBe("device.hello_ok");
+    expect((sent[0]?.["payload"] as { ok: boolean }).ok).toBe(false);
   });
 });

@@ -44,7 +44,7 @@ export function applyThinkingToRequestBody(options: {
   modelId?: string;
   endpoint?: string;
 }): void {
-  const { body, style, thinking, capability, modelId } = options;
+  const { body, style, thinking, capability } = options;
   let provider = options.provider || capability.provider;
   if (options.endpoint) {
     provider = inferProviderFromEndpoint(options.endpoint, provider);
@@ -55,13 +55,13 @@ export function applyThinkingToRequestBody(options: {
 
   if (style === "anthropic_messages" || provider === "anthropic") {
     if (wantOn && capability.supportsThinking) {
-      body.thinking = {
+      body["thinking"] = {
         type: "enabled",
         budget_tokens: 8000
       };
     }
     if (wantOff && "thinking" in body) {
-      delete body.thinking;
+      delete body["thinking"];
     }
     return;
   }
@@ -75,38 +75,38 @@ export function applyThinkingToRequestBody(options: {
     case "openai": {
       if (wantOff && capability.supportsDisableThinking) {
         const v = capability.thinkingOffValue || "none";
-        body.reasoning_effort = v;
+        body["reasoning_effort"] = v;
       } else if (wantOn) {
-        body.reasoning_effort = "medium";
+        body["reasoning_effort"] = "medium";
       }
       break;
     }
     case "ollama": {
-      body.think = wantOn;
+      body["think"] = wantOn;
       break;
     }
     case "deepseek": {
       // Only models that document enable_thinking; still best-effort.
       if (wantOff) {
-        body.enable_thinking = false;
+        body["enable_thinking"] = false;
       } else if (wantOn) {
-        body.enable_thinking = true;
+        body["enable_thinking"] = true;
       }
       break;
     }
     case "qwen": {
       if (wantOff) {
-        body.enable_thinking = false;
+        body["enable_thinking"] = false;
       } else if (wantOn) {
-        body.enable_thinking = true;
+        body["enable_thinking"] = true;
       }
       break;
     }
     case "zhipu": {
       if (wantOff) {
-        body.thinking = { type: "disabled" };
+        body["thinking"] = { type: "disabled" };
       } else if (wantOn) {
-        body.thinking = { type: "enabled" };
+        body["thinking"] = { type: "enabled" };
       }
       break;
     }
@@ -114,16 +114,16 @@ export function applyThinkingToRequestBody(options: {
       // Kimi OpenAI-compat: do not send unknown fields unless explicitly configured.
       if (capability.thinkingOffValue) {
         if (wantOff) applyCustomOff(body, capability);
-        else if (wantOn) body.enable_thinking = true;
+        else if (wantOn) body["enable_thinking"] = true;
       }
       break;
     }
     case "minimax": {
       if (capability.thinkingOffValue || capability.supportsDisableThinking) {
         if (wantOff) {
-          body.enable_thinking = false;
+          body["enable_thinking"] = false;
         } else if (wantOn) {
-          body.enable_thinking = true;
+          body["enable_thinking"] = true;
         }
       }
       break;
@@ -136,12 +136,12 @@ export function applyThinkingToRequestBody(options: {
       // Never dump enable_thinking onto arbitrary OpenAI-compatible endpoints (breaks Gemini etc.).
       if (capability.thinkingControl === "openai_effort") {
         if (wantOff) {
-          body.reasoning_effort = capability.thinkingOffValue || "none";
+          body["reasoning_effort"] = capability.thinkingOffValue || "none";
         } else if (wantOn) {
-          body.reasoning_effort = "medium";
+          body["reasoning_effort"] = "medium";
         }
       } else if (capability.thinkingControl === "ollama_think") {
-        body.think = wantOn;
+        body["think"] = wantOn;
       } else if (
         capability.thinkingControl === "custom" &&
         capability.thinkingOffValue
@@ -154,8 +154,8 @@ export function applyThinkingToRequestBody(options: {
   }
 
   // Never leave empty bot_setting / junk
-  if (body.bot_setting === undefined) {
-    delete body.bot_setting;
+  if (body["bot_setting"] === undefined) {
+    delete body["bot_setting"];
   }
 }
 
@@ -171,9 +171,9 @@ function applyCustomOff(
     body[k!.trim()] =
       val === "true" ? true : val === "false" ? false : val;
   } else if (v === "false" || v === "true") {
-    body.enable_thinking = v === "true";
+    body["enable_thinking"] = v === "true";
   } else {
-    body.reasoning_effort = v;
+    body["reasoning_effort"] = v;
   }
 }
 
@@ -183,27 +183,27 @@ export function extractReasoningFromChunk(
   style: RequestStyle
 ): string {
   if (style === "anthropic_messages") {
-    if (data.type === "content_block_delta") {
-      const delta = data.delta as Record<string, unknown> | undefined;
+    if (data["type"] === "content_block_delta") {
+      const delta = data["delta"] as Record<string, unknown> | undefined;
       if (
-        delta?.type === "thinking_delta" ||
-        delta?.type === "reasoning_delta"
+        delta?.["type"] === "thinking_delta" ||
+        delta?.["type"] === "reasoning_delta"
       ) {
-        return String(delta.thinking || delta.text || "");
+        return String(delta["thinking"] || delta["text"] || "");
       }
     }
     return "";
   }
 
-  const choices = data.choices as
+  const choices = data["choices"] as
     | Array<{ delta?: Record<string, unknown> }>
     | undefined;
   const delta = choices?.[0]?.delta ?? {};
   return String(
-    delta.reasoning_content ||
-      delta.reasoning ||
-      delta.reasoning_text ||
-      delta.thought ||
+    delta["reasoning_content"] ||
+      delta["reasoning"] ||
+      delta["reasoning_text"] ||
+      delta["thought"] ||
       ""
   );
 }
@@ -213,16 +213,16 @@ export function extractTextFromChunk(
   style: RequestStyle
 ): string {
   if (style === "anthropic_messages") {
-    if (data.type === "content_block_delta") {
-      const delta = data.delta as Record<string, unknown> | undefined;
-      if (delta?.type === "text_delta") {
-        return String(delta.text || "");
+    if (data["type"] === "content_block_delta") {
+      const delta = data["delta"] as Record<string, unknown> | undefined;
+      if (delta?.["type"] === "text_delta") {
+        return String(delta["text"] || "");
       }
     }
     return "";
   }
-  const choices = data.choices as
+  const choices = data["choices"] as
     | Array<{ delta?: Record<string, unknown> }>
     | undefined;
-  return String(choices?.[0]?.delta?.content || "");
+  return String(choices?.[0]?.delta?.["content"] || "");
 }

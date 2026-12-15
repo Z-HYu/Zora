@@ -18,10 +18,92 @@ export type ContentPart = z.infer<typeof ContentPartSchema>;
 export const PrivacyModeSchema = z.enum(["local_only", "allow_lan", "allow_cloud"]);
 export type PrivacyMode = z.infer<typeof PrivacyModeSchema>;
 
+export const ZoraEventTypeSchema = z.enum([
+  // Run lifecycle
+  "run.started",
+  "run.status_changed",
+  "run.paused",
+  "run.resumed",
+  "run.cancelled",
+  "run.completed",
+  "run.failed",
+  "run.model_changed",
+  "run.list_response",
+  "run.delete_response",
+  // Step
+  "step.started",
+  "step.finished",
+  // Message & model stream
+  "message.started",
+  "message.delta",
+  "message.completed",
+  "model.started",
+  "model.delta",
+  "model.completed",
+  "model.failed",
+  "model.list_response",
+  "model.test_response",
+  "model.add_response",
+  // Reasoning stream (AG-UI)
+  "reasoning.started",
+  "reasoning.message.started",
+  "reasoning.message.delta",
+  "reasoning.message.completed",
+  "reasoning.completed",
+  "reasoning.encrypted",
+  // Tool
+  "tool.requested",
+  "tool.approval_required",
+  "tool.started",
+  "tool.progress",
+  "tool.completed",
+  "tool.failed",
+  "tool.denied",
+  // Approval
+  "approval.requested",
+  "approval.updated",
+  "approval.resolved",
+  "approval.expired",
+  "approval.list_response",
+  // Skill
+  "skill.matched",
+  "skill.activated",
+  "skill.loaded",
+  "skill.permission_required",
+  "skill.validation_failed",
+  "skill.completed",
+  "skill.list_response",
+  // A2UI / GenUI
+  "ui.render_requested",
+  "ui.action_requested",
+  "ui.validation_failed",
+  "ui.closed",
+  // Policy, security & audit
+  "policy.violation",
+  "security.injection_hint",
+  "security.status_response",
+  "security.kill_changed",
+  "security.policy_response",
+  "security.error",
+  "audit.export_response",
+  // Device & pairing
+  "device.list_response",
+  "device.pairing_started",
+  "device.paired",
+  "device.hello_ok",
+  "device.revoked",
+  "device.command_accepted",
+  "device.command_rejected",
+  "device.error",
+  // Generic error
+  "error",
+]);
+export type ZoraEventType = z.infer<typeof ZoraEventTypeSchema>;
+
 export const ZoraEventSchema = z.object({
   schema_version: z.literal("zora.event.v1"),
   event_id: z.string(),
-  type: z.string(),
+  type: ZoraEventTypeSchema,
   run_id: z.string().optional(),
   thread_id: z.string().optional(),
   seq: z.number().int().nonnegative(),
@@ -34,9 +116,46 @@ export const ZoraEventSchema = z.object({
 });
 export type ZoraEvent = z.infer<typeof ZoraEventSchema>;
 
+export const ZoraCommandTypeSchema = z.enum([
+  "run.create",
+  "run.list",
+  "run.delete",
+  "run.cancel",
+  "run.pause",
+  "run.resume",
+  "run.model.set",
+  "message.send",
+  "approval.resolve",
+  "approval.list",
+  "model.list",
+  "model.test",
+  "model.add",
+  "model.update",
+  "model.activate",
+  "model.delete",
+  "skill.list",
+  "skill.toggle",
+  "ui.action",
+  "events.subscribe",
+  "events.replay",
+  "device.list",
+  "device.pairing.start",
+  "device.pair",
+  "device.hello",
+  "device.revoke",
+  "device.command",
+  "security.status",
+  "security.kill",
+  "security.resume",
+  "security.policy.get",
+  "security.policy.set",
+  "audit.export",
+]);
+export type ZoraCommandType = z.infer<typeof ZoraCommandTypeSchema>;
+
 export const ZoraCommandSchema = z.object({
   command_id: z.string(),
-  type: z.string(),
+  type: ZoraCommandTypeSchema.or(z.string()),
   created_at: z.number().int(),
   actor_id: z.string(),
   target_device_id: z.string(),
@@ -46,7 +165,7 @@ export type ZoraCommand = z.infer<typeof ZoraCommandSchema>;
 
 // Helper functions to create events
 export function createZoraEvent(
-  type: string,
+  type: ZoraEventType,
   seq: number,
   payload: any,
   options?: {

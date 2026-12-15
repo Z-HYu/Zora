@@ -1,4 +1,4 @@
-import { skillRegistry, type LoadedSkill } from "./registry";
+import { skillRegistry } from "./registry";
 
 export interface SkillMatch {
   skillId: string;

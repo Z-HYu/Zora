@@ -56,13 +56,13 @@ describe("workspace sandbox", () => {
   test("ZORA_WORKSPACE env wins when no override is set", () => {
     const envDir = fs.mkdtempSync(path.join(os.tmpdir(), "zora-env-"));
     tmp = envDir;
-    const prev = process.env.ZORA_WORKSPACE;
-    process.env.ZORA_WORKSPACE = envDir;
+    const prev = process.env["ZORA_WORKSPACE"];
+    process.env["ZORA_WORKSPACE"] = envDir;
     try {
       expect(getWorkspaceRoot()).toBe(path.resolve(envDir));
     } finally {
-      if (prev === undefined) delete process.env.ZORA_WORKSPACE;
-      else process.env.ZORA_WORKSPACE = prev;
+      if (prev === undefined) delete process.env["ZORA_WORKSPACE"];
+      else process.env["ZORA_WORKSPACE"] = prev;
     }
   });
 });
@@ -90,14 +90,14 @@ describe("shell adapter", () => {
   test("plans zsh/SHELL on darwin", () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "zora-sh-"));
     setWorkspaceRoot(tmp);
-    const prev = process.env.SHELL;
-    process.env.SHELL = "/bin/zsh";
+    const prev = process.env["SHELL"];
+    process.env["SHELL"] = "/bin/zsh";
     try {
       const plan = planShellCommand("echo hi", "darwin");
       expect(plan.argv).toEqual(["/bin/zsh", "-c", "echo hi"]);
     } finally {
-      if (prev === undefined) delete process.env.SHELL;
-      else process.env.SHELL = prev;
+      if (prev === undefined) delete process.env["SHELL"];
+      else process.env["SHELL"] = prev;
     }
   });
 
@@ -136,21 +136,21 @@ describe("listen bind", () => {
 
   test("ZORA_BIND_LAN opens all interfaces", () => {
     snapshotEnv();
-    process.env.ZORA_BIND_LAN = "1";
+    process.env["ZORA_BIND_LAN"] = "1";
     expect(getListenHostname()).toBe("0.0.0.0");
   });
 
   test("ZORA_BIND_HOST wins over LAN flag", () => {
     snapshotEnv();
-    process.env.ZORA_BIND_LAN = "1";
-    process.env.ZORA_BIND_HOST = "127.0.0.1";
+    process.env["ZORA_BIND_LAN"] = "1";
+    process.env["ZORA_BIND_HOST"] = "127.0.0.1";
     expect(getListenHostname()).toBe("127.0.0.1");
   });
 
   test("ZORA_AGENT_PORT is preferred over PORT", () => {
     snapshotEnv();
-    process.env.PORT = "9000";
-    process.env.ZORA_AGENT_PORT = "8088";
+    process.env["PORT"] = "9000";
+    process.env["ZORA_AGENT_PORT"] = "8088";
     expect(getListenPort()).toBe(8088);
   });
 

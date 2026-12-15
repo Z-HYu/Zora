@@ -1,4 +1,4 @@
-import { expect, test, describe, beforeAll, afterAll } from "bun:test";
+import { expect, test, describe, beforeAll } from "bun:test";
 import { initDatabase } from "../src/database/db";
 import { modelRouter } from "../src/models/router";
 import { MockBackend } from "../src/models/mock";

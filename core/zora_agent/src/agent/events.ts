@@ -1,4 +1,9 @@
-import { createZoraEvent, type EventSource, type ZoraEvent } from "../events/protocol";
+import {
+  createZoraEvent,
+  type EventSource,
+  type ZoraEvent,
+  type ZoraEventType
+} from "../events/protocol";
 import { auditRepository, eventRepository } from "../database/repository";
 import { redactValue } from "../security/redact";
 
@@ -26,7 +31,7 @@ export class EventBus {
   }
 
   async publish(
-    type: string,
+    type: ZoraEventType,
     payload: unknown,
     options: {
       runId: string;

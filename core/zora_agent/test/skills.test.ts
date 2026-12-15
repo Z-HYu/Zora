@@ -1,7 +1,6 @@
 import { expect, test, beforeAll } from "bun:test";
 import { skillRegistry } from "../src/skills/registry";
 import { skillMatcher } from "../src/skills/matcher";
-import { skillRepository } from "../src/database/repository";
 
 beforeAll(async () => {
   // Scan to initialize

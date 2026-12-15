@@ -183,7 +183,7 @@ export function capabilityFromRow(row: {
   defaultThinking?: string | null;
 }): ModelCapability {
   return mergeCapability({
-    provider: row.provider ?? "openai_compatible",
+    provider: (row.provider as ModelProvider) ?? "openai_compatible",
     supportsThinking: row.supportsThinking === 1,
     supportsDisableThinking: row.supportsDisableThinking === 1,
     thinkingControl: (row.thinkingControl as ThinkingControl) || undefined,

@@ -27,15 +27,15 @@ export function getAppPaths(appName: string): AppPaths {
     cacheDir = path.join(homedir, "Library", "Caches", appName);
   } else if (platform === "win32") {
     const localAppData =
-      process.env.LOCALAPPDATA || path.join(homedir, "AppData", "Local");
+      process.env["LOCALAPPDATA"] || path.join(homedir, "AppData", "Local");
     dataDir = path.join(localAppData, appName);
     logDir = path.join(localAppData, appName, "Logs");
     cacheDir = path.join(localAppData, appName, "Cache");
   } else {
     const xdgData =
-      process.env.XDG_DATA_HOME || path.join(homedir, ".local", "share");
+      process.env["XDG_DATA_HOME"] || path.join(homedir, ".local", "share");
     const xdgCache =
-      process.env.XDG_CACHE_HOME || path.join(homedir, ".cache");
+      process.env["XDG_CACHE_HOME"] || path.join(homedir, ".cache");
     dataDir = path.join(xdgData, appName);
     logDir = path.join(xdgData, appName, "logs");
     cacheDir = path.join(xdgCache, appName);

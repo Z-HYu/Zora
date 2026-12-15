@@ -8,12 +8,12 @@ export const DEFAULT_AGENT_PORT = 8080;
  * `ZORA_BIND_HOST` wins when set.
  */
 export function getListenHostname(): string {
-  const explicit = process.env.ZORA_BIND_HOST?.trim();
+  const explicit = process.env["ZORA_BIND_HOST"]?.trim();
   if (explicit) return explicit;
 
   const lan =
-    process.env.ZORA_BIND_LAN === "1" ||
-    process.env.ZORA_BIND_LAN === "true";
+    process.env["ZORA_BIND_LAN"] === "1" ||
+    process.env["ZORA_BIND_LAN"] === "true";
   return lan ? "0.0.0.0" : "127.0.0.1";
 }
 
@@ -51,8 +51,8 @@ function firstPrivateIPv4(): string | null {
 
 export function getListenPort(): number {
   const raw =
-    process.env.ZORA_AGENT_PORT ??
-    process.env.PORT ??
+    process.env["ZORA_AGENT_PORT"] ??
+    process.env["PORT"] ??
     String(DEFAULT_AGENT_PORT);
   const n = Number(raw);
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_AGENT_PORT;

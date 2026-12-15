@@ -285,31 +285,31 @@ export function parseEnvelope(raw: unknown): CommandEnvelope | null {
   if (!raw || typeof raw !== "object") return null;
   const o = raw as Record<string, unknown>;
   if (
-    typeof o.commandId !== "string" &&
-    typeof o.command_id !== "string"
+    typeof o["commandId"] !== "string" &&
+    typeof o["command_id"] !== "string"
   ) {
     return null;
   }
-  const commandId = String(o.commandId ?? o.command_id);
-  const actorId = String(o.actorId ?? o.actor_id ?? "");
-  const targetDeviceId = String(o.targetDeviceId ?? o.target_device_id ?? "");
-  const intent = String(o.intent ?? "");
+  const commandId = String(o["commandId"] ?? o["command_id"]);
+  const actorId = String(o["actorId"] ?? o["actor_id"] ?? "");
+  const targetDeviceId = String(o["targetDeviceId"] ?? o["target_device_id"] ?? "");
+  const intent = String(o["intent"] ?? "");
   const requestedPrivacy = String(
-    o.requestedPrivacy ?? o.requested_privacy ?? "local_only"
+    o["requestedPrivacy"] ?? o["requested_privacy"] ?? "local_only"
   ) as PrivacyMode;
-  const expiresAt = Number(o.expiresAt ?? o.expires_at ?? 0);
-  const signature = String(o.signature ?? "");
-  const content = Array.isArray(o.content) ? (o.content as ContentPart[]) : [];
-  const modelIdRaw = o.modelId ?? o.model_id;
-  const runIdRaw = o.runId ?? o.run_id;
+  const expiresAt = Number(o["expiresAt"] ?? o["expires_at"] ?? 0);
+  const signature = String(o["signature"] ?? "");
+  const content = Array.isArray(o["content"]) ? (o["content"] as ContentPart[]) : [];
+  const modelIdRaw = o["modelId"] ?? o["model_id"];
+  const runIdRaw = o["runId"] ?? o["run_id"];
   const modelId =
     typeof modelIdRaw === "string" && modelIdRaw ? modelIdRaw : undefined;
   const runId =
     typeof runIdRaw === "string" && runIdRaw ? runIdRaw : undefined;
   const ciphertext =
-    typeof o.ciphertext === "string" && o.ciphertext ? o.ciphertext : undefined;
-  const nonce = typeof o.nonce === "string" && o.nonce ? o.nonce : undefined;
-  const version: 1 | 2 = o.version === 2 || ciphertext ? 2 : 1;
+    typeof o["ciphertext"] === "string" && o["ciphertext"] ? o["ciphertext"] : undefined;
+  const nonce = typeof o["nonce"] === "string" && o["nonce"] ? o["nonce"] : undefined;
+  const version: 1 | 2 = o["version"] === 2 || ciphertext ? 2 : 1;
   if (!commandId || !actorId || !targetDeviceId || !intent || !signature) {
     return null;
   }

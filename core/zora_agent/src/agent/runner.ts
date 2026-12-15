@@ -19,6 +19,8 @@ import {
 } from "../security";
 import { checkBudgets } from "./budgets";
 import { contextBuilder } from "./context";
+import type { ModelMessage } from "../models/types";
+import type { ZoraEventType } from "../events/protocol";
 import type { EventBus } from "./events";
 import { collectModelResult } from "./output_parser";
 import { buildInferencePolicy, type InferencePolicy } from "../models/policy";
@@ -63,7 +65,7 @@ export class AgentRunner {
 
   private async emit(
     state: RunState,
-    type: string,
+    type: ZoraEventType,
     payload: unknown,
     source: "agent" | "system" | "tool" | "model" = "agent"
   ): Promise<void> {
@@ -431,7 +433,7 @@ export class AgentRunner {
 
   private async streamAssistant(
     runId: string,
-    messages: { role: "user" | "assistant" | "system"; content: string }[],
+    messages: ModelMessage[],
     policy: InferencePolicy
   ): Promise<
     | { kind: "final"; text: string }
@@ -536,8 +538,9 @@ export class AgentRunner {
         return { kind: "tool_call", toolCall: result.toolCall };
       }
 
-      const text = result.text?.trim() ? result.text : "（模型未返回文本）";
-      if (!result.text?.trim()) {
+      const rawText = result.type === "final" ? result.text : result.delta;
+      const text = rawText?.trim() ? rawText : "（模型未返回文本）";
+      if (!rawText?.trim()) {
         await this.emit(state, "message.delta", {
           message_id: assistantMsgId,
           role: "assistant",

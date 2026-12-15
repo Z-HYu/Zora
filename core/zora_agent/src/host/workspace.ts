@@ -24,7 +24,7 @@ function detectMonorepoRoot(): string | undefined {
 }
 
 function defaultWorkspaceRoot(): string {
-  const fromEnv = process.env.ZORA_WORKSPACE?.trim();
+  const fromEnv = process.env["ZORA_WORKSPACE"]?.trim();
   if (fromEnv) return path.resolve(fromEnv);
 
   const repo = detectMonorepoRoot();

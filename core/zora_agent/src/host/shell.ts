@@ -31,8 +31,8 @@ export function planShellCommand(
 
   if (platform === "darwin") {
     const shell =
-      process.env.SHELL && process.env.SHELL.length > 0
-        ? process.env.SHELL
+      process.env["SHELL"] && process.env["SHELL"].length > 0
+        ? process.env["SHELL"]
         : "/bin/zsh";
     return { argv: [shell, "-c", command], cwd };
   }
