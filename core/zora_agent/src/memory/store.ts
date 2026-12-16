@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import db, { sqlite } from "../database/db";
+import { assertTestDatabase } from "../database/testHome";
 import { memories } from "../database/schema";
 import { detectInjection } from "../security/injection";
 import { redactText } from "../security/redact";
@@ -352,6 +353,7 @@ export class MemoryStore {
   }
 
   clearAllForTests(): void {
+    assertTestDatabase(sqlite.filename);
     db.delete(memories).run();
     sqlite.run(`DELETE FROM memories_fts`);
   }

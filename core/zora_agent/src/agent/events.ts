@@ -5,9 +5,18 @@ import {
   type ZoraEventType
 } from "../events/protocol";
 import { auditRepository, eventRepository } from "../database/repository";
+import { sqlite } from "../database/db";
+import { logger } from "../host/logger";
 import { redactValue } from "../security/redact";
 
 export type EventListener = (event: ZoraEvent) => void | Promise<void>;
+
+export interface EventTransition {
+  /** Synchronous SQLite mutations committed together with the event and audit. */
+  persist: () => void;
+  /** Mirror the committed state before notifying listeners or yielding. */
+  apply: () => void;
+}
 
 export class EventBus {
   private seqByRun = new Map<string, number>();
@@ -41,6 +50,7 @@ export class EventBus {
       parentEventId?: string;
       persist?: boolean;
       audit?: boolean;
+      transition?: EventTransition;
     }
   ): Promise<ZoraEvent> {
     const seq = this.getNextSeq(options.runId);
@@ -52,27 +62,44 @@ export class EventBus {
       parentEventId: options.parentEventId
     });
 
-    if (options.persist !== false) {
-      eventRepository.addEvent(event);
-    }
-
     const shouldAudit =
       options.audit === true ||
       type.startsWith("tool.") ||
       type.startsWith("approval.") ||
       type.startsWith("policy.") ||
       type.startsWith("security.");
-    if (shouldAudit) {
-      auditRepository.addAuditEvent(
-        options.runId,
-        "user_local",
-        type,
-        redactValue(payload)
-      );
+    const persist = () => {
+      if (options.persist !== false) eventRepository.addEvent(event);
+      if (shouldAudit) {
+        auditRepository.addAuditEvent(options.runId, "user_local", type, redactValue(payload));
+      }
+    };
+    const transition = options.transition;
+    if (transition) {
+      try {
+        sqlite.transaction(() => {
+          transition.persist();
+          persist();
+        })();
+      } catch (error) {
+        // No event was committed or delivered. A retry must not create a sequence gap.
+        this.seedSeq(options.runId, seq);
+        throw error;
+      }
+      transition.apply();
+    } else {
+      persist();
     }
 
     for (const listener of this.listeners) {
-      await listener(event);
+      try {
+        await listener(event);
+      } catch {
+        // Delivery failures must not roll back an already committed decision.
+        logger.warn("events", "Event delivery to subscriber failed", {
+          runId: options.runId, eventId: event.event_id, type
+        });
+      }
     }
     return event;
   }

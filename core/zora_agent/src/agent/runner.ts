@@ -1,3 +1,4 @@
+import { deniedOutcome, dispatchOutcome, type ToolOutcome } from "./toolOutcome";
 import {
   auditRepository,
   messageRepository,
@@ -20,12 +21,16 @@ import {
 } from "../security";
 import { memoryStore } from "../memory/store";
 import { logger } from "../host/logger";
-import { offloadLargeToolOutput } from "./artifacts";
 import { checkBudgets } from "./budgets";
-import { contextBuilder, type ModelContext } from "./context";
+import {
+  ConstraintRestoreError,
+  ContextBudgetExceededError,
+  contextBuilder,
+  type ModelContext
+} from "./context";
 import type { ModelMessage } from "../models/types";
 import type { ZoraEvent, ZoraEventType } from "../events/protocol";
-import type { EventBus } from "./events";
+import type { EventBus, EventTransition } from "./events";
 import { collectModelResult } from "./output_parser";
 import { buildInferencePolicy, type InferencePolicy } from "../models/policy";
 import {
@@ -37,7 +42,6 @@ import {
 import { runStore, type CreateRunInput } from "./store";
 import {
   newId,
-  type Observation,
   type RunState,
   type ToolCallRequest
 } from "./state";
@@ -46,12 +50,6 @@ export interface RunnerOptions {
   events: EventBus;
   /** Artificial pacing between events for UI (ms). 0 in tests. */
   eventDelayMs?: number;
-}
-
-function truncate(value: unknown, max = 4000): string {
-  const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
-  if (text.length <= max) return text;
-  return text.slice(0, max) + "…[truncated]";
 }
 
 class RunPausedError extends Error {}
@@ -72,13 +70,15 @@ export class AgentRunner {
     type: ZoraEventType,
     payload: unknown,
     source: "agent" | "system" | "tool" | "model" = "agent",
-    parentEventId?: string
+    parentEventId?: string,
+    transition?: EventTransition
   ): Promise<ZoraEvent> {
     const latest = runStore.get(state.id) ?? state;
     const evt = await this.events.publish(type, payload, {
       runId: latest.id,
       threadId: latest.threadId,
       source,
+      transition,
       traceId: latest.traceId,
       parentEventId:
         type === "run.started" ? undefined : (parentEventId ?? latest.rootEventId)
@@ -343,6 +343,7 @@ export class AgentRunner {
       // After first tool, stay complex
       policy = buildInferencePolicy("complex", modelRouter.getCapability(state.modelId));
       const context = await this.assembleContextWithTelemetry(state, policy, false);
+      if (!context) return;
       runStore.incrementModelCalls(runId);
 
       const modelResult = await this.streamAssistant(runId, context.messages, policy);
@@ -446,6 +447,7 @@ export class AgentRunner {
     runStore.incrementSteps(runId);
     state = runStore.require(runId);
     const context = await this.assembleContextWithTelemetry(state, policy, true);
+    if (!context) return;
     runStore.incrementModelCalls(runId);
     const modelResult = await this.streamAssistant(runId, context.messages, policy);
     if (modelResult.kind === "failed") return;
@@ -754,12 +756,12 @@ export class AgentRunner {
         : { value: toolCall.input };
 
     if (isKillSwitchEngaged()) {
-      await this.rejectTool(runId, toolCall, "kill_switch_engaged");
+      await this.recordToolOutcome(state, toolCall, deniedOutcome("kill_switch_engaged"));
       return true;
     }
 
     if (decision === "denied") {
-      await this.rejectTool(runId, toolCall, "tool_denied");
+      await this.recordToolOutcome(state, toolCall, deniedOutcome("tool_denied"));
       return true;
     }
 
@@ -823,44 +825,37 @@ export class AgentRunner {
     return true;
   }
 
-  private async rejectTool(
-    runId: string,
-    toolCall: ToolCallRequest,
-    error: string,
-    extra: Record<string, unknown> = {}
+  private async recordToolOutcome(
+    state: RunState,
+    call: ToolCallRequest,
+    outcome: ToolOutcome,
+    parentEventId?: string,
+    durationMs?: number
   ): Promise<void> {
-    const state = runStore.require(runId);
-    const errPayload = { error, ...extra };
-    toolCallRepository.completeToolCall(toolCall.id, errPayload, "failed");
+    const { status, summary, result, reason, userDenied } = outcome;
+    const kind = status === "completed" ? "tool_result" : status === "failed"
+      ? "tool_failed" : userDenied ? "user_denied" : "tool_denied";
+    const metadata = { toolCallId: call.id, toolName: call.toolName, createdAt: Date.now() };
+    const fields = { tool_call_id: call.id, tool_name: call.toolName };
+    const messageId = newId("msg");
+
+    toolCallRepository.completeToolCall(call.id, result, status);
+    messageRepository.addMessage(messageId, state.id, "tool", {
+      ...fields, text: summary, tool_status: status
+    });
+    runStore.addObservation(state.id, {
+      ...metadata, id: newId("obs"), kind, summary, data: outcome.observationData ?? result
+    });
+    runStore.addMessage(state.id, {
+      ...metadata, id: messageId, role: "tool", content: summary, toolStatus: status
+    });
     await this.emit(
       state,
-      "tool.failed",
-      { tool_call_id: toolCall.id, result: errPayload },
-      "tool"
+      `tool.${status}`,
+      { ...fields, duration_ms: durationMs, result, reason },
+      userDenied ? "system" : "tool",
+      parentEventId
     );
-    const obs: Observation = {
-      id: newId("obs"),
-      kind: error === "tool_denied" ? "tool_denied" : "tool_failed",
-      toolCallId: toolCall.id,
-      toolName: toolCall.toolName,
-      summary: error,
-      data: errPayload,
-      createdAt: Date.now()
-    };
-    runStore.addObservation(runId, obs);
-    const toolMsgId = newId("msg");
-    runStore.addMessage(runId, {
-      id: toolMsgId,
-      role: "tool",
-      content: `ERROR: ${error}`,
-      toolCallId: toolCall.id,
-      toolName: toolCall.toolName,
-      createdAt: Date.now()
-    });
-    messageRepository.addMessage(toolMsgId, runId, "tool", {
-      text: `ERROR: ${error}`,
-      tool_call_id: toolCall.id
-    });
   }
 
   private async executeToolAndRecord(runId: string, toolCall: ToolCallRequest): Promise<void> {
@@ -874,9 +869,7 @@ export class AgentRunner {
     );
 
     if (isKillSwitchEngaged()) {
-      await this.rejectTool(runId, toolCall, "kill_switch_engaged", {
-        alreadyStarted: true
-      });
+      await this.recordToolOutcome(state, toolCall, deniedOutcome("kill_switch_engaged"), toolStartEvt.event_id);
       return;
     }
 
@@ -889,9 +882,7 @@ export class AgentRunner {
       { remote: state.remote }
     );
     if (decision === "denied") {
-      await this.rejectTool(runId, toolCall, "tool_denied", {
-        alreadyStarted: true
-      });
+      await this.recordToolOutcome(state, toolCall, deniedOutcome("tool_denied"), toolStartEvt.event_id);
       return;
     }
 
@@ -901,97 +892,14 @@ export class AgentRunner {
     });
     const toolDurationMs = Math.max(0, Date.now() - toolStart);
 
-    if (dispatch.ok) {
-      toolCallRepository.completeToolCall(toolCall.id, dispatch.result, "completed");
-      await this.emit(
-        state,
-        "tool.completed",
-        {
-          tool_call_id: toolCall.id,
-          tool_name: toolCall.toolName,
-          duration_ms: toolDurationMs,
-          result: dispatch.result
-        },
-        "tool",
-        toolStartEvt.event_id
-      );
-      const offload = offloadLargeToolOutput(
-        runId,
-        toolCall.id,
-        toolCall.toolName,
-        dispatch.result
-      );
-      const summary = offload.offloaded ? offload.summary : truncate(dispatch.result);
-      const obs: Observation = {
-        id: newId("obs"),
-        kind: "tool_result",
-        toolCallId: toolCall.id,
-        toolName: toolCall.toolName,
-        summary,
-        data: offload.offloaded
-          ? { offloaded: true, path: offload.artifactRelPath, lines: offload.totalLines }
-          : dispatch.result,
-        createdAt: Date.now()
-      };
-      runStore.addObservation(runId, obs);
-      const toolMsgId = newId("msg");
-      runStore.addMessage(runId, {
-        id: toolMsgId,
-        role: "tool",
-        content: summary,
-        toolCallId: toolCall.id,
-        toolName: toolCall.toolName,
-        createdAt: Date.now()
-      });
-      messageRepository.addMessage(toolMsgId, runId, "tool", {
-        text: summary,
-        tool_call_id: toolCall.id,
-        tool_name: toolCall.toolName
-      });
-    } else {
-      const errPayload = { error: dispatch.error, timedOut: dispatch.timedOut };
-      toolCallRepository.completeToolCall(toolCall.id, errPayload, "failed");
-      await this.emit(
-        state,
-        "tool.failed",
-        {
-          tool_call_id: toolCall.id,
-          tool_name: toolCall.toolName,
-          duration_ms: toolDurationMs,
-          result: errPayload
-        },
-        "tool",
-        toolStartEvt.event_id
-      );
-      const obs: Observation = {
-        id: newId("obs"),
-        kind: "tool_failed",
-        toolCallId: toolCall.id,
-        toolName: toolCall.toolName,
-        summary: dispatch.error ?? "Tool failed",
-        data: errPayload,
-        createdAt: Date.now()
-      };
-      runStore.addObservation(runId, obs);
-      const toolMsgId = newId("msg");
-      runStore.addMessage(runId, {
-        id: toolMsgId,
-        role: "tool",
-        content: `ERROR: ${dispatch.error}`,
-        toolCallId: toolCall.id,
-        toolName: toolCall.toolName,
-        createdAt: Date.now()
-      });
-      messageRepository.addMessage(toolMsgId, runId, "tool", {
-        text: `ERROR: ${dispatch.error}`,
-        tool_call_id: toolCall.id
-      });
-    }
+    await this.recordToolOutcome(
+      state, toolCall, dispatchOutcome(toolCall, dispatch), toolStartEvt.event_id, toolDurationMs
+    );
   }
 
   async resolveApproval(approvalId: string, decision: "approved" | "denied"): Promise<void> {
     const state = runStore.findByApprovalId(approvalId);
-    if (!state) {
+    if (!state || state.status !== "waiting_for_approval") {
       throw new Error(`No active run found for approval_id: ${approvalId}`);
     }
     const runId = state.id;
@@ -1000,59 +908,34 @@ export class AgentRunner {
       throw new Error(`No pending tool call for approval ${approvalId}`);
     }
 
-    approvalRepository.resolveApproval(approvalId, decision);
     await this.emit(
       state,
       "approval.resolved",
       { approval_id: approvalId, decision },
-      "system"
-    );
-
-    if (decision === "approved") {
-      runStore.clearPendingApproval(runId);
-      runStore.setStatus(runId, "running");
-      await this.executeToolAndRecord(runId, toolCall);
-      await this.executeRun(runId);
-      return;
-    }
-
-    // Denied
-    toolCallRepository.completeToolCall(
-      toolCall.id,
-      { error: "User denied execution." },
-      "denied"
-    );
-    await this.emit(
-      state,
-      "tool.denied",
+      "system",
+      state.rootEventId,
       {
-        tool_call_id: toolCall.id,
-        reason: "User denied execution permission."
-      },
-      "system"
+        persist: () => {
+          approvalRepository.resolveApproval(approvalId, decision);
+          runRepository.updateRunStatus(runId, "running");
+        },
+        apply: () => {
+          runStore.update(runId, {
+            status: "running", pendingApprovalId: undefined, pendingToolCall: undefined
+          });
+        }
+      }
     );
 
-    const obs: Observation = {
-      id: newId("obs"),
-      kind: "user_denied",
-      toolCallId: toolCall.id,
-      toolName: toolCall.toolName,
-      summary: "User denied tool execution",
-      createdAt: Date.now()
-    };
-    runStore.addObservation(runId, obs);
-    runStore.addMessage(runId, {
-      id: newId("msg"),
-      role: "tool",
-      content: "ERROR: User denied execution permission.",
-      toolCallId: toolCall.id,
-      toolName: toolCall.toolName,
-      createdAt: Date.now()
-    });
-
-    runStore.clearPendingApproval(runId);
-    // Continue loop so model can respond to denial
-    runStore.setStatus(runId, "running");
+    // A listener may cancel the run while receiving the resolution.
+    if (runStore.get(runId)?.status !== "running") return;
+    if (decision === "approved") {
+      await this.executeToolAndRecord(runId, toolCall);
+    } else {
+      await this.recordToolOutcome(
+        state, toolCall, deniedOutcome("User denied execution permission.", true)
+      );
+    }
     await this.executeRun(runId);
   }
 
@@ -1060,20 +943,39 @@ export class AgentRunner {
     state: RunState,
     policy: InferencePolicy,
     simple: boolean
-  ): Promise<ModelContext> {
+  ): Promise<ModelContext | null> {
     const backend = modelRouter.getBackend(state.modelId);
     const contextWindow =
       state.contextWindow ?? modelRouter.getContextWindow(state.modelId);
     const isCloudModel = modelRouter.isCloudBackend(backend);
 
-    const context = simple
-      ? contextBuilder.buildSimple(state, policy, { contextWindow, isCloudModel })
-      : contextBuilder.build(state, policy, { contextWindow, isCloudModel });
+    let context: ModelContext;
+    try {
+      context = simple
+        ? contextBuilder.buildSimple(state, policy, { contextWindow, isCloudModel })
+        : contextBuilder.build(state, policy, { contextWindow, isCloudModel });
+    } catch (err) {
+      if (err instanceof ConstraintRestoreError) {
+        await this.failRun(state.id, err.message);
+        return null;
+      }
+      if (err instanceof ContextBudgetExceededError) {
+        logger.error("context", "Context budget exceeded before model call", {
+          runId: state.id,
+          estimatedTokens: err.estimatedTokens,
+          availableInputBudget: err.availableInputBudget,
+          contextWindow: err.contextWindow
+        });
+        await this.failRun(state.id, err.message);
+        return null;
+      }
+      throw err;
+    }
 
     const { budget } = context;
 
     if (budget.compaction.compacted) {
-      if (budget.compaction.summary) {
+      if (budget.compaction.strategy === "rolling_summary" && budget.compaction.summary) {
         runStore.update(state.id, { compactionSummary: budget.compaction.summary });
         runSummaryRepository.saveSummary({
           id: newId("sum"),

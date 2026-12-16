@@ -145,6 +145,12 @@ export const messageRepository = {
           : typeof parsed?.text === "string"
             ? parsed.text
             : JSON.stringify(parsed ?? "");
+      const toolStatus =
+        parsed?.tool_status === "completed" ||
+        parsed?.tool_status === "failed" ||
+        parsed?.tool_status === "denied"
+          ? (parsed.tool_status as "completed" | "failed" | "denied")
+          : undefined;
       return {
         id: r.id,
         role: (r.role === "assistant" || r.role === "tool" || r.role === "system"
@@ -153,6 +159,7 @@ export const messageRepository = {
         content: text,
         toolCallId: typeof parsed?.tool_call_id === "string" ? parsed.tool_call_id : undefined,
         toolName: typeof parsed?.tool_name === "string" ? parsed.tool_name : undefined,
+        toolStatus,
         createdAt: r.createdAt
       };
     });

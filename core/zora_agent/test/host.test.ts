@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -171,6 +171,11 @@ describe("unified single-root paths", () => {
   let savedZoraHome: string | undefined;
   let savedZoraUser: string | undefined;
 
+  beforeEach(() => {
+    savedZoraHome = process.env["ZORA_HOME"];
+    savedZoraUser = process.env["ZORA_USER"];
+  });
+
   afterEach(() => {
     if (savedZoraHome === undefined) delete process.env["ZORA_HOME"];
     else process.env["ZORA_HOME"] = savedZoraHome;
@@ -195,8 +200,6 @@ describe("unified single-root paths", () => {
   }
 
   test("splits app-level under ~/.zora and user-level under ~/.zora/users/<userId>", () => {
-    savedZoraHome = process.env["ZORA_HOME"];
-    savedZoraUser = process.env["ZORA_USER"];
     const customHome = makeTmp("zora-home-");
     process.env["ZORA_HOME"] = customHome;
     delete process.env["ZORA_USER"];

@@ -1,4 +1,9 @@
-import type { ModelBackend, ModelRequest, ModelStreamEvent } from "./types";
+import type {
+  ContentPart,
+  ModelBackend,
+  ModelRequest,
+  ModelStreamEvent
+} from "./types";
 import type { ModelProvider } from "./capability";
 import {
   applyThinkingToRequestBody,
@@ -6,6 +11,68 @@ import {
   extractTextFromChunk,
   type RequestStyle
 } from "./adapters/thinking";
+
+function extractSystemText(content: string | ContentPart[]): string {
+  if (typeof content === "string") return content.trim();
+  return content
+    .map((p) => (p.type === "text" ? p.text : ""))
+    .filter(Boolean)
+    .join("\n")
+    .trim();
+}
+
+function mergeAnthropicContent(
+  a: string | ContentPart[],
+  b: string | ContentPart[]
+): string | ContentPart[] {
+  if (typeof a === "string" && typeof b === "string") {
+    return `${a}\n\n${b}`;
+  }
+  const toParts = (c: string | ContentPart[]): ContentPart[] =>
+    typeof c === "string" ? [{ type: "text", text: c }] : c;
+  return [...toParts(a), ...toParts(b)];
+}
+
+/**
+ * Builds an Anthropic `/messages` payload that preserves ALL system segments
+ * (e.g. static prompt + rolling compaction summary) and merges consecutive
+ * same-role turns so multi-part user context never triggers role alternation errors.
+ */
+export function buildAnthropicPayload(
+  modelId: string,
+  request: ModelRequest
+): Record<string, unknown> {
+  const systemParts = request.messages
+    .filter((m) => m.role === "system")
+    .map((m) => extractSystemText(m.content))
+    .filter(Boolean);
+
+  const mergedMessages: Array<{
+    role: "user" | "assistant";
+    content: string | ContentPart[];
+  }> = [];
+
+  for (const m of request.messages) {
+    if (m.role === "system") continue;
+    const role: "user" | "assistant" =
+      m.role === "assistant" ? "assistant" : "user";
+    const last = mergedMessages[mergedMessages.length - 1];
+    if (last && last.role === role) {
+      last.content = mergeAnthropicContent(last.content, m.content);
+    } else {
+      mergedMessages.push({ role, content: m.content });
+    }
+  }
+
+  return {
+    model: modelId,
+    messages: mergedMessages,
+    system: systemParts.length > 0 ? systemParts.join("\n\n") : undefined,
+    max_tokens: 4096,
+    stream: true,
+    temperature: request.temperature ?? 0.7
+  };
+}
 
 export class OpenAICompatibleBackend implements ModelBackend {
   type = "openai-compatible" as const;
@@ -63,21 +130,7 @@ export class OpenAICompatibleBackend implements ModelBackend {
           "x-api-key": this.apiKey,
           "anthropic-version": "2023-06-01"
         };
-        const systemMessage = request.messages.find((m) => m.role === "system");
-        const userAssistantMessages = request.messages.filter(
-          (m) => m.role !== "system"
-        );
-        body = {
-          model: this.modelId,
-          messages: userAssistantMessages.map((m) => ({
-            role: m.role === "assistant" ? "assistant" : "user",
-            content: m.content
-          })),
-          system: systemMessage ? systemMessage.content : undefined,
-          max_tokens: 4096,
-          stream: true,
-          temperature: request.temperature ?? 0.7
-        };
+        body = buildAnthropicPayload(this.modelId, request);
       }
 
       if (policy) {

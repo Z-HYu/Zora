@@ -153,6 +153,7 @@ describe("Context & Memory real WebSocket E2E (with cold-restart hydration)", ()
       env: {
         ...process.env,
         HOME: tmpHome,
+        ZORA_HOME: path.join(tmpHome, ".zora"),
         ZORA_WORKSPACE: tmpWs,
         ZORA_AGENT_PORT: String(port)
       },

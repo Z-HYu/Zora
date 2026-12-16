@@ -99,6 +99,25 @@ export interface OffloadResult {
 
 function serializeToolOutput(raw: unknown): string {
   if (typeof raw === "string") return raw;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const obj = raw as Record<string, unknown>;
+    if (typeof obj["content"] === "string") {
+      return obj["content"];
+    }
+    if (typeof obj["stdout"] === "string" || typeof obj["stderr"] === "string") {
+      const parts: string[] = [];
+      if (obj["exitCode"] !== undefined) {
+        parts.push(`exitCode=${String(obj["exitCode"])}`);
+      }
+      if (typeof obj["stdout"] === "string" && obj["stdout"].length > 0) {
+        parts.push(obj["stdout"]);
+      }
+      if (typeof obj["stderr"] === "string" && obj["stderr"].length > 0) {
+        parts.push(`[stderr]\n${obj["stderr"]}`);
+      }
+      return parts.join("\n");
+    }
+  }
   try {
     return JSON.stringify(raw, null, 2);
   } catch {
@@ -143,7 +162,7 @@ export function offloadLargeToolOutput(
     const summary = [
       `[tool_output_offloaded tool=${toolName} chars=${fullText.length} lines=${totalLines} path=${artifactUri}]`,
       head,
-      `…(truncated; use file.read on "${artifactUri}" to inspect remaining lines if needed)`
+      `…(truncated; use file.read with {"path":"${artifactUri}","offset":1,"limit":80} for lines, or {"path":"${artifactUri}","charOffset":0,"charLimit":3000} for raw/single-line chunks)`
     ].join("\n");
 
     return {

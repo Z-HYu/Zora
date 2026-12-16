@@ -15,12 +15,15 @@ export type RiskLevel = "low" | "medium" | "high";
 
 export type AgentMessageRole = "system" | "user" | "assistant" | "tool";
 
+export type ToolMessageStatus = "completed" | "failed" | "denied";
+
 export interface AgentMessage {
   id: string;
   role: AgentMessageRole;
   content: string;
   toolCallId?: string;
   toolName?: string;
+  toolStatus?: ToolMessageStatus;
   createdAt: number;
 }
 
