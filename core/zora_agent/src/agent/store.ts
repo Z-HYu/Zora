@@ -58,11 +58,13 @@ export class RunStore {
       existing.pendingToolCall = undefined;
       if (input.modelId !== undefined) existing.modelId = input.modelId;
       if (input.remote === true) existing.remote = true;
-      // Reset step counters for a new user turn but keep history
+      // Reset step counters and turn trace context for a new user turn but keep history
       existing.counters.steps = 0;
       existing.counters.modelCalls = 0;
       existing.counters.toolCalls = 0;
       existing.counters.startedAt = now;
+      existing.traceId = undefined;
+      existing.rootEventId = undefined;
       runRepository.createRun(
         id,
         existing.deviceId,

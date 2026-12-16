@@ -162,6 +162,7 @@ class MyApp extends StatelessWidget {
                           darkTheme: ZoraTheme.getDarkTheme(
                             dynamicScheme: dynamicDark,
                           ),
+                          materialThemeBuilder: ZoraTheme.buildMaterialTheme,
                           themeMode: themeMode,
                           home: const ZoraAppShell(),
                         );

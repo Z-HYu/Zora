@@ -28,6 +28,172 @@ class ZoraTheme {
   static const Color blue500 = Color(0xFF3B82F6);
   static const Color blue600 = Color(0xFF2563EB);
 
+  static const BorderRadius pillRadius = BorderRadius.all(Radius.circular(999));
+
+  static ShadThemeData _buildShadTheme({
+    required ShadColorScheme customScheme,
+    required ShadTextTheme textTheme,
+    required double toastShadowAlpha,
+    required double toastShadowBlur,
+    required double toastShadowOffsetY,
+  }) {
+    final hoverTint = customScheme.accent.withValues(alpha: 0.65);
+    final activeTint = customScheme.accent;
+    final pillNoBorder = ShadDecoration(
+      border: ShadBorder.all(radius: pillRadius, width: 0),
+    );
+    final pillOutlineBorder = ShadDecoration(
+      border: ShadBorder.all(
+        radius: pillRadius,
+        color: customScheme.border,
+        width: 1,
+      ),
+    );
+
+    return ShadThemeData(
+      colorScheme: customScheme,
+      primaryButtonTheme: ShadButtonTheme(
+        cursor: SystemMouseCursors.click,
+        hoverBackgroundColor: customScheme.primary.withValues(alpha: 0.9),
+        pressedBackgroundColor: customScheme.primary.withValues(alpha: 0.82),
+        decoration: pillNoBorder,
+      ),
+      secondaryButtonTheme: ShadButtonTheme(
+        cursor: SystemMouseCursors.click,
+        hoverBackgroundColor: customScheme.accent.withValues(alpha: 0.85),
+        pressedBackgroundColor: activeTint,
+        decoration: pillNoBorder,
+      ),
+      destructiveButtonTheme: ShadButtonTheme(
+        cursor: SystemMouseCursors.click,
+        hoverBackgroundColor: customScheme.destructive.withValues(alpha: 0.9),
+        pressedBackgroundColor: customScheme.destructive.withValues(alpha: 0.82),
+        decoration: pillNoBorder,
+      ),
+      outlineButtonTheme: ShadButtonTheme(
+        cursor: SystemMouseCursors.click,
+        hoverBackgroundColor: hoverTint,
+        hoverForegroundColor: customScheme.foreground,
+        pressedBackgroundColor: activeTint,
+        decoration: pillOutlineBorder,
+      ),
+      ghostButtonTheme: ShadButtonTheme(
+        cursor: SystemMouseCursors.click,
+        hoverBackgroundColor: hoverTint,
+        hoverForegroundColor: customScheme.foreground,
+        pressedBackgroundColor: activeTint,
+        decoration: pillNoBorder,
+      ),
+      linkButtonTheme: ShadButtonTheme(
+        cursor: SystemMouseCursors.click,
+        decoration: pillNoBorder,
+      ),
+      selectTheme: ShadSelectTheme(
+        decoration: ShadDecoration(
+          border: ShadBorder.all(color: customScheme.border, width: 1),
+        ),
+      ),
+      // Note: ShadToastTheme.offset is used as EdgeInsets.symmetric(h,v) padding
+      // around the toast — values must be non-negative (not a Transform offset).
+      primaryToastTheme: ShadToastTheme(
+        alignment: Alignment.bottomCenter,
+        offset: const Offset(16, 24),
+        duration: const Duration(seconds: 3),
+        radius: BorderRadius.circular(12),
+        border: ShadBorder.all(color: customScheme.border, width: 1),
+        backgroundColor: customScheme.card,
+        padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+        shadows: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: toastShadowAlpha),
+            blurRadius: toastShadowBlur,
+            offset: Offset(0, toastShadowOffsetY),
+          ),
+        ],
+        titleStyle: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+          color: customScheme.foreground,
+        ),
+        descriptionStyle: TextStyle(
+          fontSize: 12.5,
+          height: 1.35,
+          color: customScheme.mutedForeground,
+        ),
+        constraints: const BoxConstraints(minWidth: 280, maxWidth: 360),
+      ),
+      textTheme: textTheme,
+    );
+  }
+
+  /// 构建全圆角风格与统一 Hover/Pressed 态的 Material 主题，供 [ShadApp.materialThemeBuilder] 使用。
+  static ThemeData buildMaterialTheme(BuildContext context, ThemeData base) {
+    final cs = base.colorScheme;
+    final hoverFill = cs.primary.withValues(alpha: 0.10);
+    final pressedFill = cs.primary.withValues(alpha: 0.16);
+    final overlay = WidgetStateProperty.resolveWith<Color?>((states) {
+      if (states.contains(WidgetState.pressed)) return pressedFill;
+      if (states.contains(WidgetState.hovered) ||
+          states.contains(WidgetState.focused)) {
+        return hoverFill;
+      }
+      return null;
+    });
+
+    return base.copyWith(
+      iconButtonTheme: IconButtonThemeData(
+        style: IconButton.styleFrom(
+          shape: const CircleBorder(),
+          hoverColor: hoverFill,
+          highlightColor: pressedFill,
+        ).copyWith(
+          overlayColor: overlay,
+          mouseCursor: WidgetStateProperty.resolveWith((states) {
+            return states.contains(WidgetState.disabled)
+                ? SystemMouseCursors.basic
+                : SystemMouseCursors.click;
+          }),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          shape: const StadiumBorder(),
+        ).copyWith(
+          overlayColor: overlay,
+          mouseCursor: WidgetStateProperty.resolveWith((states) {
+            return states.contains(WidgetState.disabled)
+                ? SystemMouseCursors.basic
+                : SystemMouseCursors.click;
+          }),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          shape: const StadiumBorder(),
+        ).copyWith(
+          overlayColor: overlay,
+          mouseCursor: WidgetStateProperty.resolveWith((states) {
+            return states.contains(WidgetState.disabled)
+                ? SystemMouseCursors.basic
+                : SystemMouseCursors.click;
+          }),
+        ),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          shape: const StadiumBorder(),
+        ).copyWith(
+          overlayColor: overlay,
+          mouseCursor: WidgetStateProperty.resolveWith((states) {
+            return states.contains(WidgetState.disabled)
+                ? SystemMouseCursors.basic
+                : SystemMouseCursors.click;
+          }),
+        ),
+      ),
+    );
+  }
+
   static ShadThemeData get lightTheme => getLightTheme();
 
   static ShadThemeData getLightTheme({ColorScheme? dynamicScheme}) {
@@ -79,42 +245,11 @@ class ZoraTheme {
       ring: ringColor,
     );
 
-    return ShadThemeData(
-      colorScheme: customScheme,
-      selectTheme: ShadSelectTheme(
-        decoration: ShadDecoration(
-          border: ShadBorder.all(color: borderColor, width: 1),
-        ),
-      ),
-      // Note: ShadToastTheme.offset is used as EdgeInsets.symmetric(h,v) padding
-      // around the toast — values must be non-negative (not a Transform offset).
-      primaryToastTheme: ShadToastTheme(
-        alignment: Alignment.bottomCenter,
-        offset: const Offset(16, 24),
-        duration: const Duration(seconds: 3),
-        radius: BorderRadius.circular(12),
-        border: ShadBorder.all(color: borderColor, width: 1),
-        backgroundColor: cardBg,
-        padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-        shadows: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.08),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
-          ),
-        ],
-        titleStyle: TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-          color: customScheme.foreground,
-        ),
-        descriptionStyle: TextStyle(
-          fontSize: 12.5,
-          height: 1.35,
-          color: customScheme.mutedForeground,
-        ),
-        constraints: const BoxConstraints(minWidth: 280, maxWidth: 360),
-      ),
+    return _buildShadTheme(
+      customScheme: customScheme,
+      toastShadowAlpha: 0.08,
+      toastShadowBlur: 16,
+      toastShadowOffsetY: 6,
       textTheme: ShadTextTheme(
         h1: const TextStyle(
           fontSize: 32,
@@ -219,41 +354,11 @@ class ZoraTheme {
       ring: ringColor,
     );
 
-    return ShadThemeData(
-      colorScheme: customScheme,
-      selectTheme: ShadSelectTheme(
-        decoration: ShadDecoration(
-          border: ShadBorder.all(color: borderColor, width: 1),
-        ),
-      ),
-      // offset = outer padding (must be ≥ 0), not Transform offset
-      primaryToastTheme: ShadToastTheme(
-        alignment: Alignment.bottomCenter,
-        offset: const Offset(16, 24),
-        duration: const Duration(seconds: 3),
-        radius: BorderRadius.circular(12),
-        border: ShadBorder.all(color: borderColor, width: 1),
-        backgroundColor: cardBg,
-        padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-        shadows: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.35),
-            blurRadius: 18,
-            offset: const Offset(0, 8),
-          ),
-        ],
-        titleStyle: TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-          color: customScheme.foreground,
-        ),
-        descriptionStyle: TextStyle(
-          fontSize: 12.5,
-          height: 1.35,
-          color: customScheme.mutedForeground,
-        ),
-        constraints: const BoxConstraints(minWidth: 280, maxWidth: 360),
-      ),
+    return _buildShadTheme(
+      customScheme: customScheme,
+      toastShadowAlpha: 0.35,
+      toastShadowBlur: 18,
+      toastShadowOffsetY: 8,
       textTheme: ShadTextTheme(
         h1: const TextStyle(
           fontSize: 32,

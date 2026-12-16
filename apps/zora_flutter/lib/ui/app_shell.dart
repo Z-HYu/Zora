@@ -248,13 +248,13 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
                                   children: [
-                                    const SizedBox(width: 10),
                                     Expanded(
                                       child: Padding(
-                                        padding: EdgeInsets.only(
-                                          top: 12,
-                                          bottom: 12,
-                                          right: showInspector ? 10 : 12,
+                                        padding: EdgeInsets.fromLTRB(
+                                          8,
+                                          4,
+                                          showInspector ? 10 : 12,
+                                          12,
                                         ),
                                         child: _buildCentralCard(theme),
                                       ),
@@ -286,53 +286,34 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
         .map((r) => Map<String, dynamic>.from(r as Map))
         .toList();
 
-    return Container(
-      width: 250,
-      decoration: BoxDecoration(
-        color: theme.colorScheme.card,
-        borderRadius: const BorderRadius.only(
-          topLeft: Radius.circular(16),
-          bottomLeft: Radius.circular(16),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.015),
-            blurRadius: 10,
-            offset: const Offset(2, 0),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: const BorderRadius.only(
-          topLeft: Radius.circular(16),
-          bottomLeft: Radius.circular(16),
-        ),
-        child: RunListSidebar(
-          runs: runsList,
-          selectedRunId: _runVm.selectedRunId,
-          isSettingsOpen: _isSettingsOpen,
-          isSkillsOpen: _isSkillsOpen,
-          onRunSelected: (runId) {
-            setState(() {
-              _isSettingsOpen = false;
-              _isSkillsOpen = false;
-            });
-            _runVm.selectRun(runId);
-          },
-          onRunDeleted: (runId) {
-            _runVm.deleteRun(runId);
-          },
-          onNewChatTap: () {
-            setState(() {
-              _isSettingsOpen = false;
-              _isSkillsOpen = false;
-            });
-            _runVm.selectRun(null);
-          },
-          onSettingsTap: _showSettingsDialog,
-          onSkillsTap: _goSkills,
-          onFormatTimeLabel: _runVm.formatTimeLabel,
-        ),
+    // Seamlessly blends into the outer canvas background like the Stitch design.
+    return SizedBox(
+      width: 228,
+      child: RunListSidebar(
+        runs: runsList,
+        selectedRunId: _runVm.selectedRunId,
+        isSettingsOpen: _isSettingsOpen,
+        isSkillsOpen: _isSkillsOpen,
+        onRunSelected: (runId) {
+          setState(() {
+            _isSettingsOpen = false;
+            _isSkillsOpen = false;
+          });
+          _runVm.selectRun(runId);
+        },
+        onRunDeleted: (runId) {
+          _runVm.deleteRun(runId);
+        },
+        onNewChatTap: () {
+          setState(() {
+            _isSettingsOpen = false;
+            _isSkillsOpen = false;
+          });
+          _runVm.selectRun(null);
+        },
+        onSettingsTap: _showSettingsDialog,
+        onSkillsTap: _goSkills,
+        onFormatTimeLabel: _runVm.formatTimeLabel,
       ),
     );
   }
@@ -341,17 +322,20 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
     return Container(
       decoration: BoxDecoration(
         color: theme.colorScheme.card,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: theme.colorScheme.border.withValues(alpha: 0.7),
+        ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.02),
-            blurRadius: 12,
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 14,
             offset: const Offset(0, 4),
           ),
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         child: _isSkillsOpen
             ? SkillsPage(onClose: () => setState(() => _isSkillsOpen = false))
             : RunPage(
@@ -364,15 +348,38 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
   }
 
   Widget _buildRightSidebarCard(ShadThemeData theme) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
-      width: _isRightSidebarOpen ? 280 : 0,
-      decoration: BoxDecoration(color: theme.colorScheme.card),
-      child: RightSidebar(
-        onClose: () => setState(() {
-          _isRightSidebarOpen = false;
-          _inspectorPinned = false;
-        }),
+    final selectedId = _runVm.selectedRunId;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 4, 12, 12),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        width: _isRightSidebarOpen ? 280 : 0,
+        decoration: BoxDecoration(
+          color: theme.colorScheme.card,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: theme.colorScheme.border.withValues(alpha: 0.7),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.03),
+              blurRadius: 14,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(20),
+          child: RightSidebar(
+            selectedRunId: selectedId,
+            timelineState:
+                selectedId != null ? _runVm.timelineFor(selectedId) : null,
+            onClose: () => setState(() {
+              _isRightSidebarOpen = false;
+              _inspectorPinned = false;
+            }),
+          ),
+        ),
       ),
     );
   }
@@ -423,7 +430,7 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
                 RotatedBox(
                   quarterTurns: 3,
                   child: Text(
-                    'CODE HELP',
+                    'TRACE',
                     style: TextStyle(
                       fontSize: 9,
                       fontWeight: FontWeight.bold,

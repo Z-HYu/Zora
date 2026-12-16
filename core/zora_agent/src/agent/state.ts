@@ -84,6 +84,10 @@ export interface RunState {
   privacyMode: PrivacyMode;
   /** Model pinned to this conversation. Undefined follows the global default. */
   modelId?: string;
+  /** Trace ID for the current turn (shared across all events in this turn). */
+  traceId?: string;
+  /** Event ID of the current turn's root `run.started` event. */
+  rootEventId?: string;
   budgets: RunBudgets;
   counters: RunCounters;
   error?: string;

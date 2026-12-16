@@ -50,6 +50,8 @@ export const eventLog = sqliteTable('event_log', {
   type: text('type').notNull(),
   source: text('source').notNull(),
   scope: text('scope').notNull(),
+  traceId: text('trace_id'),
+  parentEventId: text('parent_event_id'),
   payloadJson: text('payload_json').notNull(),
   createdAt: integer('created_at').notNull(),
 }, (table) => [

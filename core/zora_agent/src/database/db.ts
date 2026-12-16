@@ -85,6 +85,8 @@ export function initDatabase() {
       type TEXT NOT NULL,
       source TEXT NOT NULL,
       scope TEXT NOT NULL,
+      trace_id TEXT,
+      parent_event_id TEXT,
       payload_json TEXT NOT NULL,
       created_at INTEGER NOT NULL,
       FOREIGN KEY (run_id) REFERENCES runs(id)
@@ -155,6 +157,18 @@ export function initDatabase() {
 
   try {
     sqlite.run(`ALTER TABLE runs ADD COLUMN model_id TEXT`);
+  } catch {
+    // Column already exists.
+  }
+
+  try {
+    sqlite.run(`ALTER TABLE event_log ADD COLUMN trace_id TEXT`);
+  } catch {
+    // Column already exists.
+  }
+
+  try {
+    sqlite.run(`ALTER TABLE event_log ADD COLUMN parent_event_id TEXT`);
   } catch {
     // Column already exists.
   }

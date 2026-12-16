@@ -64,8 +64,6 @@ class _RunListSidebarState extends State<RunListSidebar> {
   String? _hoveredRunId;
   bool _hoveredNewChat = false;
   String? _hoveredToolLink;
-  bool _hoveredSettings = false;
-  bool _hoveredUpgrade = false;
 
   String _cleanTitle(String? rawTitle) {
     if (rawTitle == null) return 'Untitled Run';
@@ -82,7 +80,7 @@ class _RunListSidebarState extends State<RunListSidebar> {
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
-    final sidebarBg = theme.colorScheme.card;
+    final sidebarBg = theme.colorScheme.muted;
     final borderColor = theme.colorScheme.border;
     final headingColor = theme.colorScheme.mutedForeground;
     final activeTextColor = theme.colorScheme.foreground;
@@ -129,31 +127,39 @@ class _RunListSidebarState extends State<RunListSidebar> {
         children: [
           // Sidebar top tools: New chat, search task input, plugin/automation buttons
           Padding(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
             child: Column(
               children: [
                 // New Chat button
                 MouseRegion(
                   onEnter: (_) => setState(() => _hoveredNewChat = true),
                   onExit: (_) => setState(() => _hoveredNewChat = false),
-                  child: InkWell(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
                     onTap: widget.onNewChatTap,
-                    mouseCursor: SystemMouseCursors.click,
-                    borderRadius: BorderRadius.circular(8),
-                    child: Container(
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 140),
+                      curve: Curves.easeOut,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
-                        vertical: 8,
+                        vertical: 7,
                       ),
                       decoration: BoxDecoration(
                         color: isHomeActive
-                            ? theme.colorScheme.accent
+                            ? theme.colorScheme.card.withValues(alpha: 0.9)
                             : (_hoveredNewChat
-                                  ? theme.colorScheme.accent.withOpacity(0.7)
-                                  : theme.colorScheme.accent.withOpacity(0.0)),
-                        borderRadius: BorderRadius.circular(8),
+                                  ? theme.colorScheme.card.withValues(
+                                      alpha: 0.65,
+                                    )
+                                  : theme.colorScheme.card.withValues(
+                                      alpha: 0.0,
+                                    )),
+                        borderRadius: BorderRadius.circular(999),
                         border: isHomeActive
-                            ? Border.all(color: borderColor)
+                            ? Border.all(
+                                color: borderColor.withValues(alpha: 0.7),
+                              )
                             : null,
                       ),
                       child: Row(
@@ -173,17 +179,19 @@ class _RunListSidebarState extends State<RunListSidebar> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 8),
 
                 // Search Input field
                 Container(
-                  height: 32,
+                  height: 30,
                   decoration: BoxDecoration(
-                    color: theme.colorScheme.background,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: borderColor),
+                    color: theme.colorScheme.card.withValues(alpha: 0.72),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: borderColor.withValues(alpha: 0.65),
+                    ),
                   ),
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
                   child: Row(
                     children: [
                       Icon(Icons.search, size: 14, color: headingColor),
@@ -245,12 +253,17 @@ class _RunListSidebarState extends State<RunListSidebar> {
             ),
           ),
 
-          const Divider(height: 1),
+          Divider(
+            height: 1,
+            indent: 12,
+            endIndent: 12,
+            color: borderColor.withValues(alpha: 0.45),
+          ),
 
           // Projects/Runs list tree folder accordion
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
               children: [
                 Padding(
                   padding: const EdgeInsets.symmetric(
@@ -307,78 +320,95 @@ class _RunListSidebarState extends State<RunListSidebar> {
           ),
 
           if (widget.showChromeLinks)
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                border: Border(top: BorderSide(color: borderColor)),
-              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 6, 10, 12),
               child: Column(
                 children: [
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      InkWell(
-                        onTap: widget.onSettingsTap,
-                        mouseCursor: SystemMouseCursors.click,
-                        borderRadius: BorderRadius.circular(6),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 6,
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.settings_outlined,
-                                size: 15,
-                                color: inactiveTextColor,
+                      Flexible(
+                        child: Material(
+                          color: theme.colorScheme.card.withValues(alpha: 0),
+                          child: InkWell(
+                            onTap: widget.onSettingsTap,
+                            mouseCursor: SystemMouseCursors.click,
+                            borderRadius: BorderRadius.circular(999),
+                            hoverColor: theme.colorScheme.accent.withValues(
+                              alpha: 0.65,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 6,
                               ),
-                              const SizedBox(width: 8),
-                              Text(
-                                '系统设置',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                  color: inactiveTextColor,
-                                ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.settings_outlined,
+                                    size: 14,
+                                    color: inactiveTextColor,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      '系统设置',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: inactiveTextColor,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
-                      InkWell(
-                        onTap: () {
-                          AppToast.loading(
-                            context,
-                            '正在启动订阅通道…',
-                            title: 'Zora Plus',
-                          );
-                        },
-                        mouseCursor: SystemMouseCursors.click,
-                        borderRadius: BorderRadius.circular(6),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
+                      const SizedBox(width: 4),
+                      Material(
+                        color: theme.colorScheme.primary.withValues(alpha: 0),
+                        child: InkWell(
+                          onTap: () {
+                            AppToast.loading(
+                              context,
+                              '正在启动订阅通道…',
+                              title: 'Zora Plus',
+                            );
+                          },
+                          mouseCursor: SystemMouseCursors.click,
+                          borderRadius: BorderRadius.circular(999),
+                          hoverColor: theme.colorScheme.primary.withValues(
+                            alpha: 0.16,
                           ),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.primary.withOpacity(0.1),
-                            borderRadius: BorderRadius.circular(4),
-                            border: Border.all(
-                              color: theme.colorScheme.primary.withOpacity(0.2),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 5,
                             ),
-                          ),
-                          child: Row(
-                            children: [
-                              Text(
-                                '💎 升级 Plus',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  color: theme.colorScheme.primary,
-                                  fontWeight: FontWeight.bold,
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.primary.withValues(
+                                alpha: 0.1,
+                              ),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: theme.colorScheme.primary.withValues(
+                                  alpha: 0.22,
                                 ),
                               ),
-                            ],
+                            ),
+                            child: Text(
+                              '💎 升级 Plus',
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: theme.colorScheme.primary,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -404,18 +434,19 @@ class _RunListSidebarState extends State<RunListSidebar> {
     return MouseRegion(
       onEnter: (_) => setState(() => _hoveredToolLink = label),
       onExit: (_) => setState(() => _hoveredToolLink = null),
-      child: InkWell(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        mouseCursor: SystemMouseCursors.click,
-        borderRadius: BorderRadius.circular(6),
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOut,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(
             color: isHovered
-                ? theme.colorScheme.accent.withOpacity(0.8)
-                : theme.colorScheme.accent.withOpacity(0.0),
-            borderRadius: BorderRadius.circular(6),
+                ? theme.colorScheme.accent.withValues(alpha: 0.72)
+                : theme.colorScheme.accent.withValues(alpha: 0.0),
+            borderRadius: BorderRadius.circular(999),
           ),
           child: Row(
             children: [
@@ -472,34 +503,41 @@ class _RunListSidebarState extends State<RunListSidebar> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Row(
-              children: [
-                Icon(
-                  isExpanded
-                      ? Icons.keyboard_arrow_down
-                      : Icons.keyboard_arrow_right,
-                  size: 14,
-                  color: headingColor,
-                ),
-                const SizedBox(width: 4),
-                Icon(
-                  isExpanded
-                      ? Icons.folder_open_outlined
-                      : Icons.folder_outlined,
-                  size: 14,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: labelColor,
+            Expanded(
+              child: Row(
+                children: [
+                  Icon(
+                    isExpanded
+                        ? Icons.keyboard_arrow_down
+                        : Icons.keyboard_arrow_right,
+                    size: 14,
+                    color: headingColor,
                   ),
-                ),
-              ],
+                  const SizedBox(width: 4),
+                  Icon(
+                    isExpanded
+                        ? Icons.folder_open_outlined
+                        : Icons.folder_outlined,
+                    size: 14,
+                    color: theme.colorScheme.primary,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: labelColor,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
+            const SizedBox(width: 4),
             Text('$count', style: TextStyle(fontSize: 10, color: headingColor)),
           ],
         ),
@@ -567,10 +605,10 @@ class _RunListSidebarState extends State<RunListSidebar> {
     final textNormal = theme.colorScheme.mutedForeground;
     final isHovered = run['id'] == _hoveredRunId;
     final itemBg = isSelected
-        ? theme.colorScheme.primary.withValues(alpha: 0.12)
+        ? theme.colorScheme.primary.withValues(alpha: 0.14)
         : (isHovered
-              ? theme.colorScheme.primary.withValues(alpha: 0.08)
-              : theme.colorScheme.primary.withValues(alpha: 0.0));
+              ? theme.colorScheme.accent.withValues(alpha: 0.65)
+              : theme.colorScheme.accent.withValues(alpha: 0.0));
 
     Color bulletColor;
     switch (run['status']?.toString().toLowerCase()) {
@@ -599,13 +637,13 @@ class _RunListSidebarState extends State<RunListSidebar> {
       onExit: (_) => setState(() => _hoveredRunId = null),
       cursor: SystemMouseCursors.click,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
+        duration: const Duration(milliseconds: 140),
         width: double.infinity,
-        margin: const EdgeInsets.symmetric(vertical: 2),
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+        margin: const EdgeInsets.symmetric(vertical: 1.5),
+        padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 10),
         decoration: BoxDecoration(
           color: itemBg,
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(999),
         ),
         child: Row(
           children: [

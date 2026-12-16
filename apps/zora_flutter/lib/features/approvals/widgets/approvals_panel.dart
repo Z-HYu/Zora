@@ -13,6 +13,8 @@ library;
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
+import '../../../ui/widgets/zora_icon_button.dart';
+
 /// Renders pending approvals; data owned by workspace state (e.g. RunViewModel).
 class ApprovalsPanel extends StatelessWidget {
   final List<Map<String, dynamic>> approvals;
@@ -56,10 +58,12 @@ class ApprovalsPanel extends StatelessWidget {
                 ),
               ),
               if (onClose != null)
-                IconButton(
-                  icon: const Icon(Icons.close, size: 18),
+                ZoraIconButton(
+                  icon: Icons.close_rounded,
+                  iconSize: 18,
+                  size: 30,
+                  tooltip: '关闭',
                   onPressed: onClose,
-                  splashRadius: 16,
                 ),
             ],
           ),

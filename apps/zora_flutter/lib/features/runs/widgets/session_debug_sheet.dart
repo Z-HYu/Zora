@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../../ui/widgets/app_toast.dart';
+import '../../../ui/widgets/zora_icon_button.dart';
 import '../run_view_model.dart';
 
 /// Opens a multi-tab debug dialog bound to [viewModel] (live updates).
@@ -179,9 +180,11 @@ class _SessionDebugPanelState extends State<_SessionDebugPanel>
                     icon: const Icon(Icons.copy_all_outlined, size: 16),
                     label: const Text('复制全部'),
                   ),
-                  IconButton(
+                  ZoraIconButton(
                     onPressed: widget.onClose,
-                    icon: const Icon(Icons.close, size: 18),
+                    icon: Icons.close_rounded,
+                    iconSize: 18,
+                    size: 30,
                     tooltip: '关闭',
                   ),
                 ],

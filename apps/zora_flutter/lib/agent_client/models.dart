@@ -25,6 +25,8 @@ class ZoraEvent {
   final int createdAt;
   final String source;
   final String scope;
+  final String? traceId;
+  final String? parentEventId;
   final dynamic payload;
   final bool isReplay;
 
@@ -37,6 +39,8 @@ class ZoraEvent {
     required this.createdAt,
     required this.source,
     required this.scope,
+    this.traceId,
+    this.parentEventId,
     required this.payload,
     this.isReplay = false,
   });
@@ -51,6 +55,8 @@ class ZoraEvent {
       createdAt: json['created_at'] as int,
       source: json['source'] as String,
       scope: json['scope'] as String,
+      traceId: json['trace_id'] as String?,
+      parentEventId: json['parent_event_id'] as String?,
       payload: json['payload'],
       isReplay: json['is_replay'] as bool? ?? false,
     );
@@ -66,6 +72,8 @@ class ZoraEvent {
         'created_at': createdAt,
         'source': source,
         'scope': scope,
+        if (traceId != null) 'trace_id': traceId,
+        if (parentEventId != null) 'parent_event_id': parentEventId,
         'payload': payload,
         'is_replay': isReplay,
       };

@@ -576,16 +576,86 @@ class RunViewModel extends ChangeNotifier {
         'created_at': createdAt,
         'live': live,
       },
-      TimelineMetaCompleted(:final createdAt, :final durationMs) => {
+      TimelineMetaCompleted(:final createdAt, :final durationMs, :final toolCount) => {
         'kind': 'meta_completed',
         'created_at': createdAt,
         'duration_ms': durationMs,
+        'tool_count': toolCount,
       },
-      TimelineMetaFailed(:final createdAt, :final error) => {
-        'kind': 'meta_failed',
+      TimelineMetaCancelled(:final createdAt) => {
+        'kind': 'meta_cancelled',
         'created_at': createdAt,
-        'error': error,
       },
+      TimelineRunPaused(:final createdAt) => {
+        'kind': 'run_paused',
+        'created_at': createdAt,
+      },
+      TimelineModelChanged(:final modelId, :final createdAt) => {
+        'kind': 'model_changed',
+        'model_id': modelId,
+        'created_at': createdAt,
+      },
+      TimelineStepPill(:final stepName, :final summary, :final createdAt) => {
+        'kind': 'step_pill',
+        'step_name': stepName,
+        'summary': summary,
+        'created_at': createdAt,
+      },
+      TimelineSecurityAlert(
+        :final kind,
+        :final title,
+        :final detail,
+        :final ruleTag,
+        :final createdAt,
+      ) =>
+        {
+          'kind': 'security_alert',
+          'alert_kind': kind.name,
+          'title': title,
+          'detail': detail,
+          if (ruleTag != null) 'rule_tag': ruleTag,
+          'created_at': createdAt,
+        },
+      TimelineStateDelta(:final rev, :final entries, :final createdAt) => {
+        'kind': 'state_delta',
+        if (rev != null) 'rev': rev,
+        'entries': entries
+            .map(
+              (e) => {
+                'key': e.key,
+                if (e.previous != null) 'previous': e.previous,
+                'current': e.current,
+              },
+            )
+            .toList(),
+        'created_at': createdAt,
+      },
+      TimelineGenUiCard(
+        :final component,
+        :final schema,
+        :final validationFailed,
+        :final createdAt,
+      ) =>
+        {
+          'kind': 'gen_ui',
+          'component': component,
+          'schema': schema,
+          'validation_failed': validationFailed,
+          'created_at': createdAt,
+        },
+      TimelineMetaFailed(
+        :final createdAt,
+        :final error,
+        :final code,
+        :final recoverable,
+      ) =>
+        {
+          'kind': 'meta_failed',
+          'created_at': createdAt,
+          'error': error,
+          if (code != null) 'code': code,
+          'recoverable': recoverable,
+        },
       TimelineReasoning(
         :final messageId,
         :final text,

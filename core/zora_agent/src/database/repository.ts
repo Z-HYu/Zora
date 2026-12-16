@@ -109,6 +109,8 @@ export const eventRepository = {
       type: event.type,
       source: event.source,
       scope: event.scope,
+      traceId: event.trace_id ?? null,
+      parentEventId: event.parent_event_id ?? null,
       payloadJson: JSON.stringify(event.payload),
       createdAt: event.created_at
     }).run();
@@ -135,6 +137,8 @@ export const eventRepository = {
       created_at: r.createdAt,
       source: EventSourceSchema.parse(r.source),
       scope: EventScopeSchema.parse(r.scope),
+      trace_id: r.traceId ?? undefined,
+      parent_event_id: r.parentEventId ?? undefined,
       payload: JSON.parse(r.payloadJson)
     }));
   }

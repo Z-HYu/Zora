@@ -22,6 +22,13 @@ void main() {
         TimelineMetaStarted(:final createdAt) => 'START:$createdAt',
         TimelineMetaCompleted(:final createdAt) => 'DONE:$createdAt',
         TimelineMetaFailed() => 'FAIL',
+        TimelineMetaCancelled() => 'CANCEL',
+        TimelineRunPaused() => 'PAUSED',
+        TimelineModelChanged(:final modelId) => 'MODEL:$modelId',
+        TimelineStepPill(:final stepName) => 'STEP:$stepName',
+        TimelineSecurityAlert(:final title) => 'SEC:$title',
+        TimelineStateDelta() => 'DELTA',
+        TimelineGenUiCard(:final component) => 'A2UI:$component',
         TimelineProcess() => 'PROC',
         TimelineReasoning(:final text) => 'REASON:$text',
       };
@@ -499,5 +506,261 @@ void main() {
     expect(proc.steps, hasLength(1));
     expect(proc.steps.first.imagePath, '/tmp/zora-cap/shot.png');
     expect(proc.steps.first.detail, 'PNG · 2048 bytes');
+  });
+
+  test('renders AG-UI Part A & B events (step, security, state delta, pause, model change, A2UI, cancel)', () {
+    final state = reduceAll([
+      ZoraEvent(
+        eventId: 'e1',
+        type: 'run.started',
+        runId: 'r',
+        seq: 1,
+        createdAt: 100,
+        source: 'system',
+        scope: 'local',
+        payload: {},
+      ),
+      ZoraEvent(
+        eventId: 'e2',
+        type: 'message.delta',
+        runId: 'r',
+        seq: 2,
+        createdAt: 101,
+        source: 'user',
+        scope: 'remote',
+        payload: {
+          'message_id': 'u1',
+          'delta': '检查生产环境\n\n【已上传文件】:\n- report.pdf (路径: /tmp/report.pdf)',
+          'role': 'user',
+        },
+      ),
+      ZoraEvent(
+        eventId: 'e3',
+        type: 'step.finished',
+        runId: 'r',
+        seq: 3,
+        createdAt: 105,
+        source: 'system',
+        scope: 'local',
+        payload: {
+          'step_name': 'context_load',
+          'complexity': 'medium',
+          'thinking': 'low',
+        },
+      ),
+      ZoraEvent(
+        eventId: 'e4',
+        type: 'reasoning.encrypted',
+        runId: 'r',
+        seq: 4,
+        createdAt: 106,
+        source: 'agent',
+        scope: 'local',
+        payload: {'message_id': 'reason_enc'},
+      ),
+      ZoraEvent(
+        eventId: 'e5',
+        type: 'security.injection_hint',
+        runId: 'r',
+        seq: 5,
+        createdAt: 110,
+        source: 'system',
+        scope: 'local',
+        payload: {
+          'summary': '检测到潜在提示词注入',
+          'pattern': 'ignore previous instructions',
+          'source_tool': 'browser.read',
+        },
+      ),
+      ZoraEvent(
+        eventId: 'e6',
+        type: 'policy.violation',
+        runId: 'r',
+        seq: 6,
+        createdAt: 112,
+        source: 'system',
+        scope: 'local',
+        payload: {
+          'reason': '敏感文件读取被拦截',
+          'path': '~/.ssh/id_rsa',
+        },
+      ),
+      ZoraEvent(
+        eventId: 'e7',
+        type: 'tool.requested',
+        runId: 'r',
+        seq: 7,
+        createdAt: 120,
+        source: 'agent',
+        scope: 'local',
+        payload: {
+          'tool_call_id': 'tc_arg',
+          'tool_name': 'shell.exec',
+          'risk_level': 'high',
+        },
+      ),
+      ZoraEvent(
+        eventId: 'e8',
+        type: 'tool.args_delta',
+        runId: 'r',
+        seq: 8,
+        createdAt: 121,
+        source: 'agent',
+        scope: 'local',
+        payload: {
+          'tool_call_id': 'tc_arg',
+          'delta': '{"cmd":"npm test"}',
+        },
+      ),
+      ZoraEvent(
+        eventId: 'e9',
+        type: 'tool.progress',
+        runId: 'r',
+        seq: 9,
+        createdAt: 125,
+        source: 'tool',
+        scope: 'local',
+        payload: {
+          'tool_call_id': 'tc_arg',
+          'progress': 0.5,
+          'message': 'Running tests...',
+        },
+      ),
+      ZoraEvent(
+        eventId: 'e10',
+        type: 'tool.completed',
+        runId: 'r',
+        seq: 10,
+        createdAt: 150,
+        source: 'tool',
+        scope: 'local',
+        payload: {
+          'tool_call_id': 'tc_arg',
+          'duration_ms': 30,
+          'result': {'ok': true, 'passed': 12},
+        },
+      ),
+      ZoraEvent(
+        eventId: 'e11',
+        type: 'state.delta',
+        runId: 'r',
+        seq: 11,
+        createdAt: 160,
+        source: 'system',
+        scope: 'local',
+        payload: {
+          'patch': [
+            {'op': 'replace', 'path': '/env', 'value': 'staging'},
+          ],
+        },
+      ),
+      ZoraEvent(
+        eventId: 'e12',
+        type: 'run.model_changed',
+        runId: 'r',
+        seq: 12,
+        createdAt: 165,
+        source: 'system',
+        scope: 'local',
+        payload: {
+          'model': 'gemini-2.5-pro',
+        },
+      ),
+      ZoraEvent(
+        eventId: 'e13',
+        type: 'ui.render_requested',
+        runId: 'r',
+        seq: 13,
+        createdAt: 170,
+        source: 'agent',
+        scope: 'local',
+        payload: {
+          'component': 'MetricSummaryCard',
+          'schema': 'a2ui/v1',
+          'props': {'cpu': '32%', 'errors': 0},
+        },
+      ),
+      ZoraEvent(
+        eventId: 'e14',
+        type: 'ui.validation_failed',
+        runId: 'r',
+        seq: 14,
+        createdAt: 175,
+        source: 'system',
+        scope: 'local',
+        payload: {
+          'component': 'UnknownWidget',
+          'error': 'Not in allowlist',
+        },
+      ),
+      ZoraEvent(
+        eventId: 'e15',
+        type: 'run.paused',
+        runId: 'r',
+        seq: 15,
+        createdAt: 180,
+        source: 'system',
+        scope: 'local',
+        payload: {'reason': '等待确认'},
+      ),
+    ]);
+
+    // While paused (non-terminal), TimelineRunPaused is shown.
+    final pausedItems = buildTimelineItems(state);
+    expect(pausedItems.whereType<TimelineRunPaused>(), hasLength(1));
+
+    // Once cancelled, paused banner clears and TimelineMetaCancelled appears.
+    final cancelledState = reducer.reduceTimeline(
+      state,
+      ZoraEvent(
+        eventId: 'e16',
+        type: 'run.cancelled',
+        runId: 'r',
+        seq: 16,
+        createdAt: 190,
+        source: 'system',
+        scope: 'local',
+        payload: {'reason': '用户主动取消'},
+      ),
+    )!;
+
+    final items = buildTimelineItems(cancelledState);
+    final user = items.whereType<TimelineUserMessage>().single;
+    expect(user.scope, 'remote');
+    expect(user.isRemote, isTrue);
+    expect(user.attachments, hasLength(1));
+    expect(user.attachments.first.name, 'report.pdf');
+
+    final stepPill = items.whereType<TimelineStepPill>().single;
+    expect(stepPill.stepName, 'context_load');
+    expect(stepPill.summary, contains('medium'));
+
+    final reasoning = items.whereType<TimelineReasoning>().single;
+    expect(reasoning.hasEncrypted, isTrue);
+
+    final alerts = items.whereType<TimelineSecurityAlert>().toList();
+    expect(alerts, hasLength(2));
+    expect(alerts[0].kind, SecurityAlertKind.injectionHint);
+    expect(alerts[1].kind, SecurityAlertKind.policyViolation);
+
+    final proc = items.whereType<TimelineProcess>().single;
+    expect(proc.steps.first.argsJson, '{"cmd":"npm test"}');
+    expect(proc.steps.first.durationMs, 30);
+    expect(proc.steps.first.riskLevel, 'high');
+
+    final delta = items.whereType<TimelineStateDelta>().single;
+    expect(delta.entries, hasLength(1));
+    expect(delta.entries.first.key, '/env');
+
+    final modelChange = items.whereType<TimelineModelChanged>().single;
+    expect(modelChange.modelId, 'gemini-2.5-pro');
+
+    final genUiCards = items.whereType<TimelineGenUiCard>().toList();
+    expect(genUiCards, hasLength(2));
+    expect(genUiCards[0].validationFailed, isFalse);
+    expect(genUiCards[1].validationFailed, isTrue);
+
+    expect(items.whereType<TimelineRunPaused>(), isEmpty);
+    expect(items.whereType<TimelineMetaCancelled>(), hasLength(1));
   });
 }

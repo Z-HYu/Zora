@@ -202,5 +202,113 @@ void main() {
       )!;
       expect(state.isTerminal, isFalse);
     });
+
+    test('handles tool.args_delta, approval.expired, pause/resume and run.cancelled', () {
+      var state = const RunTimelineState();
+
+      state = reducer.reduceTimeline(
+        state,
+        ZoraEvent(
+          eventId: '1',
+          type: 'tool.args_delta',
+          runId: 'r',
+          seq: 1,
+          createdAt: 1,
+          source: 'agent',
+          scope: 'local',
+          payload: {'tool_call_id': 'tc1', 'delta': '{"a":'},
+        ),
+      )!;
+      state = reducer.reduceTimeline(
+        state,
+        ZoraEvent(
+          eventId: '2',
+          type: 'tool.args_delta',
+          runId: 'r',
+          seq: 2,
+          createdAt: 2,
+          source: 'agent',
+          scope: 'local',
+          payload: {'tool_call_id': 'tc1', 'delta': '1}'},
+        ),
+      )!;
+      expect(state.toolArgs['tc1'], '{"a":1}');
+
+      state = reducer.reduceTimeline(
+        state,
+        ZoraEvent(
+          eventId: '3',
+          type: 'approval.requested',
+          runId: 'r',
+          seq: 3,
+          createdAt: 3,
+          source: 'system',
+          scope: 'local',
+          payload: {'approval_id': 'ap_exp', 'summary': 'delete'},
+        ),
+      )!;
+      expect(state.pendingApprovals.containsKey('ap_exp'), isTrue);
+
+      state = reducer.reduceTimeline(
+        state,
+        ZoraEvent(
+          eventId: '4',
+          type: 'approval.expired',
+          runId: 'r',
+          seq: 4,
+          createdAt: 4,
+          source: 'system',
+          scope: 'local',
+          payload: {'approval_id': 'ap_exp'},
+        ),
+      )!;
+      expect(state.pendingApprovals.containsKey('ap_exp'), isFalse);
+
+      state = reducer.reduceTimeline(
+        state,
+        ZoraEvent(
+          eventId: '5',
+          type: 'run.paused',
+          runId: 'r',
+          seq: 5,
+          createdAt: 5,
+          source: 'system',
+          scope: 'local',
+          payload: {},
+        ),
+      )!;
+      expect(state.runStatus, 'paused');
+
+      state = reducer.reduceTimeline(
+        state,
+        ZoraEvent(
+          eventId: '6',
+          type: 'run.resumed',
+          runId: 'r',
+          seq: 6,
+          createdAt: 6,
+          source: 'system',
+          scope: 'local',
+          payload: {},
+        ),
+      )!;
+      expect(state.runStatus, 'running');
+
+      state = reducer.reduceTimeline(
+        state,
+        ZoraEvent(
+          eventId: '7',
+          type: 'run.cancelled',
+          runId: 'r',
+          seq: 7,
+          createdAt: 7,
+          source: 'system',
+          scope: 'local',
+          payload: {'reason': 'cancelled'},
+        ),
+      )!;
+      expect(state.isTerminal, isTrue);
+      expect(state.runStatus, 'cancelled');
+    });
   });
 }

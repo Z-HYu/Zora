@@ -29,7 +29,11 @@ class RunTimelineState {
   final Map<String, String> messages;
   /// Reasoning message text by message_id (from reasoning.message.delta).
   final Map<String, String> reasoning;
+  /// Streaming tool arguments JSON by tool_call_id (from tool.args_delta).
+  final Map<String, String> toolArgs;
   final Map<String, ZoraEvent> pendingApprovals;
+  /// Latest known run status (`running`, `paused`, `waiting_for_approval`, `completed`, `failed`, `cancelled`).
+  final String? runStatus;
   final bool isTerminal;
   final Set<String> seenEventIds;
 
@@ -37,7 +41,9 @@ class RunTimelineState {
     this.events = const [],
     this.messages = const {},
     this.reasoning = const {},
+    this.toolArgs = const {},
     this.pendingApprovals = const {},
+    this.runStatus,
     this.isTerminal = false,
     this.seenEventIds = const {},
   });
@@ -46,7 +52,9 @@ class RunTimelineState {
     List<ZoraEvent>? events,
     Map<String, String>? messages,
     Map<String, String>? reasoning,
+    Map<String, String>? toolArgs,
     Map<String, ZoraEvent>? pendingApprovals,
+    String? runStatus,
     bool? isTerminal,
     Set<String>? seenEventIds,
   }) {
@@ -54,7 +62,9 @@ class RunTimelineState {
       events: events ?? this.events,
       messages: messages ?? this.messages,
       reasoning: reasoning ?? this.reasoning,
+      toolArgs: toolArgs ?? this.toolArgs,
       pendingApprovals: pendingApprovals ?? this.pendingApprovals,
+      runStatus: runStatus ?? this.runStatus,
       isTerminal: isTerminal ?? this.isTerminal,
       seenEventIds: seenEventIds ?? this.seenEventIds,
     );
@@ -96,7 +106,9 @@ class EventReducer {
     final events = [...current.events, event];
     final messages = Map<String, String>.from(current.messages);
     final reasoning = Map<String, String>.from(current.reasoning);
+    final toolArgs = Map<String, String>.from(current.toolArgs);
     final pending = Map<String, ZoraEvent>.from(current.pendingApprovals);
+    var runStatus = current.runStatus;
     var isTerminal = current.isTerminal;
 
     // JSON payload is often Map (not always Map<String, dynamic>); use loose check.
@@ -129,31 +141,62 @@ class EventReducer {
             reasoning.putIfAbsent(msgId, () => '');
           }
         }
+      } else if (event.type == 'tool.args_delta') {
+        final tid = payload['tool_call_id']?.toString();
+        if (tid != null && tid.isNotEmpty) {
+          final delta = payload['delta']?.toString() ?? '';
+          toolArgs[tid] = (toolArgs[tid] ?? '') + delta;
+        }
       } else if (event.type == 'approval.requested') {
         final approvalId = payload['approval_id']?.toString();
         if (approvalId != null && approvalId.isNotEmpty) {
           pending[approvalId] = event;
         }
-      } else if (event.type == 'approval.resolved') {
+      } else if (event.type == 'approval.resolved' ||
+          event.type == 'approval.expired') {
         final approvalId = payload['approval_id']?.toString();
         if (approvalId != null) {
           pending.remove(approvalId);
+        }
+      } else if (event.type == 'run.status_changed') {
+        final status = payload['status']?.toString();
+        if (status != null && status.isNotEmpty) {
+          runStatus = status;
+          if (status == 'completed' ||
+              status == 'failed' ||
+              status == 'cancelled') {
+            isTerminal = true;
+          } else if (status == 'running') {
+            isTerminal = false;
+          }
         }
       }
     }
 
     // Multi-turn reuses the same run_id: a new start re-opens the timeline.
-    if (event.type == 'run.started') {
+    if (event.type == 'run.started' || event.type == 'run.resumed') {
       isTerminal = false;
-    } else if (event.type == 'run.completed' || event.type == 'run.failed') {
+      runStatus = 'running';
+    } else if (event.type == 'run.paused') {
+      runStatus = 'paused';
+    } else if (event.type == 'run.completed') {
       isTerminal = true;
+      runStatus = 'completed';
+    } else if (event.type == 'run.failed') {
+      isTerminal = true;
+      runStatus = 'failed';
+    } else if (event.type == 'run.cancelled') {
+      isTerminal = true;
+      runStatus = 'cancelled';
     }
 
     return RunTimelineState(
       events: events,
       messages: messages,
       reasoning: reasoning,
+      toolArgs: toolArgs,
       pendingApprovals: pending,
+      runStatus: runStatus,
       isTerminal: isTerminal,
       seenEventIds: seen,
     );

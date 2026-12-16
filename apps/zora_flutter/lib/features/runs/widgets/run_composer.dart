@@ -20,6 +20,7 @@ import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../../ui/shell_layout.dart';
+import '../../../ui/widgets/zora_icon_button.dart';
 import '../run_view_model.dart';
 
 /// Bottom prompt bar: attachments + send via [RunViewModel.createRun].
@@ -138,19 +139,17 @@ class RunComposerState extends State<RunComposer>
     final borderColor = theme.colorScheme.border;
     final compact = ShellLayout.isCompact(MediaQuery.sizeOf(context).width);
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-    final pad = compact ? 10.0 : 16.0;
+    final padH = compact ? 10.0 : 16.0;
+    final hasFiles = _selectedFiles.isNotEmpty;
 
     return Container(
       padding: EdgeInsets.fromLTRB(
-        pad,
-        pad,
-        pad,
-        pad + (keyboard > 0 && compact ? 4 : 0),
+        padH,
+        compact ? 8.0 : 6.0,
+        padH,
+        compact ? 10.0 + (keyboard > 0 ? 4.0 : 0.0) : 14.0,
       ),
-      decoration: BoxDecoration(
-        color: areaBg,
-        border: Border(top: BorderSide(color: borderColor)),
-      ),
+      color: areaBg,
       child: Column(
         children: [
           Row(
@@ -158,11 +157,16 @@ class RunComposerState extends State<RunComposer>
               Expanded(
                 child: Container(
                   decoration: BoxDecoration(
-                    color: theme.colorScheme.background,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: borderColor),
+                    color: theme.colorScheme.muted.withValues(alpha: 0.42),
+                    borderRadius: BorderRadius.circular(hasFiles ? 20 : 999),
+                    border: Border.all(
+                      color: borderColor.withValues(alpha: 0.75),
+                    ),
                   ),
-                  padding: const EdgeInsets.all(8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 6,
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
@@ -276,17 +280,12 @@ class RunComposerState extends State<RunComposer>
                         ),
                       Row(
                         children: [
-                          IconButton(
-                            icon: Icon(
-                              Icons.add_circle_outline_rounded,
-                              color: theme.colorScheme.mutedForeground,
-                              size: 20,
-                            ),
-                            padding: const EdgeInsets.all(4),
-                            constraints: const BoxConstraints(),
+                          ZoraIconButton(
+                            icon: Icons.add_circle_outline_rounded,
+                            color: theme.colorScheme.mutedForeground,
+                            size: 30,
+                            iconSize: 19,
                             onPressed: _pickFiles,
-                            hoverColor: theme.colorScheme.accent,
-                            splashRadius: 16,
                             tooltip: '上传文件与图片',
                           ),
                           const SizedBox(width: 8),

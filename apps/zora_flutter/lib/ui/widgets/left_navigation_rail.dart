@@ -13,6 +13,8 @@ library;
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
+import 'zora_icon_button.dart';
+
 class LeftNavigationRail extends StatelessWidget {
   final bool isHomeActive;
   final bool isSkillsActive;
@@ -36,21 +38,23 @@ class LeftNavigationRail extends StatelessWidget {
     final theme = ShadTheme.of(context);
 
     return Container(
-      width: 52,
+      width: 48,
       decoration: BoxDecoration(
         color: theme.colorScheme.muted,
       ),
       child: Column(
         children: [
-          const SizedBox(height: 16),
+          const SizedBox(height: 10),
           // Top circular Workspace icon
           Container(
-            width: 36,
-            height: 36,
+            width: 34,
+            height: 34,
             decoration: BoxDecoration(
-              color: theme.colorScheme.primary.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: theme.colorScheme.primary.withOpacity(0.2)),
+              color: theme.colorScheme.primary.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: theme.colorScheme.primary.withValues(alpha: 0.22),
+              ),
             ),
             child: Icon(
               Icons.grid_view_rounded,
@@ -58,7 +62,7 @@ class LeftNavigationRail extends StatelessWidget {
               size: 16,
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
 
           // Mid navigation icons
           _buildRailItem(
@@ -69,7 +73,7 @@ class LeftNavigationRail extends StatelessWidget {
             tooltip: '智能助手',
             onTap: onHomeTap,
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           _buildRailItem(
             context: context,
             icon: Icons.auto_awesome_outlined,
@@ -78,7 +82,9 @@ class LeftNavigationRail extends StatelessWidget {
             tooltip: '技能管理',
             onTap: onSkillsTap,
           ),
-          const SizedBox(height: 12),
+
+          const Spacer(),
+
           _buildRailItem(
             context: context,
             icon: Icons.settings_outlined,
@@ -87,15 +93,14 @@ class LeftNavigationRail extends StatelessWidget {
             tooltip: '系统设置',
             onTap: onSettingsTap,
           ),
-
-          const Spacer(),
+          const SizedBox(height: 12),
 
           // Bottom profile avatar
           Container(
-            width: 28,
-            height: 28,
+            width: 26,
+            height: 26,
             decoration: BoxDecoration(
-              color: theme.colorScheme.accent,
+              color: theme.colorScheme.card,
               shape: BoxShape.circle,
               border: Border.all(color: theme.colorScheme.border),
             ),
@@ -105,12 +110,12 @@ class LeftNavigationRail extends StatelessWidget {
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
                   color: theme.colorScheme.foreground,
-                  fontSize: 11,
+                  fontSize: 10.5,
                 ),
               ),
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 14),
         ],
       ),
     );
@@ -124,30 +129,14 @@ class LeftNavigationRail extends StatelessWidget {
     required String tooltip,
     required VoidCallback onTap,
   }) {
-    final theme = ShadTheme.of(context);
-    return Tooltip(
-      message: tooltip,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 150),
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              // Material 3 Active Indicator
-              color: isActive ? theme.colorScheme.accent : Colors.transparent,
-              borderRadius: BorderRadius.circular(isActive ? 10 : 18),
-            ),
-            child: Icon(
-              isActive ? activeIcon : icon,
-              color: isActive ? theme.colorScheme.primary : theme.colorScheme.mutedForeground,
-              size: 16,
-            ),
-          ),
-        ),
-      ),
+    return ZoraIconButton(
+      icon: icon,
+      activeIcon: activeIcon,
+      isActive: isActive,
+      tooltip: tooltip,
+      size: 36,
+      iconSize: 17,
+      onPressed: onTap,
     );
   }
 }

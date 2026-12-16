@@ -37,6 +37,8 @@ export class EventBus {
       runId: string;
       threadId?: string;
       source?: EventSource;
+      traceId?: string;
+      parentEventId?: string;
       persist?: boolean;
       audit?: boolean;
     }
@@ -45,7 +47,9 @@ export class EventBus {
     const event = createZoraEvent(type, seq, payload, {
       runId: options.runId,
       threadId: options.threadId,
-      source: options.source ?? this.defaultSource
+      source: options.source ?? this.defaultSource,
+      traceId: options.traceId,
+      parentEventId: options.parentEventId
     });
 
     if (options.persist !== false) {

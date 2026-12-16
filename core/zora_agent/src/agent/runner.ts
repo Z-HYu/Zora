@@ -20,7 +20,7 @@ import {
 import { checkBudgets } from "./budgets";
 import { contextBuilder } from "./context";
 import type { ModelMessage } from "../models/types";
-import type { ZoraEventType } from "../events/protocol";
+import type { ZoraEvent, ZoraEventType } from "../events/protocol";
 import type { EventBus } from "./events";
 import { collectModelResult } from "./output_parser";
 import { buildInferencePolicy, type InferencePolicy } from "../models/policy";
@@ -67,16 +67,22 @@ export class AgentRunner {
     state: RunState,
     type: ZoraEventType,
     payload: unknown,
-    source: "agent" | "system" | "tool" | "model" = "agent"
-  ): Promise<void> {
-    await this.events.publish(type, payload, {
-      runId: state.id,
-      threadId: state.threadId,
-      source
+    source: "agent" | "system" | "tool" | "model" = "agent",
+    parentEventId?: string
+  ): Promise<ZoraEvent> {
+    const latest = runStore.get(state.id) ?? state;
+    const evt = await this.events.publish(type, payload, {
+      runId: latest.id,
+      threadId: latest.threadId,
+      source,
+      traceId: latest.traceId,
+      parentEventId:
+        type === "run.started" ? undefined : (parentEventId ?? latest.rootEventId)
     });
     if (this.eventDelayMs > 0) {
       await new Promise((r) => setTimeout(r, this.eventDelayMs));
     }
+    return evt;
   }
 
   createRun(input: CreateRunInput): RunState {
@@ -131,7 +137,10 @@ export class AgentRunner {
   }
 
   async startRun(runId: string): Promise<void> {
-    const state = runStore.require(runId);
+    let state = runStore.require(runId);
+    if (!state.traceId) {
+      state = runStore.update(runId, { traceId: newId("tr") });
+    }
     await this.bootstrapSkill(state);
     await this.emitInjectionHints(runId);
     await this.executeRun(runId);
@@ -206,7 +215,16 @@ export class AgentRunner {
     state = runStore.require(runId);
 
     if (wasPending || state.counters.modelCalls === 0) {
-      await this.emit(state, "run.started", { status: "running" }, "system");
+      if (!state.traceId) {
+        state = runStore.update(runId, { traceId: newId("tr") });
+      }
+      const startedEvt = await this.emit(
+        state,
+        "run.started",
+        { status: "running" },
+        "system"
+      );
+      state = runStore.update(runId, { rootEventId: startedEvt.event_id });
       // Replay latest user message into timeline if needed
       const lastUser = [...state.messages].reverse().find((m) => m.role === "user");
       if (lastUser) {
@@ -232,6 +250,13 @@ export class AgentRunner {
 
     let policy: InferencePolicy | undefined;
     if (needsRoute) {
+      const routeStart = Date.now();
+      const routeStartEvt = await this.emit(
+        state,
+        "step.started",
+        { step_name: "task_route", step_id: "route" },
+        "system"
+      );
       let route = classifyFromMessages(state.messages, {
         hasActiveSkill: Boolean(state.activeSkillId),
         hasObservations: state.observations.length > 0
@@ -245,12 +270,6 @@ export class AgentRunner {
       policy = buildInferencePolicy(route.complexity, capability);
       await this.emit(
         state,
-        "step.started",
-        { step_name: "task_route", step_id: "route" },
-        "system"
-      );
-      await this.emit(
-        state,
         "step.finished",
         {
           step_name: "task_route",
@@ -259,9 +278,11 @@ export class AgentRunner {
           source: route.source,
           reason: route.reason,
           thinking: policy.thinking,
-          prompt_suppress_thinking: policy.promptSuppressThinking
+          prompt_suppress_thinking: policy.promptSuppressThinking,
+          duration_ms: Math.max(0, Date.now() - routeStart)
         },
-        "system"
+        "system",
+        routeStartEvt.event_id
       );
       console.log(
         `[runner] route run=${runId} → ${route.complexity} (${route.source}: ${route.reason})`
@@ -446,30 +467,65 @@ export class AgentRunner {
     const backend = modelRouter.getBackend(state.modelId);
     const assistantMsgId = newId("msg");
     const reasoningMsgId = newId("reason");
+    const modelStart = Date.now();
+    let firstTokenAt: number | undefined;
+    const modelStartEvt = await this.emit(
+      state,
+      "model.started",
+      {
+        model_id: backend.id,
+        model_name: backend.name,
+        step: state.counters.steps
+      },
+      "model"
+    );
+    const modelSpanId = modelStartEvt.event_id;
     let reasoningOpen = false;
     // Emit reasoning.* only when the model actually streams reasoning content.
     const openReasoning = async () => {
       if (reasoningOpen) return;
       reasoningOpen = true;
-      await this.emit(state, "reasoning.started", { message_id: reasoningMsgId });
-      await this.emit(state, "reasoning.message.started", {
-        message_id: reasoningMsgId,
-        role: "reasoning"
-      });
+      await this.emit(
+        state,
+        "reasoning.started",
+        { message_id: reasoningMsgId },
+        "agent",
+        modelSpanId
+      );
+      await this.emit(
+        state,
+        "reasoning.message.started",
+        { message_id: reasoningMsgId, role: "reasoning" },
+        "agent",
+        modelSpanId
+      );
     };
     const closeReasoning = async () => {
       if (!reasoningOpen) return;
-      await this.emit(state, "reasoning.message.completed", {
-        message_id: reasoningMsgId
-      });
-      await this.emit(state, "reasoning.completed", { message_id: reasoningMsgId });
+      await this.emit(
+        state,
+        "reasoning.message.completed",
+        { message_id: reasoningMsgId },
+        "agent",
+        modelSpanId
+      );
+      await this.emit(
+        state,
+        "reasoning.completed",
+        { message_id: reasoningMsgId },
+        "agent",
+        modelSpanId
+      );
       reasoningOpen = false;
     };
 
-    await this.emit(state, "message.started", {
-      message_id: assistantMsgId,
-      role: "assistant"
-    });
+    await this.emit(
+      state,
+      "message.started",
+      { message_id: assistantMsgId, role: "assistant" },
+      "agent",
+      modelSpanId
+    );
 
     try {
       const stream = backend.generateStream({
@@ -485,21 +541,28 @@ export class AgentRunner {
           skillId: state.activeSkillId,
           onReasoningDelta: async (delta) => {
             if (runStore.require(runId).status === "paused") throw new RunPausedError();
+            firstTokenAt ??= Date.now();
             // Model produced thinking → show in UI as 思考中
             await openReasoning();
-            await this.emit(state, "reasoning.message.delta", {
-              message_id: reasoningMsgId,
-              delta
-            });
+            await this.emit(
+              state,
+              "reasoning.message.delta",
+              { message_id: reasoningMsgId, delta },
+              "agent",
+              modelSpanId
+            );
           },
           onDelta: async (messageId, delta) => {
             if (runStore.require(runId).status === "paused") throw new RunPausedError();
+            firstTokenAt ??= Date.now();
             await closeReasoning();
-            await this.emit(state, "message.delta", {
-              message_id: messageId,
-              role: "assistant",
-              delta
-            });
+            await this.emit(
+              state,
+              "message.delta",
+              { message_id: messageId, role: "assistant", delta },
+              "agent",
+              modelSpanId
+            );
           }
         }),
         new Promise<never>((_, reject) => {
@@ -515,17 +578,46 @@ export class AgentRunner {
         return { kind: "paused" };
       }
 
+      const modelDurationMs = Math.max(0, Date.now() - modelStart);
+      const ttftMs =
+        firstTokenAt !== undefined ? Math.max(0, firstTokenAt - modelStart) : undefined;
+
       if (result.type === "tool_call") {
         const planText = `Calling tool ${result.toolCall.toolName}…`;
-        await this.emit(state, "message.delta", {
-          message_id: assistantMsgId,
-          role: "assistant",
-          delta: planText
-        });
-        await this.emit(state, "message.completed", {
-          message_id: assistantMsgId,
-          role: "assistant"
-        });
+        await this.emit(
+          state,
+          "message.delta",
+          {
+            message_id: assistantMsgId,
+            role: "assistant",
+            delta: planText
+          },
+          "agent",
+          modelSpanId
+        );
+        await this.emit(
+          state,
+          "message.completed",
+          {
+            message_id: assistantMsgId,
+            role: "assistant"
+          },
+          "agent",
+          modelSpanId
+        );
+        await this.emit(
+          state,
+          "model.completed",
+          {
+            model_id: backend.id,
+            model_name: backend.name,
+            duration_ms: modelDurationMs,
+            ttft_ms: ttftMs,
+            outcome: result.type
+          },
+          "model",
+          modelSpanId
+        );
         runStore.addMessage(runId, {
           id: assistantMsgId,
           role: "assistant",
@@ -541,16 +633,41 @@ export class AgentRunner {
       const rawText = result.type === "final" ? result.text : result.delta;
       const text = rawText?.trim() ? rawText : "（模型未返回文本）";
       if (!rawText?.trim()) {
-        await this.emit(state, "message.delta", {
-          message_id: assistantMsgId,
-          role: "assistant",
-          delta: text
-        });
+        await this.emit(
+          state,
+          "message.delta",
+          {
+            message_id: assistantMsgId,
+            role: "assistant",
+            delta: text
+          },
+          "agent",
+          modelSpanId
+        );
       }
-      await this.emit(state, "message.completed", {
-        message_id: assistantMsgId,
-        role: "assistant"
-      });
+      await this.emit(
+        state,
+        "message.completed",
+        {
+          message_id: assistantMsgId,
+          role: "assistant"
+        },
+        "agent",
+        modelSpanId
+      );
+      await this.emit(
+        state,
+        "model.completed",
+        {
+          model_id: backend.id,
+          model_name: backend.name,
+          duration_ms: modelDurationMs,
+          ttft_ms: ttftMs,
+          outcome: result.type
+        },
+        "model",
+        modelSpanId
+      );
       runStore.addMessage(runId, {
         id: assistantMsgId,
         role: "assistant",
@@ -566,10 +683,28 @@ export class AgentRunner {
       const message = err instanceof Error ? err.message : "Model inference failed";
       console.error(`[runner] model error run=${runId}:`, message);
       await closeReasoning();
-      await this.emit(state, "message.completed", {
-        message_id: assistantMsgId,
-        role: "assistant"
-      });
+      await this.emit(
+        state,
+        "message.completed",
+        {
+          message_id: assistantMsgId,
+          role: "assistant"
+        },
+        "agent",
+        modelSpanId
+      );
+      await this.emit(
+        state,
+        "model.failed",
+        {
+          model_id: backend.id,
+          model_name: backend.name,
+          duration_ms: Math.max(0, Date.now() - modelStart),
+          error: message
+        },
+        "model",
+        modelSpanId
+      );
       await this.failRun(runId, `LLM inference failed: ${message}`);
       return { kind: "failed" };
     }
@@ -720,7 +855,13 @@ export class AgentRunner {
 
   private async executeToolAndRecord(runId: string, toolCall: ToolCallRequest): Promise<void> {
     const state = runStore.require(runId);
-    await this.emit(state, "tool.started", { tool_call_id: toolCall.id }, "tool");
+    const toolStart = Date.now();
+    const toolStartEvt = await this.emit(
+      state,
+      "tool.started",
+      { tool_call_id: toolCall.id, tool_name: toolCall.toolName },
+      "tool"
+    );
 
     if (isKillSwitchEngaged()) {
       await this.rejectTool(runId, toolCall, "kill_switch_engaged", {
@@ -748,14 +889,21 @@ export class AgentRunner {
       timeoutMs: state.budgets.toolTimeoutMs,
       signal: getKillAbortSignal()
     });
+    const toolDurationMs = Math.max(0, Date.now() - toolStart);
 
     if (dispatch.ok) {
       toolCallRepository.completeToolCall(toolCall.id, dispatch.result, "completed");
       await this.emit(
         state,
         "tool.completed",
-        { tool_call_id: toolCall.id, result: dispatch.result },
-        "tool"
+        {
+          tool_call_id: toolCall.id,
+          tool_name: toolCall.toolName,
+          duration_ms: toolDurationMs,
+          result: dispatch.result
+        },
+        "tool",
+        toolStartEvt.event_id
       );
       const summary = truncate(dispatch.result);
       const obs: Observation = {
@@ -788,8 +936,14 @@ export class AgentRunner {
       await this.emit(
         state,
         "tool.failed",
-        { tool_call_id: toolCall.id, result: errPayload },
-        "tool"
+        {
+          tool_call_id: toolCall.id,
+          tool_name: toolCall.toolName,
+          duration_ms: toolDurationMs,
+          result: errPayload
+        },
+        "tool",
+        toolStartEvt.event_id
       );
       const obs: Observation = {
         id: newId("obs"),
@@ -887,13 +1041,30 @@ export class AgentRunner {
   private async completeRun(runId: string, _finalText: string): Promise<void> {
     const state = runStore.setStatus(runId, "completed");
     this.completeSkill(state, "completed");
-    await this.emit(state, "run.completed", { status: "completed" }, "system");
+    await this.emit(
+      state,
+      "run.completed",
+      {
+        status: "completed",
+        duration_ms: Math.max(0, Date.now() - state.counters.startedAt)
+      },
+      "system"
+    );
   }
 
   private async failRun(runId: string, error: string): Promise<void> {
     const state = runStore.setStatus(runId, "failed", error);
     this.completeSkill(state, "failed");
-    await this.emit(state, "run.failed", { status: "failed", error }, "system");
+    await this.emit(
+      state,
+      "run.failed",
+      {
+        status: "failed",
+        error,
+        duration_ms: Math.max(0, Date.now() - state.counters.startedAt)
+      },
+      "system"
+    );
   }
 
   private completeSkill(state: RunState, status: "completed" | "failed"): void {
