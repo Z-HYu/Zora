@@ -16,33 +16,52 @@ String joinPath(List<String> parts) {
   });
 }
 
-/// Mirrors `getAppPaths("Zora")` in the Bun host module.
-String zoraDataDir() {
-  if (Platform.isWindows) {
-    final local =
-        Platform.environment['LOCALAPPDATA'] ??
-        joinPath([
-          Platform.environment['USERPROFILE'] ?? '',
-          'AppData',
-          'Local',
-        ]);
-    return joinPath([local, 'Zora']);
+/// Mirrors `getZoraHome("Zora")` in `core/zora_agent/src/host/paths.ts`.
+/// Uses `ZORA_HOME` when set; otherwise `~/.zora`.
+String zoraHomeDir() {
+  final override = Platform.environment['ZORA_HOME']?.trim();
+  if (override != null && override.isNotEmpty) {
+    return override;
   }
-  if (Platform.isMacOS) {
-    return joinPath([
-      Platform.environment['HOME'] ?? '',
-      'Library',
-      'Application Support',
-      'Zora',
-    ]);
-  }
-  final xdg =
-      Platform.environment['XDG_DATA_HOME'] ??
-      joinPath([Platform.environment['HOME'] ?? '', '.local', 'share']);
-  return joinPath([xdg, 'Zora']);
+  final home = Platform.isWindows
+      ? (Platform.environment['USERPROFILE'] ??
+            Platform.environment['HOME'] ??
+            '')
+      : (Platform.environment['HOME'] ?? '');
+  return joinPath([home, '.zora']);
 }
 
-String agentLockPath() => joinPath([zoraDataDir(), 'agent.lock']);
+/// Mirrors `getZoraUserId()` in `core/zora_agent/src/host/paths.ts`.
+String zoraUserId([String? raw]) {
+  final candidate = (raw ?? Platform.environment['ZORA_USER'] ?? '').trim();
+  if (candidate.isEmpty) return 'default';
+  final sanitized = candidate.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+  if (sanitized.isEmpty ||
+      sanitized == '.' ||
+      sanitized == '..' ||
+      RegExp(r'^\.+$').hasMatch(sanitized)) {
+    return 'default';
+  }
+  return sanitized;
+}
+
+/// Shared root for user-scoped directories: `~/.zora/users`.
+String zoraUsersRootDir() => joinPath([zoraHomeDir(), 'users']);
+
+/// User-scoped home: `~/.zora/users/<userId>`.
+String zoraUserDir([String? userId]) =>
+    joinPath([zoraUsersRootDir(), zoraUserId(userId)]);
+
+/// Mirrors `getAppPaths("Zora").data` in `core/zora_agent/src/host/paths.ts`.
+String zoraDataDir([String? userId]) => joinPath([zoraUserDir(userId), 'data']);
+
+/// Mirrors `getAppPaths("Zora").state` in `core/zora_agent/src/host/paths.ts`.
+String zoraStateDir() => joinPath([zoraHomeDir(), 'state']);
+
+/// Mirrors `getAppPaths("Zora").log` in `core/zora_agent/src/host/paths.ts`.
+String zoraLogDir() => joinPath([zoraHomeDir(), 'logs']);
+
+String agentLockPath() => joinPath([zoraStateDir(), 'agent.lock']);
 
 String? findRepoRoot({Directory? from}) {
   var dir = from ?? Directory.current;

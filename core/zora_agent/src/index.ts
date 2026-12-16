@@ -20,6 +20,7 @@ import {
   getListenHostname,
   getListenPort,
   lockUrl,
+  logger,
   removeAgentLockIfOwner,
   writeAgentLock
 } from "./host";
@@ -32,6 +33,7 @@ import {
   noteSocketOpen
 } from "./devices";
 import { handleSecurityCommand, redactValue } from "./security";
+import { handleMemoryCommand } from "./memory";
 
 const port = getListenPort();
 const hostname = getListenHostname();
@@ -53,11 +55,15 @@ function deliverEvent(event: ZoraEvent): void {
       (ws as { send: (data: string) => void }).send(payload);
       delivered += 1;
     } catch (err) {
-      console.error("Failed to send event to client:", err);
+      logger.error("ws", "Failed to send event to client", {
+        error: err instanceof Error ? err.message : String(err)
+      });
     }
   });
   if (delivered === 0) {
-    console.warn(`No websocket clients for event ${event.type} run=${event.run_id}`);
+    logger.warn("ws", `No websocket clients for event ${event.type}`, {
+      run_id: event.run_id
+    });
   }
 }
 
@@ -95,17 +101,16 @@ if (import.meta.main) {
   const workspaceRoot = ensureWorkspaceRoot();
   const existing = assertLockAvailable();
   if (existing) {
-    console.error(
-      `Zora Agent already running pid=${existing.pid} at ${existing.url}`
-    );
+    logger.error("server", `Zora Agent already running pid=${existing.pid} at ${existing.url}`);
     process.exit(1);
   }
 
-  console.log(
-    `Starting Zora Agent local server on ${hostname}:${port} (workspace=${workspaceRoot})...`
-  );
+  logger.info("server", `Starting Zora Agent local server on ${hostname}:${port}`, {
+    workspace: workspaceRoot
+  });
   if (hostname === "0.0.0.0") {
-    console.warn(
+    logger.warn(
+      "server",
       "LAN bind enabled (ZORA_BIND_LAN / ZORA_BIND_HOST). Agent is reachable on all interfaces."
     );
   }
@@ -114,7 +119,9 @@ if (import.meta.main) {
     try {
       await skillRegistry.scan();
     } catch (e) {
-      console.error("Error scanning skills:", e);
+      logger.error("skills", "Error scanning skills", {
+        error: e instanceof Error ? e.message : String(e)
+      });
     }
   })();
 
@@ -137,7 +144,7 @@ if (import.meta.main) {
       open(ws) {
         allSockets.add(ws);
         noteSocketOpen(ws);
-        console.log(`Flutter UI Client connected. clients=${allSockets.size}`);
+        logger.info("ws", "Flutter UI Client connected", { clients: allSockets.size });
       },
       message(ws, rawMessage) {
         try {
@@ -148,10 +155,12 @@ if (import.meta.main) {
               : new TextDecoder().decode(rawMessage);
           const json = JSON.parse(text);
 
-          console.log("Received command:", summarizeIncomingCommand(json));
+          logger.info("ws", "Received command", summarizeIncomingCommand(json));
           const result = ZoraCommandSchema.safeParse(json);
           if (!result.success) {
-            console.error("Invalid command payload:", result.error);
+            logger.error("ws", "Invalid command payload", {
+              error: result.error.message
+            });
             ws.send(
               JSON.stringify({
                 type: "error",
@@ -167,7 +176,7 @@ if (import.meta.main) {
           void handleCommand(ws, result.data);
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : "Unknown error";
-          console.error("Error processing websocket message:", err);
+          logger.error("ws", "Error processing websocket message", { error: message });
           ws.send(
             JSON.stringify({
               type: "error",
@@ -186,7 +195,10 @@ if (import.meta.main) {
           set.delete(ws);
           if (set.size === 0) runSockets.delete(runId);
         }
-        console.log(`Flutter UI Client disconnected. Code: ${code} clients=${allSockets.size}`);
+        logger.info("ws", "Flutter UI Client disconnected", {
+          code,
+          clients: allSockets.size
+        });
       }
     }
   });
@@ -198,7 +210,7 @@ if (import.meta.main) {
     url: lockUrl(hostname, boundPort)
   };
   writeAgentLock(lock);
-  console.log(`Agent lock ${lock.url} pid=${lock.pid}`);
+  logger.info("server", "Agent lock written", { url: lock.url, pid: lock.pid });
 
   const cleanup = () => removeAgentLockIfOwner(process.pid);
   process.on("exit", cleanup);
@@ -273,12 +285,15 @@ function startCreatedRun(
   bindSocket(state.id, ws);
   allSockets.add(ws);
 
-  console.log(
-    `run.create id=${state.id} privacy=${args.privacyMode} remote=${Boolean(args.remote)} input=${JSON.stringify(args.inputParts).slice(0, 120)}`
-  );
+  logger.info("run", `run.create id=${state.id}`, {
+    privacy: args.privacyMode,
+    remote: Boolean(args.remote)
+  });
 
   void runner.startRun(state.id).catch(async (err) => {
-    console.error(`Run ${state.id} failed:`, err);
+    logger.error("run", `Run ${state.id} failed`, {
+      error: err instanceof Error ? err.message : String(err)
+    });
     try {
       await eventBus.publish(
         "run.failed",
@@ -289,7 +304,9 @@ function startCreatedRun(
         { runId: state.id, threadId: state.threadId, source: "system" }
       );
     } catch (publishErr) {
-      console.error("Failed to publish run.failed:", publishErr);
+      logger.error("run", "Failed to publish run.failed", {
+        error: publishErr instanceof Error ? publishErr.message : String(publishErr)
+      });
     }
   });
 }
@@ -342,6 +359,15 @@ async function handleCommand(ws: any, cmd: { type: string; payload?: any; actor_
     handleSecurityCommand(ws, cmd as import("./events/protocol").ZoraCommand, {
       send: sendJson,
       broadcast: broadcastJson
+    })
+  ) {
+    return;
+  }
+
+  if (
+    handleMemoryCommand(ws, type, payload, {
+      send: (client, evt) => sendJson(client, evt as unknown as Record<string, unknown>),
+      broadcast: (evt) => broadcastJson(evt as unknown as Record<string, unknown>)
     })
   ) {
     return;
@@ -447,7 +473,7 @@ async function handleCommand(ws: any, cmd: { type: string; payload?: any; actor_
         });
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
-        console.error("run.create failed:", message);
+        logger.error("run", "run.create failed", { error: message });
         const failRunId = payload.run_id || `run_err_${Date.now()}`;
         bindSocket(failRunId, ws);
         allSockets.add(ws);
@@ -757,7 +783,7 @@ async function handleCommand(ws: any, cmd: { type: string; payload?: any; actor_
 
     case "approval.resolve": {
       const { approval_id, decision } = payload;
-      console.log(`Received approval resolution: ${approval_id} -> ${decision}`);
+      logger.info("approval", `Resolved approval ${approval_id} -> ${decision}`);
       const state = runStore.findByApprovalId(approval_id);
       if (state) bindSocket(state.id, ws);
       try {
@@ -766,7 +792,10 @@ async function handleCommand(ws: any, cmd: { type: string; payload?: any; actor_
           decision === "approved" ? "approved" : "denied"
         );
       } catch (err) {
-        console.error("approval.resolve failed:", err);
+        logger.error("approval", "approval.resolve failed", {
+          approval_id,
+          error: err instanceof Error ? err.message : String(err)
+        });
       }
       break;
     }
@@ -849,7 +878,7 @@ async function handleCommand(ws: any, cmd: { type: string; payload?: any; actor_
     }
 
     default:
-      console.warn("Unhandled command type:", type);
+      logger.warn("ws", "Unhandled command type", { type });
       break;
   }
 }

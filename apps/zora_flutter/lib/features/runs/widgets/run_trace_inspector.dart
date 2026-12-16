@@ -303,7 +303,139 @@ class _RunTraceInspectorState extends State<RunTraceInspector> {
             ),
           ],
         ),
+        if (summary.contextTokens != null && summary.contextWindow != null) ...[
+          const SizedBox(height: 8),
+          _ContextBudgetCard(summary: summary),
+        ],
       ],
+    );
+  }
+}
+
+class _ContextBudgetCard extends StatelessWidget {
+  final RunTraceSummary summary;
+
+  const _ContextBudgetCard({required this.summary});
+
+  String _fmtK(int n) {
+    if (n < 1000) return '$n';
+    final k = n / 1000;
+    return k >= 10 ? '${k.toStringAsFixed(0)}k' : '${k.toStringAsFixed(1)}k';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ShadTheme.of(context);
+    final tokens = summary.contextTokens ?? 0;
+    final window = summary.contextWindow ?? 32768;
+    final util =
+        summary.contextUtilization ?? (tokens / window).clamp(0.0, 1.0);
+    final pct = (util * 100).round();
+    final Color barColor;
+    if (util >= 0.80) {
+      barColor = theme.colorScheme.destructive;
+    } else if (util >= 0.65) {
+      barColor = Colors.amber.shade700;
+    } else {
+      barColor = theme.colorScheme.primary;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.muted.withValues(alpha: 0.48),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: theme.colorScheme.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.memory_rounded, size: 12, color: barColor),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  'Context ${_fmtK(tokens)} / ${_fmtK(window)}',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: 'SF Mono',
+                    fontFamilyFallback: agUiMonoFonts,
+                    color: theme.colorScheme.foreground,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              Text(
+                '$pct%',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  fontFamily: 'SF Mono',
+                  fontFamilyFallback: agUiMonoFonts,
+                  color: barColor,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              value: util.clamp(0.02, 1.0),
+              minHeight: 4,
+              backgroundColor: theme.colorScheme.border.withValues(alpha: 0.5),
+              valueColor: AlwaysStoppedAnimation<Color>(barColor),
+            ),
+          ),
+          if (summary.injectedMemoryCount > 0 || summary.compactionCount > 0) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                if (summary.injectedMemoryCount > 0)
+                  _TinyPill(
+                    label: '记忆命中 ${summary.injectedMemoryCount}',
+                    color: Colors.cyan.shade700,
+                  ),
+                if (summary.compactionCount > 0)
+                  _TinyPill(
+                    label: '压缩 ${summary.compactionCount} 次',
+                    color: Colors.orange.shade700,
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _TinyPill extends StatelessWidget {
+  final String label;
+  final Color color;
+
+  const _TinyPill({required this.label, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 9.5,
+          fontWeight: FontWeight.w600,
+          color: color,
+        ),
+      ),
     );
   }
 }
@@ -396,6 +528,10 @@ class _SpanRow extends StatelessWidget {
         return Colors.indigo;
       case TraceSpanKind.skill:
         return Colors.purple;
+      case TraceSpanKind.context:
+        return Colors.orange.shade700;
+      case TraceSpanKind.memory:
+        return Colors.cyan.shade700;
       case TraceSpanKind.model:
         return Colors.blue;
       case TraceSpanKind.reasoning:

@@ -86,6 +86,18 @@ export const ZoraEventTypeSchema = z.enum([
   "security.policy_response",
   "security.error",
   "audit.export_response",
+  // Context & memory
+  "context.assembled",
+  "context.compacted",
+  "memory.written",
+  "memory.deleted",
+  "memory.searched",
+  "memory.injected",
+  "memory.list_response",
+  "memory.search_response",
+  "memory.write_response",
+  "memory.delete_response",
+  "memory.error",
   // Device & pairing
   "device.list_response",
   "device.pairing_started",
@@ -150,6 +162,10 @@ export const ZoraCommandTypeSchema = z.enum([
   "security.policy.get",
   "security.policy.set",
   "audit.export",
+  "memory.list",
+  "memory.search",
+  "memory.write",
+  "memory.delete",
 ]);
 export type ZoraCommandType = z.infer<typeof ZoraCommandTypeSchema>;
 

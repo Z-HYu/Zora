@@ -1,0 +1,292 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import fs from "fs";
+import os from "os";
+import path from "path";
+
+interface WsEventFrame {
+  type: string;
+  run_id?: string;
+  seq?: number;
+  trace_id?: string;
+  parent_event_id?: string;
+  payload?: Record<string, unknown>;
+}
+
+async function getFreePort(): Promise<number> {
+  const srv = Bun.serve({ port: 0, fetch: () => new Response("ok") });
+  const port = srv.port!;
+  srv.stop(true);
+  return port;
+}
+
+async function waitForHealth(port: number, timeoutMs = 8000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/health`);
+      if (res.ok) return;
+    } catch {
+      // retry
+    }
+    await new Promise((r) => setTimeout(r, 80));
+  }
+  throw new Error(`Agent server on port ${port} did not become healthy in ${timeoutMs}ms`);
+}
+
+class TestWsClient {
+  private ws: WebSocket;
+  private frames: WsEventFrame[] = [];
+  private waiters: Array<() => void> = [];
+
+  private constructor(ws: WebSocket) {
+    this.ws = ws;
+    this.ws.addEventListener("message", (evt) => {
+      try {
+        const parsed = JSON.parse(String(evt.data)) as WsEventFrame;
+        this.frames.push(parsed);
+        const pending = this.waiters.splice(0, this.waiters.length);
+        for (const notify of pending) notify();
+      } catch {
+        // ignore non-json
+      }
+    });
+  }
+
+  static async connect(url: string): Promise<TestWsClient> {
+    const ws = new WebSocket(url);
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("WS connect timeout")), 5000);
+      ws.addEventListener("open", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      ws.addEventListener("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+    return new TestWsClient(ws);
+  }
+
+  sendCommand(type: string, payload: Record<string, unknown> = {}): void {
+    this.ws.send(
+      JSON.stringify({
+        command_id: `cmd_${Math.random().toString(36).slice(2, 10)}`,
+        type,
+        created_at: Date.now(),
+        actor_id: "e2e_local_ui",
+        target_device_id: "local",
+        payload
+      })
+    );
+  }
+
+  async waitForFrame(
+    predicate: (f: WsEventFrame) => boolean,
+    fromIndex = 0,
+    timeoutMs = 8000
+  ): Promise<{ frame: WsEventFrame; index: number }> {
+    const deadline = Date.now() + timeoutMs;
+    while (true) {
+      for (let i = fromIndex; i < this.frames.length; i++) {
+        const f = this.frames[i]!;
+        if (predicate(f)) return { frame: f, index: i };
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw new Error(
+          `Timeout waiting for WS frame. Seen types: ${this.frames
+            .slice(fromIndex)
+            .map((f) => f.type)
+            .join(", ")}`
+        );
+      }
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, Math.min(remaining, 150));
+        this.waiters.push(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    }
+  }
+
+  getFrames(): WsEventFrame[] {
+    return [...this.frames];
+  }
+
+  close(): void {
+    this.ws.close();
+  }
+}
+
+describe("Context & Memory real WebSocket E2E (with cold-restart hydration)", () => {
+  let tmpHome: string;
+  let tmpWs: string;
+  let proc1: Bun.Subprocess | null = null;
+  let proc2: Bun.Subprocess | null = null;
+
+  beforeEach(() => {
+    tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "zora-e2e-home-"));
+    tmpWs = fs.mkdtempSync(path.join(os.tmpdir(), "zora-e2e-ws-"));
+  });
+
+  afterEach(async () => {
+    for (const p of [proc1, proc2]) {
+      if (p && p.exitCode === null) {
+        p.kill();
+        await p.exited;
+      }
+    }
+    proc1 = null;
+    proc2 = null;
+    for (const dir of [tmpHome, tmpWs]) {
+      if (fs.existsSync(dir)) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  function spawnAgent(port: number): Bun.Subprocess {
+    return Bun.spawn(["bun", "run", "src/index.ts"], {
+      cwd: path.resolve(import.meta.dir, ".."),
+      env: {
+        ...process.env,
+        HOME: tmpHome,
+        ZORA_WORKSPACE: tmpWs,
+        ZORA_AGENT_PORT: String(port)
+      },
+      stdout: "pipe",
+      stderr: "pipe"
+    });
+  }
+
+  test("full lifecycle: memory WS commands -> run.create with recall + trace -> cold restart -> resume run with DB hydration", async () => {
+    const port1 = await getFreePort();
+    proc1 = spawnAgent(port1);
+    await waitForHealth(port1);
+
+    const client1 = await TestWsClient.connect(`ws://127.0.0.1:${port1}`);
+
+    // 1. Write preference memory via WS command
+    client1.sendCommand("memory.write", {
+      kind: "preference",
+      content: "E2E 用户偏好使用 TypeScript 和中文注释",
+      pinned: true,
+      metadata: { tags: ["e2e"] }
+    });
+    const { frame: writeResp } = await client1.waitForFrame(
+      (f) => f.type === "memory.write_response"
+    );
+    const writtenItem = writeResp.payload?.["item"] as Record<string, unknown>;
+    const memId = String(writtenItem["id"]);
+    expect(memId).toStartWith("mem_");
+
+    // 2. Verify secret rejection over WS
+    const errFromIdx = client1.getFrames().length;
+    client1.sendCommand("memory.write", {
+      kind: "note",
+      content: "bad secret sk-TestSecret1234567890"
+    });
+    const { frame: errResp } = await client1.waitForFrame(
+      (f) => f.type === "memory.error",
+      errFromIdx
+    );
+    expect(errResp.payload?.["code"]).toBe("MEMORY_SECRET_REJECTED");
+
+    // 3. Create first run turn and wait for run.completed
+    const runId = `run_e2e_${Date.now()}`;
+    const turn1FromIdx = client1.getFrames().length;
+    client1.sendCommand("run.create", {
+      run_id: runId,
+      input: [{ type: "text", text: "你好，请介绍一下我的开发偏好" }],
+      privacy_mode: "local_only"
+    });
+
+    await client1.waitForFrame(
+      (f) => f.type === "run.completed" && f.run_id === runId,
+      turn1FromIdx
+    );
+
+    const turn1Frames = client1.getFrames().slice(turn1FromIdx).filter((f) => f.run_id === runId);
+    const turn1Types = turn1Frames.map((f) => f.type);
+    expect(turn1Types).toContain("run.started");
+    expect(turn1Types).toContain("memory.injected");
+    expect(turn1Types).toContain("context.assembled");
+    expect(turn1Types).toContain("model.started");
+    expect(turn1Types).toContain("model.completed");
+    expect(turn1Types).toContain("run.completed");
+
+    const memInjected = turn1Frames.find((f) => f.type === "memory.injected")!;
+    expect(memInjected.payload?.["memory_ids"]).toContain(memId);
+    const firstTraceId = turn1Frames.find((f) => f.type === "run.started")!.trace_id;
+    expect(firstTraceId).toBeString();
+
+    // 4. Cold restart: kill process #1, boot process #2 against same SQLite DB
+    client1.close();
+    proc1.kill();
+    await proc1.exited;
+    proc1 = null;
+
+    const port2 = await getFreePort();
+    proc2 = spawnAgent(port2);
+    await waitForHealth(port2);
+
+    const client2 = await TestWsClient.connect(`ws://127.0.0.1:${port2}`);
+
+    // Verify memory persisted across restart
+    client2.sendCommand("memory.list", {});
+    const { frame: listResp } = await client2.waitForFrame(
+      (f) => f.type === "memory.list_response"
+    );
+    const listedItems = (listResp.payload?.["items"] as Array<Record<string, unknown>>) ?? [];
+    expect(listedItems.some((it) => it["id"] === memId)).toBe(true);
+
+    // 5. Continue the SAME run_id on fresh process #2 -> verifies DB Hydration + larger context tokens
+    const turn2FromIdx = client2.getFrames().length;
+    client2.sendCommand("run.create", {
+      run_id: runId,
+      input: [{ type: "text", text: "你好，基于刚才的对话继续回答" }],
+      privacy_mode: "local_only"
+    });
+    await client2.waitForFrame(
+      (f) => f.type === "run.completed" && f.run_id === runId,
+      turn2FromIdx
+    );
+
+    const turn2Frames = client2.getFrames().slice(turn2FromIdx).filter((f) => f.run_id === runId);
+    const secondTraceId = turn2Frames.find((f) => f.type === "run.started")?.trace_id;
+    expect(secondTraceId).toBeString();
+    expect(secondTraceId).not.toBe(firstTraceId);
+
+    const ctx1 = turn1Frames.find((f) => f.type === "context.assembled")!.payload as Record<
+      string,
+      unknown
+    >;
+    const ctx2 = turn2Frames.find((f) => f.type === "context.assembled")!.payload as Record<
+      string,
+      unknown
+    >;
+    // Turn 2 includes hydrated Turn 1 user + assistant messages, so conversation tokens must grow
+    const conv1 = (ctx1["breakdown"] as Record<string, number>)["conversation"]!;
+    const conv2 = (ctx2["breakdown"] as Record<string, number>)["conversation"]!;
+    expect(conv2).toBeGreaterThan(conv1);
+
+    // 6. Verify events.replay returns complete history across both turns with trace_ids
+    const replayFromIdx = client2.getFrames().length;
+    client2.sendCommand("events.replay", { run_id: runId, from_seq: 1 });
+    await client2.waitForFrame(
+      (f) => f.type === "run.completed" && f.trace_id === secondTraceId,
+      replayFromIdx
+    );
+
+    // 7. Delete memory via WS and verify forgotten
+    client2.sendCommand("memory.delete", { id: memId });
+    const { frame: delResp } = await client2.waitForFrame(
+      (f) => f.type === "memory.delete_response"
+    );
+    expect(delResp.payload?.["ok"]).toBe(true);
+
+    client2.close();
+  }, 20000);
+});

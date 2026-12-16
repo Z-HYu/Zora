@@ -258,4 +258,105 @@ void main() {
     expect(find.textContaining('span: evt_m1'), findsOneWidget);
     expect(find.textContaining('parent: evt_run'), findsOneWidget);
   });
+
+  testWidgets('RunTraceInspector displays context utilization bar, compaction and memory recall',
+      (WidgetTester tester) async {
+    const reducer = EventReducer();
+    var state = const RunTimelineState();
+    for (final e in [
+      ZoraEvent(
+        eventId: 'evt_run',
+        type: 'run.started',
+        runId: 'run_ctx',
+        seq: 1,
+        createdAt: 1000,
+        source: 'system',
+        scope: 'local',
+        traceId: 'tr_ctx_1',
+        payload: {'status': 'running'},
+      ),
+      ZoraEvent(
+        eventId: 'evt_mem',
+        type: 'memory.injected',
+        runId: 'run_ctx',
+        seq: 2,
+        createdAt: 1005,
+        source: 'system',
+        scope: 'local',
+        traceId: 'tr_ctx_1',
+        parentEventId: 'evt_run',
+        payload: {
+          'memory_ids': ['mem_1', 'mem_2'],
+          'kinds': ['preference', 'fact'],
+        },
+      ),
+      ZoraEvent(
+        eventId: 'evt_cmp',
+        type: 'context.compacted',
+        runId: 'run_ctx',
+        seq: 3,
+        createdAt: 1008,
+        source: 'system',
+        scope: 'local',
+        traceId: 'tr_ctx_1',
+        parentEventId: 'evt_run',
+        payload: {
+          'strategy': 'micro',
+          'before_tokens': 24000,
+          'after_tokens': 12000,
+        },
+      ),
+      ZoraEvent(
+        eventId: 'evt_asm',
+        type: 'context.assembled',
+        runId: 'run_ctx',
+        seq: 4,
+        createdAt: 1010,
+        source: 'system',
+        scope: 'local',
+        traceId: 'tr_ctx_1',
+        parentEventId: 'evt_run',
+        payload: {
+          'context_window': 32768,
+          'estimated_tokens': 23000,
+          'utilization': 0.7019,
+        },
+      ),
+    ]) {
+      state = reducer.reduceTimeline(state, e) ?? state;
+    }
+
+    final summary = buildRunTrace(state);
+    expect(summary.contextTokens, 23000);
+    expect(summary.contextWindow, 32768);
+    expect(summary.compactionCount, 1);
+    expect(summary.injectedMemoryCount, 2);
+
+    await tester.pumpWidget(
+      ShadApp(
+        theme: ZoraTheme.lightTheme,
+        darkTheme: ZoraTheme.darkTheme,
+        home: Scaffold(
+          body: SizedBox(
+            width: 280,
+            height: 700,
+            child: RunTraceInspector(
+              runId: 'run_ctx',
+              timelineState: state,
+              onClose: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('Context 23k / 33k'), findsOneWidget);
+    expect(find.text('70%'), findsOneWidget);
+    expect(find.text('记忆命中 2'), findsOneWidget);
+    expect(find.text('压缩 1 次'), findsOneWidget);
+    expect(find.text('Memory Recalled (2)'), findsOneWidget);
+    expect(find.text('Context · micro'), findsOneWidget);
+  });
 }

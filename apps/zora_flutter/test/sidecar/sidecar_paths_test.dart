@@ -32,4 +32,19 @@ void main() {
       'a${Platform.pathSeparator}b${Platform.pathSeparator}c',
     );
   });
+
+  test('zora paths split app-level under .zora and user-level under users/<id>', () {
+    final home = zoraHomeDir();
+    final userId = zoraUserId();
+    expect(home, isNotEmpty);
+    expect(userId, isNotEmpty);
+    expect(zoraStateDir(), joinPath([home, 'state']));
+    expect(zoraLogDir(), joinPath([home, 'logs']));
+    expect(agentLockPath(), joinPath([home, 'state', 'agent.lock']));
+    expect(zoraUsersRootDir(), joinPath([home, 'users']));
+    expect(zoraUserDir(), joinPath([home, 'users', userId]));
+    expect(zoraDataDir(), joinPath([home, 'users', userId, 'data']));
+    expect(zoraUserId('..'), 'default');
+    expect(zoraUserId('alice/bob'), 'alice_bob');
+  });
 }

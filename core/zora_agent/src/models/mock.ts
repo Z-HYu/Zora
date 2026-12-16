@@ -17,6 +17,7 @@ function hasToolResult(request: ModelRequest): boolean {
   return request.messages.some(
     (m) =>
       typeof m.content === "string" &&
+      !m.content.startsWith("<memory_context") &&
       (m.content.includes("[tool_result") || m.content.startsWith("Recent observations:"))
   );
 }

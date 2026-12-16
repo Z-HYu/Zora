@@ -4,7 +4,8 @@ import {
   toolCallRepository,
   approvalRepository,
   skillRepository,
-  runRepository
+  runRepository,
+  runSummaryRepository
 } from "../database/repository";
 import { modelRouter } from "../models/router";
 import { policyEngine } from "../policies/engine";
@@ -17,8 +18,11 @@ import {
   getKillAbortSignal,
   isKillSwitchEngaged
 } from "../security";
+import { memoryStore } from "../memory/store";
+import { logger } from "../host/logger";
+import { offloadLargeToolOutput } from "./artifacts";
 import { checkBudgets } from "./budgets";
-import { contextBuilder } from "./context";
+import { contextBuilder, type ModelContext } from "./context";
 import type { ModelMessage } from "../models/types";
 import type { ZoraEvent, ZoraEventType } from "../events/protocol";
 import type { EventBus } from "./events";
@@ -198,7 +202,10 @@ export class AgentRunner {
         "system"
       );
     } catch (err) {
-      console.error("Skill match failed:", err);
+      logger.error("skills", "Skill match failed", {
+        runId: state.id,
+        error: err instanceof Error ? err.message : String(err)
+      });
     }
   }
 
@@ -284,9 +291,10 @@ export class AgentRunner {
         "system",
         routeStartEvt.event_id
       );
-      console.log(
-        `[runner] route run=${runId} → ${route.complexity} (${route.source}: ${route.reason})`
-      );
+      logger.info("runner", `route run=${runId} -> ${route.complexity}`, {
+        source: route.source,
+        reason: route.reason
+      });
       if (policy.complexity === "simple") {
         await this.executeDirectAnswer(runId, policy);
         return;
@@ -334,7 +342,7 @@ export class AgentRunner {
 
       // After first tool, stay complex
       policy = buildInferencePolicy("complex", modelRouter.getCapability(state.modelId));
-      const context = contextBuilder.build(state, policy);
+      const context = await this.assembleContextWithTelemetry(state, policy, false);
       runStore.incrementModelCalls(runId);
 
       const modelResult = await this.streamAssistant(runId, context.messages, policy);
@@ -397,13 +405,15 @@ export class AgentRunner {
       }
       const parsed = parseModelRouteJson(text);
       if (parsed) {
-        console.log(
-          `[runner] L2 route → ${parsed.complexity} (${parsed.reason})`
-        );
+        logger.info("runner", `L2 route -> ${parsed.complexity}`, {
+          reason: parsed.reason
+        });
       }
       return parsed;
     } catch (err) {
-      console.warn("[runner] L2 model route failed:", err);
+      logger.warn("runner", "L2 model route failed", {
+        error: err instanceof Error ? err.message : String(err)
+      });
       return null;
     }
   }
@@ -434,9 +444,9 @@ export class AgentRunner {
     }
 
     runStore.incrementSteps(runId);
-    runStore.incrementModelCalls(runId);
     state = runStore.require(runId);
-    const context = contextBuilder.buildSimple(state, policy);
+    const context = await this.assembleContextWithTelemetry(state, policy, true);
+    runStore.incrementModelCalls(runId);
     const modelResult = await this.streamAssistant(runId, context.messages, policy);
     if (modelResult.kind === "failed") return;
     if (modelResult.kind === "paused") return;
@@ -681,7 +691,7 @@ export class AgentRunner {
         return { kind: "paused" };
       }
       const message = err instanceof Error ? err.message : "Model inference failed";
-      console.error(`[runner] model error run=${runId}:`, message);
+      logger.error("runner", `Model error run=${runId}`, { error: message });
       await closeReasoning();
       await this.emit(
         state,
@@ -905,14 +915,22 @@ export class AgentRunner {
         "tool",
         toolStartEvt.event_id
       );
-      const summary = truncate(dispatch.result);
+      const offload = offloadLargeToolOutput(
+        runId,
+        toolCall.id,
+        toolCall.toolName,
+        dispatch.result
+      );
+      const summary = offload.offloaded ? offload.summary : truncate(dispatch.result);
       const obs: Observation = {
         id: newId("obs"),
         kind: "tool_result",
         toolCallId: toolCall.id,
         toolName: toolCall.toolName,
         summary,
-        data: dispatch.result,
+        data: offload.offloaded
+          ? { offloaded: true, path: offload.artifactRelPath, lines: offload.totalLines }
+          : dispatch.result,
         createdAt: Date.now()
       };
       runStore.addObservation(runId, obs);
@@ -1038,9 +1056,87 @@ export class AgentRunner {
     await this.executeRun(runId);
   }
 
-  private async completeRun(runId: string, _finalText: string): Promise<void> {
+  private async assembleContextWithTelemetry(
+    state: RunState,
+    policy: InferencePolicy,
+    simple: boolean
+  ): Promise<ModelContext> {
+    const backend = modelRouter.getBackend(state.modelId);
+    const contextWindow =
+      state.contextWindow ?? modelRouter.getContextWindow(state.modelId);
+    const isCloudModel = modelRouter.isCloudBackend(backend);
+
+    const context = simple
+      ? contextBuilder.buildSimple(state, policy, { contextWindow, isCloudModel })
+      : contextBuilder.build(state, policy, { contextWindow, isCloudModel });
+
+    const { budget } = context;
+
+    if (budget.compaction.compacted) {
+      if (budget.compaction.summary) {
+        runStore.update(state.id, { compactionSummary: budget.compaction.summary });
+        runSummaryRepository.saveSummary({
+          id: newId("sum"),
+          runId: state.id,
+          summary: budget.compaction.summary,
+          compactedUpToMessageId: budget.compaction.summary.compactedUpToMessageId,
+          messageCount: budget.compaction.summary.messageCount,
+          beforeTokens: budget.compaction.beforeTokens,
+          afterTokens: budget.compaction.afterTokens
+        });
+      }
+      await this.emit(
+        state,
+        "context.compacted",
+        {
+          strategy: budget.compaction.strategy,
+          before_tokens: budget.compaction.beforeTokens,
+          after_tokens: budget.compaction.afterTokens,
+          dropped_messages: budget.compaction.droppedCount
+        },
+        "system"
+      );
+      logger.info("context", `Context compacted for run=${state.id}`, {
+        strategy: budget.compaction.strategy,
+        beforeTokens: budget.compaction.beforeTokens,
+        afterTokens: budget.compaction.afterTokens,
+        droppedMessages: budget.compaction.droppedCount
+      });
+    }
+
+    if (budget.injectedMemoryIds.length > 0 && state.counters.modelCalls === 0) {
+      await this.emit(
+        state,
+        "memory.injected",
+        {
+          memory_ids: budget.injectedMemoryIds,
+          kinds: budget.injectedMemoryKinds,
+          tokens: budget.breakdown.memory
+        },
+        "system"
+      );
+    }
+
+    await this.emit(
+      state,
+      "context.assembled",
+      {
+        context_window: budget.contextWindow,
+        estimated_tokens: budget.estimatedTokens,
+        utilization: budget.utilization,
+        breakdown: budget.breakdown,
+        injected_memory_count: budget.injectedMemoryIds.length
+      },
+      "system"
+    );
+
+    return context;
+  }
+
+  private async completeRun(runId: string, finalText: string): Promise<void> {
     const state = runStore.setStatus(runId, "completed");
     this.completeSkill(state, "completed");
+    this.recordEpisodeIfWorthy(state, finalText);
     await this.emit(
       state,
       "run.completed",
@@ -1050,6 +1146,40 @@ export class AgentRunner {
       },
       "system"
     );
+  }
+
+  private recordEpisodeIfWorthy(state: RunState, finalText: string): void {
+    // Minimal-write principle: only write episodic summary when tools were executed
+    if (state.counters.toolCalls === 0) return;
+    const firstUser = state.messages.find((m) => m.role === "user")?.content?.trim() ?? "";
+    if (!firstUser || !finalText.trim()) return;
+    try {
+      const toolsUsed = Array.from(
+        new Set(
+          state.observations
+            .map((o) => o.toolName)
+            .filter((n): n is string => Boolean(n))
+        )
+      );
+      const cleanFinal = finalText
+        .replace(/\[tool_result[^\]]*\][\s\S]*/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 180);
+      const episodeSummary = `任务「${firstUser.slice(0, 80)}」使用工具 [${toolsUsed.join(", ")}] 完成${cleanFinal ? `：${cleanFinal}` : ""}`;
+      memoryStore.write({
+        kind: "episode",
+        content: episodeSummary,
+        summary: episodeSummary,
+        source: "agent",
+        scope: "device",
+        privacyClass: "private",
+        ttlMs: 60 * 24 * 60 * 60 * 1000,
+        metadata: { runId: state.id, tools: toolsUsed }
+      });
+    } catch {
+      // Never fail a completed run if episode memory write hits a safety guard
+    }
   }
 
   private async failRun(runId: string, error: string): Promise<void> {

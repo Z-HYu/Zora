@@ -1,6 +1,7 @@
 import type { Tool } from "./types";
 import { FileReadTool } from "./fileRead";
 import { FileWriteTool } from "./fileWrite";
+import { MemoryDeleteTool, MemorySearchTool, MemoryWriteTool } from "./memoryTools";
 import { ScreenCaptureTool } from "./screenCapture";
 import { ShellRunTool } from "./shellRun";
 
@@ -13,6 +14,9 @@ export class ToolRegistry {
     this.register(new FileWriteTool());
     this.register(new ShellRunTool());
     this.register(new ScreenCaptureTool());
+    this.register(new MemorySearchTool());
+    this.register(new MemoryWriteTool());
+    this.register(new MemoryDeleteTool());
   }
 
   static getInstance(): ToolRegistry {

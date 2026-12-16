@@ -14,7 +14,7 @@ import type {
 export class WindowsAutomationAdapter implements AutomationAdapter {
   readonly platform = "win32";
 
-  constructor(private outputDir = path.join(zoraPaths.cache, "captures")) {}
+  constructor(private outputDir = zoraPaths.captures) {}
 
   async captureScreen(_input?: ScreenCaptureInput): Promise<ScreenCaptureResult> {
     fs.mkdirSync(this.outputDir, { recursive: true });

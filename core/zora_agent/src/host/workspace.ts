@@ -30,7 +30,7 @@ function defaultWorkspaceRoot(): string {
   const repo = detectMonorepoRoot();
   if (repo) return repo;
 
-  return path.join(zoraPaths.data, "workspace");
+  return zoraPaths.workspace;
 }
 
 export function getWorkspaceRoot(): string {

@@ -25,7 +25,7 @@ export function setIdentityDir(dir: string | null): void {
 }
 
 export function getIdentityDir(): string {
-  return overrideDir ?? zoraPaths.data;
+  return overrideDir ?? zoraPaths.state;
 }
 
 function identityPath(): string {

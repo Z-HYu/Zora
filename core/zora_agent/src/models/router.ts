@@ -291,6 +291,25 @@ export const modelRouter = {
     db.delete(modelEndpoints).where(eq(modelEndpoints.id, id)).run();
   },
 
+  getContextWindow(id?: string): number {
+    const DEFAULT_WINDOW = 32768;
+    if (!id || id === "mock-backend") return DEFAULT_WINDOW;
+    const row = db.select().from(modelEndpoints).where(eq(modelEndpoints.id, id)).all()[0];
+    if (row?.contextWindow && row.contextWindow > 0) return row.contextWindow;
+    const model = (row?.modelId ?? "").toLowerCase();
+    if (model.includes("gemini-2") || model.includes("gemini-1.5")) return 128000;
+    if (model.includes("claude")) return 128000;
+    if (model.includes("gpt-4o") || model.includes("gpt-4.1") || model.includes("deepseek")) {
+      return 64000;
+    }
+    return DEFAULT_WINDOW;
+  },
+
+  isCloudBackend(backend: ModelBackend): boolean {
+    if (backend.type === "mock") return false;
+    return true;
+  },
+
   validatePrivacyPolicy(backend: ModelBackend, privacyMode: string): boolean {
     if (privacyMode === "local_only") {
       if (backend.type === "openai-compatible") {

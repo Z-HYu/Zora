@@ -1,6 +1,16 @@
 import db from "./db";
 import { eq, and, gte, asc, desc } from "drizzle-orm";
-import { runs, messages, eventLog, auditEvents, toolCalls, approvals, skills, skillActivations } from "./schema";
+import {
+  runs,
+  messages,
+  eventLog,
+  auditEvents,
+  toolCalls,
+  approvals,
+  skills,
+  skillActivations,
+  runSummaries
+} from "./schema";
 import {
   EventScopeSchema,
   EventSourceSchema,
@@ -66,7 +76,7 @@ export const runRepository = {
     }));
   },
 
-  /** Delete run and related rows (messages, events, tools, approvals, skill activations). */
+  /** Delete run and related rows (messages, events, tools, approvals, skill activations, summaries). */
   deleteRun(id: string): boolean {
     const existing = db.select().from(runs).where(eq(runs.id, id)).all();
     if (existing.length === 0) return false;
@@ -75,8 +85,24 @@ export const runRepository = {
     db.delete(toolCalls).where(eq(toolCalls.runId, id)).run();
     db.delete(approvals).where(eq(approvals.runId, id)).run();
     db.delete(skillActivations).where(eq(skillActivations.runId, id)).run();
+    db.delete(runSummaries).where(eq(runSummaries.runId, id)).run();
     db.delete(runs).where(eq(runs.id, id)).run();
     return true;
+  },
+
+  getRun(id: string) {
+    const r = db.select().from(runs).where(eq(runs.id, id)).all()[0];
+    if (!r) return null;
+    return {
+      id: r.id,
+      deviceId: r.deviceId,
+      status: r.status,
+      title: r.title,
+      input: JSON.parse(r.inputJson),
+      modelId: r.modelId,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt
+    };
   }
 };
 
@@ -97,6 +123,85 @@ export const messageRepository = {
       }
     })
     .run();
+  },
+
+  getMessagesForRun(runId: string) {
+    const rows = db
+      .select()
+      .from(messages)
+      .where(eq(messages.runId, runId))
+      .orderBy(asc(messages.createdAt))
+      .all();
+    return rows.map((r) => {
+      let parsed: any;
+      try {
+        parsed = JSON.parse(r.contentJson);
+      } catch {
+        parsed = { text: r.contentJson };
+      }
+      const text =
+        typeof parsed === "string"
+          ? parsed
+          : typeof parsed?.text === "string"
+            ? parsed.text
+            : JSON.stringify(parsed ?? "");
+      return {
+        id: r.id,
+        role: (r.role === "assistant" || r.role === "tool" || r.role === "system"
+          ? r.role
+          : "user") as "system" | "user" | "assistant" | "tool",
+        content: text,
+        toolCallId: typeof parsed?.tool_call_id === "string" ? parsed.tool_call_id : undefined,
+        toolName: typeof parsed?.tool_name === "string" ? parsed.tool_name : undefined,
+        createdAt: r.createdAt
+      };
+    });
+  }
+};
+
+export const runSummaryRepository = {
+  saveSummary(input: {
+    id: string;
+    runId: string;
+    summary: unknown;
+    compactedUpToMessageId?: string;
+    messageCount: number;
+    beforeTokens: number;
+    afterTokens: number;
+  }) {
+    db.insert(runSummaries)
+      .values({
+        id: input.id,
+        runId: input.runId,
+        summaryJson: JSON.stringify(input.summary),
+        compactedUpToMessageId: input.compactedUpToMessageId ?? null,
+        messageCount: input.messageCount,
+        beforeTokens: input.beforeTokens,
+        afterTokens: input.afterTokens,
+        createdAt: Date.now()
+      })
+      .run();
+  },
+
+  getLatestSummary(runId: string) {
+    const row = db
+      .select()
+      .from(runSummaries)
+      .where(eq(runSummaries.runId, runId))
+      .orderBy(desc(runSummaries.createdAt))
+      .limit(1)
+      .all()[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      runId: row.runId,
+      summary: JSON.parse(row.summaryJson),
+      compactedUpToMessageId: row.compactedUpToMessageId ?? undefined,
+      messageCount: row.messageCount,
+      beforeTokens: row.beforeTokens,
+      afterTokens: row.afterTokens,
+      createdAt: row.createdAt
+    };
   }
 };
 

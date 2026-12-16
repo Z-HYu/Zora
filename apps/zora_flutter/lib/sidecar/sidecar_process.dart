@@ -62,9 +62,17 @@ Future<SidecarProcess> spawnAgentSidecar({
     ...?extraEnv,
   };
 
-  final logDir = joinPath([zoraDataDir(), 'Logs']);
+  final logDir = zoraLogDir();
   Directory(logDir).createSync(recursive: true);
   final logFile = File(joinPath([logDir, 'sidecar.log']));
+  // Rotate sidecar.log once it reaches 5 MB so it never grows unbounded.
+  if (logFile.existsSync() && logFile.lengthSync() >= 5 * 1024 * 1024) {
+    final backup = File(joinPath([logDir, 'sidecar.log.1']));
+    if (backup.existsSync()) {
+      backup.deleteSync();
+    }
+    logFile.renameSync(backup.path);
+  }
   final log = logFile.openWrite(mode: FileMode.append);
 
   if (kDebugMode) {

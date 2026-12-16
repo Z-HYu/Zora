@@ -10,6 +10,8 @@ enum TraceSpanKind {
   run,
   step,
   skill,
+  context,
+  memory,
   model,
   reasoning,
   tool,
@@ -63,6 +65,12 @@ class RunTraceSummary {
   final int eventCount;
   final int windowStartAt;
   final int windowEndAt;
+  final int? contextTokens;
+  final int? contextWindow;
+  final double? contextUtilization;
+  final int compactionCount;
+  final int injectedMemoryCount;
+  final List<String> injectedMemoryIds;
   final List<TraceSpan> spans;
 
   const RunTraceSummary({
@@ -74,6 +82,12 @@ class RunTraceSummary {
     required this.eventCount,
     required this.windowStartAt,
     required this.windowEndAt,
+    this.contextTokens,
+    this.contextWindow,
+    this.contextUtilization,
+    this.compactionCount = 0,
+    this.injectedMemoryCount = 0,
+    this.injectedMemoryIds = const [],
     required this.spans,
   });
 
@@ -160,6 +174,11 @@ RunTraceSummary buildRunTrace(RunTimelineState state) {
     ..sort((a, b) => a.seq.compareTo(b.seq));
 
   String? latestTraceId;
+  int? contextTokens;
+  int? contextWindow;
+  double? contextUtilization;
+  int compactionCount = 0;
+  final injectedMemoryIds = <String>[];
   final spans = <_SpanAcc>[];
   final byKey = <String, _SpanAcc>{};
   final byEventId = <String, _SpanAcc>{};
@@ -515,6 +534,64 @@ RunTraceSummary buildRunTrace(RunTimelineState state) {
           ..mergePayload(p);
         register('sec_${e.eventId}', acc, e.eventId);
         break;
+
+      case 'context.assembled':
+        contextTokens = _asInt(p['estimated_tokens']) ?? contextTokens;
+        contextWindow = _asInt(p['context_window']) ?? contextWindow;
+        final utilRaw = p['utilization'];
+        if (utilRaw is num) {
+          contextUtilization = utilRaw.toDouble().clamp(0.0, 1.0);
+        }
+        break;
+
+      case 'context.compacted':
+        compactionCount += 1;
+        final beforeTok = _asInt(p['before_tokens']) ?? 0;
+        final afterTok = _asInt(p['after_tokens']) ?? 0;
+        final strat = p['strategy']?.toString() ?? 'compacted';
+        final acc = _SpanAcc(
+          id: e.eventId,
+          parentId: e.parentEventId ?? activeRunSpan?.id,
+          traceId: e.traceId,
+          kind: TraceSpanKind.context,
+          name: 'Context · $strat',
+          detail: '$beforeTok → $afterTok tok',
+          status: TraceSpanStatus.ok,
+          startAt: e.createdAt,
+          depth: 1,
+        )
+          ..endAt = e.createdAt
+          ..durationMs = 0
+          ..mergePayload(p);
+        register('ctx_${e.eventId}', acc, e.eventId);
+        break;
+
+      case 'memory.injected':
+        final rawIds = p['memory_ids'];
+        final ids = rawIds is List
+            ? rawIds.map((x) => x.toString()).where((s) => s.isNotEmpty).toList()
+            : const <String>[];
+        for (final id in ids) {
+          if (!injectedMemoryIds.contains(id)) {
+            injectedMemoryIds.add(id);
+          }
+        }
+        final acc = _SpanAcc(
+          id: e.eventId,
+          parentId: e.parentEventId ?? activeRunSpan?.id,
+          traceId: e.traceId,
+          kind: TraceSpanKind.memory,
+          name: 'Memory Recalled (${ids.length})',
+          detail: ids.take(3).join(', '),
+          status: TraceSpanStatus.ok,
+          startAt: e.createdAt,
+          depth: 1,
+        )
+          ..endAt = e.createdAt
+          ..durationMs = 0
+          ..mergePayload(p);
+        register('mem_${e.eventId}', acc, e.eventId);
+        break;
     }
   }
 
@@ -545,6 +622,12 @@ RunTraceSummary buildRunTrace(RunTimelineState state) {
     eventCount: ordered.length,
     windowStartAt: minStart,
     windowEndAt: maxEnd > minStart ? maxEnd : minStart + 1,
+    contextTokens: contextTokens,
+    contextWindow: contextWindow,
+    contextUtilization: contextUtilization,
+    compactionCount: compactionCount,
+    injectedMemoryCount: injectedMemoryIds.length,
+    injectedMemoryIds: List<String>.unmodifiable(injectedMemoryIds),
     spans: built,
   );
 }

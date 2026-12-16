@@ -1,4 +1,5 @@
 import type { ContentPart, PrivacyMode } from "../events/protocol";
+import type { CompactionSummary } from "./compactor";
 
 export type RunStatus =
   | "pending"
@@ -88,6 +89,10 @@ export interface RunState {
   traceId?: string;
   /** Event ID of the current turn's root `run.started` event. */
   rootEventId?: string;
+  /** Latest rolling compaction summary persisted for this run. */
+  compactionSummary?: CompactionSummary;
+  /** Optional context window override (useful for tests or per-model sizing). */
+  contextWindow?: number;
   budgets: RunBudgets;
   counters: RunCounters;
   error?: string;

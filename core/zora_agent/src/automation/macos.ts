@@ -11,7 +11,7 @@ import type {
 export class MacosAutomationAdapter implements AutomationAdapter {
   readonly platform = "darwin";
 
-  constructor(private outputDir = path.join(zoraPaths.cache, "captures")) {}
+  constructor(private outputDir = zoraPaths.captures) {}
 
   async captureScreen(_input?: ScreenCaptureInput): Promise<ScreenCaptureResult> {
     fs.mkdirSync(this.outputDir, { recursive: true });

@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, real, index } from "drizzle-orm/sqlite-core";
 
 export const runs = sqliteTable('runs', {
   id: text('id').primaryKey(),
@@ -81,7 +81,46 @@ export const modelEndpoints = sqliteTable('model_endpoints', {
   thinkingControl: text('thinking_control').notNull().default('none'),
   thinkingOffValue: text('thinking_off_value'),
   defaultThinking: text('default_thinking').notNull().default('off'),
+  contextWindow: integer('context_window'),
 });
+
+export const runSummaries = sqliteTable('run_summaries', {
+  id: text('id').primaryKey(),
+  runId: text('run_id').notNull().references(() => runs.id),
+  summaryJson: text('summary_json').notNull(),
+  compactedUpToMessageId: text('compacted_up_to_message_id'),
+  messageCount: integer('message_count').notNull(),
+  beforeTokens: integer('before_tokens').notNull(),
+  afterTokens: integer('after_tokens').notNull(),
+  createdAt: integer('created_at').notNull(),
+}, (table) => [
+  index('idx_run_summaries_run').on(table.runId, table.createdAt)
+]);
+
+export const memories = sqliteTable('memories', {
+  id: text('id').primaryKey(),
+  kind: text('kind').notNull(),
+  source: text('source').notNull(),
+  scope: text('scope').notNull().default('device'),
+  content: text('content').notNull(),
+  summary: text('summary'),
+  contentHash: text('content_hash').notNull(),
+  metadataJson: text('metadata_json').notNull(),
+  privacyClass: text('privacy_class').notNull().default('private'),
+  pinned: integer('pinned').notNull().default(0),
+  confidence: real('confidence').notNull().default(1.0),
+  accessCount: integer('access_count').notNull().default(0),
+  scoreBoost: real('score_boost').notNull().default(0),
+  ttlMs: integer('ttl_ms'),
+  expiresAt: integer('expires_at'),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+  deletedAt: integer('deleted_at'),
+}, (table) => [
+  index('idx_memories_kind').on(table.kind),
+  index('idx_memories_hash').on(table.kind, table.contentHash),
+  index('idx_memories_expires').on(table.expiresAt)
+]);
 
 export const skills = sqliteTable('skills', {
   id: text('id').primaryKey(),

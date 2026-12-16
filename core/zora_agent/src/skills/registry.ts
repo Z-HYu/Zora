@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { zoraPaths } from "../host";
+import { logger, zoraPaths } from "../host";
 import { skillRepository } from "../database/repository";
 
 export interface SkillMetadata {
@@ -48,19 +48,21 @@ export class SkillRegistry {
       scanPaths.push(devSkillsPath);
     }
 
-    // 2. User local AppData directory path (runtime custom installations)
-    const userSkillsPath = path.join(zoraPaths.data, "skills");
+    // 2. User unified ~/.zora/skills directory (runtime custom installations)
+    const userSkillsPath = zoraPaths.skills;
     if (fs.existsSync(userSkillsPath)) {
       scanPaths.push(userSkillsPath);
     } else {
       try {
         fs.mkdirSync(userSkillsPath, { recursive: true });
       } catch (e) {
-        console.error("Failed to create user skills directory:", e);
+        logger.error("skills", "Failed to create user skills directory", {
+          error: e instanceof Error ? e.message : String(e)
+        });
       }
     }
 
-    console.log(`Scanning skills in paths: ${scanPaths.join(", ")}`);
+    logger.info("skills", "Scanning skill directories", { paths: scanPaths });
 
     for (const basePath of scanPaths) {
       try {
@@ -72,7 +74,9 @@ export class SkillRegistry {
           }
         }
       } catch (err) {
-        console.error(`Error scanning path ${basePath}:`, err);
+        logger.error("skills", `Error scanning path ${basePath}`, {
+          error: err instanceof Error ? err.message : String(err)
+        });
       }
     }
   }
@@ -89,7 +93,7 @@ export class SkillRegistry {
 
       // Basic validation
       if (!metadata.id || !metadata.name || !metadata.version) {
-        console.error(`Invalid skill metadata in ${jsonPath}`);
+        logger.error("skills", `Invalid skill metadata in ${jsonPath}`);
         return;
       }
 
@@ -124,9 +128,14 @@ export class SkillRegistry {
         enabled
       });
 
-      console.log(`Loaded skill: ${metadata.name} (v${metadata.version}) [Enabled: ${enabled}]`);
+      logger.info("skills", `Loaded skill ${metadata.name} v${metadata.version}`, {
+        id: metadata.id,
+        enabled
+      });
     } catch (err) {
-      console.error(`Failed to load skill from ${dirPath}:`, err);
+      logger.error("skills", `Failed to load skill from ${dirPath}`, {
+        error: err instanceof Error ? err.message : String(err)
+      });
     }
   }
 

@@ -11,7 +11,17 @@
  * policy, or skill matching in this folder.
  */
 
-export { getAppPaths, zoraPaths, type AppPaths } from "./paths";
+export {
+  DEFAULT_USER_ID,
+  getAppPaths,
+  getLegacyAppPaths,
+  getZoraHome,
+  getZoraUserId,
+  migrateLegacyZoraData,
+  zoraPaths,
+  type AppPaths,
+  type LegacyAppPaths
+} from "./paths";
 export {
   getWorkspaceRoot,
   setWorkspaceRoot,
@@ -45,3 +55,10 @@ export {
   currentLock,
   type AgentLock
 } from "./lock";
+export {
+  FileLogger,
+  createLogger,
+  logger,
+  type LogLevel,
+  type LoggerOptions
+} from "./logger";

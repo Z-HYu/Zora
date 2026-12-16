@@ -1,5 +1,10 @@
 import type { ContentPart, PrivacyMode } from "../events/protocol";
-import { runRepository } from "../database/repository";
+import {
+  messageRepository,
+  runRepository,
+  runSummaryRepository
+} from "../database/repository";
+import type { CompactionSummary } from "./compactor";
 import {
   DEFAULT_BUDGETS,
   createDefaultCounters,
@@ -22,6 +27,7 @@ export interface CreateRunInput {
   privacyMode?: PrivacyMode;
   modelId?: string;
   title?: string;
+  contextWindow?: number;
   budgets?: Partial<RunBudgets>;
 }
 
@@ -40,7 +46,10 @@ export class RunStore {
       if (title.length > 30) title = title.substring(0, 28) + "...";
     }
 
-    const existing = this.runs.get(id);
+    let existing = this.runs.get(id);
+    if (!existing && input.runId) {
+      existing = this.hydrateFromDb(id) ?? undefined;
+    }
     if (existing) {
       // Continue conversation on existing run
       const userMsg: AgentMessage = {
@@ -57,6 +66,7 @@ export class RunStore {
       existing.pendingApprovalId = undefined;
       existing.pendingToolCall = undefined;
       if (input.modelId !== undefined) existing.modelId = input.modelId;
+      if (input.contextWindow !== undefined) existing.contextWindow = input.contextWindow;
       if (input.remote === true) existing.remote = true;
       // Reset step counters and turn trace context for a new user turn but keep history
       existing.counters.steps = 0;
@@ -96,6 +106,7 @@ export class RunStore {
       observations: [],
       privacyMode: input.privacyMode ?? "local_only",
       modelId: input.modelId,
+      contextWindow: input.contextWindow,
       budgets: { ...DEFAULT_BUDGETS, ...input.budgets },
       counters: createDefaultCounters(now),
       title,
@@ -199,6 +210,48 @@ export class RunStore {
     state.pendingApprovalId = undefined;
     state.pendingToolCall = undefined;
     state.updatedAt = Date.now();
+    return state;
+  }
+
+  /** Hydrates an existing run from SQLite into memory (eliminates cold-restart amnesia). */
+  hydrateFromDb(runId: string): RunState | null {
+    const row = runRepository.getRun(runId);
+    if (!row) return null;
+
+    const dbMessages = messageRepository.getMessagesForRun(runId);
+    const latestSummary = runSummaryRepository.getLatestSummary(runId);
+    const summary = latestSummary?.summary as CompactionSummary | undefined;
+
+    // If a compaction summary exists, drop already-compacted messages so context stays lean
+    let hydratedMessages = dbMessages;
+    if (summary?.compactedUpToMessageId) {
+      const idx = dbMessages.findIndex((m) => m.id === summary.compactedUpToMessageId);
+      if (idx >= 0) {
+        hydratedMessages = dbMessages.slice(idx + 1);
+      }
+    }
+
+    const state: RunState = {
+      id: row.id,
+      threadId: newId("thread"),
+      userId: "user_local",
+      deviceId: row.deviceId,
+      remote: false,
+      status: (row.status as RunStatus) || "completed",
+      input: Array.isArray(row.input) ? row.input : [],
+      messages: hydratedMessages,
+      observations: [],
+      privacyMode: "local_only",
+      modelId: row.modelId ?? undefined,
+      compactionSummary: summary,
+      budgets: { ...DEFAULT_BUDGETS },
+      counters: createDefaultCounters(row.createdAt),
+      title: row.title ?? undefined,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt
+    };
+
+    this.runs.set(runId, state);
     return state;
   }
 

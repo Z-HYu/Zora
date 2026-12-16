@@ -12,7 +12,7 @@ export interface AgentLock {
 }
 
 export function lockFilePath(): string {
-  return path.join(zoraPaths.data, "agent.lock");
+  return path.join(zoraPaths.state, "agent.lock");
 }
 
 export function lockUrl(hostname: string, port: number): string {
