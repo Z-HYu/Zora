@@ -1,4 +1,5 @@
 import { deniedOutcome, dispatchOutcome, type ToolOutcome } from "./toolOutcome";
+import { sqlite } from "../database/db";
 import {
   auditRepository,
   messageRepository,
@@ -22,8 +23,8 @@ import {
 import { memoryStore } from "../memory/store";
 import { logger } from "../host/logger";
 import { checkBudgets } from "./budgets";
+import { isLlmCompactionEnabled, summarizeBatchWithLlm } from "./llmCompactor";
 import {
-  ConstraintRestoreError,
   ContextBudgetExceededError,
   contextBuilder,
   type ModelContext
@@ -50,6 +51,8 @@ export interface RunnerOptions {
   events: EventBus;
   /** Artificial pacing between events for UI (ms). 0 in tests. */
   eventDelayMs?: number;
+  /** Optional explicit switch for LLM rolling semantic compaction (default: off unless env/run enables). */
+  enableLlmCompaction?: boolean;
 }
 
 class RunPausedError extends Error {}
@@ -98,8 +101,33 @@ export class AgentRunner {
   }
 
   cancelRun(runId: string): RunState {
-    const state = runStore.setStatus(runId, "cancelled");
-    return state;
+    const existing = runStore.require(runId);
+    sqlite.transaction(() => {
+      if (existing.pendingApprovalId) {
+        approvalRepository.resolveApproval(existing.pendingApprovalId, "cancelled");
+      }
+      if (existing.pendingToolCall) {
+        toolCallRepository.completeToolCall(
+          existing.pendingToolCall.id,
+          { error: "Run cancelled." },
+          "cancelled"
+        );
+      }
+      if (existing.approvedToolCall) {
+        toolCallRepository.completeToolCall(
+          existing.approvedToolCall.id,
+          { error: "Run cancelled." },
+          "cancelled"
+        );
+      }
+      runRepository.updateRunStatus(runId, "cancelled");
+    })();
+    return runStore.update(runId, {
+      status: "cancelled",
+      pendingApprovalId: undefined,
+      pendingToolCall: undefined,
+      approvedToolCall: undefined
+    });
   }
 
   pauseRun(runId: string): RunState {
@@ -246,6 +274,20 @@ export class AgentRunner {
       }
     } else {
       await this.emit(state, "run.status_changed", { status: "running" }, "system");
+    }
+
+    // Resume any tool call approved right before a pause without re-requesting approval.
+    state = runStore.require(runId);
+    if (state.approvedToolCall && state.status === "running") {
+      const approvedCall = state.approvedToolCall;
+      runStore.update(runId, { approvedToolCall: undefined });
+      await this.executeToolAndRecord(runId, approvedCall);
+      state = runStore.require(runId);
+      if (state.status === "cancelled") {
+        await this.emit(state, "run.cancelled", { status: "cancelled" }, "system");
+        return;
+      }
+      if (state.status !== "running") return;
     }
 
     // Route simple → direct answer; complex → ReAct (skip mid-loop resume).
@@ -839,27 +881,64 @@ export class AgentRunner {
     const fields = { tool_call_id: call.id, tool_name: call.toolName };
     const messageId = newId("msg");
 
-    toolCallRepository.completeToolCall(call.id, result, status);
-    messageRepository.addMessage(messageId, state.id, "tool", {
-      ...fields, text: summary, tool_status: status
-    });
-    runStore.addObservation(state.id, {
-      ...metadata, id: newId("obs"), kind, summary, data: outcome.observationData ?? result
-    });
-    runStore.addMessage(state.id, {
-      ...metadata, id: messageId, role: "tool", content: summary, toolStatus: status
-    });
-    await this.emit(
-      state,
-      `tool.${status}`,
-      { ...fields, duration_ms: durationMs, result, reason },
-      userDenied ? "system" : "tool",
-      parentEventId
-    );
+    try {
+      await this.emit(
+        state,
+        `tool.${status}`,
+        { ...fields, duration_ms: durationMs, result, reason },
+        userDenied ? "system" : "tool",
+        parentEventId,
+        {
+          persist: () => {
+            toolCallRepository.completeToolCall(call.id, result, status);
+            messageRepository.addMessage(messageId, state.id, "tool", {
+              ...fields,
+              text: summary,
+              tool_status: status
+            });
+          },
+          apply: () => {
+            runStore.addObservation(state.id, {
+              ...metadata,
+              id: newId("obs"),
+              kind,
+              summary,
+              data: outcome.observationData ?? result
+            });
+            runStore.addMessage(state.id, {
+              ...metadata,
+              id: messageId,
+              role: "tool",
+              content: summary,
+              toolStatus: status
+            });
+          }
+        }
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.error("runner", "Failed to persist tool outcome", {
+        runId: state.id,
+        toolCallId: call.id,
+        error: msg
+      });
+      await this.failRun(state.id, `Failed to persist tool outcome: ${msg}`);
+    }
   }
 
   private async executeToolAndRecord(runId: string, toolCall: ToolCallRequest): Promise<void> {
     const state = runStore.require(runId);
+    if (state.status !== "running") {
+      if (state.status === "cancelled") {
+        toolCallRepository.completeToolCall(
+          toolCall.id,
+          { error: "Run cancelled before tool dispatch." },
+          "cancelled"
+        );
+      }
+      return;
+    }
+
     const toolStart = Date.now();
     const toolStartEvt = await this.emit(
       state,
@@ -867,6 +946,20 @@ export class AgentRunner {
       { tool_call_id: toolCall.id, tool_name: toolCall.toolName },
       "tool"
     );
+
+    const statusAfterStart = runStore.get(runId)?.status;
+    if (statusAfterStart !== "running") {
+      if (statusAfterStart === "cancelled") {
+        toolCallRepository.completeToolCall(
+          toolCall.id,
+          { error: "Run cancelled before tool dispatch." },
+          "cancelled"
+        );
+      } else if (statusAfterStart === "paused") {
+        runStore.update(runId, { approvedToolCall: toolCall });
+      }
+      return;
+    }
 
     if (isKillSwitchEngaged()) {
       await this.recordToolOutcome(state, toolCall, deniedOutcome("kill_switch_engaged"), toolStartEvt.event_id);
@@ -885,6 +978,9 @@ export class AgentRunner {
       await this.recordToolOutcome(state, toolCall, deniedOutcome("tool_denied"), toolStartEvt.event_id);
       return;
     }
+
+    // Persist 'running' before side-effectful dispatch so DB outcome failures never allow re-execution.
+    toolCallRepository.markToolCallRunning(toolCall.id);
 
     const dispatch = await dispatchTool(toolCall, {
       timeoutMs: state.budgets.toolTimeoutMs,
@@ -908,6 +1004,74 @@ export class AgentRunner {
       throw new Error(`No pending tool call for approval ${approvalId}`);
     }
 
+    if (decision === "denied") {
+      const denied = deniedOutcome("User denied execution permission.", true);
+      const deniedMsgId = newId("msg");
+      const now = Date.now();
+      await this.emit(
+        state,
+        "approval.resolved",
+        { approval_id: approvalId, decision },
+        "system",
+        state.rootEventId,
+        {
+          persist: () => {
+            approvalRepository.resolveApproval(approvalId, "denied");
+            toolCallRepository.completeToolCall(toolCall.id, denied.result, "denied");
+            messageRepository.addMessage(deniedMsgId, runId, "tool", {
+              tool_call_id: toolCall.id,
+              tool_name: toolCall.toolName,
+              text: denied.summary,
+              tool_status: "denied"
+            });
+            runRepository.updateRunStatus(runId, "running");
+          },
+          apply: () => {
+            runStore.addObservation(runId, {
+              id: newId("obs"),
+              kind: "user_denied",
+              toolCallId: toolCall.id,
+              toolName: toolCall.toolName,
+              summary: denied.summary,
+              data: denied.result,
+              createdAt: now
+            });
+            runStore.addMessage(runId, {
+              id: deniedMsgId,
+              role: "tool",
+              toolCallId: toolCall.id,
+              toolName: toolCall.toolName,
+              content: denied.summary,
+              toolStatus: "denied",
+              createdAt: now
+            });
+            runStore.update(runId, {
+              status: "running",
+              pendingApprovalId: undefined,
+              pendingToolCall: undefined,
+              approvedToolCall: undefined
+            });
+          }
+        }
+      );
+
+      await this.emit(
+        state,
+        "tool.denied",
+        {
+          tool_call_id: toolCall.id,
+          tool_name: toolCall.toolName,
+          result: denied.result,
+          reason: denied.reason
+        },
+        "system"
+      );
+
+      if (runStore.get(runId)?.status !== "running") return;
+      await this.executeRun(runId);
+      return;
+    }
+
     await this.emit(
       state,
       "approval.resolved",
@@ -916,26 +1080,29 @@ export class AgentRunner {
       state.rootEventId,
       {
         persist: () => {
-          approvalRepository.resolveApproval(approvalId, decision);
+          approvalRepository.resolveApproval(approvalId, "approved");
           runRepository.updateRunStatus(runId, "running");
         },
         apply: () => {
           runStore.update(runId, {
-            status: "running", pendingApprovalId: undefined, pendingToolCall: undefined
+            status: "running",
+            pendingApprovalId: undefined,
+            pendingToolCall: undefined,
+            approvedToolCall: toolCall
           });
         }
       }
     );
 
-    // A listener may cancel the run while receiving the resolution.
+    // If paused or cancelled during approval.resolved callback, preserve approvedToolCall for resume.
     if (runStore.get(runId)?.status !== "running") return;
-    if (decision === "approved") {
-      await this.executeToolAndRecord(runId, toolCall);
-    } else {
-      await this.recordToolOutcome(
-        state, toolCall, deniedOutcome("User denied execution permission.", true)
-      );
+    runStore.update(runId, { approvedToolCall: undefined });
+    await this.executeToolAndRecord(runId, toolCall);
+    if (runStore.get(runId)?.status === "cancelled") {
+      await this.emit(state, "run.cancelled", { status: "cancelled" }, "system");
+      return;
     }
+    if (runStore.get(runId)?.status !== "running") return;
     await this.executeRun(runId);
   }
 
@@ -955,10 +1122,6 @@ export class AgentRunner {
         ? contextBuilder.buildSimple(state, policy, { contextWindow, isCloudModel })
         : contextBuilder.build(state, policy, { contextWindow, isCloudModel });
     } catch (err) {
-      if (err instanceof ConstraintRestoreError) {
-        await this.failRun(state.id, err.message);
-        return null;
-      }
       if (err instanceof ContextBudgetExceededError) {
         logger.error("context", "Context budget exceeded before model call", {
           runId: state.id,
@@ -972,37 +1135,100 @@ export class AgentRunner {
       throw err;
     }
 
+    let llmSummarized = false;
+    const initialCompaction = context.budget.compaction;
+    const llmEnabled = isLlmCompactionEnabled(
+      state.enableLlmCompaction ?? this.options.enableLlmCompaction
+    );
+    if (
+      llmEnabled &&
+      initialCompaction.compacted &&
+      initialCompaction.strategy === "rolling_summary" &&
+      initialCompaction.summary &&
+      context.compactionArchivedBatch?.length &&
+      state.counters.modelCalls < state.budgets.maxModelCalls &&
+      runStore.get(state.id)?.status === "running" &&
+      backend.type !== "mock" &&
+      modelRouter.validatePrivacyPolicy(backend, state.privacyMode)
+    ) {
+      runStore.incrementModelCalls(state.id);
+      const semantic = await summarizeBatchWithLlm({
+        archivedBatch: context.compactionArchivedBatch,
+        previousSummary: state.compactionSummary,
+        backend,
+        privacyMode: state.privacyMode,
+        modelId: state.modelId,
+        enabled: true,
+        signal: getKillAbortSignal()
+      });
+      if (semantic) {
+        llmSummarized = true;
+        const enriched = {
+          ...initialCompaction.summary,
+          mode: "llm" as const,
+          semantic
+        };
+        runStore.update(state.id, { compactionSummary: enriched });
+        const refreshed = runStore.require(state.id);
+        context = simple
+          ? contextBuilder.buildSimple(refreshed, policy, { contextWindow, isCloudModel })
+          : contextBuilder.build(refreshed, policy, { contextWindow, isCloudModel });
+        if (context.budget.compaction.summary) {
+          context.budget.compaction.summary = {
+            ...context.budget.compaction.summary,
+            mode: "llm",
+            semantic
+          };
+        } else {
+          context.budget.compaction.summary = enriched;
+        }
+      }
+    }
+
     const { budget } = context;
 
-    if (budget.compaction.compacted) {
-      if (budget.compaction.strategy === "rolling_summary" && budget.compaction.summary) {
-        runStore.update(state.id, { compactionSummary: budget.compaction.summary });
+    if (initialCompaction.compacted || budget.compaction.compacted || llmSummarized) {
+      const summary = budget.compaction.summary ?? initialCompaction.summary;
+      const strategy = initialCompaction.compacted
+        ? initialCompaction.strategy
+        : budget.compaction.strategy;
+      const beforeTokens = initialCompaction.compacted
+        ? initialCompaction.beforeTokens
+        : budget.compaction.beforeTokens;
+      const afterTokens = budget.compaction.afterTokens;
+      const droppedMessages = initialCompaction.compacted
+        ? initialCompaction.droppedCount
+        : budget.compaction.droppedCount;
+      if (summary) {
+        runStore.update(state.id, { compactionSummary: summary });
         runSummaryRepository.saveSummary({
           id: newId("sum"),
           runId: state.id,
-          summary: budget.compaction.summary,
-          compactedUpToMessageId: budget.compaction.summary.compactedUpToMessageId,
-          messageCount: budget.compaction.summary.messageCount,
-          beforeTokens: budget.compaction.beforeTokens,
-          afterTokens: budget.compaction.afterTokens
+          summary,
+          compactedUpToMessageId: summary.compactedUpToMessageId,
+          messageCount: summary.messageCount,
+          beforeTokens,
+          afterTokens
         });
       }
       await this.emit(
         state,
         "context.compacted",
         {
-          strategy: budget.compaction.strategy,
-          before_tokens: budget.compaction.beforeTokens,
-          after_tokens: budget.compaction.afterTokens,
-          dropped_messages: budget.compaction.droppedCount
+          strategy,
+          before_tokens: beforeTokens,
+          after_tokens: afterTokens,
+          dropped_messages: droppedMessages,
+          llm_summarized: llmSummarized
         },
         "system"
       );
       logger.info("context", `Context compacted for run=${state.id}`, {
-        strategy: budget.compaction.strategy,
-        beforeTokens: budget.compaction.beforeTokens,
-        afterTokens: budget.compaction.afterTokens,
-        droppedMessages: budget.compaction.droppedCount
+        strategy,
+        beforeTokens,
+        afterTokens,
+        droppedMessages,
+        llmSummarized
       });
     }
 

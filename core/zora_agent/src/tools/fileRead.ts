@@ -80,7 +80,19 @@ export class FileReadTool implements Tool {
     const totalLines = lines.length;
 
     if (input.charOffset !== undefined || input.charLimit !== undefined) {
-      const charOffset = Math.max(0, Math.floor(input.charOffset ?? 0));
+      const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+      const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+
+      let charOffset = Math.max(0, Math.floor(input.charOffset ?? 0));
+      if (
+        charOffset > 0 &&
+        charOffset < totalChars &&
+        isLowSurrogate(fullText.charCodeAt(charOffset)) &&
+        isHighSurrogate(fullText.charCodeAt(charOffset - 1))
+      ) {
+        charOffset -= 1;
+      }
+
       const clampedCharLimit =
         input.charLimit === undefined
           ? 3000
@@ -99,7 +111,20 @@ export class FileReadTool implements Tool {
         };
       }
 
-      const charEnd = Math.min(totalChars, charOffset + clampedCharLimit);
+      let charEnd = Math.min(totalChars, charOffset + clampedCharLimit);
+      if (
+        charEnd < totalChars &&
+        charEnd > charOffset &&
+        isHighSurrogate(fullText.charCodeAt(charEnd - 1)) &&
+        isLowSurrogate(fullText.charCodeAt(charEnd))
+      ) {
+        if (charEnd - 1 > charOffset) {
+          charEnd -= 1;
+        } else {
+          charEnd += 1;
+        }
+      }
+
       const slice = fullText.slice(charOffset, charEnd);
       const startLine = fullText.slice(0, charOffset).split("\n").length;
       const endLine = startLine + slice.split("\n").length - 1;

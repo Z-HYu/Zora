@@ -306,12 +306,97 @@ export const toolCallRepository = {
       createdAt: Date.now()
     }).run();
   },
-  completeToolCall(id: string, output: any, status: "completed" | "failed" | "denied") {
+  markToolCallRunning(id: string) {
+    db.update(toolCalls)
+      .set({ status: "running" })
+      .where(eq(toolCalls.id, id))
+      .run();
+  },
+  completeToolCall(
+    id: string,
+    output: any,
+    status: "completed" | "failed" | "denied" | "cancelled"
+  ) {
     db.update(toolCalls).set({
       outputJson: JSON.stringify(output),
       status,
       completedAt: Date.now()
     }).where(eq(toolCalls.id, id)).run();
+  },
+  getApprovedPendingToolCallForRun(runId: string) {
+    const row = db
+      .select({ toolCall: toolCalls })
+      .from(toolCalls)
+      .innerJoin(approvals, eq(toolCalls.id, approvals.toolCallId))
+      .where(
+        and(
+          eq(toolCalls.runId, runId),
+          eq(toolCalls.status, "requested"),
+          eq(approvals.status, "approved")
+        )
+      )
+      .orderBy(desc(toolCalls.createdAt))
+      .limit(1)
+      .all()[0]?.toolCall;
+    if (!row) return null;
+    let parsedInput: unknown = {};
+    try {
+      parsedInput = JSON.parse(row.inputJson);
+    } catch {
+      parsedInput = {};
+    }
+    return {
+      id: row.id,
+      runId: row.runId,
+      toolName: row.toolName,
+      input: parsedInput,
+      riskHint:
+        row.risk === "low" || row.risk === "medium" || row.risk === "high"
+          ? (row.risk as "low" | "medium" | "high")
+          : undefined,
+      skillId: row.skillId ?? undefined,
+      createdAt: row.createdAt
+    };
+  },
+  getPendingApprovalForRun(runId: string) {
+    const row = db
+      .select({ approval: approvals, toolCall: toolCalls })
+      .from(approvals)
+      .innerJoin(toolCalls, eq(approvals.toolCallId, toolCalls.id))
+      .where(
+        and(
+          eq(approvals.runId, runId),
+          eq(approvals.status, "pending"),
+          eq(toolCalls.status, "requested")
+        )
+      )
+      .orderBy(desc(approvals.createdAt))
+      .limit(1)
+      .all()[0];
+    if (!row) return null;
+    let parsedInput: unknown = {};
+    try {
+      parsedInput = JSON.parse(row.toolCall.inputJson);
+    } catch {
+      parsedInput = {};
+    }
+    return {
+      approvalId: row.approval.id,
+      toolCall: {
+        id: row.toolCall.id,
+        runId: row.toolCall.runId,
+        toolName: row.toolCall.toolName,
+        input: parsedInput,
+        riskHint:
+          row.toolCall.risk === "low" ||
+          row.toolCall.risk === "medium" ||
+          row.toolCall.risk === "high"
+            ? (row.toolCall.risk as "low" | "medium" | "high")
+            : undefined,
+        skillId: row.toolCall.skillId ?? undefined,
+        createdAt: row.toolCall.createdAt
+      }
+    };
   }
 };
 
@@ -327,7 +412,7 @@ export const approvalRepository = {
       createdAt: Date.now()
     }).run();
   },
-  resolveApproval(id: string, status: "approved" | "denied") {
+  resolveApproval(id: string, status: "approved" | "denied" | "cancelled") {
     db.update(approvals).set({
       status,
       resolvedAt: Date.now()

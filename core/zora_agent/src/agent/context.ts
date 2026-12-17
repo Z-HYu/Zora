@@ -1,5 +1,3 @@
-import { reduceTask, taskText, type ActiveTaskContext } from "./activeTask";
-import { messageRepository } from "../database/repository";
 import { autoRecall, formatMemoryContextBlock } from "../memory/inject";
 import { skillRegistry } from "../skills/registry";
 import { toolRegistry } from "../tools/registry";
@@ -9,13 +7,13 @@ import type { Tool } from "../tools/types";
 import {
   compactMessages,
   estimateMessagesTokens,
-  sliceUncompactedMessages,
+  estimateTokens,
   formatCompactionSummary,
   truncateTextToTokens,
   type CompactionStrategy,
   type CompactionSummary
 } from "./compactor";
-import type { RunState } from "./state";
+import type { AgentMessage, RunState } from "./state";
 
 export interface ContextBuildOptions {
   isCloudModel?: boolean;
@@ -50,6 +48,7 @@ export interface ModelContext {
   tools: Tool[];
   systemPrompt: string;
   budget: ContextBudgetSnapshot;
+  compactionArchivedBatch?: AgentMessage[];
 }
 
 export class ContextBudgetExceededError extends Error {
@@ -66,51 +65,6 @@ export class ContextBudgetExceededError extends Error {
 }
 
 const DEFAULT_CONTEXT_WINDOW = 32768;
-
-export class ConstraintRestoreError extends Error {
-  constructor() {
-    super("Unable to restore active constraints from the original messages.");
-    this.name = "ConstraintRestoreError";
-  }
-}
-
-// Only unusually large sets of rules need replay. A warm run usually has all
-// source messages. A resumed run keeps only the tail in memory.
-function restoreConstraints(state: RunState, summary: CompactionSummary): string[] {
-  const boundary = summary.compactedUpToMessageId;
-  let messages = state.messages;
-  let end = messages.findIndex(m => m.id === boundary);
-  if (end < 0 || end + 1 < summary.messageCount) {
-    messages = messageRepository.getMessagesForRun(state.id);
-    end = messages.findIndex(m => m.id === boundary);
-  }
-  if (end < 0 || end + 1 < summary.messageCount) {
-    throw new ConstraintRestoreError();
-  }
-  return reduceTask(messages.slice(0, end + 1)).task.constraints;
-}
-
-// Reduce supporting material before touching the subject. Truncating the
-// serialized envelope can otherwise leave only the opening tag and footer.
-function renderActiveTask(task: ActiveTaskContext, budget = Infinity): string {
-  const view = { ...task, supplements: [...task.supplements] };
-  const render = () => `<active_task trust="untrusted_user_input">\n${taskText(view, false)}\n</active_task>`;
-  let text = render();
-  let overflow = estimateMessagesTokens([{ content: text }]) - budget;
-  while (overflow > 0 && view.supplements.length) {
-    const largest = view.supplements.reduce((a, b) => a.length >= b.length ? a : b);
-    const idx = view.supplements.indexOf(largest);
-    const room = estimateMessagesTokens([{ content: largest }]) - overflow;
-    if (room < 32) view.supplements.splice(idx, 1);
-    else view.supplements[idx] = truncateTextToTokens(largest, room);
-    text = render();
-    overflow = estimateMessagesTokens([{ content: text }]) - budget;
-  }
-  if (overflow <= 0) return text;
-  const room = estimateMessagesTokens([{ content: view.request }]) - overflow;
-  view.request = truncateTextToTokens(view.request, Math.max(64, room));
-  return render();
-}
 
 const BASE_SYSTEM = `You are Zora, a local-first automation agent.
 You may call tools when needed. Prefer concise answers.
@@ -129,34 +83,108 @@ Do not call tools. Do not emit tool_call blocks. Do not pretend to access the lo
 export const NO_THINK_PROMPT = `【简单任务】无需深度思考、无需推理过程，直接简短回答用户。不要输出思考步骤。
 [Task mode: simple] Do not use chain-of-thought or deep thinking. Final answer only.`;
 
-function fitConversationToBudget(
+/**
+ * Truncates a formatted tool result while reserving dedicated budget for the actual
+ * body evidence so headers, Artifact URIs, and pagination cursors cannot crowd it out.
+ */
+function truncateToolResultPreservingBody(content: string, maxTokens: number): string {
+  if (4 + estimateTokens(content) <= maxTokens) return content;
+  const lines = content.split("\n");
+  const headerLines: string[] = [];
+  let bodyStart = 0;
+  while (
+    bodyStart < lines.length &&
+    bodyStart < 4 &&
+    /^(?:\[(?:tool_result|source|tool_output_offloaded)\b|(?:path|charOffset|startLine|exitCode|hits)=)/.test(
+      lines[bodyStart]!
+    )
+  ) {
+    headerLines.push(lines[bodyStart]!);
+    bodyStart += 1;
+  }
+
+  let bodyEnd = lines.length;
+  let footerLine = "";
+  if (
+    bodyEnd > bodyStart &&
+    /^(?:…\(truncated|\(Note:\s*reading\b)/.test(lines[bodyEnd - 1] ?? "")
+  ) {
+    footerLine = lines[bodyEnd - 1]!;
+    bodyEnd -= 1;
+  }
+
+  const body = lines.slice(bodyStart, bodyEnd).join("\n");
+  if (!body.trim()) {
+    return truncateTextToTokens(content, maxTokens);
+  }
+
+  const headerBudget = Math.max(16, Math.floor(maxTokens * 0.38));
+  let headerStr = headerLines.join("\n");
+  if (headerStr && estimateTokens(headerStr) > headerBudget) {
+    headerStr = truncateTextToTokens(headerStr, headerBudget);
+  }
+
+  const includeFooter = Boolean(footerLine && maxTokens >= 96);
+  const metaParts = [headerStr, includeFooter ? footerLine : ""].filter(Boolean);
+  const metaTokens = metaParts.length > 0 ? estimateTokens(metaParts.join("\n")) + 6 : 4;
+  const bodyBudget = Math.max(24, maxTokens - metaTokens);
+  let trimmedBody = truncateTextToTokens(body, bodyBudget);
+
+  let assembled = [headerStr, trimmedBody, includeFooter ? footerLine : ""]
+    .filter(Boolean)
+    .join("\n");
+  if (4 + estimateTokens(assembled) > maxTokens) {
+    trimmedBody = truncateTextToTokens(
+      body,
+      Math.max(12, maxTokens - metaTokens - (4 + estimateTokens(assembled) - maxTokens))
+    );
+    assembled = [headerStr, trimmedBody].filter(Boolean).join("\n");
+  }
+  return assembled;
+}
+
+function dropUnprotectedMessages(
   conversationMessages: ModelMessage[],
   budgetTokens: number,
   protectedMsgs: Set<ModelMessage>,
-  toolPairs: Map<ModelMessage, ModelMessage>,
-  latestResult?: ModelMessage,
-  archivedTask?: { message: ModelMessage; task: ActiveTaskContext }
+  toolPairs: Map<ModelMessage, ModelMessage>
 ): void {
-
-  // Drop oldest unprotected messages first so active user instructions are preserved
   while (
     conversationMessages.length > 1 &&
     estimateMessagesTokens(conversationMessages) > budgetTokens
   ) {
-    const dropIdx = conversationMessages.findIndex(m => !protectedMsgs.has(m));
+    const dropIdx = conversationMessages.findIndex((m) => !protectedMsgs.has(m));
     if (dropIdx < 0) break;
     const [removed] = conversationMessages.splice(dropIdx, 1);
     const result = toolPairs.get(removed!);
-    if (result) conversationMessages.splice(conversationMessages.indexOf(result), 1);
+    if (result) {
+      const resIdx = conversationMessages.indexOf(result);
+      if (resIdx >= 0) conversationMessages.splice(resIdx, 1);
+    }
   }
+}
 
+function fitProtectedMessagesToBudget(
+  conversationMessages: ModelMessage[],
+  budgetTokens: number,
+  latestResult?: ModelMessage,
+  latestUserMsg?: ModelMessage | null,
+  summaryMsg?: ModelMessage | null
+): void {
   let total = estimateMessagesTokens(conversationMessages);
   if (total <= budgetTokens) return;
 
+  // Shed tokens in strict priority order: summary (0) < older/other (1) < latestResult (2) < latestUser (3)
   const ranked = conversationMessages
     .map((m, idx) => ({ idx, tokens: estimateMessagesTokens([m]) }))
     .sort((a, b) => {
-      const priority = (idx: number) => conversationMessages[idx] === latestResult ? 0 : 1;
+      const priority = (idx: number) => {
+        const m = conversationMessages[idx];
+        if (m === latestUserMsg) return 3;
+        if (m === latestResult) return 2;
+        if (m === summaryMsg) return 0;
+        return 1;
+      };
       return priority(a.idx) - priority(b.idx) || b.tokens - a.tokens;
     });
 
@@ -165,13 +193,26 @@ function fitConversationToBudget(
     const msg = conversationMessages[entry.idx]!;
     if (typeof msg.content !== "string") continue;
     const overflow = total - budgetTokens;
-    // Leave enough space for the source, pagination cursor and a body excerpt.
     const minimum = msg === latestResult ? 128 : 32;
     const targetMsgTokens = Math.max(minimum, entry.tokens - overflow);
-    msg.content = msg === archivedTask?.message
-      ? renderActiveTask(archivedTask.task, targetMsgTokens)
-      : truncateTextToTokens(msg.content, targetMsgTokens);
+    msg.content =
+      msg === latestResult
+        ? truncateToolResultPreservingBody(msg.content, targetMsgTokens)
+        : truncateTextToTokens(msg.content, targetMsgTokens);
     total = estimateMessagesTokens(conversationMessages);
+  }
+
+  // Final tight pass if latestResult soft floor (128 tokens) exceeded an ultra-small window.
+  if (total > budgetTokens && latestResult && typeof latestResult.content === "string") {
+    const overflow = total - budgetTokens;
+    const curTokens = estimateMessagesTokens([latestResult]);
+    const tightTarget = Math.max(48, curTokens - overflow);
+    if (tightTarget < curTokens) {
+      latestResult.content = truncateToolResultPreservingBody(
+        latestResult.content,
+        tightTarget
+      );
+    }
   }
 }
 
@@ -211,7 +252,7 @@ export class ContextBuilder {
     const contextWindow =
       options.contextWindow ?? state.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
 
-    // Slot 1 & 2: Trusted static system prefix + active skill policy ONLY
+    // Tier 1: Trusted system policies & active skill rules
     const prefixParts: string[] = [
       options.allowTools ? BASE_SYSTEM : SIMPLE_SYSTEM
     ];
@@ -239,7 +280,6 @@ export class ContextBuilder {
     const systemMsg: ModelMessage = { role: "system", content: systemPrompt };
     const systemTokens = estimateMessagesTokens([systemMsg]);
 
-    // Reserve output headroom; fail loudly if trusted system prompt alone exceeds input budget
     const outputReserve = Math.min(
       4096,
       Math.max(512, Math.round(contextWindow * 0.12))
@@ -254,64 +294,41 @@ export class ContextBuilder {
     }
 
     const remainingAfterSystem = availableInputBudget - systemTokens;
-    const summaryCap = Math.min(
-      Math.floor(remainingAfterSystem * 0.30),
-      1024
-    );
-    // Optional history and recall must not consume the space needed by the live turn.
-    const messageBudgetTokens = remainingAfterSystem;
+    const summaryCap = Math.min(Math.floor(remainingAfterSystem * 0.30), 1024);
 
-    // Slot 4: 3-Stage progressive compaction over uncompacted conversation + tool history
+    // 3-Stage progressive compaction over uncompacted history
     const compaction = compactMessages(state.messages, {
-      messageBudgetTokens,
+      messageBudgetTokens: remainingAfterSystem,
       existingSummary: state.compactionSummary
     });
 
     const messages: ModelMessage[] = [systemMsg];
     const conversationMessages: ModelMessage[] = [];
-
     const history = compaction.summary;
-    const tail = sliceUncompactedMessages(state.messages, history);
-    const { task, continuesHistory, constraintsOverflow } = reduceTask(tail, history);
-    if (history && constraintsOverflow) {
-      task.constraints = [...new Set([...restoreConstraints(state, history), ...task.constraints])];
-    }
-    const protectedSet = new Set<ModelMessage>();
-    const instructionSources: ModelMessage[] = [];
-    let archivedTask: { message: ModelMessage; task: ActiveTaskContext } | undefined;
+
+    // Tier 4: Low-trust rolling summary (single user reference block; never fake assistant ack)
     let summaryMsg: ModelMessage | null = null;
     if (history && summaryCap >= 80) {
-      summaryMsg = { role: "user", content: formatCompactionSummary(history, summaryCap, false) };
+      summaryMsg = {
+        role: "user",
+        content: formatCompactionSummary(history, summaryCap)
+      };
       conversationMessages.push(summaryMsg);
     }
 
-    // Only restore the archived part of the current task. Its live additions
-    // already appear below, in their original order and with their original role.
-    if (history && continuesHistory) {
-      const archived = reduceTask([], history).task;
-      if (archived.request) {
-        const activeTaskMsg: ModelMessage = {
-          role: "user",
-          content: renderActiveTask(archived)
-        };
-        archivedTask = { message: activeTaskMsg, task: archived };
-        instructionSources.push(activeTaskMsg);
-        protectedSet.add(activeTaskMsg);
-        conversationMessages.push(activeTaskMsg);
-      }
-    }
-
     const coveredToolCallIds = new Set<string>();
-    for (const action of compaction.summary?.completedActions ?? []) {
+    for (const action of history?.facts.completedActions ?? []) {
       if (action.toolCallId) coveredToolCallIds.add(action.toolCallId);
     }
-    for (const action of compaction.summary?.deniedActions ?? []) {
+    for (const action of history?.facts.deniedActions ?? []) {
       if (action.toolCallId) coveredToolCallIds.add(action.toolCallId);
     }
 
+    // Tier 2/3/5: Active request, latest tool call/result, and recent turns
     const toolPairs = new Map<ModelMessage, ModelMessage>();
     let latestResult: ModelMessage | undefined;
     let latestUserMsg: ModelMessage | null = null;
+
     for (const msg of compaction.messages) {
       if (msg.role === "system") continue;
       if (msg.toolCallId) coveredToolCallIds.add(msg.toolCallId);
@@ -331,31 +348,28 @@ export class ContextBuilder {
       const modelMsg: ModelMessage = { role, content: msg.content };
       if (role === "user") {
         latestUserMsg = modelMsg;
-        if (task.sourceMessageIds.includes(msg.id)) {
-          protectedSet.add(modelMsg);
-          instructionSources.push(modelMsg);
-        }
       }
       conversationMessages.push(modelMsg);
     }
 
-    // Only inject uncovered observations (avoid duplicating tool results already in messages/summary)
+    // Tier 6a: Uncovered observations (only when not already covered by compacted messages/facts)
     let obsMsg: ModelMessage | null = null;
     if (options.allowTools) {
       const uncoveredObs = state.observations
         .slice(-5)
         .filter((o) => !o.toolCallId || !coveredToolCallIds.has(o.toolCallId));
       if (uncoveredObs.length > 0) {
-        const obsText = uncoveredObs.map((o) => `- (${o.kind}) ${o.summary}`).join("\n");
         obsMsg = {
           role: "user",
-          content: `Recent observations:\n${obsText}`
+          content: `Recent observations:\n${uncoveredObs
+            .map((o) => `- (${o.kind}) ${o.summary}`)
+            .join("\n")}`
         };
         conversationMessages.push(obsMsg);
       }
     }
 
-    // Slot 5: Dynamic Turn Envelope (Auto-Recall memories placed near tail for prefix cache reuse)
+    // Tier 6b: Auto-recalled long-term memory placed before the latest user message
     let injectedMemoryIds: string[] = [];
     let injectedMemoryKinds: string[] = [];
     let injectedMemoryMsg: ModelMessage | null = null;
@@ -368,15 +382,18 @@ export class ContextBuilder {
           isCloudModel: options.isCloudModel
         });
         if (recall.block.hits.length > 0) {
-          const memBlockText = formatMemoryContextBlock(recall.block.hits);
           injectedMemoryIds = recall.block.hits.map((h) => h.id);
           injectedMemoryKinds = recall.block.hits.map((h) => h.kind);
-          injectedMemoryMsg = { role: "user", content: memBlockText };
+          injectedMemoryMsg = {
+            role: "user",
+            content: formatMemoryContextBlock(recall.block.hits)
+          };
 
-          // Place immediately before the latest user message (dynamic suffix)
           const lastUserIdx = latestUserMsg
             ? conversationMessages.indexOf(latestUserMsg)
-            : (summaryMsg ? 1 : 0);
+            : summaryMsg
+              ? 1
+              : 0;
           if (lastUserIdx >= 0) {
             conversationMessages.splice(lastUserIdx, 0, injectedMemoryMsg);
           } else {
@@ -386,52 +403,27 @@ export class ContextBuilder {
       }
     }
 
-    // Only real user instructions can satisfy a rule. Tool output, summaries
-    // and memory are also encoded as user messages, but are not authoritative.
-    const missingConstraints = () => {
-      const missing = task.constraints.filter(rule => !instructionSources.some(m =>
-        typeof m.content === "string" && m.content.includes(rule)
-      ));
-      return missing.length ? [{
-        role: "user" as const,
-        content: "Active constraints:\n" + missing.map(rule => "- " + rule).join("\n")
-      }] : [];
-    };
-    let required = missingConstraints();
-    let conversationBudget = remainingAfterSystem - estimateMessagesTokens(required);
-    // Keep required rules outside all truncation passes. Recheck after fitting
-    // in case the only visible copy was in the middle of a long user message.
-    if (estimateMessagesTokens(conversationMessages) > conversationBudget) {
-      // 1. Drop dynamic recalled memories first
+    // Runtime-enforced 6-tier budget fit
+    if (estimateMessagesTokens(conversationMessages) > remainingAfterSystem) {
+      // 1. Shed recalled memories
       if (injectedMemoryMsg) {
-        const memIdx = conversationMessages.indexOf(injectedMemoryMsg);
-        if (memIdx >= 0) conversationMessages.splice(memIdx, 1);
+        const idx = conversationMessages.indexOf(injectedMemoryMsg);
+        if (idx >= 0) conversationMessages.splice(idx, 1);
         injectedMemoryMsg = null;
         injectedMemoryIds = [];
         injectedMemoryKinds = [];
       }
 
-      // 2. Drop redundant Recent observations before squeezing summary or user messages
-      if (
-        obsMsg &&
-        estimateMessagesTokens(conversationMessages) > conversationBudget
-      ) {
-        const obsIdx = conversationMessages.indexOf(obsMsg);
-        if (obsIdx >= 0) conversationMessages.splice(obsIdx, 1);
+      // 2. Shed redundant Recent observations
+      if (obsMsg && estimateMessagesTokens(conversationMessages) > remainingAfterSystem) {
+        const idx = conversationMessages.indexOf(obsMsg);
+        if (idx >= 0) conversationMessages.splice(idx, 1);
         obsMsg = null;
       }
 
-      if (summaryMsg && estimateMessagesTokens(conversationMessages) > conversationBudget) {
-        const room = conversationBudget - estimateMessagesTokens(
-          conversationMessages.filter(m => m !== summaryMsg)
-        );
-        if (history && room >= 80) {
-          summaryMsg.content = formatCompactionSummary(history, room, false);
-        } else {
-          conversationMessages.splice(conversationMessages.indexOf(summaryMsg), 1);
-          summaryMsg = null;
-        }
-      }
+      // 3. Protect summary, latest user instruction, and latest tool pair while shedding older history
+      const protectedSet = new Set<ModelMessage>();
+      if (summaryMsg) protectedSet.add(summaryMsg);
       if (latestUserMsg) protectedSet.add(latestUserMsg);
       if (latestResult) {
         protectedSet.add(latestResult);
@@ -439,16 +431,40 @@ export class ContextBuilder {
           if (result === latestResult) protectedSet.add(call);
         }
       }
-      for (;;) {
-        fitConversationToBudget(conversationMessages, conversationBudget, protectedSet, toolPairs, latestResult, archivedTask);
-        required = missingConstraints();
-        const remaining = remainingAfterSystem - estimateMessagesTokens(required);
-        if (remaining >= conversationBudget) break;
-        conversationBudget = remaining;
+
+      dropUnprotectedMessages(
+        conversationMessages,
+        remainingAfterSystem,
+        protectedSet,
+        toolPairs
+      );
+
+      // 4. Structurally shrink or shed summary before truncating active request / tool body
+      if (summaryMsg && estimateMessagesTokens(conversationMessages) > remainingAfterSystem) {
+        const room =
+          remainingAfterSystem -
+          estimateMessagesTokens(conversationMessages.filter((m) => m !== summaryMsg));
+        if (history && room >= 80) {
+          summaryMsg.content = formatCompactionSummary(history, room);
+        } else {
+          const idx = conversationMessages.indexOf(summaryMsg);
+          if (idx >= 0) conversationMessages.splice(idx, 1);
+          summaryMsg = null;
+        }
+      }
+
+      // 5. Token-bound any remaining protected turns in priority order
+      if (estimateMessagesTokens(conversationMessages) > remainingAfterSystem) {
+        fitProtectedMessagesToBudget(
+          conversationMessages,
+          remainingAfterSystem,
+          latestResult,
+          latestUserMsg,
+          summaryMsg
+        );
       }
     }
 
-    conversationMessages.splice(summaryMsg ? 1 : 0, 0, ...required);
     messages.push(...conversationMessages);
 
     const estimatedTokens = estimateMessagesTokens(messages);
@@ -496,7 +512,8 @@ export class ContextBuilder {
           droppedCount: compaction.droppedCount,
           summary: compaction.summary
         }
-      }
+      },
+      compactionArchivedBatch: compaction.archivedBatch
     };
   }
 }

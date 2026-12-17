@@ -1,7 +1,10 @@
 import { test, expect } from "bun:test";
 import { contextBuilder } from "../src/agent/context";
-import { compactMessages, formatCompactionSummary } from "../src/agent/compactor";
-import { reduceTask } from "../src/agent/activeTask";
+import {
+  compactMessages,
+  formatCompactionSummary,
+  normalizeCompactionSummary
+} from "../src/agent/compactor";
 import type { AgentMessage } from "../src/agent/state";
 import { RunStore } from "../src/agent/store";
 import { messageRepository, runSummaryRepository } from "../src/database/repository";
@@ -21,45 +24,63 @@ const history = [
 ];
 const options = { contextWindow: 1536, enableMemoryRecall: false };
 
-test("R3-3 current subject survives format, grouping, constraints and confirmations", () => {
+test("R3-3 fallback compaction preserves multi-turn instructions and initial request without regex rules", () => {
   const state = new RunStore().create({ input: [] });
   state.messages = history;
   const ctx = contextBuilder.build(state, undefined, options);
   const summary = ctx.budget.compaction.summary!;
-  expect(summary.activeTask?.request).toBe("接下来分析客户流失原因");
-  expect(summary.activeTask?.sourceMessageIds).toEqual(["u2", "u3", "u4", "u5"]);
-  const prompt = ctx.messages.map(m => m.content).join("\n");
+  expect(summary.mode).toBe("fallback");
+  expect(summary.initialRequest).toBe("整理上月财务表");
+  expect(summary.recentUserInputs.map((u) => u.messageId)).toEqual(["u1", "u2", "u3", "u4", "u5"]);
+
+  const prompt = ctx.messages.map((m) => m.content).join("\n");
   for (const part of ["客户流失原因", "Markdown", "按地区分组", "不要修改原文件"]) {
     expect(prompt).toContain(part);
   }
-  expect(prompt).not.toContain("Current goal: 整理上月财务表");
-  const next = reduceTask([message("u7", "user", "改为分析销售趋势")], summary).task;
-  expect(next.request).toBe("改为分析销售趋势");
-  expect(next.supplements).toEqual([]);
-  expect(reduceTask([message("u8", "user", "北美市场也要算进去")], summary).task.request)
-    .toBe(summary.activeTask!.request);
 });
 
-test("R3-4 repeated compaction and SQLite hydration preserve the active task", () => {
+test("R3-4 repeated compaction and SQLite hydration preserve bounded history and legacy compatibility", () => {
   const first = compactMessages(history, { messageBudgetTokens: 450 });
-  const messages = [...history, message("u7", "user", "加上同比数据"),
-    message("a4", "assistant", "细节".repeat(600)), message("u8", "user", "继续")];
-  const second = compactMessages(messages, { messageBudgetTokens: 450, existingSummary: first.summary });
+  const messages = [
+    ...history,
+    message("u7", "user", "加上同比数据"),
+    message("a4", "assistant", "细节".repeat(600)),
+    message("u8", "user", "继续")
+  ];
+  const second = compactMessages(messages, {
+    messageBudgetTokens: 450,
+    existingSummary: first.summary
+  });
   const summary = second.summary!;
   const state = new RunStore().create({ input: [] });
   for (const m of messages) messageRepository.addMessage(m.id, state.id, m.role, { text: m.content });
   runSummaryRepository.saveSummary({
-    id: crypto.randomUUID(), runId: state.id, summary,
-    compactedUpToMessageId: summary.compactedUpToMessageId, messageCount: summary.messageCount,
-    beforeTokens: second.beforeTokens, afterTokens: second.afterTokens
+    id: crypto.randomUUID(),
+    runId: state.id,
+    summary,
+    compactedUpToMessageId: summary.compactedUpToMessageId,
+    messageCount: summary.messageCount,
+    beforeTokens: second.beforeTokens,
+    afterTokens: second.afterTokens
   });
   const resumed = new RunStore().hydrateFromDb(state.id)!;
-  const prompt = contextBuilder.build(resumed, undefined, options).messages.map(m => m.content).join("\n");
+  const prompt = contextBuilder.build(resumed, undefined, options).messages.map((m) => m.content).join("\n");
   for (const text of ["客户流失原因", "按地区分组", "Markdown", "不要修改原文件", "加上同比数据"]) {
     expect(prompt.split(text).length).toBe(2);
   }
-  const legacy = { ...summary, activeTask: undefined, currentRequest: "旧任务", constraints: ["禁止上传"] };
-  expect(formatCompactionSummary(legacy)).toContain("Current goal: 旧任务");
+
+  // Legacy compaction_summary schema persisted before SemanticSummary refactor must still normalize cleanly
+  const legacy = normalizeCompactionSummary({
+    goal: "旧任务",
+    currentRequest: "旧任务",
+    constraints: ["禁止上传"],
+    decisions: ["完成初稿"],
+    filesTouched: ["README.md"],
+    openIssues: [],
+    messageCount: 4,
+    updatedAt: 1
+  })!;
+  expect(formatCompactionSummary(legacy)).toContain("Current task: 旧任务");
   expect(formatCompactionSummary(legacy)).toContain("禁止上传");
 });
 
@@ -73,12 +94,17 @@ test("R3-5 artifact pages keep the source, cursor, content and call together at 
   const page = await new FileReadTool().execute({ path: uri, charOffset: 3000, charLimit: 3000 });
   const state = new RunStore().create({ input: [{ type: "text", text: "读取下一页并核对结尾" }] });
   const outcome = dispatchOutcome({
-    id: "page-read", runId: state.id, toolName: "file.read", createdAt: Date.now(),
+    id: "page-read",
+    runId: state.id,
+    toolName: "file.read",
+    createdAt: Date.now(),
     input: { path: uri, charOffset: 3000, charLimit: 3000 }
   }, { ok: true, result: page });
   state.messages.push(message("call", "assistant", "Calling tool file.read…"), {
     ...message("result", "tool", outcome.summary),
-    toolCallId: "page-read", toolName: "file.read", toolStatus: "completed"
+    toolCallId: "page-read",
+    toolName: "file.read",
+    toolStatus: "completed"
   });
   for (let i = 0; i < 2; i++) {
     const context = contextBuilder.build(state, undefined, { ...options, contextWindow: 2048 });
@@ -108,15 +134,15 @@ test("R3-6 structured tool results retain useful fields under pressure", () => {
   }
 });
 
-test("long supporting material leaves the subject, constraints and grouping visible", () => {
+test("long supporting material leaves recent instructions bounded and within budget", () => {
   const state = new RunStore().create({ input: [] });
   state.messages = ["分析客户流失原因", "不要修改原文件", "按地区分组", "加上" + "很长的资料".repeat(800), "继续"]
     .map((text, i) => message("long-" + i, "user", text));
   const context = contextBuilder.build(state, undefined, options);
-  const prompt = context.messages.map(m => m.content).join("\n");
+  const prompt = context.messages.map((m) => m.content).join("\n");
   for (const text of ["分析客户流失原因", "不要修改原文件", "按地区分组"]) {
     expect(prompt).toContain(text);
   }
   expect(context.budget.estimatedTokens).toBeLessThanOrEqual(1024);
-  expect(context.budget.compaction.summary!.activeTask!.supplements.join("").length).toBeLessThan(1000);
+  expect(JSON.stringify(context.budget.compaction.summary!).length).toBeLessThan(2500);
 });

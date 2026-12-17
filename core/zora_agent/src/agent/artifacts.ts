@@ -88,6 +88,8 @@ export function resolveArtifactPath(userPath: string): string {
   return target;
 }
 
+export type SourceMeta = Record<string, string | number | boolean>;
+
 export interface OffloadResult {
   offloaded: boolean;
   summary: string;
@@ -95,6 +97,29 @@ export interface OffloadResult {
   artifactAbsPath?: string;
   totalChars: number;
   totalLines: number;
+}
+
+export function readArtifactSourceMeta(artifactUri: string): SourceMeta | undefined {
+  try {
+    const absPath = resolveArtifactPath(artifactUri);
+    const metaPath = `${absPath}.meta.json`;
+    if (!fs.existsSync(metaPath)) return undefined;
+    const parsed = JSON.parse(fs.readFileSync(metaPath, "utf8")) as {
+      source?: unknown;
+    };
+    if (!parsed?.source || typeof parsed.source !== "object" || Array.isArray(parsed.source)) {
+      return undefined;
+    }
+    const clean: SourceMeta = {};
+    for (const [k, v] of Object.entries(parsed.source)) {
+      if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+        clean[k] = v;
+      }
+    }
+    return Object.keys(clean).length > 0 ? clean : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function serializeToolOutput(raw: unknown): string {
@@ -135,7 +160,8 @@ export function offloadLargeToolOutput(
   toolCallId: string,
   toolName: string,
   rawResult: unknown,
-  threshold = DEFAULT_OFFLOAD_THRESHOLD
+  threshold = DEFAULT_OFFLOAD_THRESHOLD,
+  sourceMeta?: SourceMeta
 ): OffloadResult {
   const fullText = serializeToolOutput(rawResult);
   const totalLines = fullText ? fullText.split("\n").length : 0;
@@ -157,6 +183,13 @@ export function offloadLargeToolOutput(
     const absPath = path.join(getArtifactsDir(), safeRun, `${safeCall}.txt`);
     fs.mkdirSync(path.dirname(absPath), { recursive: true });
     fs.writeFileSync(absPath, fullText, "utf8");
+    if (sourceMeta && Object.keys(sourceMeta).length > 0) {
+      fs.writeFileSync(
+        `${absPath}.meta.json`,
+        JSON.stringify({ source: sourceMeta }),
+        "utf8"
+      );
+    }
 
     const head = fullText.slice(0, PREVIEW_CHARS);
     const summary = [

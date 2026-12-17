@@ -2,9 +2,10 @@ import type { ContentPart, PrivacyMode } from "../events/protocol";
 import {
   messageRepository,
   runRepository,
-  runSummaryRepository
+  runSummaryRepository,
+  toolCallRepository
 } from "../database/repository";
-import type { CompactionSummary } from "./compactor";
+import { normalizeCompactionSummary } from "./compactor";
 import {
   DEFAULT_BUDGETS,
   createDefaultCounters,
@@ -28,6 +29,7 @@ export interface CreateRunInput {
   modelId?: string;
   title?: string;
   contextWindow?: number;
+  enableLlmCompaction?: boolean;
   budgets?: Partial<RunBudgets>;
 }
 
@@ -67,6 +69,9 @@ export class RunStore {
       existing.pendingToolCall = undefined;
       if (input.modelId !== undefined) existing.modelId = input.modelId;
       if (input.contextWindow !== undefined) existing.contextWindow = input.contextWindow;
+      if (input.enableLlmCompaction !== undefined) {
+        existing.enableLlmCompaction = input.enableLlmCompaction;
+      }
       if (input.remote === true) existing.remote = true;
       // Reset step counters and turn trace context for a new user turn but keep history
       existing.counters.steps = 0;
@@ -107,6 +112,7 @@ export class RunStore {
       privacyMode: input.privacyMode ?? "local_only",
       modelId: input.modelId,
       contextWindow: input.contextWindow,
+      enableLlmCompaction: input.enableLlmCompaction,
       budgets: { ...DEFAULT_BUDGETS, ...input.budgets },
       counters: createDefaultCounters(now),
       title,
@@ -220,7 +226,7 @@ export class RunStore {
 
     const dbMessages = messageRepository.getMessagesForRun(runId);
     const latestSummary = runSummaryRepository.getLatestSummary(runId);
-    const summary = latestSummary?.summary as CompactionSummary | undefined;
+    const summary = normalizeCompactionSummary(latestSummary?.summary);
 
     // If a compaction summary exists, drop already-compacted messages so context stays lean
     let hydratedMessages = dbMessages;
@@ -231,16 +237,29 @@ export class RunStore {
       }
     }
 
+    const status = (row.status as RunStatus) || "completed";
+    const approvedToolCall =
+      status === "paused" || status === "running"
+        ? (toolCallRepository.getApprovedPendingToolCallForRun(runId) ?? undefined)
+        : undefined;
+    const pendingApproval =
+      status === "waiting_for_approval"
+        ? toolCallRepository.getPendingApprovalForRun(runId)
+        : null;
+
     const state: RunState = {
       id: row.id,
       threadId: newId("thread"),
       userId: "user_local",
       deviceId: row.deviceId,
       remote: false,
-      status: (row.status as RunStatus) || "completed",
+      status,
       input: Array.isArray(row.input) ? row.input : [],
       messages: hydratedMessages,
       observations: [],
+      pendingApprovalId: pendingApproval?.approvalId,
+      pendingToolCall: pendingApproval?.toolCall,
+      approvedToolCall,
       privacyMode: "local_only",
       modelId: row.modelId ?? undefined,
       compactionSummary: summary,

@@ -85,6 +85,7 @@ export interface RunState {
   skillActivationId?: string;
   pendingApprovalId?: string;
   pendingToolCall?: ToolCallRequest;
+  approvedToolCall?: ToolCallRequest;
   privacyMode: PrivacyMode;
   /** Model pinned to this conversation. Undefined follows the global default. */
   modelId?: string;
@@ -96,6 +97,8 @@ export interface RunState {
   compactionSummary?: CompactionSummary;
   /** Optional context window override (useful for tests or per-model sizing). */
   contextWindow?: number;
+  /** Explicit per-run toggle for optional LLM semantic compaction. */
+  enableLlmCompaction?: boolean;
   budgets: RunBudgets;
   counters: RunCounters;
   error?: string;
