@@ -81,8 +81,18 @@ void main() {
                 'name': 'OpenAI GPT-4',
                 'endpoint': 'https://api.openai.com/v1',
                 'modelId': 'gpt-4o',
+                'purpose': 'chat',
                 'isActive': 0,
-                'type': 'cloud',
+                'type': 'openai-compatible',
+              },
+              {
+                'id': 'model_img',
+                'name': 'OpenAI Image',
+                'endpoint': 'https://api.openai.com/v1',
+                'modelId': 'gpt-image-1',
+                'purpose': 'image_generation',
+                'isActive': 1,
+                'type': 'openai-compatible',
               },
             ],
           },
@@ -100,8 +110,9 @@ void main() {
         await Future.delayed(const Duration(milliseconds: 10));
 
         expect(viewModel.isLoadingModels, isFalse);
-        expect(viewModel.models, isNotEmpty);
-        expect(viewModel.models.first['id'], equals('model_openai'));
+        expect(viewModel.models, hasLength(2));
+        expect(viewModel.chatModels.map((m) => m['id']), equals(['model_openai']));
+        expect(viewModel.imageModels.map((m) => m['id']), equals(['model_img']));
         expect(notified, isTrue);
       },
     );

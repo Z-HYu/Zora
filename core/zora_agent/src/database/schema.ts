@@ -7,6 +7,7 @@ export const runs = sqliteTable('runs', {
   title: text('title'),
   inputJson: text('input_json').notNull(),
   modelId: text('model_id'),
+  privacyMode: text('privacy_mode').notNull().default('local_only'),
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
 });
@@ -73,6 +74,7 @@ export const modelEndpoints = sqliteTable('model_endpoints', {
   endpoint: text('endpoint').notNull(),
   apiKey: text('api_key').notNull(),
   modelId: text('model_id').notNull(),
+  purpose: text('purpose').notNull().default('chat'),
   isActive: integer('is_active').notNull(), // 0 = inactive, 1 = active
   createdAt: integer('created_at').notNull(),
   provider: text('provider').notNull().default('openai_compatible'),

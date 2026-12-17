@@ -21,16 +21,50 @@ function extractSystemText(content: string | ContentPart[]): string {
     .trim();
 }
 
+type AnthropicBlock =
+  | { type: "text"; text: string }
+  | {
+      type: "image";
+      source:
+        | { type: "base64"; media_type: string; data: string }
+        | { type: "url"; url: string };
+    };
+
+function toAnthropicContent(content: string | ContentPart[]): string | AnthropicBlock[] {
+  if (typeof content === "string") return content;
+  const blocks: AnthropicBlock[] = [];
+  for (const part of content) {
+    if (part.type === "text") {
+      blocks.push({ type: "text", text: part.text });
+    } else if (part.type === "image_url") {
+      const url = part.image_url.url;
+      const match = /^data:([^;]+);base64,(.+)$/.exec(url);
+      if (match && match[1] && match[2]) {
+        blocks.push({
+          type: "image",
+          source: { type: "base64", media_type: match[1], data: match[2] }
+        });
+      } else {
+        blocks.push({
+          type: "image",
+          source: { type: "url", url }
+        });
+      }
+    }
+  }
+  return blocks;
+}
+
 function mergeAnthropicContent(
-  a: string | ContentPart[],
-  b: string | ContentPart[]
-): string | ContentPart[] {
+  a: string | AnthropicBlock[],
+  b: string | AnthropicBlock[]
+): string | AnthropicBlock[] {
   if (typeof a === "string" && typeof b === "string") {
     return `${a}\n\n${b}`;
   }
-  const toParts = (c: string | ContentPart[]): ContentPart[] =>
+  const toBlocks = (c: string | AnthropicBlock[]): AnthropicBlock[] =>
     typeof c === "string" ? [{ type: "text", text: c }] : c;
-  return [...toParts(a), ...toParts(b)];
+  return [...toBlocks(a), ...toBlocks(b)];
 }
 
 /**
@@ -38,6 +72,89 @@ function mergeAnthropicContent(
  * (e.g. static prompt + rolling compaction summary) and merges consecutive
  * same-role turns so multi-part user context never triggers role alternation errors.
  */
+const DATA_URL_RE = /^data:([^;]+);base64,(.+)$/;
+const ANTHROPIC_PATH_RE = /\/anthropic(?:\/v\d+)?(?:\/messages)?$/i;
+const OLLAMA_OPENAI_COMPAT_RE = /\/v\d+(?:\/chat\/completions)?$/i;
+const VISION_UNSUPPORTED_RE =
+  /image_url|unknown variant|multimodal|vision|does not support image|image input|not supported.*image|invalid.*image/i;
+
+function trimTrailingSlashes(url: string): string {
+  return url.trim().replace(/\/+$/, "");
+}
+
+export function resolveRequestStyle(
+  endpoint: string,
+  provider?: ModelProvider,
+  name?: string
+): RequestStyle {
+  const base = trimTrailingSlashes(endpoint);
+  const lower = base.toLowerCase();
+  const lowerName = (name ?? "").toLowerCase();
+
+  if (
+    provider === "anthropic" ||
+    lower.includes("anthropic.com") ||
+    ANTHROPIC_PATH_RE.test(base) ||
+    lower.endsWith("/messages") ||
+    lowerName.includes("anthropic")
+  ) {
+    return "anthropic_messages";
+  }
+
+  const isGeminiEndpoint =
+    provider === "gemini" ||
+    lower.includes("generativelanguage.googleapis.com");
+  if (isGeminiEndpoint && !lower.includes("/openai")) {
+    return "gemini_native";
+  }
+
+  const isOllamaEndpoint =
+    provider === "ollama" || /:11434\b|ollama/i.test(base);
+  if (isOllamaEndpoint && !OLLAMA_OPENAI_COMPAT_RE.test(base)) {
+    return "ollama_native";
+  }
+
+  return "openai_chat";
+}
+
+export function buildOpenAIChatUrl(endpoint: string): string {
+  const base = trimTrailingSlashes(endpoint);
+  if (base.toLowerCase().endsWith("/chat/completions")) return base;
+  return `${base}/chat/completions`;
+}
+
+export function buildAnthropicMessagesUrl(endpoint: string): string {
+  const base = trimTrailingSlashes(endpoint);
+  if (base.toLowerCase().endsWith("/messages")) return base;
+  if (/\/v\d+$/i.test(base)) return `${base}/messages`;
+  return `${base}/v1/messages`;
+}
+
+export function buildGeminiNativeStreamUrl(
+  endpoint: string,
+  modelId: string
+): string {
+  let base = trimTrailingSlashes(endpoint).replace(
+    /:(?:streamGenerateContent|generateContent)$/i,
+    ""
+  );
+  if (/\/models\/[^/]+$/i.test(base)) {
+    return `${base}:streamGenerateContent?alt=sse`;
+  }
+  const encodedModel = encodeURIComponent(modelId);
+  if (/\/v\d+(?:beta|alpha)?$/i.test(base)) {
+    return `${base}/models/${encodedModel}:streamGenerateContent?alt=sse`;
+  }
+  return `${base}/v1beta/models/${encodedModel}:streamGenerateContent?alt=sse`;
+}
+
+export function buildOllamaNativeChatUrl(endpoint: string): string {
+  const base = trimTrailingSlashes(endpoint);
+  if (/\/api\/chat$/i.test(base)) return base;
+  if (/\/api$/i.test(base)) return `${base}/chat`;
+  return `${base}/api/chat`;
+}
+
 export function buildAnthropicPayload(
   modelId: string,
   request: ModelRequest
@@ -49,18 +166,19 @@ export function buildAnthropicPayload(
 
   const mergedMessages: Array<{
     role: "user" | "assistant";
-    content: string | ContentPart[];
+    content: string | AnthropicBlock[];
   }> = [];
 
   for (const m of request.messages) {
     if (m.role === "system") continue;
     const role: "user" | "assistant" =
       m.role === "assistant" ? "assistant" : "user";
+    const converted = toAnthropicContent(m.content);
     const last = mergedMessages[mergedMessages.length - 1];
     if (last && last.role === role) {
-      last.content = mergeAnthropicContent(last.content, m.content);
+      last.content = mergeAnthropicContent(last.content, converted);
     } else {
-      mergedMessages.push({ role, content: m.content });
+      mergedMessages.push({ role, content: converted });
     }
   }
 
@@ -71,6 +189,103 @@ export function buildAnthropicPayload(
     max_tokens: 4096,
     stream: true,
     temperature: request.temperature ?? 0.7
+  };
+}
+
+type GeminiPart =
+  | { text: string }
+  | { inlineData: { mimeType: string; data: string } }
+  | { fileData: { mimeType: string; fileUri: string } };
+
+function toGeminiParts(content: string | ContentPart[]): GeminiPart[] {
+  if (typeof content === "string") {
+    return content ? [{ text: content }] : [];
+  }
+  const parts: GeminiPart[] = [];
+  for (const part of content) {
+    if (part.type === "text") {
+      if (part.text) parts.push({ text: part.text });
+    } else if (part.type === "image_url") {
+      const url = part.image_url.url;
+      const match = DATA_URL_RE.exec(url);
+      if (match && match[1] && match[2]) {
+        parts.push({
+          inlineData: { mimeType: match[1], data: match[2] }
+        });
+      } else {
+        parts.push({
+          fileData: { mimeType: "image/jpeg", fileUri: url }
+        });
+      }
+    }
+  }
+  return parts;
+}
+
+export function buildGeminiNativePayload(
+  request: ModelRequest
+): Record<string, unknown> {
+  const systemText = request.messages
+    .filter((m) => m.role === "system")
+    .map((m) => extractSystemText(m.content))
+    .filter(Boolean)
+    .join("\n\n");
+
+  const contents: Array<{ role: "user" | "model"; parts: GeminiPart[] }> = [];
+  for (const m of request.messages) {
+    if (m.role === "system") continue;
+    const role: "user" | "model" = m.role === "assistant" ? "model" : "user";
+    const parts = toGeminiParts(m.content);
+    if (parts.length === 0) continue;
+    const last = contents[contents.length - 1];
+    if (last && last.role === role) {
+      last.parts.push(...parts);
+    } else {
+      contents.push({ role, parts });
+    }
+  }
+
+  return {
+    ...(systemText ? { systemInstruction: { parts: [{ text: systemText }] } } : {}),
+    contents,
+    generationConfig: {
+      temperature: request.temperature ?? 0.7
+    }
+  };
+}
+
+export function buildOllamaNativePayload(
+  modelId: string,
+  request: ModelRequest
+): Record<string, unknown> {
+  const messages = request.messages.map((m) => {
+    if (typeof m.content === "string") {
+      return { role: m.role, content: m.content };
+    }
+    const texts: string[] = [];
+    const images: string[] = [];
+    for (const part of m.content) {
+      if (part.type === "text") {
+        if (part.text) texts.push(part.text);
+      } else if (part.type === "image_url") {
+        const raw = part.image_url.url.replace(/^data:[^;]+;base64,/, "");
+        if (raw) images.push(raw);
+      }
+    }
+    return {
+      role: m.role,
+      content: texts.join("\n"),
+      ...(images.length > 0 ? { images } : {})
+    };
+  });
+
+  return {
+    model: modelId,
+    messages,
+    stream: true,
+    options: {
+      temperature: request.temperature ?? 0.7
+    }
   };
 }
 
@@ -91,27 +306,21 @@ export class OpenAICompatibleBackend implements ModelBackend {
     request: ModelRequest
   ): AsyncGenerator<ModelStreamEvent, void, unknown> {
     try {
-      const baseUrl = this.endpoint.endsWith("/")
-        ? this.endpoint.slice(0, -1)
-        : this.endpoint;
+      const baseUrl = trimTrailingSlashes(this.endpoint);
       const policy = request.policy;
+      const style = resolveRequestStyle(baseUrl, this.provider ?? policy?.capability.provider, this.name);
       const provider: ModelProvider =
         this.provider ||
         policy?.capability.provider ||
-        (baseUrl.includes("anthropic.com") ||
-        this.name.toLowerCase().includes("anthropic")
+        (style === "anthropic_messages"
           ? "anthropic"
-          : "openai_compatible");
+          : style === "gemini_native"
+            ? "gemini"
+            : style === "ollama_native"
+              ? "ollama"
+              : "openai_compatible");
 
-      const isAnthropic =
-        provider === "anthropic" ||
-        baseUrl.includes("anthropic.com") ||
-        this.name.toLowerCase().includes("anthropic");
-      const style: RequestStyle = isAnthropic
-        ? "anthropic_messages"
-        : "openai_chat";
-
-      let url = `${baseUrl}/chat/completions`;
+      let url = buildOpenAIChatUrl(baseUrl);
       let headers: Record<string, string> = {
         "Content-Type": "application/json",
         Authorization: `Bearer ${this.apiKey}`
@@ -123,14 +332,33 @@ export class OpenAICompatibleBackend implements ModelBackend {
         temperature: request.temperature ?? 0.7
       };
 
-      if (isAnthropic) {
-        url = baseUrl.endsWith("/messages") ? baseUrl : `${baseUrl}/messages`;
+      if (style === "anthropic_messages") {
+        url = buildAnthropicMessagesUrl(baseUrl);
         headers = {
           "Content-Type": "application/json",
           "x-api-key": this.apiKey,
           "anthropic-version": "2023-06-01"
         };
         body = buildAnthropicPayload(this.modelId, request);
+      } else if (style === "gemini_native") {
+        url = buildGeminiNativeStreamUrl(baseUrl, this.modelId);
+        headers = {
+          "Content-Type": "application/json",
+          "x-goog-api-key": this.apiKey
+        };
+        body = buildGeminiNativePayload(request);
+      } else if (style === "ollama_native") {
+        url = buildOllamaNativeChatUrl(baseUrl);
+        headers = { "Content-Type": "application/json" };
+        const trimmedKey = this.apiKey.trim();
+        if (
+          trimmedKey &&
+          trimmedKey.toLowerCase() !== "ollama" &&
+          trimmedKey.toLowerCase() !== "none"
+        ) {
+          headers["Authorization"] = `Bearer ${trimmedKey}`;
+        }
+        body = buildOllamaNativePayload(this.modelId, request);
       }
 
       if (policy) {
@@ -144,6 +372,10 @@ export class OpenAICompatibleBackend implements ModelBackend {
           endpoint: this.endpoint
         });
       }
+
+      const hasImageInput = request.messages.some(
+        (m) => Array.isArray(m.content) && m.content.some((p) => p.type === "image_url")
+      );
 
       const controller = new AbortController();
       const timeoutMs = 90_000;
@@ -163,6 +395,15 @@ export class OpenAICompatibleBackend implements ModelBackend {
 
       if (!response.ok) {
         const errorText = await response.text();
+        if (
+          hasImageInput &&
+          (response.status === 400 || response.status === 422) &&
+          VISION_UNSUPPORTED_RE.test(errorText)
+        ) {
+          throw new Error(
+            `当前模型 "${this.modelId}" 不支持图片多模态输入，请切换支持视觉的模型（如 Gemini、GPT-4o、Claude、Qwen-VL、GLM-4V、Kimi Vision 等）后重试。（HTTP ${response.status}: ${errorText.slice(0, 240)}）`
+          );
+        }
         throw new Error(`Model HTTP Error: ${response.status} - ${errorText}`);
       }
 
@@ -185,6 +426,24 @@ export class OpenAICompatibleBackend implements ModelBackend {
         for (const line of lines) {
           const cleaned = line.trim();
           if (!cleaned) continue;
+
+          if (style === "ollama_native") {
+            try {
+              const data = JSON.parse(cleaned) as Record<string, unknown>;
+              const reasoningText = extractReasoningFromChunk(data, style);
+              const chunkText = extractTextFromChunk(data, style);
+              if (reasoningText) {
+                yield { reasoning: reasoningText, done: false };
+              }
+              if (chunkText) {
+                yield { text: chunkText, done: false };
+              }
+            } catch {
+              // incomplete JSON line
+            }
+            continue;
+          }
+
           if (cleaned === "data: [DONE]") continue;
 
           if (cleaned.startsWith("data: ")) {

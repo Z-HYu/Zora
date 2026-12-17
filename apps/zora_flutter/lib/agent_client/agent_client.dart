@@ -317,6 +317,8 @@ class AgentClient {
     required String apiKey,
     required String modelId,
     String? provider,
+    String purpose = 'chat',
+    bool generateSample = false,
     String? existingId,
   }) {
     sendCommand(
@@ -328,6 +330,8 @@ class AgentClient {
         'endpoint': endpoint,
         'api_key': apiKey,
         'model_id': modelId,
+        'purpose': purpose,
+        if (generateSample) 'generate_sample': true,
         if (provider != null) 'provider': provider,
         if (existingId != null) 'id': existingId,
       },
@@ -341,6 +345,7 @@ class AgentClient {
     required String modelId,
     required String probeId,
     String? provider,
+    String purpose = 'chat',
     Map<String, dynamic>? capability,
   }) {
     sendCommand(
@@ -353,6 +358,7 @@ class AgentClient {
         'api_key': apiKey,
         'model_id': modelId,
         'probe_id': probeId,
+        'purpose': purpose,
         if (provider != null) 'provider': provider,
         if (capability != null) 'capability': capability,
       },
@@ -367,6 +373,7 @@ class AgentClient {
     required String modelId,
     required String probeId,
     String? provider,
+    String purpose = 'chat',
     Map<String, dynamic>? capability,
   }) {
     sendCommand(
@@ -380,9 +387,19 @@ class AgentClient {
         'api_key': apiKey,
         'model_id': modelId,
         'probe_id': probeId,
+        'purpose': purpose,
         if (provider != null) 'provider': provider,
         if (capability != null) 'capability': capability,
       },
+    );
+  }
+
+  void revealArtifact(String path) {
+    sendCommand(
+      type: 'artifact.reveal',
+      actorId: 'user_local',
+      targetDeviceId: 'device_local',
+      payload: {'path': path},
     );
   }
 

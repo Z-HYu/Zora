@@ -42,6 +42,12 @@ class SettingsViewModel extends ChangeNotifier {
 
   String get activeTab => _activeTab;
   List<dynamic> get models => _models;
+  List<dynamic> get chatModels => _models
+      .where((m) => (m is Map ? (m['purpose']?.toString() ?? 'chat') : 'chat') == 'chat')
+      .toList(growable: false);
+  List<dynamic> get imageModels => _models
+      .where((m) => (m is Map ? m['purpose']?.toString() : null) == 'image_generation')
+      .toList(growable: false);
   bool get isLoadingModels => _isLoadingModels;
   String get agentUrl => _agentUrl;
   bool get isTesting => _isTesting;
@@ -239,6 +245,8 @@ class SettingsViewModel extends ChangeNotifier {
     required String apiKey,
     required String modelId,
     String? provider,
+    String purpose = 'chat',
+    bool generateSample = false,
     String? existingId,
   }) {
     _isTesting = true;
@@ -252,6 +260,8 @@ class SettingsViewModel extends ChangeNotifier {
       apiKey: apiKey,
       modelId: modelId,
       provider: provider,
+      purpose: purpose,
+      generateSample: generateSample,
       existingId: existingId,
     );
   }
@@ -262,6 +272,7 @@ class SettingsViewModel extends ChangeNotifier {
     required String apiKey,
     required String modelId,
     String? provider,
+    String purpose = 'chat',
   }) {
     final id = _probeId;
     if (id == null || !_testPassed) {
@@ -276,6 +287,7 @@ class SettingsViewModel extends ChangeNotifier {
       modelId: modelId,
       probeId: id,
       provider: provider,
+      purpose: purpose,
       capability: _probeCapability,
     );
   }
@@ -287,6 +299,7 @@ class SettingsViewModel extends ChangeNotifier {
     required String apiKey,
     required String modelId,
     String? provider,
+    String purpose = 'chat',
   }) {
     final probe = _probeId;
     if (probe == null || !_testPassed) {
@@ -302,6 +315,7 @@ class SettingsViewModel extends ChangeNotifier {
       modelId: modelId,
       probeId: probe,
       provider: provider,
+      purpose: purpose,
       capability: _probeCapability,
     );
   }

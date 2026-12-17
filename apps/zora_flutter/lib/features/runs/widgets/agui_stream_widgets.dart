@@ -8,11 +8,14 @@ library;
 
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_smooth_markdown/flutter_smooth_markdown.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
+import '../../../ui/widgets/app_toast.dart';
 import 'timeline_builder.dart';
 
 const agUiSansFonts = [
@@ -168,66 +171,19 @@ class AgUiUserBubble extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       if (attachments.isNotEmpty) ...[
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            for (final a in attachments)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: theme.colorScheme.card.withValues(
-                                    alpha: 0.9,
-                                  ),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(
-                                    color: theme.colorScheme.border,
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      a.isImage
-                                          ? Icons.image_outlined
-                                          : Icons.description_outlined,
-                                      size: 13,
-                                      color: primary,
-                                    ),
-                                    const SizedBox(width: 5),
-                                    ConstrainedBox(
-                                      constraints: const BoxConstraints(
-                                        maxWidth: 180,
-                                      ),
-                                      child: Text(
-                                        a.name,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w500,
-                                          color: theme.colorScheme.foreground,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
+                        _UserAttachmentList(attachments: attachments),
+                        if (text.trim().isNotEmpty) const SizedBox(height: 8),
                       ],
-                      Text(
-                        text,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          height: 1.48,
-                          color: theme.colorScheme.foreground,
-                          fontFamilyFallback: agUiSansFonts,
+                      if (text.trim().isNotEmpty)
+                        Text(
+                          text,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            height: 1.48,
+                            color: theme.colorScheme.foreground,
+                            fontFamilyFallback: agUiSansFonts,
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 ),
@@ -246,6 +202,176 @@ class AgUiUserBubble extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _UserAttachmentList extends StatelessWidget {
+  final List<MessageAttachment> attachments;
+
+  const _UserAttachmentList({required this.attachments});
+
+  String? _localPathFor(MessageAttachment a) {
+    final raw = a.path?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    if (raw.startsWith('file://')) {
+      return Uri.tryParse(raw)?.toFilePath() ?? raw.substring(7);
+    }
+    return raw;
+  }
+
+  void _openImagePreview(BuildContext context, MessageAttachment a, String path) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 920, maxHeight: 720),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        a.sizeLabel != null
+                            ? '${a.name} · ${a.sizeLabel}'
+                            : a.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: InteractiveViewer(
+                    child: Image.file(
+                      File(path),
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, _, _) => _MissingImagePlaceholder(
+                        width: 320,
+                        height: 200,
+                        path: path,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ShadTheme.of(context);
+    final primary = theme.colorScheme.primary;
+    final imageItems = <(MessageAttachment, String)>[];
+    final chipItems = <MessageAttachment>[];
+
+    for (final a in attachments) {
+      final path = _localPathFor(a);
+      if (a.isImage && !kIsWeb && path != null && File(path).existsSync()) {
+        imageItems.add((a, path));
+      } else {
+        chipItems.add(a);
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (imageItems.isNotEmpty)
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final (a, path) in imageItems)
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    onTap: () => _openImagePreview(context, a, path),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        maxWidth: 200,
+                        maxHeight: 150,
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Image.file(
+                          File(path),
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => _MissingImagePlaceholder(
+                            width: 140,
+                            height: 100,
+                            path: path,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        if (imageItems.isNotEmpty && chipItems.isNotEmpty)
+          const SizedBox(height: 6),
+        if (chipItems.isNotEmpty)
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final a in chipItems)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.card.withValues(alpha: 0.9),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: theme.colorScheme.border),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        a.isImage
+                            ? Icons.image_outlined
+                            : Icons.description_outlined,
+                        size: 13,
+                        color: primary,
+                      ),
+                      const SizedBox(width: 5),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 180),
+                        child: Text(
+                          a.name,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            color: theme.colorScheme.foreground,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+      ],
     );
   }
 }
@@ -597,11 +723,16 @@ class AgUiStepPill extends StatelessWidget {
   }
 }
 
-/// 5. 多态工具调用流卡片（Args JSON + Progress + Collapsible Result + 截图放大预览 + Failed/Denied）。
+/// 5. 多态工具调用流卡片（Args JSON + Progress + Collapsible Result + 截图/生图富媒体预览 + Failed/Denied）。
 class AgUiToolCallCard extends StatefulWidget {
   final ProcessStep step;
+  final void Function(String path)? onRevealArtifact;
 
-  const AgUiToolCallCard({super.key, required this.step});
+  const AgUiToolCallCard({
+    super.key,
+    required this.step,
+    this.onRevealArtifact,
+  });
 
   @override
   State<AgUiToolCallCard> createState() => _AgUiToolCallCardState();
@@ -880,14 +1011,19 @@ class _AgUiToolCallCardState extends State<AgUiToolCallCard> {
                     ),
                   ),
                 ],
-                if (step.imagePath != null && step.imagePath!.isNotEmpty) ...[
+                if (step.images.isNotEmpty ||
+                    (step.imagePath != null && step.imagePath!.isNotEmpty)) ...[
                   if (step.argsJson != null)
                     Divider(height: 1, color: theme.colorScheme.border),
                   Padding(
                     padding: const EdgeInsets.all(10),
-                    child: _ScreenshotPreviewRow(
-                      imagePath: step.imagePath!,
-                      metaLabel: step.detail ?? 'PNG',
+                    child: _ToolImagesPreview(
+                      images: step.images.isNotEmpty
+                          ? step.images
+                          : [ToolImageItem(path: step.imagePath!)],
+                      isScreenCapture: step.toolName == 'screen.capture',
+                      fallbackMetaLabel: step.detail ?? 'PNG',
+                      onRevealArtifact: widget.onRevealArtifact,
                     ),
                   ),
                 ] else if (step.resultPreview != null &&
@@ -954,104 +1090,266 @@ class _AgUiToolCallCardState extends State<AgUiToolCallCard> {
   }
 }
 
-class _ScreenshotPreviewRow extends StatelessWidget {
-  final String imagePath;
-  final String metaLabel;
+class _ToolImagesPreview extends StatelessWidget {
+  final List<ToolImageItem> images;
+  final bool isScreenCapture;
+  final String fallbackMetaLabel;
+  final void Function(String path)? onRevealArtifact;
 
-  const _ScreenshotPreviewRow({
-    required this.imagePath,
-    required this.metaLabel,
+  const _ToolImagesPreview({
+    required this.images,
+    required this.isScreenCapture,
+    required this.fallbackMetaLabel,
+    this.onRevealArtifact,
   });
+
+  String _fileName(String rawPath) {
+    final normalized = rawPath.replaceAll('\\', '/');
+    final idx = normalized.lastIndexOf('/');
+    return idx >= 0 ? normalized.substring(idx + 1) : normalized;
+  }
+
+  Future<void> _saveImage(BuildContext context, ToolImageItem img) async {
+    try {
+      final file = File(img.path);
+      if (!file.existsSync()) {
+        if (context.mounted) {
+          AppToast.error(context, '原图片文件已不存在或已被清理');
+        }
+        return;
+      }
+      final bytes = await file.readAsBytes();
+      final savedPath = await FilePicker.saveFile(
+        dialogTitle: '另存为图片',
+        fileName: _fileName(img.path),
+        bytes: bytes,
+      );
+      if (!context.mounted) return;
+      if (savedPath != null || kIsWeb) {
+        AppToast.success(context, '图片已保存');
+      }
+    } catch (e) {
+      if (context.mounted) {
+        AppToast.error(context, '保存失败: $e');
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
+    final primary = images.first;
+    final metaLabel = primary.sizeLabel.isNotEmpty
+        ? primary.sizeLabel
+        : fallbackMetaLabel;
+    final titleText = isScreenCapture
+        ? '桌面截图已捕获'
+        : images.length > 1
+        ? '已生成 ${images.length} 张图片'
+        : '图片已生成';
+
+    // Screen capture or multiple images: compact thumbnail strip / wrap grid
+    if (isScreenCapture || images.length > 1) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              for (final img in images)
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    onTap: () => _openPreviewDialog(context, img),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.file(
+                        File(img.path),
+                        width: isScreenCapture ? 140 : 156,
+                        height: isScreenCapture ? 86 : 156,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => _MissingImagePlaceholder(
+                          width: isScreenCapture ? 140 : 156,
+                          height: isScreenCapture ? 86 : 156,
+                          path: img.path,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      titleText,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: theme.colorScheme.foreground,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      primary.model != null && primary.model!.isNotEmpty
+                          ? '${primary.model} · $metaLabel'
+                          : metaLabel,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontFamily: 'SF Mono',
+                        fontFamilyFallback: agUiMonoFonts,
+                        color: theme.colorScheme.mutedForeground,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              ShadButton.outline(
+                size: ShadButtonSize.sm,
+                onPressed: () => _openPreviewDialog(context, primary),
+                child: const Text('放大检视'),
+              ),
+              if (!isScreenCapture) ...[
+                const SizedBox(width: 6),
+                ShadButton.outline(
+                  size: ShadButtonSize.sm,
+                  onPressed: () => _saveImage(context, primary),
+                  child: const Text('另存为'),
+                ),
+              ],
+              if (onRevealArtifact != null) ...[
+                const SizedBox(width: 6),
+                ShadButton.outline(
+                  size: ShadButtonSize.sm,
+                  onPressed: () => onRevealArtifact!(primary.path),
+                  child: const Text('打开目录'),
+                ),
+              ],
+            ],
+          ),
+        ],
+      );
+    }
+
+    // Single generated image: adaptive aspect-preserving preview card with actions
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         MouseRegion(
           cursor: SystemMouseCursors.click,
           child: GestureDetector(
-            onTap: () => _openPreviewDialog(context),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: Image.file(
-                File(imagePath),
-                width: 140,
-                height: 86,
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) => Container(
-                  width: 140,
-                  height: 86,
-                  color: theme.colorScheme.muted,
-                  alignment: Alignment.center,
-                  child: Icon(
-                    Icons.broken_image_outlined,
-                    size: 20,
-                    color: theme.colorScheme.mutedForeground,
+            onTap: () => _openPreviewDialog(context, primary),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 280, maxWidth: 420),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: Image.file(
+                  File(primary.path),
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) => _MissingImagePlaceholder(
+                    width: 220,
+                    height: 140,
+                    path: primary.path,
                   ),
                 ),
               ),
             ),
           ),
         ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '桌面截图已捕获',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: theme.colorScheme.foreground,
-                ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              titleText,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: theme.colorScheme.foreground,
               ),
-              const SizedBox(height: 3),
-              Text(
-                metaLabel,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontFamily: 'SF Mono',
-                  fontFamilyFallback: agUiMonoFonts,
-                  color: theme.colorScheme.mutedForeground,
-                ),
+            ),
+            Text(
+              primary.model != null && primary.model!.isNotEmpty
+                  ? '${primary.model} · $metaLabel'
+                  : metaLabel,
+              style: TextStyle(
+                fontSize: 11,
+                fontFamily: 'SF Mono',
+                fontFamilyFallback: agUiMonoFonts,
+                color: theme.colorScheme.mutedForeground,
               ),
-              const SizedBox(height: 6),
+            ),
+            ShadButton.outline(
+              size: ShadButtonSize.sm,
+              onPressed: () => _openPreviewDialog(context, primary),
+              child: const Text('放大检视'),
+            ),
+            ShadButton.outline(
+              size: ShadButtonSize.sm,
+              onPressed: () => _saveImage(context, primary),
+              child: const Text('另存为'),
+            ),
+            if (onRevealArtifact != null)
               ShadButton.outline(
                 size: ShadButtonSize.sm,
-                onPressed: () => _openPreviewDialog(context),
-                child: const Text('放大检视'),
+                onPressed: () => onRevealArtifact!(primary.path),
+                child: const Text('打开目录'),
               ),
-            ],
-          ),
+          ],
         ),
       ],
     );
   }
 
-  void _openPreviewDialog(BuildContext context) {
+  void _openPreviewDialog(BuildContext context, ToolImageItem img) {
+    final label = img.sizeLabel.isNotEmpty ? img.sizeLabel : fallbackMetaLabel;
     showDialog<void>(
       context: context,
       builder: (ctx) => Dialog(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 920, maxHeight: 680),
+          constraints: const BoxConstraints(maxWidth: 920, maxHeight: 720),
           child: Padding(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(14),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      metaLabel,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                    Expanded(
+                      child: Text(
+                        img.model != null && img.model!.isNotEmpty
+                            ? '${img.model} · $label'
+                            : label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
+                    ShadButton.outline(
+                      size: ShadButtonSize.sm,
+                      onPressed: () => _saveImage(ctx, img),
+                      child: const Text('另存为'),
+                    ),
+                    if (onRevealArtifact != null) ...[
+                      const SizedBox(width: 8),
+                      ShadButton.outline(
+                        size: ShadButtonSize.sm,
+                        onPressed: () => onRevealArtifact!(img.path),
+                        child: const Text('打开目录'),
+                      ),
+                    ],
+                    const SizedBox(width: 4),
                     IconButton(
                       onPressed: () => Navigator.of(ctx).pop(),
                       icon: const Icon(Icons.close_rounded, size: 18),
@@ -1062,9 +1360,13 @@ class _ScreenshotPreviewRow extends StatelessWidget {
                 Flexible(
                   child: InteractiveViewer(
                     child: Image.file(
-                      File(imagePath),
+                      File(img.path),
                       fit: BoxFit.contain,
-                      errorBuilder: (_, _, _) => Text(imagePath),
+                      errorBuilder: (_, _, _) => _MissingImagePlaceholder(
+                        width: 320,
+                        height: 200,
+                        path: img.path,
+                      ),
                     ),
                   ),
                 ),
@@ -1072,6 +1374,49 @@ class _ScreenshotPreviewRow extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _MissingImagePlaceholder extends StatelessWidget {
+  final double width;
+  final double height;
+  final String path;
+
+  const _MissingImagePlaceholder({
+    required this.width,
+    required this.height,
+    required this.path,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ShadTheme.of(context);
+    return Container(
+      width: width,
+      height: height,
+      padding: const EdgeInsets.all(10),
+      color: theme.colorScheme.muted,
+      alignment: Alignment.center,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.broken_image_outlined,
+            size: 22,
+            color: theme.colorScheme.mutedForeground,
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '图片文件不存在或已移动',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 10.5,
+              color: theme.colorScheme.mutedForeground,
+            ),
+          ),
+        ],
       ),
     );
   }

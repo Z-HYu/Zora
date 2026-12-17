@@ -15,13 +15,44 @@ import {
   EventScopeSchema,
   EventSourceSchema,
   ZoraEventTypeSchema,
+  type PrivacyMode,
   type ZoraEvent
 } from "../events/protocol";
 
+function normalizePrivacyMode(value?: string | null): PrivacyMode {
+  if (value === "allow_cloud" || value === "allow_lan" || value === "local_only") {
+    return value;
+  }
+  return "local_only";
+}
 
 export const runRepository = {
-  createRun(id: string, deviceId: string, title: string, input: any, modelId?: string) {
+  createRun(
+    id: string,
+    deviceId: string,
+    title: string,
+    input: any,
+    modelId?: string,
+    privacyMode?: PrivacyMode
+  ) {
     const now = Date.now();
+    const conflictSet: {
+      status: string;
+      title: string;
+      inputJson: string;
+      modelId: string | null;
+      privacyMode?: string;
+      updatedAt: number;
+    } = {
+      status: "running",
+      title,
+      inputJson: JSON.stringify(input),
+      modelId: modelId ?? null,
+      updatedAt: now
+    };
+    if (privacyMode !== undefined) {
+      conflictSet.privacyMode = privacyMode;
+    }
     db.insert(runs).values({
       id,
       deviceId,
@@ -29,18 +60,13 @@ export const runRepository = {
       title,
       inputJson: JSON.stringify(input),
       modelId: modelId ?? null,
+      privacyMode: privacyMode ?? "local_only",
       createdAt: now,
       updatedAt: now
     })
     .onConflictDoUpdate({
       target: runs.id,
-      set: {
-        status: "running",
-        title,
-        inputJson: JSON.stringify(input),
-        modelId: modelId ?? null,
-        updatedAt: now
-      }
+      set: conflictSet
     })
     .run();
   },
@@ -71,6 +97,7 @@ export const runRepository = {
       title: r.title,
       input: JSON.parse(r.inputJson),
       modelId: r.modelId,
+      privacyMode: normalizePrivacyMode(r.privacyMode),
       createdAt: r.createdAt,
       updatedAt: r.updatedAt
     }));
@@ -100,6 +127,7 @@ export const runRepository = {
       title: r.title,
       input: JSON.parse(r.inputJson),
       modelId: r.modelId,
+      privacyMode: normalizePrivacyMode(r.privacyMode),
       createdAt: r.createdAt,
       updatedAt: r.updatedAt
     };
@@ -151,12 +179,16 @@ export const messageRepository = {
         parsed?.tool_status === "denied"
           ? (parsed.tool_status as "completed" | "failed" | "denied")
           : undefined;
+      const attachments = Array.isArray(parsed?.attachments)
+        ? (parsed.attachments as import("../agent/state").MessageAttachment[])
+        : undefined;
       return {
         id: r.id,
         role: (r.role === "assistant" || r.role === "tool" || r.role === "system"
           ? r.role
           : "user") as "system" | "user" | "assistant" | "tool",
         content: text,
+        ...(attachments && attachments.length > 0 ? { attachments } : {}),
         toolCallId: typeof parsed?.tool_call_id === "string" ? parsed.tool_call_id : undefined,
         toolName: typeof parsed?.tool_name === "string" ? parsed.tool_name : undefined,
         toolStatus,

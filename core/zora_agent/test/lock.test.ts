@@ -72,6 +72,21 @@ describe("agent lock file", () => {
     expect(fs.existsSync(file)).toBe(true);
   });
 
+  test("ignoreSelf allows same-PID watch reload while still blocking other live PIDs", async () => {
+    const file = lockPath();
+    writeAgentLock(sample({ pid: process.pid }), file);
+    expect(assertLockAvailable(file, { ignoreSelf: true })).toBeNull();
+
+    const other = Bun.spawn(["sleep", "5"]);
+    try {
+      writeAgentLock(sample({ pid: other.pid }), file);
+      expect(assertLockAvailable(file, { ignoreSelf: true })?.pid).toBe(other.pid);
+    } finally {
+      other.kill();
+      await other.exited;
+    }
+  });
+
   test("removeAgentLockIfOwner only deletes own lock", () => {
     const file = lockPath();
     writeAgentLock(sample({ pid: process.pid + 1 }), file);

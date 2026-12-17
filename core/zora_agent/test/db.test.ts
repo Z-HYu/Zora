@@ -1,6 +1,7 @@
 import { expect, test, describe, beforeAll } from "bun:test";
 import { initDatabase } from "../src/database/db";
 import { runRepository, messageRepository, eventRepository, auditRepository } from "../src/database/repository";
+import { RunStore } from "../src/agent/store";
 import type { ZoraEvent } from "../src/events/protocol";
 
 describe("Database Repositories", () => {
@@ -100,5 +101,55 @@ describe("Database Repositories", () => {
     
     // Verify execution completes without error
     expect(true).toBe(true);
+  });
+
+  test("RunStore persists and hydrates privacyMode across cold restart and follow-up turns", () => {
+    const store1 = new RunStore();
+    const runId = `test_priv_${Math.random().toString(36).substring(2, 9)}`;
+
+    // 1. Create with allow_cloud and hydrate into a fresh RunStore (cold restart)
+    store1.create({
+      runId,
+      input: [{ type: "text", text: "hi" }],
+      privacyMode: "allow_cloud"
+    });
+    const hydrated = new RunStore().hydrateFromDb(runId);
+    expect(hydrated).not.toBeNull();
+    expect(hydrated!.privacyMode).toBe("allow_cloud");
+    expect(runRepository.getRun(runId)?.privacyMode).toBe("allow_cloud");
+
+    // 2. Simulate legacy row stuck at local_only, then continue with allow_cloud
+    const legacyRunId = `test_legacy_${Math.random().toString(36).substring(2, 9)}`;
+    runRepository.createRun(
+      legacyRunId,
+      "device_local",
+      "legacy chat",
+      [{ type: "text", text: "old msg" }],
+      undefined,
+      "local_only"
+    );
+    const continued = new RunStore().create({
+      runId: legacyRunId,
+      input: [{ type: "text", text: "follow up" }],
+      privacyMode: "allow_cloud"
+    });
+    expect(continued.privacyMode).toBe("allow_cloud");
+    expect(runRepository.getRun(legacyRunId)?.privacyMode).toBe("allow_cloud");
+
+    // 3. Follow-up without privacyMode keeps existing policy; explicit local_only tightens it
+    const kept = new RunStore().create({
+      runId: legacyRunId,
+      input: [{ type: "text", text: "no privacy arg" }]
+    });
+    expect(kept.privacyMode).toBe("allow_cloud");
+    expect(runRepository.getRun(legacyRunId)?.privacyMode).toBe("allow_cloud");
+
+    const tightened = new RunStore().create({
+      runId: legacyRunId,
+      input: [{ type: "text", text: "lock down" }],
+      privacyMode: "local_only"
+    });
+    expect(tightened.privacyMode).toBe("local_only");
+    expect(runRepository.getRun(legacyRunId)?.privacyMode).toBe("local_only");
   });
 });

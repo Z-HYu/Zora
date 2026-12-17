@@ -763,4 +763,64 @@ void main() {
     expect(items.whereType<TimelineRunPaused>(), isEmpty);
     expect(items.whereType<TimelineMetaCancelled>(), hasLength(1));
   });
+
+  test('buildTimelineItems preserves structured attachments on message.started', () {
+    const reducer = EventReducer();
+    var state = const RunTimelineState();
+    for (final evt in [
+      ZoraEvent(
+        eventId: 'e1',
+        type: 'run.started',
+        runId: 'r_img',
+        seq: 1,
+        createdAt: 100,
+        source: 'system',
+        scope: 'local',
+        payload: {'status': 'running'},
+      ),
+      ZoraEvent(
+        eventId: 'e2',
+        type: 'message.started',
+        runId: 'r_img',
+        seq: 2,
+        createdAt: 101,
+        source: 'agent',
+        scope: 'local',
+        payload: {
+          'message_id': 'm_u1',
+          'role': 'user',
+          'attachments': [
+            {
+              'kind': 'image',
+              'name': 'photo.jpeg',
+              'path': '/tmp/photo.jpeg',
+              'mime': 'image/jpeg',
+              'size': 2048000,
+            },
+          ],
+        },
+      ),
+      ZoraEvent(
+        eventId: 'e3',
+        type: 'message.delta',
+        runId: 'r_img',
+        seq: 3,
+        createdAt: 102,
+        source: 'agent',
+        scope: 'local',
+        payload: {'message_id': 'm_u1', 'role': 'user', 'delta': '图片中有什么'},
+      ),
+    ]) {
+      state = reducer.reduceTimeline(state, evt) ?? state;
+    }
+
+    final items = buildTimelineItems(state);
+    final user = items.whereType<TimelineUserMessage>().single;
+    expect(user.text, '图片中有什么');
+    expect(user.attachments, hasLength(1));
+    expect(user.attachments.first.name, 'photo.jpeg');
+    expect(user.attachments.first.path, '/tmp/photo.jpeg');
+    expect(user.attachments.first.isImage, isTrue);
+    expect(user.attachments.first.sizeLabel, '2.0 MB');
+  });
 }

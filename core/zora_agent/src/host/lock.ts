@@ -77,9 +77,15 @@ export function removeAgentLockIfOwner(
 }
 
 /** Refuse to start if another live agent already holds the lock. */
-export function assertLockAvailable(filePath = lockFilePath()): AgentLock | null {
+export function assertLockAvailable(
+  filePath = lockFilePath(),
+  options?: { ignoreSelf?: boolean }
+): AgentLock | null {
   const existing = readAgentLock(filePath);
   if (!existing) return null;
+  if (options?.ignoreSelf && existing.pid === process.pid) {
+    return null;
+  }
   if (isPidAlive(existing.pid)) {
     return existing;
   }

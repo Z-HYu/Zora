@@ -57,7 +57,14 @@ class RunViewModel extends ChangeNotifier {
 
   List<dynamic> get runs => _workspace.runs;
   List<dynamic> get approvals => _workspace.approvals;
-  List<Map<String, dynamic>> get models => List.unmodifiable(_models);
+  List<Map<String, dynamic>> get models => List.unmodifiable(
+    _models.where((m) => (m['purpose']?.toString() ?? 'chat') == 'chat'),
+  );
+  List<Map<String, dynamic>> get imageModels => List.unmodifiable(
+    _models.where((m) => m['purpose']?.toString() == 'image_generation'),
+  );
+  bool get hasActiveImageModel =>
+      imageModels.any((m) => m['isActive'] == 1 || m['isActive'] == true);
   String? get selectedRunId => _selectedRunId;
 
   RunTimelineState timelineFor(String runId) =>
@@ -257,6 +264,10 @@ class RunViewModel extends ChangeNotifier {
     _repository.setRunModel(runId, modelId);
   }
 
+  void revealArtifact(String path) {
+    _repository.revealArtifact(path);
+  }
+
   String? _modelIdForCreate(String runId) {
     final existing = _workspace.runs.whereType<Map>().where(
       (run) => run['id']?.toString() == runId,
@@ -265,7 +276,7 @@ class RunViewModel extends ChangeNotifier {
       final id = run['modelId']?.toString();
       if (id != null && id.isNotEmpty) return id;
     }
-    for (final model in _models) {
+    for (final model in models) {
       if (model['isActive'] == 1 || model['isActive'] == true) {
         final id = model['id']?.toString();
         if (id != null && id.isNotEmpty) return id;
@@ -314,12 +325,43 @@ class RunViewModel extends ChangeNotifier {
   String _newLocalId(String prefix) =>
       '${prefix}_${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}';
 
+  List<Map<String, dynamic>> _extractAttachmentsFromInput(
+    List<Map<String, dynamic>>? input,
+  ) {
+    if (input == null || input.isEmpty) return const [];
+    final attachments = <Map<String, dynamic>>[];
+    for (final part in input) {
+      final type = part['type']?.toString();
+      if (type != 'image' && type != 'file') continue;
+      final path = part['path']?.toString();
+      final uri = part['uri']?.toString();
+      final mime = part['mime']?.toString();
+      final rawName = part['name']?.toString();
+      final fallbackName = (path ?? uri ?? type ?? 'file').split('/').last;
+      final name = (rawName != null && rawName.trim().isNotEmpty)
+          ? rawName.trim()
+          : fallbackName;
+      final isImage = type == 'image' ||
+          (mime != null && mime.startsWith('image/'));
+      attachments.add({
+        'kind': isImage ? 'image' : 'file',
+        'name': name,
+        if (path != null && path.isNotEmpty) 'path': path,
+        if (uri != null && uri.isNotEmpty) 'uri': uri,
+        if (mime != null && mime.isNotEmpty) 'mime': mime,
+        if (part['size'] is num) 'size': part['size'],
+      });
+    }
+    return attachments;
+  }
+
   /// Immediately show the user bubble (and optional run.started) before the
   /// server stream arrives.
   void _injectOptimisticUserTurn(
     String runId,
     String prompt, {
     required bool isNewRun,
+    List<Map<String, dynamic>>? input,
   }) {
     final now = DateTime.now().millisecondsSinceEpoch;
     var state = _timelines[runId] ?? const RunTimelineState();
@@ -346,6 +388,7 @@ class RunViewModel extends ChangeNotifier {
       );
     }
 
+    final attachments = _extractAttachmentsFromInput(input);
     final msgId = _newLocalId('opt_msg');
     apply(
       ZoraEvent(
@@ -356,7 +399,12 @@ class RunViewModel extends ChangeNotifier {
         createdAt: now + 1,
         source: 'agent',
         scope: 'local',
-        payload: {'message_id': msgId, 'role': 'user', 'optimistic': true},
+        payload: {
+          'message_id': msgId,
+          'role': 'user',
+          'optimistic': true,
+          if (attachments.isNotEmpty) 'attachments': attachments,
+        },
       ),
     );
     apply(
@@ -423,7 +471,12 @@ class RunViewModel extends ChangeNotifier {
     final text = prompt.trim().isEmpty ? '（空消息）' : prompt;
 
     _selectedRunId = effectiveId;
-    _injectOptimisticUserTurn(effectiveId, text, isNewRun: isNew);
+    _injectOptimisticUserTurn(
+      effectiveId,
+      text,
+      isNewRun: isNew,
+      input: input,
+    );
     unawaited(_dispatchCreateRun(effectiveId, text, input));
     _notifyLater();
   }

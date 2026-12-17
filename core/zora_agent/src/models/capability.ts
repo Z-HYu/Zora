@@ -12,7 +12,11 @@ export type ModelProvider =
   | "deepseek"
   | "qwen"
   | "moonshot"
-  | "minimax";
+  | "minimax"
+  | "siliconflow"
+  | "volcengine"
+  | "xai"
+  | "together";
 
 export type ThinkingControl =
   | "none"
@@ -22,6 +26,14 @@ export type ThinkingControl =
   | "custom";
 
 export type DefaultThinking = "off" | "auto" | "on";
+
+export type ModelPurpose = "chat" | "image_generation" | "embedding";
+
+export function parsePurpose(raw?: unknown): ModelPurpose {
+  const s = String(raw ?? "chat").trim().toLowerCase();
+  if (s === "image_generation" || s === "embedding") return s;
+  return "chat";
+}
 
 export interface ModelCapability {
   provider: ModelProvider;
@@ -150,7 +162,11 @@ export function parseProvider(raw: unknown): ModelProvider {
     "deepseek",
     "qwen",
     "moonshot",
-    "minimax"
+    "minimax",
+    "siliconflow",
+    "volcengine",
+    "xai",
+    "together"
   ];
   return (allowed.includes(s as ModelProvider) ? s : "openai_compatible") as ModelProvider;
 }

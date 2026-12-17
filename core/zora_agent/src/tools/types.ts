@@ -1,9 +1,24 @@
+import type { PrivacyMode } from "../events/protocol";
+
+export interface ToolExecutionContext {
+  runId: string;
+  toolCallId: string;
+  privacyMode: PrivacyMode;
+  signal?: AbortSignal;
+}
+
 export interface Tool {
   name: string;
   description: string;
   inputSchema: any; // JSON Schema declaration of tool parameters
   risk: "low" | "medium" | "high";
-  execute(input: any, signal?: AbortSignal): Promise<any>;
+  /** Optional per-tool timeout override (ms), e.g. 180s for image generation. */
+  timeoutMs?: number;
+  execute(
+    input: any,
+    signal?: AbortSignal,
+    context?: ToolExecutionContext
+  ): Promise<any>;
 }
 
 export function abortedError(): Error {

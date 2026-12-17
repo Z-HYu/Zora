@@ -216,3 +216,216 @@ export function offloadLargeToolOutput(
     };
   }
 }
+
+function asciiAt(bytes: Uint8Array, offset: number, expected: string): boolean {
+  if (offset + expected.length > bytes.length) return false;
+  for (let i = 0; i < expected.length; i++) {
+    if (bytes[offset + i] !== expected.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
+export function detectImageMime(bytes: Uint8Array, fallback = "application/octet-stream"): string {
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return "image/png";
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (bytes.length >= 12 && asciiAt(bytes, 0, "RIFF") && asciiAt(bytes, 8, "WEBP")) {
+    return "image/webp";
+  }
+  if (bytes.length >= 6 && (asciiAt(bytes, 0, "GIF87a") || asciiAt(bytes, 0, "GIF89a"))) {
+    return "image/gif";
+  }
+  return fallback;
+}
+
+function readUint16BE(bytes: Uint8Array, offset: number): number {
+  return ((bytes[offset]! << 8) | bytes[offset + 1]!) >>> 0;
+}
+
+function readUint32BE(bytes: Uint8Array, offset: number): number {
+  return (
+    ((bytes[offset]! << 24) |
+      (bytes[offset + 1]! << 16) |
+      (bytes[offset + 2]! << 8) |
+      bytes[offset + 3]!) >>>
+    0
+  );
+}
+
+function readUint16LE(bytes: Uint8Array, offset: number): number {
+  return (bytes[offset]! | (bytes[offset + 1]! << 8)) >>> 0;
+}
+
+function readUint24LE(bytes: Uint8Array, offset: number): number {
+  return (bytes[offset]! | (bytes[offset + 1]! << 8) | (bytes[offset + 2]! << 16)) >>> 0;
+}
+
+export function probeImageDimensions(
+  bytes: Uint8Array,
+  mime: string
+): { width?: number; height?: number } {
+  const actualMime = detectImageMime(bytes, mime);
+
+  if (actualMime === "image/png" && bytes.length >= 24 && asciiAt(bytes, 12, "IHDR")) {
+    const width = readUint32BE(bytes, 16);
+    const height = readUint32BE(bytes, 20);
+    return width > 0 && height > 0 ? { width, height } : {};
+  }
+
+  if (actualMime === "image/jpeg" && bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let i = 2;
+    while (i + 3 < bytes.length) {
+      if (bytes[i] !== 0xff) {
+        i += 1;
+        continue;
+      }
+      while (i < bytes.length && bytes[i] === 0xff) i += 1;
+      if (i >= bytes.length) break;
+      const marker = bytes[i]!;
+      i += 1;
+      if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) {
+        continue;
+      }
+      if (i + 1 >= bytes.length) break;
+      const segmentLen = readUint16BE(bytes, i);
+      if (segmentLen < 2 || i + segmentLen > bytes.length) break;
+      if ((marker === 0xc0 || marker === 0xc1 || marker === 0xc2) && segmentLen >= 7) {
+        const height = readUint16BE(bytes, i + 3);
+        const width = readUint16BE(bytes, i + 5);
+        return width > 0 && height > 0 ? { width, height } : {};
+      }
+      i += segmentLen;
+    }
+    return {};
+  }
+
+  if (actualMime === "image/webp" && bytes.length >= 30 && asciiAt(bytes, 8, "WEBP")) {
+    if (asciiAt(bytes, 12, "VP8X") && bytes.length >= 30) {
+      const width = readUint24LE(bytes, 24) + 1;
+      const height = readUint24LE(bytes, 27) + 1;
+      return width > 0 && height > 0 ? { width, height } : {};
+    }
+    if (asciiAt(bytes, 12, "VP8L") && bytes.length >= 25) {
+      const b0 = bytes[21]!;
+      const b1 = bytes[22]!;
+      const b2 = bytes[23]!;
+      const b3 = bytes[24]!;
+      const bits = (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) >>> 0;
+      const width = (bits & 0x3fff) + 1;
+      const height = ((bits >> 14) & 0x3fff) + 1;
+      return width > 0 && height > 0 ? { width, height } : {};
+    }
+    if (asciiAt(bytes, 12, "VP8 ") && bytes.length >= 30) {
+      const width = readUint16LE(bytes, 26) & 0x3fff;
+      const height = readUint16LE(bytes, 28) & 0x3fff;
+      return width > 0 && height > 0 ? { width, height } : {};
+    }
+  }
+
+  if (actualMime === "image/gif" && bytes.length >= 10) {
+    const width = readUint16LE(bytes, 6);
+    const height = readUint16LE(bytes, 8);
+    return width > 0 && height > 0 ? { width, height } : {};
+  }
+
+  return {};
+}
+
+export function extForImageMime(mime: string): string {
+  switch (mime.toLowerCase()) {
+    case "image/jpeg":
+      return "jpg";
+    case "image/webp":
+      return "webp";
+    case "image/gif":
+      return "gif";
+    case "image/png":
+    default:
+      return "png";
+  }
+}
+
+export interface SaveBinaryArtifactInput {
+  runId: string;
+  toolCallId: string;
+  toolName: string;
+  artifactId: string;
+  bytes: Uint8Array;
+  mime: string;
+  width?: number;
+  height?: number;
+  modelId?: string;
+  provider?: string;
+  prompt?: string;
+  revisedPrompt?: string;
+}
+
+export interface SavedBinaryArtifact {
+  artifactId: string;
+  uri: string;
+  absPath: string;
+  mime: string;
+  bytes: number;
+  width?: number;
+  height?: number;
+}
+
+export function saveBinaryArtifact(input: SaveBinaryArtifactInput): SavedBinaryArtifact {
+  const safeRun = input.runId.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const safeArtifactId = input.artifactId.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const mime = detectImageMime(input.bytes, input.mime);
+  const ext = extForImageMime(mime);
+  const fileName = `${safeArtifactId}.${ext}`;
+  const relUri = `${ARTIFACT_URI_PREFIX}${safeRun}/${fileName}`;
+  const absPath = path.join(getArtifactsDir(), safeRun, fileName);
+
+  const dims =
+    input.width && input.height
+      ? { width: input.width, height: input.height }
+      : probeImageDimensions(input.bytes, mime);
+
+  fs.mkdirSync(path.dirname(absPath), { recursive: true });
+  fs.writeFileSync(absPath, input.bytes);
+  fs.writeFileSync(
+    `${absPath}.meta.json`,
+    JSON.stringify(
+      {
+        artifactId: input.artifactId,
+        runId: input.runId,
+        toolCallId: input.toolCallId,
+        toolName: input.toolName,
+        mime,
+        bytes: input.bytes.byteLength,
+        width: dims.width,
+        height: dims.height,
+        modelId: input.modelId,
+        provider: input.provider,
+        prompt: input.prompt,
+        revisedPrompt: input.revisedPrompt,
+        createdAt: Date.now()
+      },
+      null,
+      2
+    ),
+    "utf8"
+  );
+
+  return {
+    artifactId: input.artifactId,
+    uri: relUri,
+    absPath,
+    mime,
+    bytes: input.bytes.byteLength,
+    width: dims.width,
+    height: dims.height
+  };
+}

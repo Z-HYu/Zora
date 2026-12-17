@@ -1,9 +1,11 @@
+import type { PrivacyMode } from "../events/protocol";
 import { toolRegistry } from "./registry";
 import type { ToolCallRequest } from "../agent/state";
 
 export interface DispatchOptions {
   timeoutMs: number;
   signal?: AbortSignal;
+  privacyMode?: PrivacyMode;
 }
 
 export interface DispatchResult {
@@ -14,8 +16,8 @@ export interface DispatchResult {
 }
 
 /**
- * Run the tool with a combined abort (caller kill-switch + timeout).
- * Waits until execute returns after cancel so subprocesses are actually dead
+ * Run the tool with a combined abort (caller kill-switch + per-run cancel + timeout).
+ * Waits until execute returns after cancel so subprocesses/fetches terminate cleanly
  * before the dispatcher reports aborted/timed out.
  */
 export async function dispatchTool(
@@ -31,7 +33,7 @@ export async function dispatchTool(
     return { ok: false, error: "Tool aborted" };
   }
 
-  const timeoutMs = options.timeoutMs;
+  const timeoutMs = tool.timeoutMs ?? options.timeoutMs;
   const combined = new AbortController();
   let timedOut = false;
   const onParentAbort = () => combined.abort();
@@ -42,7 +44,12 @@ export async function dispatchTool(
   }, timeoutMs);
 
   try {
-    const result = await tool.execute(toolCall.input, combined.signal);
+    const result = await tool.execute(toolCall.input, combined.signal, {
+      runId: toolCall.runId,
+      toolCallId: toolCall.id,
+      privacyMode: options.privacyMode ?? "local_only",
+      signal: combined.signal
+    });
     if (combined.signal.aborted) {
       return {
         ok: false,

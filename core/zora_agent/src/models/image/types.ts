@@ -1,0 +1,30 @@
+export interface ImageGenerationRequest {
+  prompt: string;
+  size?: string;
+  quality?: string;
+  count?: number;
+}
+
+export interface GeneratedImage {
+  data: Uint8Array;
+  mime: string;
+  width?: number;
+  height?: number;
+  revisedPrompt?: string;
+}
+
+export interface ImageEndpointConfig {
+  id?: string;
+  name?: string;
+  provider: string;
+  endpoint: string;
+  apiKey: string;
+  modelId: string;
+}
+
+export interface ImageProvider {
+  generate(
+    request: ImageGenerationRequest,
+    signal?: AbortSignal
+  ): Promise<GeneratedImage[]>;
+}

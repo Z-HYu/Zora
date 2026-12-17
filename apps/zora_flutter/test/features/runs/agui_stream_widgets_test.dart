@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -227,5 +230,49 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
     vm.dispose();
+  });
+
+  testWidgets('AgUiUserBubble renders Image thumbnail for existing local image and chip fallback otherwise',
+      (WidgetTester tester) async {
+    final tmpDir = Directory.systemTemp.createTempSync('zora_bubble_test_');
+    addTearDown(() {
+      if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+    });
+    final imgFile = File('${tmpDir.path}/sample.png');
+    imgFile.writeAsBytesSync(
+      base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      ),
+    );
+
+    await tester.pumpWidget(
+      wrap(
+        Column(
+          children: [
+            AgUiUserBubble(
+              text: '图片中有什么',
+              timeLabel: '22:34:00',
+              attachments: [
+                MessageAttachment(
+                  name: 'sample.png',
+                  path: imgFile.path,
+                  isImage: true,
+                ),
+                const MessageAttachment(
+                  name: 'missing.jpg',
+                  path: '/nonexistent/missing.jpg',
+                  isImage: true,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byType(Image), findsOneWidget);
+    expect(find.text('missing.jpg'), findsOneWidget);
+    expect(find.text('图片中有什么'), findsOneWidget);
   });
 }

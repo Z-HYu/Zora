@@ -72,6 +72,8 @@ export function estimateTokens(text: string): number {
   return Math.max(1, Math.ceil(asciiCount / 4 + cjkCount * 0.68));
 }
 
+const IMAGE_PART_TOKENS = 1000;
+
 export function estimateMessagesTokens(
   messages: Array<{ content: string | unknown[]; role?: string }>
 ): number {
@@ -80,7 +82,19 @@ export function estimateMessagesTokens(
     if (typeof m.content === "string") {
       total += 4 + estimateTokens(m.content);
     } else if (Array.isArray(m.content)) {
-      total += 4 + estimateTokens(JSON.stringify(m.content));
+      let partTokens = 4;
+      for (const rawPart of m.content) {
+        if (!rawPart || typeof rawPart !== "object") continue;
+        const part = rawPart as Record<string, unknown>;
+        if (part["type"] === "text" && typeof part["text"] === "string") {
+          partTokens += estimateTokens(part["text"]);
+        } else if (part["type"] === "image_url" || part["type"] === "image") {
+          partTokens += IMAGE_PART_TOKENS;
+        } else {
+          partTokens += estimateTokens(JSON.stringify(part));
+        }
+      }
+      total += partTokens;
     } else {
       total += 4;
     }

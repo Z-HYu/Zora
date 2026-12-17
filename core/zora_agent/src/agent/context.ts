@@ -1,8 +1,10 @@
+import fs from "fs";
+import path from "path";
 import { autoRecall, formatMemoryContextBlock } from "../memory/inject";
 import { skillRegistry } from "../skills/registry";
 import { toolRegistry } from "../tools/registry";
 import type { InferencePolicy } from "../models/policy";
-import type { ModelMessage } from "../models/types";
+import type { ContentPart, ModelMessage } from "../models/types";
 import type { Tool } from "../tools/types";
 import {
   compactMessages,
@@ -13,7 +15,105 @@ import {
   type CompactionStrategy,
   type CompactionSummary
 } from "./compactor";
-import type { AgentMessage, RunState } from "./state";
+import type { AgentMessage, MessageAttachment, RunState } from "./state";
+
+const MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const MAX_IMAGES_PER_MESSAGE = 4;
+const MAX_RECENT_IMAGE_MESSAGES = 2;
+
+function resolveLocalAttachmentPath(att: MessageAttachment): string | undefined {
+  const raw = (att.path ?? att.uri)?.trim();
+  if (!raw) return undefined;
+  if (/^(?:https?:|data:)/i.test(raw)) return undefined;
+  if (raw.startsWith("file://")) {
+    try {
+      return decodeURIComponent(new URL(raw).pathname);
+    } catch {
+      return raw.slice("file://".length);
+    }
+  }
+  return raw;
+}
+
+function formatUserModelContent(
+  msg: AgentMessage,
+  includeImageBytes: boolean
+): string | ContentPart[] {
+  const attachments = msg.attachments;
+  if (!attachments || attachments.length === 0) {
+    return msg.content;
+  }
+
+  const notes: string[] = [];
+  const imageParts: Array<{ type: "image_url"; image_url: { url: string } }> = [];
+
+  for (const att of attachments) {
+    if (att.kind === "file") {
+      notes.push(`[Attached file: ${att.name}${att.path ? ` (${att.path})` : ""}]`);
+      continue;
+    }
+
+    if (!includeImageBytes || imageParts.length >= MAX_IMAGES_PER_MESSAGE) {
+      notes.push(`[Attached image: ${att.name}${att.path ? ` (${att.path})` : ""}]`);
+      continue;
+    }
+
+    const remoteOrDataUri = att.uri?.trim();
+    if (remoteOrDataUri && /^(?:https?:\/\/|data:image\/)/i.test(remoteOrDataUri)) {
+      imageParts.push({ type: "image_url", image_url: { url: remoteOrDataUri } });
+      continue;
+    }
+
+    const localPath = resolveLocalAttachmentPath(att);
+    if (!localPath) {
+      notes.push(`[Attached image: ${att.name} (missing path)]`);
+      continue;
+    }
+
+    try {
+      if (!fs.existsSync(localPath)) {
+        notes.push(`[Attached image: ${att.name} (file not found: ${localPath})]`);
+        continue;
+      }
+      const stat = fs.statSync(localPath);
+      if (!stat.isFile()) {
+        notes.push(`[Attached image: ${att.name} (not a file)]`);
+        continue;
+      }
+      if (stat.size > MAX_IMAGE_ATTACHMENT_BYTES) {
+        notes.push(`[Attached image: ${att.name} (exceeds 10MB limit)]`);
+        continue;
+      }
+      const ext = path.extname(localPath).toLowerCase();
+      const mime =
+        att.mime ||
+        (ext === ".jpg" || ext === ".jpeg"
+          ? "image/jpeg"
+          : ext === ".webp"
+            ? "image/webp"
+            : ext === ".gif"
+              ? "image/gif"
+              : "image/png");
+      const base64 = fs.readFileSync(localPath).toString("base64");
+      imageParts.push({
+        type: "image_url",
+        image_url: { url: `data:${mime};base64,${base64}` }
+      });
+    } catch {
+      notes.push(`[Attached image: ${att.name} (unreadable)]`);
+    }
+  }
+
+  const combinedText = [msg.content.trim(), ...notes].filter(Boolean).join("\n\n");
+  if (imageParts.length === 0) {
+    return combinedText || msg.content;
+  }
+
+  return [
+    { type: "text", text: combinedText || "请查看我上传的图片。" },
+    ...imageParts
+  ];
+}
 
 export interface ContextBuildOptions {
   isCloudModel?: boolean;
@@ -82,6 +182,23 @@ Do not call tools. Do not emit tool_call blocks. Do not pretend to access the lo
 /** Injected when simple task + model cannot disable thinking via API. */
 export const NO_THINK_PROMPT = `【简单任务】无需深度思考、无需推理过程，直接简短回答用户。不要输出思考步骤。
 [Task mode: simple] Do not use chain-of-thought or deep thinking. Final answer only.`;
+
+function formatToolDirectory(tools: Tool[]): string {
+  const lines = tools.map((t) => {
+    const props =
+      t.inputSchema && typeof t.inputSchema === "object" && t.inputSchema.properties
+        ? Object.keys(t.inputSchema.properties as Record<string, unknown>)
+        : [];
+    const req = new Set<string>(
+      Array.isArray(t.inputSchema?.required) ? (t.inputSchema.required as string[]) : []
+    );
+    const sig = props.map((k) => (req.has(k) ? k : `${k}?`)).join(", ");
+    const desc =
+      t.description.length > 72 ? `${t.description.slice(0, 69)}...` : t.description;
+    return `- ${t.name}(${sig}): ${desc}`;
+  });
+  return `Available tools:\n${lines.join("\n")}`;
+}
 
 /**
  * Truncates a formatted tool result while reserving dedicated budget for the actual
@@ -191,14 +308,25 @@ function fitProtectedMessagesToBudget(
   for (const entry of ranked) {
     if (total <= budgetTokens) break;
     const msg = conversationMessages[entry.idx]!;
-    if (typeof msg.content !== "string") continue;
     const overflow = total - budgetTokens;
     const minimum = msg === latestResult ? 128 : 32;
-    const targetMsgTokens = Math.max(minimum, entry.tokens - overflow);
-    msg.content =
-      msg === latestResult
-        ? truncateToolResultPreservingBody(msg.content, targetMsgTokens)
-        : truncateTextToTokens(msg.content, targetMsgTokens);
+    if (typeof msg.content === "string") {
+      const targetMsgTokens = Math.max(minimum, entry.tokens - overflow);
+      msg.content =
+        msg === latestResult
+          ? truncateToolResultPreservingBody(msg.content, targetMsgTokens)
+          : truncateTextToTokens(msg.content, targetMsgTokens);
+    } else if (Array.isArray(msg.content)) {
+      const nonTextTokens = estimateMessagesTokens([
+        { role: msg.role, content: msg.content.filter((p) => p.type !== "text") }
+      ]);
+      const textBudget = Math.max(minimum, entry.tokens - overflow - nonTextTokens);
+      msg.content = msg.content.map((p) =>
+        p.type === "text" ? { ...p, text: truncateTextToTokens(p.text, textBudget) } : p
+      );
+    } else {
+      continue;
+    }
     total = estimateMessagesTokens(conversationMessages);
   }
 
@@ -252,10 +380,14 @@ export class ContextBuilder {
     const contextWindow =
       options.contextWindow ?? state.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
 
-    // Tier 1: Trusted system policies & active skill rules
+    // Tier 1: Trusted system policies, compact tool directory & active skill rules
     const prefixParts: string[] = [
       options.allowTools ? BASE_SYSTEM : SIMPLE_SYSTEM
     ];
+
+    if (options.allowTools && tools.length > 0) {
+      prefixParts.push(formatToolDirectory(tools));
+    }
 
     if (options.promptSuppressThinking) {
       prefixParts.push(NO_THINK_PROMPT);
@@ -329,7 +461,19 @@ export class ContextBuilder {
     let latestResult: ModelMessage | undefined;
     let latestUserMsg: ModelMessage | null = null;
 
-    for (const msg of compaction.messages) {
+    const imageMsgIndices: number[] = [];
+    for (let i = 0; i < compaction.messages.length; i++) {
+      const m = compaction.messages[i]!;
+      if (m.role === "user" && m.attachments?.some((a) => a.kind === "image")) {
+        imageMsgIndices.push(i);
+      }
+    }
+    const recentImageUserMsgIndices = new Set(
+      imageMsgIndices.slice(-MAX_RECENT_IMAGE_MESSAGES)
+    );
+
+    for (let i = 0; i < compaction.messages.length; i++) {
+      const msg = compaction.messages[i]!;
       if (msg.role === "system") continue;
       if (msg.toolCallId) coveredToolCallIds.add(msg.toolCallId);
       if (msg.role === "tool") {
@@ -345,7 +489,11 @@ export class ContextBuilder {
       }
       const role: "user" | "assistant" =
         msg.role === "assistant" ? "assistant" : "user";
-      const modelMsg: ModelMessage = { role, content: msg.content };
+      const content =
+        role === "user"
+          ? formatUserModelContent(msg, recentImageUserMsgIndices.has(i))
+          : msg.content;
+      const modelMsg: ModelMessage = { role, content };
       if (role === "user") {
         latestUserMsg = modelMsg;
       }

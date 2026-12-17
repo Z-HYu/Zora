@@ -25,6 +25,7 @@ import '../features/runs/widgets/run_composer.dart';
 import '../features/runs/widgets/run_list_sidebar.dart';
 import '../features/runs/widgets/session_debug_sheet.dart';
 import '../features/settings/settings_page.dart';
+import '../features/settings/widgets/settings_surfaces.dart';
 import '../features/skills/skills_page.dart';
 import 'compact_chrome.dart';
 import 'shell_layout.dart';
@@ -93,19 +94,20 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
       useRootNavigator: true,
       barrierDismissible: true,
       builder: (context) {
+        final palette = SettingsSurfacePalette.of(context);
         return Dialog(
           backgroundColor: Colors.transparent,
           insetPadding: const EdgeInsets.symmetric(
-            horizontal: 40,
-            vertical: 30,
+            horizontal: 28,
+            vertical: 24,
           ),
           child: Container(
-            constraints: const BoxConstraints(maxWidth: 800, maxHeight: 600),
+            constraints: const BoxConstraints(maxWidth: 1040, maxHeight: 760),
             decoration: BoxDecoration(
-              color: ShadTheme.of(context).colorScheme.background,
-              borderRadius: BorderRadius.circular(16),
+              color: palette.surface,
+              borderRadius: BorderRadius.circular(24),
               border: Border.all(
-                color: ShadTheme.of(context).colorScheme.border,
+                color: palette.outline,
               ),
               boxShadow: [
                 BoxShadow(
@@ -116,7 +118,7 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
               ],
             ),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(24),
               child: SettingsPage(onClose: () => Navigator.of(context).pop()),
             ),
           ),

@@ -7,9 +7,11 @@ import { OpenAICompatibleBackend } from "./openai";
 import {
   mergeCapability,
   parseProvider,
+  parsePurpose,
   type ModelCapability,
   type ModelProvider
 } from "./capability";
+import { createImageProvider } from "./image";
 import type { ModelBackend } from "./types";
 
 const PROBE_TTL_MS = 20 * 60 * 1000;
@@ -17,6 +19,8 @@ const PROBE_TTL_MS = 20 * 60 * 1000;
 export interface ModelTestInput {
   name?: string;
   provider?: string;
+  purpose?: string;
+  generateSample?: boolean;
   endpoint: string;
   apiKey: string;
   modelId: string;
@@ -42,12 +46,14 @@ const probes = new Map<string, ProbeRecord>();
 
 function fingerprint(input: {
   provider: string;
+  purpose: string;
   endpoint: string;
   apiKey: string;
   modelId: string;
 }): string {
   return [
     input.provider,
+    input.purpose,
     input.endpoint.trim(),
     input.modelId.trim(),
     // hash-ish key without storing raw forever in logs
@@ -120,12 +126,64 @@ async function collectShort(
   return { text: text.trim(), hadReasoning };
 }
 
+function buildImageProbeRequest(
+  endpoint: string,
+  apiKey: string,
+  provider: string
+): { url: string; headers: Record<string, string> } {
+  const raw = endpoint
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(/\/images\/generations$/i, "")
+    .replace(/\/image_generation$/i, "")
+    .replace(/\/services\/aigc\/text2image\/image-synthesis$/i, "");
+  const lower = raw.toLowerCase();
+  const key = apiKey.trim();
+
+  if (
+    provider === "qwen" ||
+    lower.includes("dashscope") ||
+    lower.includes("maas.aliyuncs.com")
+  ) {
+    let origin = raw;
+    try {
+      origin = new URL(raw).origin;
+    } catch {
+      origin = raw.replace(/\/(api\/v1|compatible-mode\/v1)$/i, "");
+    }
+    return {
+      url: `${origin}/compatible-mode/v1/models`,
+      headers: { Authorization: `Bearer ${key}` }
+    };
+  }
+
+  if (
+    lower.includes("generativelanguage.googleapis.com") &&
+    !lower.includes("/openai")
+  ) {
+    let root = raw.replace(/\/models\/[^/]+(?::generateContent)?$/i, "");
+    if (!/\/v1(?:beta)?$/i.test(root)) {
+      root = `${root}/v1beta`;
+    }
+    return {
+      url: `${root}/models`,
+      headers: { "x-goog-api-key": key }
+    };
+  }
+
+  return {
+    url: `${raw}/models`,
+    headers: { Authorization: `Bearer ${key}` }
+  };
+}
+
 export async function runModelTest(input: ModelTestInput): Promise<{
   type: "model.test_response";
   payload: Record<string, unknown>;
 }> {
   const started = Date.now();
   const provider = parseProvider(input.provider);
+  const purpose = parsePurpose(input.purpose);
   let capability = mergeCapability({
     provider,
     thinkingControl: input.thinkingControl as ModelCapability["thinkingControl"],
@@ -141,7 +199,12 @@ export async function runModelTest(input: ModelTestInput): Promise<{
       }
     };
   }
-  if (provider !== "mock" && !input.apiKey?.trim()) {
+  const isMockImage =
+    purpose === "image_generation" &&
+    (provider === "mock" ||
+      input.endpoint.trim().toLowerCase() === "local" ||
+      input.modelId.trim() === "mock-image");
+  if (provider !== "mock" && !isMockImage && !input.apiKey?.trim()) {
     return {
       type: "model.test_response",
       payload: {
@@ -151,8 +214,173 @@ export async function runModelTest(input: ModelTestInput): Promise<{
     };
   }
 
-  const backend = makeBackend(input, provider);
   const checks: Record<string, unknown> = {};
+
+  if (purpose === "image_generation") {
+    if (isMockImage) {
+      checks["connectivity"] = { ok: true, mode: "mock_image" };
+    } else {
+      const probeReq = buildImageProbeRequest(input.endpoint, input.apiKey, provider);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 20_000);
+      try {
+        const res = await fetch(probeReq.url, {
+          method: "GET",
+          headers: probeReq.headers,
+          signal: controller.signal
+        });
+        if (res.status === 401 || res.status === 403) {
+          return {
+            type: "model.test_response",
+            payload: {
+              ok: false,
+              latency_ms: Date.now() - started,
+              checks: { connectivity: { ok: false, status: res.status } },
+              error: {
+                code: "UNAUTHORIZED",
+                message: `Authentication failed (${res.status})`
+              }
+            }
+          };
+        }
+        if (res.status >= 500) {
+          return {
+            type: "model.test_response",
+            payload: {
+              ok: false,
+              latency_ms: Date.now() - started,
+              checks: { connectivity: { ok: false, status: res.status } },
+              error: {
+                code: "CONNECTIVITY_FAILED",
+                message: `Upstream error (${res.status})`
+              }
+            }
+          };
+        }
+        checks["connectivity"] =
+          res.ok
+            ? { ok: true, auth_verified: true }
+            : { ok: true, auth_verified: false, detail: "models_endpoint_unavailable" };
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        const timedOut = controller.signal.aborted;
+        return {
+          type: "model.test_response",
+          payload: {
+            ok: false,
+            latency_ms: Date.now() - started,
+            checks: { connectivity: { ok: false, detail: msg } },
+            error: {
+              code: timedOut ? "TIMEOUT" : "CONNECTIVITY_FAILED",
+              message: timedOut ? "Image endpoint probe timed out" : msg
+            }
+          }
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    if (input.generateSample === true) {
+      const sampleController = new AbortController();
+      const sampleTimer = setTimeout(() => sampleController.abort(), 90_000);
+      try {
+        const imgProvider = createImageProvider(
+          {
+            provider,
+            endpoint: input.endpoint,
+            apiKey: input.apiKey || "",
+            modelId: input.modelId
+          },
+          "allow_cloud"
+        );
+        const imgs = await imgProvider.generate(
+          {
+            prompt: "a minimal blue circle on white background",
+            size: "1024x1024",
+            count: 1
+          },
+          sampleController.signal
+        );
+        const first = imgs[0];
+        checks["sample_image"] = {
+          ok: true,
+          mime: first?.mime,
+          width: first?.width,
+          height: first?.height,
+          bytes: first?.data.byteLength ?? 0
+        };
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        return {
+          type: "model.test_response",
+          payload: {
+            ok: false,
+            latency_ms: Date.now() - started,
+            checks: { ...checks, sample_image: { ok: false, detail: msg } },
+            error: {
+              code: msg.includes("401") || msg.includes("403") ? "UNAUTHORIZED" : "IMAGE_GENERATION_FAILED",
+              message: msg
+            }
+          }
+        };
+      } finally {
+        clearTimeout(sampleTimer);
+      }
+    }
+
+    const probeId = newProbeId();
+    const now = Date.now();
+    const fp = fingerprint({
+      provider,
+      purpose,
+      endpoint: input.endpoint,
+      apiKey: input.apiKey || "",
+      modelId: input.modelId
+    });
+    const imgCapability = mergeCapability({
+      provider,
+      supportsThinking: false,
+      supportsDisableThinking: false,
+      thinkingControl: "none",
+      defaultThinking: "off"
+    });
+    const record: ProbeRecord = {
+      probeId,
+      createdAt: now,
+      expiresAt: now + PROBE_TTL_MS,
+      ok: true,
+      fingerprint: fp,
+      capability: imgCapability,
+      checks,
+      latencyMs: now - started
+    };
+    probes.set(probeId, record);
+    for (const [id, p] of probes) {
+      if (p.expiresAt < now) probes.delete(id);
+    }
+    return {
+      type: "model.test_response",
+      payload: {
+        ok: true,
+        probe_id: probeId,
+        purpose,
+        expires_at: record.expiresAt,
+        latency_ms: record.latencyMs,
+        checks,
+        capability: {
+          provider: imgCapability.provider,
+          supports_thinking: false,
+          supports_disable_thinking: false,
+          thinking_control: "none",
+          thinking_off_value: null,
+          default_thinking: "off"
+        }
+      }
+    };
+  }
+
+  const backend = makeBackend(input, provider);
 
   // T1 + T2: connectivity + streaming
   const t1 = await collectShort(backend, "ping", {
@@ -253,6 +481,7 @@ export async function runModelTest(input: ModelTestInput): Promise<{
   const now = Date.now();
   const fp = fingerprint({
     provider,
+    purpose,
     endpoint: input.endpoint,
     apiKey: input.apiKey || "",
     modelId: input.modelId
@@ -278,6 +507,7 @@ export async function runModelTest(input: ModelTestInput): Promise<{
     payload: {
       ok: true,
       probe_id: probeId,
+      purpose,
       expires_at: record.expiresAt,
       latency_ms: record.latencyMs,
       checks,
@@ -302,6 +532,7 @@ export type AddProbeError =
 export function validateProbeForAdd(input: {
   probeId?: string;
   provider: string;
+  purpose?: string;
   endpoint: string;
   apiKey: string;
   modelId: string;
@@ -322,6 +553,7 @@ export function validateProbeForAdd(input: {
   }
   const fp = fingerprint({
     provider: parseProvider(input.provider),
+    purpose: parsePurpose(input.purpose),
     endpoint: input.endpoint,
     apiKey: input.apiKey || "",
     modelId: input.modelId
@@ -330,7 +562,7 @@ export function validateProbeForAdd(input: {
     return {
       ok: false,
       code: "PROBE_MISMATCH",
-      message: "endpoint/api_key/model_id/provider changed after test; re-test required"
+      message: "endpoint/api_key/model_id/provider/purpose changed after test; re-test required"
     };
   }
   return { ok: true, capability: rec.capability };

@@ -18,7 +18,8 @@ const LOCAL_ADMIN_ONLY = new Set([
   "security.policy.set",
   "audit.export",
   "memory.write",
-  "memory.delete"
+  "memory.delete",
+  "artifact.reveal"
 ]);
 
 export function isLocalAdmin(ws: unknown): boolean {

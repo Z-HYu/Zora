@@ -43,6 +43,7 @@ export function initDatabase() {
       title TEXT,
       input_json TEXT NOT NULL,
       model_id TEXT,
+      privacy_mode TEXT NOT NULL DEFAULT 'local_only',
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
@@ -225,6 +226,12 @@ export function initDatabase() {
   }
 
   try {
+    sqlite.run(`ALTER TABLE runs ADD COLUMN privacy_mode TEXT NOT NULL DEFAULT 'local_only'`);
+  } catch {
+    // Column already exists.
+  }
+
+  try {
     sqlite.run(`ALTER TABLE event_log ADD COLUMN trace_id TEXT`);
   } catch {
     // Column already exists.
@@ -243,7 +250,8 @@ export function initDatabase() {
     `ALTER TABLE model_endpoints ADD COLUMN thinking_control TEXT NOT NULL DEFAULT 'none'`,
     `ALTER TABLE model_endpoints ADD COLUMN thinking_off_value TEXT`,
     `ALTER TABLE model_endpoints ADD COLUMN default_thinking TEXT NOT NULL DEFAULT 'off'`,
-    `ALTER TABLE model_endpoints ADD COLUMN context_window INTEGER`
+    `ALTER TABLE model_endpoints ADD COLUMN context_window INTEGER`,
+    `ALTER TABLE model_endpoints ADD COLUMN purpose TEXT NOT NULL DEFAULT 'chat'`
   ];
   for (const sql of modelEndpointMigrations) {
     try {

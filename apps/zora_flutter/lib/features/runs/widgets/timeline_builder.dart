@@ -203,11 +203,53 @@ enum ProcessStepKind { skill, tool, approval }
 
 enum ProcessStepStatus { pending, running, done, failed, denied, waiting, expired }
 
+class ToolImageItem {
+  final String path;
+  final String? uri;
+  final String mime;
+  final int? width;
+  final int? height;
+  final int? bytes;
+  final String? model;
+  final String? prompt;
+
+  const ToolImageItem({
+    required this.path,
+    this.uri,
+    this.mime = 'image/png',
+    this.width,
+    this.height,
+    this.bytes,
+    this.model,
+    this.prompt,
+  });
+
+  String get sizeLabel {
+    final parts = <String>[];
+    if (width != null && height != null && width! > 0 && height! > 0) {
+      parts.add('${width}x$height');
+    }
+    final shortMime = mime.contains('/') ? mime.split('/').last.toUpperCase() : mime;
+    if (shortMime.isNotEmpty) parts.add(shortMime);
+    if (bytes != null && bytes! > 0) {
+      if (bytes! < 1024) {
+        parts.add('$bytes B');
+      } else if (bytes! < 1024 * 1024) {
+        parts.add('${(bytes! / 1024).toStringAsFixed(1)} KB');
+      } else {
+        parts.add('${(bytes! / (1024 * 1024)).toStringAsFixed(1)} MB');
+      }
+    }
+    return parts.join(' · ');
+  }
+}
+
 class ProcessStep {
   final String id;
   final ProcessStepKind kind;
   final ProcessStepStatus status;
   final String title;
+  final String? toolName;
   final String? detail;
   final int createdAt;
   final String? approvalId;
@@ -224,14 +266,17 @@ class ProcessStep {
   /// Optional tool progress [0.0..1.0] and status message (from tool.progress).
   final double? progress;
   final String? progressMessage;
-  /// Local PNG path from `screen.capture`. Exists on the Node filesystem.
+  /// Local PNG path from `screen.capture` or primary generated image.
   final String? imagePath;
+  /// All images returned by `image.generate` or `screen.capture`.
+  final List<ToolImageItem> images;
 
   const ProcessStep({
     required this.id,
     required this.kind,
     required this.status,
     required this.title,
+    this.toolName,
     this.detail,
     required this.createdAt,
     this.approvalId,
@@ -245,25 +290,74 @@ class ProcessStep {
     this.progress,
     this.progressMessage,
     this.imagePath,
+    this.images = const [],
   });
+}
+
+bool _looksLikeImagePath(String path, String mime) {
+  if (mime.startsWith('image/')) return true;
+  final lower = path.toLowerCase();
+  return lower.endsWith('.png') ||
+      lower.endsWith('.jpg') ||
+      lower.endsWith('.jpeg') ||
+      lower.endsWith('.webp') ||
+      lower.endsWith('.gif');
+}
+
+/// Pull all image items out of a `screen.capture` or `image.generate` result payload.
+List<ToolImageItem> imagesFromToolResult(dynamic result) {
+  if (result is! Map) return const [];
+  if (result['ok'] == false) return const [];
+
+  final model = result['model']?.toString();
+  final prompt = result['prompt']?.toString();
+  final rawList = result['images'];
+  final out = <ToolImageItem>[];
+  if (rawList is List) {
+    for (final entry in rawList) {
+      if (entry is! Map) continue;
+      final path = entry['path']?.toString();
+      if (path == null || path.isEmpty) continue;
+      final mime = entry['mime']?.toString() ?? 'image/png';
+      if (!_looksLikeImagePath(path, mime)) continue;
+      out.add(
+        ToolImageItem(
+          path: path,
+          uri: entry['uri']?.toString(),
+          mime: mime,
+          width: (entry['width'] as num?)?.toInt(),
+          height: (entry['height'] as num?)?.toInt(),
+          bytes: (entry['bytes'] as num?)?.toInt(),
+          model: model,
+          prompt: entry['revisedPrompt']?.toString() ?? prompt,
+        ),
+      );
+    }
+  }
+  if (out.isNotEmpty) return out;
+
+  final path = result['path']?.toString();
+  if (path == null || path.isEmpty) return const [];
+  final mime = result['mime']?.toString() ?? 'image/png';
+  if (!_looksLikeImagePath(path, mime)) return const [];
+  return [
+    ToolImageItem(
+      path: path,
+      uri: result['uri']?.toString(),
+      mime: mime,
+      width: (result['width'] as num?)?.toInt(),
+      height: (result['height'] as num?)?.toInt(),
+      bytes: (result['bytes'] as num?)?.toInt(),
+      model: model,
+      prompt: result['revisedPrompt']?.toString() ?? prompt,
+    ),
+  ];
 }
 
 /// Pull a local image path out of a tool result payload.
 String? imagePathFromToolResult(dynamic result) {
-  if (result is! Map) return null;
-  if (result['ok'] == false) return null;
-  final path = result['path']?.toString();
-  if (path == null || path.isEmpty) return null;
-  final mime = result['mime']?.toString() ?? '';
-  final lower = path.toLowerCase();
-  if (mime.startsWith('image/') ||
-      lower.endsWith('.png') ||
-      lower.endsWith('.jpg') ||
-      lower.endsWith('.jpeg') ||
-      lower.endsWith('.webp')) {
-    return path;
-  }
-  return null;
+  final imgs = imagesFromToolResult(result);
+  return imgs.isEmpty ? null : imgs.first.path;
 }
 
 class TimelineProcess extends TimelineItem {
@@ -339,6 +433,7 @@ class _MsgAcc {
   String scope;
   final int firstAt;
   bool completed = false;
+  List<MessageAttachment> attachments = const [];
 
   _MsgAcc({
     required this.id,
@@ -346,6 +441,54 @@ class _MsgAcc {
     required this.scope,
     required this.firstAt,
   });
+}
+
+String? _formatAttachmentSize(dynamic rawSize) {
+  if (rawSize is! num) return null;
+  final bytes = rawSize.toInt();
+  if (bytes < 0) return null;
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+}
+
+List<MessageAttachment> _parseMessageAttachments(dynamic raw) {
+  if (raw is! List) return const [];
+  final result = <MessageAttachment>[];
+  for (final item in raw) {
+    if (item is! Map) continue;
+    final kind = item['kind']?.toString() ?? item['type']?.toString();
+    final rawPath = item['path']?.toString();
+    final rawUri = item['uri']?.toString();
+    final effectivePath =
+        (rawPath != null && rawPath.trim().isNotEmpty)
+            ? rawPath.trim()
+            : (rawUri != null && rawUri.trim().isNotEmpty ? rawUri.trim() : null);
+    final rawName = item['name']?.toString();
+    final name = (rawName != null && rawName.trim().isNotEmpty)
+        ? rawName.trim()
+        : (effectivePath != null
+            ? effectivePath.split('/').last
+            : (kind == 'image' ? 'image' : 'file'));
+    final mime = item['mime']?.toString();
+    final lower = name.toLowerCase();
+    final isImage = kind == 'image' ||
+        (mime != null && mime.startsWith('image/')) ||
+        lower.endsWith('.png') ||
+        lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.webp') ||
+        lower.endsWith('.gif');
+    result.add(
+      MessageAttachment(
+        name: name,
+        path: effectivePath,
+        sizeLabel: _formatAttachmentSize(item['size']),
+        isImage: isImage,
+      ),
+    );
+  }
+  return result;
 }
 
 /// Extracts `【已上传文件】:` lines from user prompt into attachment chips.
@@ -431,6 +574,7 @@ List<TimelineItem> _buildTurn(
   final toolProgressMsg = <String, String>{};
   final toolRisk = <String, String>{};
   final toolImage = <String, String>{};
+  final toolImages = <String, List<ToolImageItem>>{};
   final toolOrder = <String>[];
   final toolAt = <String, int>{};
   final skillSteps = <ProcessStep>[];
@@ -707,6 +851,10 @@ List<TimelineItem> _buildTurn(
         } else {
           if (p['role'] != null) messages[id]!.role = role;
         }
+        final parsedAtts = _parseMessageAttachments(p['attachments']);
+        if (parsedAtts.isNotEmpty) {
+          messages[id]!.attachments = parsedAtts;
+        }
         if (e.type == 'message.completed') {
           messages[id]!.completed = true;
         }
@@ -827,13 +975,19 @@ List<TimelineItem> _buildTurn(
           toolDuration[tid] = e.createdAt - toolStartedAt[tid]!;
         }
         final result = p['result'];
-        final image = imagePathFromToolResult(result);
-        if (image != null) {
-          toolImage[tid] = image;
-          if (result is Map && result['bytes'] != null) {
-            toolDetail[tid] = 'PNG · ${result['bytes']} bytes';
+        final imgs = imagesFromToolResult(result);
+        if (imgs.isNotEmpty) {
+          toolImages[tid] = imgs;
+          toolImage[tid] = imgs.first.path;
+          if (toolTitles[tid] == 'screen.capture') {
+            toolDetail[tid] = result is Map && result['bytes'] != null
+                ? 'PNG · ${result['bytes']} bytes'
+                : 'PNG';
           } else {
-            toolDetail[tid] = 'PNG';
+            final primaryMeta = imgs.first.sizeLabel;
+            toolDetail[tid] = imgs.length > 1
+                ? '已生成 ${imgs.length} 张图片${primaryMeta.isNotEmpty ? ' · $primaryMeta' : ''}'
+                : (primaryMeta.isNotEmpty ? primaryMeta : 'PNG');
           }
           toolResult[tid] = toolDetail[tid]!;
         } else if (result is Map && result['unsupported'] == true) {
@@ -1001,6 +1155,7 @@ List<TimelineItem> _buildTurn(
         kind: ProcessStepKind.tool,
         status: toolStatus[tid] ?? ProcessStepStatus.pending,
         title: '工具 · ${toolTitles[tid] ?? tid}',
+        toolName: toolTitles[tid],
         detail: toolDetail[tid],
         createdAt: toolAt[tid] ?? 0,
         riskLevel: toolRisk[tid],
@@ -1010,6 +1165,7 @@ List<TimelineItem> _buildTurn(
         progress: toolProgress[tid],
         progressMessage: toolProgressMsg[tid],
         imagePath: toolImage[tid],
+        images: toolImages[tid] ?? const [],
       ),
     ...approvalSteps,
   ];
@@ -1035,8 +1191,10 @@ List<TimelineItem> _buildTurn(
   // 1) Users
   for (final m in users) {
     final rawText = textFor(m.id);
-    if (rawText.trim().isEmpty) continue;
-    final (cleanText, attachments) = _splitUserAttachments(rawText);
+    if (rawText.trim().isEmpty && m.attachments.isEmpty) continue;
+    final (cleanText, legacyAttachments) = _splitUserAttachments(rawText);
+    final attachments =
+        m.attachments.isNotEmpty ? m.attachments : legacyAttachments;
     items.add(
       TimelineUserMessage(
         messageId: m.id,

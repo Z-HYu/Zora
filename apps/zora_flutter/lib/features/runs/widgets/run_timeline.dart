@@ -339,6 +339,7 @@ class _RunTimelineState extends State<RunTimeline> {
           onResolveApproval: (id, decision) {
             widget.viewModel.resolveApproval(id, decision);
           },
+          onRevealArtifact: widget.viewModel.revealArtifact,
         ),
       TimelineReasoning(
         :final text,
@@ -651,6 +652,7 @@ class _ProcessCard extends StatelessWidget {
   final bool expanded;
   final VoidCallback onToggleExpand;
   final void Function(String approvalId, String decision) onResolveApproval;
+  final void Function(String path)? onRevealArtifact;
 
   const _ProcessCard({
     required this.steps,
@@ -658,6 +660,7 @@ class _ProcessCard extends StatelessWidget {
     required this.expanded,
     required this.onToggleExpand,
     required this.onResolveApproval,
+    this.onRevealArtifact,
   });
 
   String get _headerLabel {
@@ -773,7 +776,10 @@ class _ProcessCard extends StatelessWidget {
       case ProcessStepKind.skill:
         return _SkillActivationChip(step: step);
       case ProcessStepKind.tool:
-        return AgUiToolCallCard(step: step);
+        return AgUiToolCallCard(
+          step: step,
+          onRevealArtifact: onRevealArtifact,
+        );
       case ProcessStepKind.approval:
         return _ApprovalStepCard(step: step, onResolve: onResolveApproval);
     }

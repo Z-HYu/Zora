@@ -1,6 +1,6 @@
 import db from "../database/db";
 import { modelEndpoints } from "../database/schema";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { MockBackend } from "./mock";
 import { OpenAICompatibleBackend } from "./openai";
 import type { ModelBackend } from "./types";
@@ -8,12 +8,17 @@ import {
   capabilityFromRow,
   mergeCapability,
   parseProvider,
+  parsePurpose,
   type ModelCapability,
-  type ModelProvider
+  type ModelProvider,
+  type ModelPurpose
 } from "./capability";
+import type { ImageEndpointConfig } from "./image";
+import { classifyEndpointNetwork, validateEndpointPrivacy } from "./networkPrivacy";
 import { runModelTest, validateProbeForAdd, type ModelTestInput } from "./probe";
 
-export type { ModelBackend };
+export { classifyEndpointNetwork, validateEndpointPrivacy };
+export type { ModelBackend, ModelPurpose };
 
 function rowToCapability(r: typeof modelEndpoints.$inferSelect): ModelCapability {
   return capabilityFromRow({
@@ -31,7 +36,7 @@ export const modelRouter = {
     if (!id) return this.getActiveBackend();
     if (id === "mock-backend") return new MockBackend();
     const row = db.select().from(modelEndpoints).where(eq(modelEndpoints.id, id)).all()[0];
-    if (!row) return this.getActiveBackend();
+    if (!row || parsePurpose(row.purpose) !== "chat") return this.getActiveBackend();
     if (row.provider === "mock" || row.endpoint === "local") return new MockBackend();
     return new OpenAICompatibleBackend(
       row.id,
@@ -52,7 +57,8 @@ export const modelRouter = {
 
   hasBackend(id: string): boolean {
     if (id === "mock-backend") return true;
-    return db.select().from(modelEndpoints).where(eq(modelEndpoints.id, id)).all().length > 0;
+    const row = db.select().from(modelEndpoints).where(eq(modelEndpoints.id, id)).all()[0];
+    return Boolean(row && parsePurpose(row.purpose) === "chat");
   },
 
   getBackends(): ModelBackend[] {
@@ -84,6 +90,7 @@ export const modelRouter = {
         name: "Mock Local Model",
         type: "mock",
         provider: "mock",
+        purpose: "chat",
         endpoint: "local",
         modelId: "mock",
         isActive: 0,
@@ -97,11 +104,13 @@ export const modelRouter = {
     const rows = db.select().from(modelEndpoints).all();
     for (const r of rows) {
       const cap = rowToCapability(r);
+      const purpose = parsePurpose(r.purpose);
       list.push({
         id: r.id,
         name: r.name,
         type: "openai-compatible",
         provider: cap.provider,
+        purpose,
         endpoint: r.endpoint,
         modelId: r.modelId,
         isActive: r.isActive,
@@ -113,8 +122,10 @@ export const modelRouter = {
       });
     }
 
-    const activeRow = rows.find((r) => r.isActive === 1);
-    if (!activeRow) {
+    const activeChatRow = rows.find(
+      (r) => parsePurpose(r.purpose) === "chat" && r.isActive === 1
+    );
+    if (!activeChatRow) {
       list[0].isActive = 1;
     }
 
@@ -125,7 +136,7 @@ export const modelRouter = {
     const rows = db
       .select()
       .from(modelEndpoints)
-      .where(eq(modelEndpoints.isActive, 1))
+      .where(and(eq(modelEndpoints.isActive, 1), eq(modelEndpoints.purpose, "chat")))
       .all();
     if (rows.length === 0) {
       return new MockBackend();
@@ -148,12 +159,42 @@ export const modelRouter = {
     const rows = db
       .select()
       .from(modelEndpoints)
-      .where(eq(modelEndpoints.isActive, 1))
+      .where(and(eq(modelEndpoints.isActive, 1), eq(modelEndpoints.purpose, "chat")))
       .all();
     if (rows.length === 0) {
       return mergeCapability({ provider: "mock" });
     }
     return rowToCapability(rows[0]!);
+  },
+
+  getImageEndpoint(id?: string): (ImageEndpointConfig & { purpose: ModelPurpose }) | null {
+    const row = id
+      ? db
+          .select()
+          .from(modelEndpoints)
+          .where(and(eq(modelEndpoints.id, id), eq(modelEndpoints.purpose, "image_generation")))
+          .all()[0]
+      : db
+          .select()
+          .from(modelEndpoints)
+          .where(
+            and(eq(modelEndpoints.isActive, 1), eq(modelEndpoints.purpose, "image_generation"))
+          )
+          .all()[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      name: row.name,
+      provider: row.provider,
+      endpoint: row.endpoint,
+      apiKey: row.apiKey,
+      modelId: row.modelId,
+      purpose: parsePurpose(row.purpose)
+    };
+  },
+
+  getActiveImageEndpoint(): (ImageEndpointConfig & { purpose: ModelPurpose }) | null {
+    return this.getImageEndpoint();
   },
 
   async testEndpoint(input: ModelTestInput) {
@@ -175,13 +216,16 @@ export const modelRouter = {
     apiKey: string;
     modelId: string;
     provider?: string;
+    purpose?: string;
     probeId?: string;
     capability?: Partial<ModelCapability>;
   }): { ok: true; id: string } | { ok: false; code: string; message: string } {
     const provider = parseProvider(input.provider);
+    const purpose = parsePurpose(input.purpose);
     const probe = validateProbeForAdd({
       probeId: input.probeId,
       provider,
+      purpose,
       endpoint: input.endpoint,
       apiKey: input.apiKey,
       modelId: input.modelId
@@ -197,7 +241,7 @@ export const modelRouter = {
     });
 
     const id = `model_${Math.random().toString(36).substring(2, 9)}`;
-    db.update(modelEndpoints).set({ isActive: 0 }).run();
+    db.update(modelEndpoints).set({ isActive: 0 }).where(eq(modelEndpoints.purpose, purpose)).run();
 
     db.insert(modelEndpoints)
       .values({
@@ -206,6 +250,7 @@ export const modelRouter = {
         endpoint: input.endpoint,
         apiKey: input.apiKey,
         modelId: input.modelId,
+        purpose,
         isActive: 1,
         createdAt: Date.now(),
         provider: cap.provider,
@@ -226,6 +271,7 @@ export const modelRouter = {
     apiKey: string;
     modelId: string;
     provider?: string;
+    purpose?: string;
     probeId?: string;
     capability?: Partial<ModelCapability>;
     activate?: boolean;
@@ -240,9 +286,11 @@ export const modelRouter = {
     }
     const apiKey = input.apiKey?.trim() ? input.apiKey : existing.apiKey;
     const provider = parseProvider(input.provider ?? existing.provider);
+    const purpose = parsePurpose(input.purpose ?? existing.purpose);
     const probe = validateProbeForAdd({
       probeId: input.probeId,
       provider,
+      purpose,
       endpoint: input.endpoint,
       apiKey,
       modelId: input.modelId
@@ -257,7 +305,7 @@ export const modelRouter = {
     });
     const makeActive = existing.isActive === 1 || input.activate === true;
     if (makeActive) {
-      db.update(modelEndpoints).set({ isActive: 0 }).run();
+      db.update(modelEndpoints).set({ isActive: 0 }).where(eq(modelEndpoints.purpose, purpose)).run();
     }
     db.update(modelEndpoints)
       .set({
@@ -265,6 +313,7 @@ export const modelRouter = {
         endpoint: input.endpoint,
         apiKey,
         modelId: input.modelId,
+        purpose,
         provider: cap.provider,
         supportsThinking: cap.supportsThinking ? 1 : 0,
         supportsDisableThinking: cap.supportsDisableThinking ? 1 : 0,
@@ -280,10 +329,13 @@ export const modelRouter = {
 
   activateEndpoint(id: string) {
     if (id === "mock-backend") {
-      db.update(modelEndpoints).set({ isActive: 0 }).run();
+      db.update(modelEndpoints).set({ isActive: 0 }).where(eq(modelEndpoints.purpose, "chat")).run();
       return;
     }
-    db.update(modelEndpoints).set({ isActive: 0 }).run();
+    const target = db.select().from(modelEndpoints).where(eq(modelEndpoints.id, id)).all()[0];
+    if (!target) return;
+    const purpose = parsePurpose(target.purpose);
+    db.update(modelEndpoints).set({ isActive: 0 }).where(eq(modelEndpoints.purpose, purpose)).run();
     db.update(modelEndpoints).set({ isActive: 1 }).where(eq(modelEndpoints.id, id)).run();
   },
 

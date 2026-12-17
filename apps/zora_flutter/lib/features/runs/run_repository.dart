@@ -63,4 +63,6 @@ class RunRepository {
   void resolveApproval(String approvalId, String decision) {
     _client.resolveApproval(approvalId, decision);
   }
+
+  void revealArtifact(String path) => _client.revealArtifact(path);
 }

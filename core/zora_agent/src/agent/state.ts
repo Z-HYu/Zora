@@ -17,10 +17,20 @@ export type AgentMessageRole = "system" | "user" | "assistant" | "tool";
 
 export type ToolMessageStatus = "completed" | "failed" | "denied";
 
+export interface MessageAttachment {
+  kind: "image" | "file";
+  name: string;
+  path?: string;
+  uri?: string;
+  mime?: string;
+  size?: number;
+}
+
 export interface AgentMessage {
   id: string;
   role: AgentMessageRole;
   content: string;
+  attachments?: MessageAttachment[];
   toolCallId?: string;
   toolName?: string;
   toolStatus?: ToolMessageStatus;

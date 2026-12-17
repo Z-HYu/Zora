@@ -1,3 +1,7 @@
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { resolveArtifactPath } from "./agent/artifacts";
 import { ZoraCommandSchema, type ZoraEvent } from "./events/protocol";
 import {
   runRepository,
@@ -99,7 +103,7 @@ function getNextSeqForRun(runId: string): number {
 
 if (import.meta.main) {
   const workspaceRoot = ensureWorkspaceRoot();
-  const existing = assertLockAvailable();
+  const existing = assertLockAvailable(undefined, { ignoreSelf: true });
   if (existing) {
     logger.error("server", `Zora Agent already running pid=${existing.pid} at ${existing.url}`);
     process.exit(1);
@@ -578,6 +582,8 @@ async function handleCommand(ws: any, cmd: { type: string; payload?: any; actor_
         const result = await modelRouter.testEndpoint({
           name: payload.name,
           provider: payload.provider,
+          purpose: payload.purpose,
+          generateSample: payload.generate_sample === true,
           endpoint: String(payload.endpoint ?? ""),
           apiKey: String(payload.api_key ?? ""),
           modelId: String(payload.model_id ?? ""),
@@ -625,6 +631,7 @@ async function handleCommand(ws: any, cmd: { type: string; payload?: any; actor_
         apiKey: String(payload.api_key ?? ""),
         modelId: String(payload.model_id ?? ""),
         provider: payload.provider,
+        purpose: payload.purpose,
         probeId: payload.probe_id,
         capability: payload.capability
           ? {
@@ -698,6 +705,7 @@ async function handleCommand(ws: any, cmd: { type: string; payload?: any; actor_
         apiKey: String(payload.api_key ?? ""),
         modelId: String(payload.model_id ?? ""),
         provider: payload.provider,
+        purpose: payload.purpose,
         probeId: payload.probe_id,
         activate: payload.activate !== false,
         capability: payload.capability
@@ -778,6 +786,26 @@ async function handleCommand(ws: any, cmd: { type: string; payload?: any; actor_
           payload: { models }
         })
       );
+      break;
+    }
+
+    case "artifact.reveal": {
+      try {
+        const rawPath = String(payload.path ?? "");
+        const absPath = resolveArtifactPath(rawPath);
+        if (!fs.existsSync(absPath)) break;
+        if (process.platform === "darwin") {
+          spawn("open", ["-R", absPath], { detached: true, stdio: "ignore" }).unref();
+        } else if (process.platform === "win32") {
+          spawn("explorer", ["/select,", absPath], { detached: true, stdio: "ignore" }).unref();
+        } else {
+          spawn("xdg-open", [path.dirname(absPath)], { detached: true, stdio: "ignore" }).unref();
+        }
+      } catch (err) {
+        logger.warn("artifact", "artifact.reveal rejected", {
+          error: err instanceof Error ? err.message : String(err)
+        });
+      }
       break;
     }
 

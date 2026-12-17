@@ -90,28 +90,47 @@ class RunComposerState extends State<RunComposer>
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
+  bool _isImageExt(String? ext) {
+    return const {'jpg', 'jpeg', 'png', 'gif', 'webp'}
+        .contains(ext?.toLowerCase());
+  }
+
+  String _mimeForExtension(String? ext) {
+    return switch (ext?.toLowerCase()) {
+      'jpg' || 'jpeg' => 'image/jpeg',
+      'png' => 'image/png',
+      'webp' => 'image/webp',
+      'gif' => 'image/gif',
+      _ => 'application/octet-stream',
+    };
+  }
+
   Future<void> _submit() async {
     var prompt = _controller.text.trim();
     if (prompt.isEmpty && _selectedFiles.isEmpty) return;
     if (_sending) return;
 
     if (prompt.isEmpty) {
-      prompt = '我上传了文件，请帮我处理。';
+      final allImages =
+          _selectedFiles.every((f) => _isImageExt(f.extension));
+      prompt = allImages ? '请查看我上传的图片。' : '我上传了文件，请帮我处理。';
     }
 
     final inputList = <Map<String, dynamic>>[
       {'type': 'text', 'text': prompt},
-      ..._selectedFiles.map(
-        (f) => {'type': 'file', 'name': f.name, 'path': f.path, 'size': f.size},
-      ),
+      ..._selectedFiles.map((f) {
+        final isImage = _isImageExt(f.extension);
+        final mime = _mimeForExtension(f.extension);
+        return {
+          'type': isImage ? 'image' : 'file',
+          'uri': f.path ?? '',
+          'mime': mime,
+          'name': f.name,
+          'path': f.path,
+          'size': f.size,
+        };
+      }),
     ];
-
-    if (_selectedFiles.isNotEmpty) {
-      final fileInfo = _selectedFiles
-          .map((f) => '- ${f.name} (路径: ${f.path})')
-          .join('\n');
-      prompt = '$prompt\n\n【已上传文件】:\n$fileInfo';
-    }
 
     setState(() => _sending = true);
     _sendPulse.forward(from: 0);
@@ -287,6 +306,23 @@ class RunComposerState extends State<RunComposer>
                             iconSize: 19,
                             onPressed: _pickFiles,
                             tooltip: '上传文件与图片',
+                          ),
+                          const SizedBox(width: 4),
+                          ZoraIconButton(
+                            icon: Icons.auto_awesome_outlined,
+                            color: theme.colorScheme.mutedForeground,
+                            size: 30,
+                            iconSize: 17,
+                            onPressed: () {
+                              final cur = _controller.text.trim();
+                              if (cur.isEmpty) {
+                                setPrompt('生成一张图片：');
+                              } else if (!cur.startsWith('生成一张图片') &&
+                                  !cur.startsWith('生成图片')) {
+                                setPrompt('生成一张图片：$cur');
+                              }
+                            },
+                            tooltip: '生成图片',
                           ),
                           const SizedBox(width: 8),
                           Expanded(

@@ -8,9 +8,23 @@ export type EventScope = z.infer<typeof EventScopeSchema>;
 
 export const ContentPartSchema = z.union([
   z.object({ type: z.literal("text"), text: z.string() }),
-  z.object({ type: z.literal("image"), uri: z.string(), mime: z.string() }),
+  z.object({
+    type: z.literal("image"),
+    uri: z.string().optional(),
+    mime: z.string().optional(),
+    name: z.string().optional(),
+    path: z.string().optional(),
+    size: z.number().optional(),
+  }),
   z.object({ type: z.literal("audio"), uri: z.string(), mime: z.string() }),
-  z.object({ type: z.literal("file"), uri: z.string(), mime: z.string() }),
+  z.object({
+    type: z.literal("file"),
+    uri: z.string().optional(),
+    mime: z.string().optional(),
+    name: z.string().optional(),
+    path: z.string().optional(),
+    size: z.number().optional(),
+  }),
   z.object({ type: z.literal("screen"), displayId: z.string().optional() }),
 ]);
 export type ContentPart = z.infer<typeof ContentPartSchema>;
@@ -147,6 +161,7 @@ export const ZoraCommandTypeSchema = z.enum([
   "model.delete",
   "skill.list",
   "skill.toggle",
+  "artifact.reveal",
   "ui.action",
   "events.subscribe",
   "events.replay",

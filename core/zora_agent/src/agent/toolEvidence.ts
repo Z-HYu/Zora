@@ -37,6 +37,14 @@ export function toolEvidence(name: string, value: unknown, path?: string): strin
   if (name === "file.write" && value["path"]) {
     return `path=${value["path"]} success=${value["success"]}`;
   }
+  if (name === "image.generate" && value["uri"]) {
+    const count = Array.isArray(value["images"]) ? value["images"].length : 1;
+    const dims =
+      typeof value["width"] === "number" && typeof value["height"] === "number"
+        ? ` size=${value["width"]}x${value["height"]}`
+        : "";
+    return `uri=${value["uri"]} path=${value["path"] ?? ""}${dims} bytes=${value["bytes"] ?? 0} model=${value["model"] ?? ""} count=${count}`;
+  }
   if (name === "memory.search" && Array.isArray(value["hits"])) {
     const hits = value["hits"].filter(record);
     return [`hits=${hits.length}`, ...hits.map(hit =>

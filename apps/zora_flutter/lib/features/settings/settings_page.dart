@@ -1,26 +1,24 @@
-/// 设置页（View）：模型、主题、Material You 等。
+/// 设置页（View）：常规、设备、模型大脑与安全与隐私。
 ///
 /// # 本文件包含
-/// - Tab / 表单 UI；状态与模型列表经 [SettingsViewModel]
+/// - 左侧设置目录 / 窄屏顶部胶囊导航 + 右侧设置面板路由
+/// - 状态与模型列表经 [SettingsViewModel]
 ///
 /// # 同目录
 /// - `settings_view_model.dart`
-/// - `settings_repository.dart`（model.list / add / activate / delete）
-///
-/// # 未来扩展
-/// - 隐私模式默认值：写入 settings store，Composer 读取
-/// - 主题相关 notifier 从 main 注入，减少对 `main.dart` 的直接依赖
-/// - 新设置分区用 Tab，逻辑放 VM，勿堆进 app_shell
+/// - `settings_repository.dart`
+/// - `widgets/models_settings_panel.dart`
+/// - `widgets/settings_surfaces.dart`
 library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+
 import '../../agent_client/agent_endpoint.dart';
 import '../../main.dart';
 import '../../ui/shell_layout.dart';
@@ -28,6 +26,8 @@ import '../../ui/widgets/app_toast.dart';
 import '../devices/widgets/devices_panel.dart';
 import '../security/security_panel.dart';
 import 'settings_view_model.dart';
+import 'widgets/models_settings_panel.dart';
+import 'widgets/settings_surfaces.dart';
 
 class SettingsPage extends StatefulWidget {
   final VoidCallback? onClose;
@@ -46,76 +46,6 @@ class _SettingsPageState extends State<SettingsPage> {
 
   late final TextEditingController _agentUrlController;
 
-  String? _selectedProvider;
-
-  /// When non-null, form is editing this stored model id.
-  String? _editingModelId;
-  final _nameController = TextEditingController();
-  final _endpointController = TextEditingController();
-  final _apiKeyController = TextEditingController();
-  final _modelIdController = TextEditingController();
-
-  /// UI label → (provider enum, endpoint, modelId)
-  static const Map<String, ({String provider, String endpoint, String modelId})>
-  _providerPresets = {
-    'OpenAI': (
-      provider: 'openai',
-      endpoint: 'https://api.openai.com/v1',
-      modelId: 'gpt-4o',
-    ),
-    'Anthropic': (
-      provider: 'anthropic',
-      endpoint: 'https://api.anthropic.com',
-      modelId: 'claude-3-5-sonnet-20240620',
-    ),
-    'Gemini': (
-      provider: 'gemini',
-      endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai',
-      modelId: 'gemini-2.5-flash',
-    ),
-    'DeepSeek': (
-      provider: 'deepseek',
-      endpoint: 'https://api.deepseek.com/v1',
-      modelId: 'deepseek-chat',
-    ),
-    '智谱 GLM': (
-      provider: 'zhipu',
-      endpoint: 'https://open.bigmodel.cn/api/paas/v4',
-      modelId: 'glm-4-flash',
-    ),
-    '通义千问': (
-      provider: 'qwen',
-      endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-      modelId: 'qwen-plus',
-    ),
-    'Kimi': (
-      provider: 'moonshot',
-      endpoint: 'https://api.moonshot.cn/v1',
-      modelId: 'moonshot-v1-8k',
-    ),
-    'MiniMax': (
-      provider: 'minimax',
-      endpoint: 'https://api.minimax.chat/v1',
-      modelId: 'abab6.5s-chat',
-    ),
-    'Ollama': (
-      provider: 'ollama',
-      endpoint: 'http://localhost:11434/v1',
-      modelId: 'llama3',
-    ),
-    'LM Studio': (
-      provider: 'openai_compatible',
-      endpoint: 'http://localhost:1234/v1',
-      modelId: 'meta-llama-3-8b-instruct',
-    ),
-  };
-
-  String _providerKeyForUi(String? label) {
-    if (label == null) return 'openai_compatible';
-    if (label == 'Custom') return 'custom';
-    return _providerPresets[label]?.provider ?? 'openai_compatible';
-  }
-
   @override
   void initState() {
     super.initState();
@@ -126,36 +56,16 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       _agentUrlController.text = _viewModel.agentUrl;
     });
-    for (final c in [
-      _nameController,
-      _endpointController,
-      _apiKeyController,
-      _modelIdController,
-    ]) {
-      c.addListener(_onFormChanged);
-    }
   }
 
   @override
   void dispose() {
-    for (final c in [
-      _nameController,
-      _endpointController,
-      _apiKeyController,
-      _modelIdController,
-    ]) {
-      c.removeListener(_onFormChanged);
-    }
     _scrollController.dispose();
     _viewModel.removeListener(_onViewModelChanged);
     if (widget.viewModel == null) {
       _viewModel.dispose();
     }
     _agentUrlController.dispose();
-    _nameController.dispose();
-    _endpointController.dispose();
-    _apiKeyController.dispose();
-    _modelIdController.dispose();
     super.dispose();
   }
 
@@ -190,10 +100,6 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  void _onFormChanged() {
-    _viewModel.invalidateProbe();
-  }
-
   Future<void> _applyAgentUrl() async {
     await _viewModel.applyAgentUrl(_agentUrlController.text);
     if (!mounted) return;
@@ -201,175 +107,42 @@ class _SettingsPageState extends State<SettingsPage> {
     AppToast.success(context, '已连接到 ${_viewModel.agentUrl}');
   }
 
-  /// Map stored provider enum / endpoint / name → UI preset label.
-  String? _uiLabelForProvider({
-    String? provider,
-    String? endpoint,
-    String? name,
-  }) {
-    final p = (provider ?? '').trim().toLowerCase().replaceAll('-', '_');
-    if (p.isEmpty || p == 'custom' || p == 'openai_compatible') {
-      // Fall back: match endpoint host or display name to a preset.
-      final ep = (endpoint ?? '').toLowerCase();
-      final n = (name ?? '').toLowerCase();
-      for (final e in _providerPresets.entries) {
-        final presetHost = Uri.tryParse(e.value.endpoint)?.host ?? '';
-        if (presetHost.isNotEmpty && ep.contains(presetHost)) {
-          return e.key;
-        }
-        if (n == e.key.toLowerCase() || n.contains(e.value.provider)) {
-          return e.key;
-        }
-      }
-      return 'Custom';
-    }
-    for (final e in _providerPresets.entries) {
-      if (e.value.provider == p || e.value.provider.toLowerCase() == p) {
-        return e.key;
-      }
-    }
-    return 'Custom';
-  }
-
-  void _beginEditModel(Map model) {
-    final id = model['id']?.toString();
-    if (id == null || model['type'] == 'mock') return;
-    final provider = model['provider']?.toString();
-    final endpoint = model['endpoint']?.toString() ?? '';
-    final name = model['name']?.toString() ?? '';
-    final label = _uiLabelForProvider(
-      provider: provider,
-      endpoint: endpoint,
-      name: name,
-    );
-    setState(() {
-      _editingModelId = id;
-      _selectedProvider = label;
-      // Keep stored display name (not overwrite with preset label).
-      _nameController.text = name;
-      _endpointController.text = endpoint;
-      _modelIdController.text =
-          (model['modelId'] ?? model['model_id'])?.toString() ?? '';
-      _apiKeyController.clear();
-    });
-    _viewModel.invalidateProbe();
-  }
-
-  void _cancelEdit() {
-    setState(() {
-      _editingModelId = null;
-      _selectedProvider = null;
-      _nameController.clear();
-      _endpointController.clear();
-      _modelIdController.clear();
-      _apiKeyController.clear();
-    });
-    _viewModel.invalidateProbe();
-  }
-
-  void _testModel() {
-    final name = _selectedProvider == 'Custom'
-        ? _nameController.text.trim()
-        : (_selectedProvider ?? 'Custom');
-    final endpoint = _endpointController.text.trim();
-    final apiKey = _apiKeyController.text.trim();
-    final modelId = _modelIdController.text.trim();
-    final provider = _providerKeyForUi(_selectedProvider);
-    final editing = _editingModelId;
-
-    if (name.isEmpty || endpoint.isEmpty || modelId.isEmpty) {
-      AppToast.info(context, '请填写名称、接口地址与模型 ID。');
-      return;
-    }
-    if (provider != 'mock' && apiKey.isEmpty && editing == null) {
-      AppToast.info(context, '请填写 API Key。');
-      return;
-    }
-
-    _viewModel.testModel(
-      name: name,
-      endpoint: endpoint,
-      apiKey: apiKey,
-      modelId: modelId,
-      provider: provider,
-      existingId: editing,
-    );
-  }
-
-  void _submitModel() {
-    final name = _selectedProvider == 'Custom'
-        ? _nameController.text.trim()
-        : (_selectedProvider ?? 'Custom');
-    final endpoint = _endpointController.text.trim();
-    final apiKey = _apiKeyController.text.trim();
-    final modelId = _modelIdController.text.trim();
-    final provider = _providerKeyForUi(_selectedProvider);
-    final editing = _editingModelId;
-
-    if (name.isEmpty || endpoint.isEmpty || modelId.isEmpty) {
-      AppToast.info(context, '请填写所有必要字段。');
-      return;
-    }
-    if (!_viewModel.testPassed || _viewModel.probeId == null) {
-      AppToast.info(
-        context,
-        editing != null ? '请先点击「测试」并通过后再保存。' : '请先点击「测试」并通过后再添加。',
-      );
-      return;
-    }
-
-    if (editing != null) {
-      _viewModel.updateModel(
-        id: editing,
-        name: name,
-        endpoint: endpoint,
-        apiKey: apiKey,
-        modelId: modelId,
-        provider: provider,
-      );
-      AppToast.loading(context, '正在保存模型 "$name"...');
-      _cancelEdit();
-    } else {
-      _viewModel.addModel(
-        name: name,
-        endpoint: endpoint,
-        apiKey: apiKey,
-        modelId: modelId,
-        provider: provider,
-      );
-      AppToast.loading(context, '正在添加模型 "$name"...');
-    }
-  }
-
   bool get _compact => ShellLayout.isCompact(MediaQuery.sizeOf(context).width);
 
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
-    final sidebarBg = theme.colorScheme.card;
-    final contentBg = theme.colorScheme.background;
-    final borderColor = theme.colorScheme.border;
-    final mutedTextColor = theme.colorScheme.mutedForeground;
+    final palette = SettingsSurfacePalette.of(context);
 
-    final pane = Container(
-      color: contentBg,
-      padding: EdgeInsets.only(
-        left: _compact ? 16 : 32,
-        top: _compact ? 16 : 24,
-        bottom: _compact ? 16 : 24,
-        right: 0,
-      ),
-      child: _buildRightContentPane(),
-    );
+    final isModelsTab = _viewModel.activeTab == 'models';
+    final pane = isModelsTab
+        ? Container(
+            color: palette.surface,
+            child: ModelsSettingsPanel(
+              viewModel: _viewModel,
+              pinnedHeader: true,
+              compact: _compact,
+            ),
+          )
+        : Container(
+            color: palette.surface,
+            padding: EdgeInsets.only(
+              left: _compact ? 16 : 28,
+              top: _compact ? 16 : 24,
+              bottom: _compact ? 16 : 24,
+              right: 0,
+            ),
+            child: _buildRightContentPane(),
+          );
 
     if (_compact) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Material(
-            color: sidebarBg,
+            color: palette.surfaceLow,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -386,13 +159,37 @@ class _SettingsPageState extends State<SettingsPage> {
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: [
-                        _buildSettingsTabButton('general', '常规', expand: false),
+                        _buildSettingsTabButton(
+                          'general',
+                          '常规',
+                          icon: Icons.settings_outlined,
+                          expand: false,
+                          palette: palette,
+                        ),
                         const SizedBox(width: 8),
-                        _buildSettingsTabButton('devices', '设备', expand: false),
+                        _buildSettingsTabButton(
+                          'devices',
+                          '设备',
+                          icon: Icons.desktop_windows_outlined,
+                          expand: false,
+                          palette: palette,
+                        ),
                         const SizedBox(width: 8),
-                        _buildSettingsTabButton('models', '模型', expand: false),
+                        _buildSettingsTabButton(
+                          'models',
+                          '模型',
+                          icon: Icons.lightbulb_outline_rounded,
+                          expand: false,
+                          palette: palette,
+                        ),
                         const SizedBox(width: 8),
-                        _buildSettingsTabButton('security', '安全', expand: false),
+                        _buildSettingsTabButton(
+                          'security',
+                          '安全',
+                          icon: Icons.lock_outline_rounded,
+                          expand: false,
+                          palette: palette,
+                        ),
                       ],
                     ),
                   ),
@@ -400,7 +197,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
           ),
-          Divider(height: 1, color: borderColor),
+          Divider(height: 1, color: palette.outline.withValues(alpha: 0.7)),
           Expanded(child: pane),
         ],
       );
@@ -410,30 +207,103 @@ class _SettingsPageState extends State<SettingsPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Container(
-          width: 180,
+          width: 252,
           decoration: BoxDecoration(
-            color: sidebarBg,
-            border: Border(right: BorderSide(color: borderColor)),
+            color: palette.surfaceLow,
+            border: Border(
+              right: BorderSide(color: palette.outline.withValues(alpha: 0.7)),
+            ),
           ),
           padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '设置目录',
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.bold,
-                  color: mutedTextColor,
-                  letterSpacing: 1.5,
-                ),
-              ),
-              const SizedBox(height: 16),
-              _buildSettingsTabButton('general', '常规设置'),
-              _buildSettingsTabButton('devices', '设备管理 (Devices)'),
-              _buildSettingsTabButton('models', '模型大脑 (Models)'),
-              _buildSettingsTabButton('security', '安全 (Security)'),
-            ],
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final showPolicyCard = constraints.maxHeight >= 360;
+              final isDark = Theme.of(context).brightness == Brightness.dark;
+              final policyCardBg = isDark
+                  ? palette.surfaceContainer.withValues(alpha: 0.9)
+                  : Color.alphaBlend(
+                      palette.surfaceVariant.withValues(alpha: 0.85),
+                      palette.surfaceLow,
+                    );
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                    child: Text(
+                      '设置目录',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        color: palette.mutedForeground,
+                        letterSpacing: 0.6,
+                      ),
+                    ),
+                  ),
+                  _buildSettingsTabButton(
+                    'general',
+                    '常规设置',
+                    icon: Icons.settings_outlined,
+                    palette: palette,
+                  ),
+                  _buildSettingsTabButton(
+                    'devices',
+                    '设备管理',
+                    icon: Icons.desktop_windows_outlined,
+                    palette: palette,
+                  ),
+                  _buildSettingsTabButton(
+                    'models',
+                    '模型大脑',
+                    icon: Icons.lightbulb_outline_rounded,
+                    palette: palette,
+                  ),
+                  _buildSettingsTabButton(
+                    'security',
+                    '安全与隐私',
+                    icon: Icons.lock_outline_rounded,
+                    palette: palette,
+                  ),
+                  if (showPolicyCard) ...[
+                    const Spacer(),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: policyCardBg,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '隐私路由策略',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                              height: 1.4,
+                              color: palette.foreground,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '敏感上下文自动优先使用本地模型',
+                            style: TextStyle(
+                              fontSize: 11,
+                              height: 1.4,
+                              color: palette.mutedForeground,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              );
+            },
           ),
         ),
         Expanded(child: pane),
@@ -444,51 +314,57 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget _buildSettingsTabButton(
     String tab,
     String label, {
+    required IconData icon,
+    required SettingsSurfacePalette palette,
     bool expand = true,
   }) {
     final isSelected = _viewModel.activeTab == tab;
-    final theme = ShadTheme.of(context);
-    final selectedBg = theme.colorScheme.accent;
-    final activeTextColor = theme.colorScheme.foreground;
-    final inactiveTextColor = theme.colorScheme.mutedForeground;
+    final hoverBase = palette.surfaceContainer;
+    final bg = isSelected
+        ? palette.primaryContainer
+        : _hoveredTab == tab
+        ? hoverBase
+        : hoverBase.withValues(alpha: 0);
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hoveredTab = tab),
       onExit: (_) => setState(() => _hoveredTab = null),
       child: GestureDetector(
-        onTap: () {
-          _viewModel.changeTab(tab);
-        },
+        onTap: () => _viewModel.changeTab(tab),
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOut,
           width: expand ? double.infinity : null,
-          margin: EdgeInsets.symmetric(vertical: expand ? 4 : 0),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? selectedBg
-                : (_hoveredTab == tab
-                      ? selectedBg.withOpacity(0.7)
-                      : selectedBg.withOpacity(0.0)),
-            borderRadius: BorderRadius.circular(8),
-            boxShadow: isSelected
-                ? [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.03),
-                      blurRadius: 2,
-                      offset: const Offset(0, 1),
-                    ),
-                  ]
-                : null,
+          margin: EdgeInsets.symmetric(vertical: expand ? 2 : 0),
+          padding: EdgeInsets.symmetric(
+            horizontal: expand ? 14 : 12,
+            vertical: expand ? 10 : 7,
           ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-              color: isSelected ? activeTextColor : inactiveTextColor,
-            ),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Row(
+            mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: expand ? 16 : 14,
+                color: isSelected ? palette.primary : palette.mutedForeground,
+              ),
+              SizedBox(width: expand ? 10 : 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: expand ? 13 : 12,
+                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+                  color: isSelected
+                      ? palette.foreground
+                      : palette.mutedForeground,
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -505,7 +381,7 @@ class _SettingsPageState extends State<SettingsPage> {
         content = _buildDevicesSettings();
         break;
       case 'models':
-        content = _buildModelsSettings();
+        content = ModelsSettingsPanel(viewModel: _viewModel);
         break;
       case 'security':
         content = SecurityPanel(
@@ -525,8 +401,8 @@ class _SettingsPageState extends State<SettingsPage> {
     final theme = ShadTheme.of(context);
     return RawScrollbar(
       controller: _scrollController,
-      thumbColor: theme.colorScheme.mutedForeground.withOpacity(
-        Theme.of(context).brightness == Brightness.dark ? 0.45 : 0.65,
+      thumbColor: theme.colorScheme.mutedForeground.withValues(
+        alpha: Theme.of(context).brightness == Brightness.dark ? 0.45 : 0.65,
       ),
       thickness: 6.0,
       radius: const Radius.circular(3.0),
@@ -537,7 +413,7 @@ class _SettingsPageState extends State<SettingsPage> {
         child: SingleChildScrollView(
           controller: _scrollController,
           clipBehavior: Clip.none,
-          padding: EdgeInsets.only(right: _compact ? 16.0 : 32.0),
+          padding: EdgeInsets.only(right: _compact ? 16.0 : 28.0),
           child: content,
         ),
       ),
@@ -692,7 +568,6 @@ class _SettingsPageState extends State<SettingsPage> {
                         final ok = await applyMaterialYouFromImagePath(path);
                         if (!context.mounted) return;
                         if (ok) {
-                          // 确保取色结果能立刻生效
                           if (!useMaterialYouNotifier.value) {
                             useMaterialYouNotifier.value = true;
                           }
@@ -722,528 +597,5 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _buildDevicesSettings() {
     return const DevicesPanel();
-  }
-
-
-  Widget _buildModelCard(
-    Map<String, dynamic> model, {
-    required ShadThemeData theme,
-    required Color headerTextColor,
-    required Color mutedTextColor,
-    required Color borderColor,
-    required Color cardBg,
-  }) {
-    final isActive = model['isActive'] == 1;
-    final isMock = model['type'] == 'mock';
-    final name = model['name']?.toString() ?? '未命名';
-    final endpoint = model['endpoint']?.toString() ?? '—';
-    final modelId = (model['modelId'] ?? model['model_id'])?.toString() ?? '—';
-    final provider = model['provider']?.toString();
-    final primary = theme.colorScheme.primary;
-    final isEditing = _editingModelId == model['id']?.toString();
-
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 180),
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-      decoration: BoxDecoration(
-        color: isActive
-            ? primary.withValues(alpha: 0.04)
-            : isEditing
-            ? mutedTextColor.withValues(alpha: 0.04)
-            : cardBg,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isActive
-              ? primary.withValues(alpha: 0.45)
-              : isEditing
-              ? primary.withValues(alpha: 0.25)
-              : borderColor.withValues(alpha: 0.85),
-          width: isActive ? 1.5 : 1,
-        ),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          // Avatar
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: isActive
-                  ? primary.withValues(alpha: 0.12)
-                  : mutedTextColor.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(
-              isMock ? Icons.memory_rounded : Icons.cloud_outlined,
-              size: 20,
-              color: isActive ? primary : mutedTextColor,
-            ),
-          ),
-          const SizedBox(width: 12),
-          // Text block
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                          color: headerTextColor,
-                          letterSpacing: -0.1,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    _StatusPill(
-                      label: isActive ? '使用中' : '未启用',
-                      active: isActive,
-                      activeColor: primary,
-                      mutedColor: mutedTextColor,
-                    ),
-                    if (provider != null && provider.isNotEmpty) ...[
-                      const SizedBox(width: 6),
-                      _StatusPill(
-                        label: provider,
-                        active: false,
-                        activeColor: primary,
-                        mutedColor: mutedTextColor,
-                        subtle: true,
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 8),
-                _MetaLine(
-                  icon: Icons.link_rounded,
-                  label: '端点',
-                  value: endpoint,
-                  muted: mutedTextColor,
-                ),
-                const SizedBox(height: 4),
-                _MetaLine(
-                  icon: Icons.tag_rounded,
-                  label: '模型',
-                  value: modelId,
-                  muted: mutedTextColor,
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          // Actions
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (!isActive)
-                Padding(
-                  padding: const EdgeInsets.only(right: 4),
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: ShadButton.outline(
-                      size: ShadButtonSize.sm,
-                      onPressed: () {
-                        _viewModel.activateModel(model['id'] as String);
-                      },
-                      child: const Text('启用'),
-                    ),
-                  ),
-                ),
-              if (!isMock) ...[
-                _IconAction(
-                  icon: Icons.edit_outlined,
-                  tooltip: '编辑',
-                  color: mutedTextColor,
-                  onTap: () => _beginEditModel(model),
-                ),
-                _IconAction(
-                  icon: Icons.delete_outline_rounded,
-                  tooltip: '删除',
-                  color: theme.colorScheme.destructive,
-                  onTap: () {
-                    _viewModel.deleteModel(model['id'] as String);
-                  },
-                ),
-              ],
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildModelsSettings() {
-    final theme = ShadTheme.of(context);
-    final headerTextColor = theme.colorScheme.foreground;
-    final mutedTextColor = theme.colorScheme.mutedForeground;
-    final borderColor = theme.colorScheme.border;
-    final cardBg = theme.colorScheme.card;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'LLM 智能体规划器大脑',
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-            color: headerTextColor,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          '配置您本地或云端计算大模型的接入与优先级。',
-          style: TextStyle(fontSize: 12, color: mutedTextColor),
-        ),
-        const SizedBox(height: 24),
-
-        // Model list
-        _viewModel.isLoadingModels
-            ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
-            : Column(
-                children: _viewModel.models
-                    .map(
-                      (model) => _buildModelCard(
-                        Map<String, dynamic>.from(model as Map),
-                        theme: theme,
-                        headerTextColor: headerTextColor,
-                        mutedTextColor: mutedTextColor,
-                        borderColor: borderColor,
-                        cardBg: cardBg,
-                      ),
-                    )
-                    .toList(),
-              ),
-
-        const Divider(height: 48),
-
-        // Cloud Endpoint form (add / edit)
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                _editingModelId != null ? '编辑模型' : '注册新云端模型',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
-                  color: headerTextColor,
-                ),
-              ),
-            ),
-            if (_editingModelId != null)
-              TextButton(
-                onPressed: _cancelEdit,
-                child: Text(
-                  '取消编辑',
-                  style: TextStyle(fontSize: 12, color: mutedTextColor),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 16),
-
-        Text(
-          '模型服务商 (Provider)',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.bold,
-            color: mutedTextColor,
-          ),
-        ),
-        const SizedBox(height: 6),
-        MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: SizedBox(
-            width: double.infinity,
-            child: ShadSelect<String>(
-              // Rebuild when edit fills provider — ShadSelect only reads initialValue once.
-              key: ValueKey(
-                'provider_select_${_editingModelId ?? 'new'}_$_selectedProvider',
-              ),
-              placeholder: const Text('选择服务商'),
-              initialValue: _selectedProvider,
-              options: [
-                ..._providerPresets.keys.map(
-                  (key) => ShadOption(value: key, child: Text(key)),
-                ),
-                const ShadOption(
-                  value: 'Custom',
-                  child: Text('Custom (OpenAI Compatible)'),
-                ),
-              ],
-              selectedOptionBuilder: (context, value) => Text(value),
-              onChanged: (value) {
-                setState(() {
-                  _selectedProvider = value;
-                  // When editing, only change preset defaults if user picks a new vendor
-                  // and fields were empty; always apply preset endpoints for new models.
-                  if (value != null && value != 'Custom') {
-                    final preset = _providerPresets[value];
-                    if (preset != null) {
-                      if (_editingModelId == null) {
-                        _nameController.text = value;
-                        _endpointController.text = preset.endpoint;
-                        _modelIdController.text = preset.modelId;
-                      } else {
-                        // Edit mode: update provider mapping only; keep user's endpoint/model
-                        // unless they were empty.
-                        if (_nameController.text.trim().isEmpty) {
-                          _nameController.text = value;
-                        }
-                      }
-                    }
-                  } else if (_editingModelId == null) {
-                    _nameController.clear();
-                    _endpointController.clear();
-                    _modelIdController.clear();
-                  }
-                });
-                _viewModel.invalidateProbe();
-              },
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-
-        if (_selectedProvider == 'Custom') ...[
-          Text(
-            '自定义服务商名称',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.bold,
-              color: mutedTextColor,
-            ),
-          ),
-          const SizedBox(height: 6),
-          ShadInput(
-            controller: _nameController,
-            placeholder: const Text('例如: My Custom LLM'),
-          ),
-          const SizedBox(height: 16),
-        ],
-
-        Text(
-          '接口地址 (Base URL)',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.bold,
-            color: mutedTextColor,
-          ),
-        ),
-        const SizedBox(height: 6),
-        ShadInput(
-          controller: _endpointController,
-          placeholder: const Text('https://api.deepseek.com/v1'),
-        ),
-        const SizedBox(height: 16),
-
-        Text(
-          'API 密钥 (API Key)',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.bold,
-            color: mutedTextColor,
-          ),
-        ),
-        const SizedBox(height: 6),
-        ShadInput(
-          controller: _apiKeyController,
-          placeholder: Text(
-            _editingModelId != null ? '留空则保持原密钥（测试时用已存密钥）' : 'sk-...',
-          ),
-          obscureText: true,
-        ),
-        const SizedBox(height: 16),
-
-        Text(
-          '模型标识 (Model ID)',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.bold,
-            color: mutedTextColor,
-          ),
-        ),
-        const SizedBox(height: 6),
-        ShadInput(
-          controller: _modelIdController,
-          placeholder: const Text('deepseek-chat'),
-        ),
-        const SizedBox(height: 16),
-
-        if (_viewModel.testMessage != null) ...[
-          Text(
-            _viewModel.testMessage!,
-            style: TextStyle(
-              fontSize: 12,
-              color: _viewModel.testPassed
-                  ? const Color(0xFF10B981)
-                  : theme.colorScheme.destructive,
-            ),
-          ),
-          const SizedBox(height: 12),
-        ],
-
-        Row(
-          children: [
-            Expanded(
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: ShadButton.outline(
-                  onPressed: _viewModel.isTesting ? null : _testModel,
-                  child: Text(_viewModel.isTesting ? '测试中…' : '测试连接与能力'),
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: ShadButton(
-                  onPressed: _viewModel.testPassed && !_viewModel.isTesting
-                      ? _submitModel
-                      : null,
-                  child: Text(_editingModelId != null ? '保存修改' : '添加模型'),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-class _StatusPill extends StatelessWidget {
-  final String label;
-  final bool active;
-  final Color activeColor;
-  final Color mutedColor;
-  final bool subtle;
-
-  const _StatusPill({
-    required this.label,
-    required this.active,
-    required this.activeColor,
-    required this.mutedColor,
-    this.subtle = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final fg = active
-        ? activeColor
-        : subtle
-        ? mutedColor.withValues(alpha: 0.85)
-        : mutedColor;
-    final bg = active
-        ? activeColor.withValues(alpha: 0.12)
-        : mutedColor.withValues(alpha: 0.08);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w600,
-          color: fg,
-          letterSpacing: 0.1,
-        ),
-      ),
-    );
-  }
-}
-
-class _MetaLine extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String value;
-  final Color muted;
-
-  const _MetaLine({
-    required this.icon,
-    required this.label,
-    required this.value,
-    required this.muted,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Icon(icon, size: 12, color: muted.withValues(alpha: 0.75)),
-        const SizedBox(width: 5),
-        Text(
-          '$label ',
-          style: TextStyle(
-            fontSize: 11,
-            color: muted.withValues(alpha: 0.7),
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-        Expanded(
-          child: Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 11,
-              color: muted,
-              fontFamily: 'SF Mono',
-              fontFamilyFallback: const [
-                'Menlo',
-                'Monaco',
-                'Consolas',
-                'monospace',
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _IconAction extends StatelessWidget {
-  final IconData icon;
-  final String tooltip;
-  final Color color;
-  final VoidCallback onTap;
-
-  const _IconAction({
-    required this.icon,
-    required this.tooltip,
-    required this.color,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(8),
-          mouseCursor: SystemMouseCursors.click,
-          child: Padding(
-            padding: const EdgeInsets.all(8),
-            child: Icon(icon, size: 18, color: color),
-          ),
-        ),
-      ),
-    );
   }
 }

@@ -62,6 +62,23 @@ function parseHeuristicTool(prompt: string): { name: string; input: unknown } | 
   ) {
     return { name: "screen.capture", input: {} };
   }
+  if (
+    lower.startsWith("image.generate ") ||
+    lower.includes("生成图片") ||
+    lower.includes("生成一张") ||
+    lower.includes("画一张") ||
+    lower.includes("画一只") ||
+    lower.includes("文生图")
+  ) {
+    return {
+      name: "image.generate",
+      input: {
+        prompt: prompt
+          .replace(/^image\.generate\s+/i, "")
+          .trim() || "abstract geometric poster"
+      }
+    };
+  }
   return null;
 }
 

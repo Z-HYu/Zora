@@ -59,6 +59,7 @@ class RunPausedError extends Error {}
 
 export class AgentRunner {
   private eventDelayMs: number;
+  private runAborts = new Map<string, AbortController>();
 
   constructor(private options: RunnerOptions) {
     this.eventDelayMs = options.eventDelayMs ?? 0;
@@ -101,6 +102,8 @@ export class AgentRunner {
   }
 
   cancelRun(runId: string): RunState {
+    this.runAborts.get(runId)?.abort();
+    this.runAborts.delete(runId);
     const existing = runStore.require(runId);
     sqlite.transaction(() => {
       if (existing.pendingApprovalId) {
@@ -241,8 +244,13 @@ export class AgentRunner {
     let state = runStore.require(runId);
 
     if (state.status === "cancelled") {
+      this.runAborts.delete(runId);
       await this.emit(state, "run.cancelled", { status: "cancelled" }, "system");
       return;
+    }
+
+    if (!this.runAborts.has(runId)) {
+      this.runAborts.set(runId, new AbortController());
     }
 
     const wasPending = state.status === "pending";
@@ -263,14 +271,29 @@ export class AgentRunner {
       // Replay latest user message into timeline if needed
       const lastUser = [...state.messages].reverse().find((m) => m.role === "user");
       if (lastUser) {
-        await this.emit(state, "message.started", { message_id: lastUser.id, role: "user" });
+        const attachmentPayload =
+          lastUser.attachments && lastUser.attachments.length > 0
+            ? { attachments: lastUser.attachments }
+            : {};
+        await this.emit(state, "message.started", {
+          message_id: lastUser.id,
+          role: "user",
+          ...attachmentPayload
+        });
         await this.emit(state, "message.delta", {
           message_id: lastUser.id,
           role: "user",
           delta: lastUser.content
         });
-        await this.emit(state, "message.completed", { message_id: lastUser.id, role: "user" });
-        messageRepository.addMessage(lastUser.id, runId, "user", { text: lastUser.content });
+        await this.emit(state, "message.completed", {
+          message_id: lastUser.id,
+          role: "user",
+          ...attachmentPayload
+        });
+        messageRepository.addMessage(lastUser.id, runId, "user", {
+          text: lastUser.content,
+          ...attachmentPayload
+        });
       }
     } else {
       await this.emit(state, "run.status_changed", { status: "running" }, "system");
@@ -468,8 +491,13 @@ export class AgentRunner {
   ): Promise<void> {
     let state = runStore.require(runId);
     if (state.status === "cancelled") {
+      this.runAborts.delete(runId);
       await this.emit(state, "run.cancelled", { status: "cancelled" }, "system");
       return;
+    }
+
+    if (!this.runAborts.has(runId)) {
+      this.runAborts.set(runId, new AbortController());
     }
     if (state.status === "paused") return;
     const budget = checkBudgets(state);
@@ -982,10 +1010,27 @@ export class AgentRunner {
     // Persist 'running' before side-effectful dispatch so DB outcome failures never allow re-execution.
     toolCallRepository.markToolCallRunning(toolCall.id);
 
-    const dispatch = await dispatchTool(toolCall, {
-      timeoutMs: state.budgets.toolTimeoutMs,
-      signal: getKillAbortSignal()
-    });
+    const combinedToolAbort = new AbortController();
+    const killSig = getKillAbortSignal();
+    const runSig = this.runAborts.get(runId)?.signal;
+    if (killSig.aborted || runSig?.aborted) {
+      combinedToolAbort.abort();
+    }
+    const onAbort = () => combinedToolAbort.abort();
+    killSig.addEventListener("abort", onAbort, { once: true });
+    runSig?.addEventListener("abort", onAbort, { once: true });
+
+    let dispatch;
+    try {
+      dispatch = await dispatchTool(toolCall, {
+        timeoutMs: state.budgets.toolTimeoutMs,
+        signal: combinedToolAbort.signal,
+        privacyMode: state.privacyMode
+      });
+    } finally {
+      killSig.removeEventListener("abort", onAbort);
+      runSig?.removeEventListener("abort", onAbort);
+    }
     const toolDurationMs = Math.max(0, Date.now() - toolStart);
 
     await this.recordToolOutcome(
@@ -1262,6 +1307,7 @@ export class AgentRunner {
   }
 
   private async completeRun(runId: string, finalText: string): Promise<void> {
+    this.runAborts.delete(runId);
     const state = runStore.setStatus(runId, "completed");
     this.completeSkill(state, "completed");
     this.recordEpisodeIfWorthy(state, finalText);
@@ -1311,6 +1357,7 @@ export class AgentRunner {
   }
 
   private async failRun(runId: string, error: string): Promise<void> {
+    this.runAborts.delete(runId);
     const state = runStore.setStatus(runId, "failed", error);
     this.completeSkill(state, "failed");
     await this.emit(

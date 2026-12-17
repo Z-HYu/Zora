@@ -9,7 +9,11 @@
 import type { ModelCapability, ModelProvider } from "../capability";
 import type { ThinkingMode } from "../policy";
 
-export type RequestStyle = "openai_chat" | "anthropic_messages";
+export type RequestStyle =
+  | "openai_chat"
+  | "anthropic_messages"
+  | "gemini_native"
+  | "ollama_native";
 
 /** Infer provider from endpoint when metadata is wrong/missing. */
 export function inferProviderFromEndpoint(
@@ -66,8 +70,13 @@ export function applyThinkingToRequestBody(options: {
     return;
   }
 
-  // Gemini OpenAI-compat is strict protobuf JSON — no extra thinking keys.
-  if (provider === "gemini") {
+  // Gemini OpenAI-compat / native is strict protobuf JSON — no extra thinking keys.
+  if (style === "gemini_native" || provider === "gemini") {
+    return;
+  }
+
+  if (style === "ollama_native") {
+    body["think"] = wantOn;
     return;
   }
 
@@ -177,7 +186,7 @@ function applyCustomOff(
   }
 }
 
-/** Extract reasoning text from one SSE JSON payload (vendor variants). */
+/** Extract reasoning text from one SSE/NDJSON payload (vendor variants). */
 export function extractReasoningFromChunk(
   data: Record<string, unknown>,
   style: RequestStyle
@@ -193,6 +202,23 @@ export function extractReasoningFromChunk(
       }
     }
     return "";
+  }
+
+  if (style === "gemini_native") {
+    const candidates = data["candidates"] as
+      | Array<{ content?: { parts?: Array<Record<string, unknown>> } }>
+      | undefined;
+    const parts = candidates?.[0]?.content?.parts;
+    if (!Array.isArray(parts)) return "";
+    return parts
+      .filter((p) => p["thought"] === true && typeof p["text"] === "string")
+      .map((p) => p["text"] as string)
+      .join("");
+  }
+
+  if (style === "ollama_native") {
+    const msg = data["message"] as Record<string, unknown> | undefined;
+    return typeof msg?.["thinking"] === "string" ? msg["thinking"] : "";
   }
 
   const choices = data["choices"] as
@@ -221,6 +247,24 @@ export function extractTextFromChunk(
     }
     return "";
   }
+
+  if (style === "gemini_native") {
+    const candidates = data["candidates"] as
+      | Array<{ content?: { parts?: Array<Record<string, unknown>> } }>
+      | undefined;
+    const parts = candidates?.[0]?.content?.parts;
+    if (!Array.isArray(parts)) return "";
+    return parts
+      .filter((p) => p["thought"] !== true && typeof p["text"] === "string")
+      .map((p) => p["text"] as string)
+      .join("");
+  }
+
+  if (style === "ollama_native") {
+    const msg = data["message"] as Record<string, unknown> | undefined;
+    return typeof msg?.["content"] === "string" ? msg["content"] : "";
+  }
+
   const choices = data["choices"] as
     | Array<{ delta?: Record<string, unknown> }>
     | undefined;

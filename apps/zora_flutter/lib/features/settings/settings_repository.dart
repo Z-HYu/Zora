@@ -74,6 +74,8 @@ class SettingsRepository {
     required String apiKey,
     required String modelId,
     String? provider,
+    String purpose = 'chat',
+    bool generateSample = false,
     String? existingId,
   }) {
     AgentClient().testModel(
@@ -82,6 +84,8 @@ class SettingsRepository {
       apiKey: apiKey,
       modelId: modelId,
       provider: provider,
+      purpose: purpose,
+      generateSample: generateSample,
       existingId: existingId,
     );
   }
@@ -93,6 +97,7 @@ class SettingsRepository {
     required String modelId,
     required String probeId,
     String? provider,
+    String purpose = 'chat',
     Map<String, dynamic>? capability,
   }) {
     AgentClient().addModel(
@@ -102,6 +107,7 @@ class SettingsRepository {
       modelId: modelId,
       probeId: probeId,
       provider: provider,
+      purpose: purpose,
       capability: capability,
     );
   }
@@ -114,6 +120,7 @@ class SettingsRepository {
     required String modelId,
     required String probeId,
     String? provider,
+    String purpose = 'chat',
     Map<String, dynamic>? capability,
   }) {
     AgentClient().updateModel(
@@ -124,6 +131,7 @@ class SettingsRepository {
       modelId: modelId,
       probeId: probeId,
       provider: provider,
+      purpose: purpose,
       capability: capability,
     );
   }

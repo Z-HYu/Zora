@@ -1,6 +1,6 @@
-export type ContentPart = 
+export type ContentPart =
   | { type: "text"; text: string }
-  | { type: "image"; image_url: { url: string } };
+  | { type: "image_url"; image_url: { url: string } };
 
 export interface ModelMessage {
   role: "user" | "assistant" | "system";
