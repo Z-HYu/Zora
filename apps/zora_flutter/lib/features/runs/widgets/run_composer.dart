@@ -13,15 +13,17 @@
 /// 禁止：在此解析 ZoraEvent 或实现审批逻辑。
 library;
 
-import 'dart:io';
-
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
-import '../../../ui/shell_layout.dart';
+import '../../../ui/widgets/app_toast.dart';
 import '../../../ui/widgets/zora_icon_button.dart';
+import '../media_input.dart';
 import '../run_view_model.dart';
+import 'composer_attachments.dart';
+import 'composer_text_field.dart';
 
 /// Bottom prompt bar: attachments + send via [RunViewModel.createRun].
 class RunComposer extends StatefulWidget {
@@ -38,9 +40,11 @@ class RunComposerState extends State<RunComposer>
     with SingleTickerProviderStateMixin {
   late final TextEditingController _controller;
   late final bool _ownsController;
-  final List<PlatformFile> _selectedFiles = [];
+  final List<ComposerAttachment> _selectedFiles = [];
   late final AnimationController _sendPulse;
   bool _sending = false;
+  bool _pasting = false;
+  final _focus = FocusNode();
 
   @override
   void initState() {
@@ -55,6 +59,7 @@ class RunComposerState extends State<RunComposer>
 
   @override
   void dispose() {
+    _focus.dispose();
     _sendPulse.dispose();
     if (_ownsController) {
       _controller.dispose();
@@ -68,68 +73,86 @@ class RunComposerState extends State<RunComposer>
     _controller.selection = TextSelection.collapsed(offset: text.length);
   }
 
-  Future<void> _pickFiles() async {
+  Future<void> _pickFiles({bool imagesOnly = false}) async {
     try {
       final result = await FilePicker.pickFiles(
         allowMultiple: true,
-        type: FileType.any,
+        type: imagesOnly ? FileType.custom : FileType.any,
+        allowedExtensions: imagesOnly
+            ? const ['jpg', 'jpeg', 'png', 'webp', 'gif']
+            : null,
       );
-      if (result != null && mounted) {
-        setState(() {
-          _selectedFiles.addAll(result.files);
-        });
-      }
-    } catch (e) {
-      debugPrint('Error picking files: $e');
+      if (result != null && mounted) await addFiles(result.files);
+    } catch (_) {
+      if (mounted) AppToast.error(context, '无法选择文件，请检查访问权限');
     }
   }
 
-  String _formatFileSize(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  Future<void> addFiles(List<PlatformFile> files) async {
+    final added = files.map(ComposerAttachment.new).toList();
+    setState(() => _selectedFiles.addAll(added));
+    await Future.wait(added.map(_prepare));
   }
 
-  bool _isImageExt(String? ext) {
-    return const {'jpg', 'jpeg', 'png', 'gif', 'webp'}
-        .contains(ext?.toLowerCase());
+  Future<void> _paste(VoidCallback pasteText) async {
+    if (_pasting) return;
+    final runId = widget.viewModel.selectedRunId;
+    setState(() => _pasting = true);
+    try {
+      final files = await MediaInput.paste();
+      if (!mounted || runId != widget.viewModel.selectedRunId) return;
+      final images = files.where((f) => ComposerAttachment(f).isImage).toList();
+      if (images.isEmpty) {
+        pasteText();
+      } else {
+        await addFiles(images);
+      }
+    } catch (error) {
+      if (!mounted || runId != widget.viewModel.selectedRunId) return;
+      if (error is MissingPluginException || error is PlatformException) {
+        pasteText();
+      } else {
+        AppToast.error(context, '无法粘贴图片，请重试');
+      }
+    } finally {
+      if (mounted) setState(() => _pasting = false);
+    }
   }
 
-  String _mimeForExtension(String? ext) {
-    return switch (ext?.toLowerCase()) {
-      'jpg' || 'jpeg' => 'image/jpeg',
-      'png' => 'image/png',
-      'webp' => 'image/webp',
-      'gif' => 'image/gif',
-      _ => 'application/octet-stream',
-    };
+  Future<void> _prepare(ComposerAttachment item) async {
+    final retrying = item.status == AttachmentStatus.failed;
+    final pending = item.prepare();
+    if (retrying) setState(() {});
+    await pending;
+    if (mounted && _selectedFiles.contains(item)) setState(() {});
+  }
+
+  bool get _canSend =>
+      !_sending &&
+      !_pasting &&
+      _selectedFiles.every((item) => item.status == AttachmentStatus.ready);
+
+  void _generateImage() {
+    final text = _controller.text.trim();
+    if (!text.startsWith('生成一张图片') && !text.startsWith('生成图片')) {
+      setPrompt('生成一张图片：$text');
+    }
+    _focus.requestFocus();
   }
 
   Future<void> _submit() async {
     var prompt = _controller.text.trim();
     if (prompt.isEmpty && _selectedFiles.isEmpty) return;
-    if (_sending) return;
+    if (!_canSend) return;
 
     if (prompt.isEmpty) {
-      final allImages =
-          _selectedFiles.every((f) => _isImageExt(f.extension));
+      final allImages = _selectedFiles.every((f) => f.isImage);
       prompt = allImages ? '请查看我上传的图片。' : '我上传了文件，请帮我处理。';
     }
 
     final inputList = <Map<String, dynamic>>[
       {'type': 'text', 'text': prompt},
-      ..._selectedFiles.map((f) {
-        final isImage = _isImageExt(f.extension);
-        final mime = _mimeForExtension(f.extension);
-        return {
-          'type': isImage ? 'image' : 'file',
-          'uri': f.path ?? '',
-          'mime': mime,
-          'name': f.name,
-          'path': f.path,
-          'size': f.size,
-        };
-      }),
+      ..._selectedFiles.map((f) => f.toInput()),
     ];
 
     setState(() => _sending = true);
@@ -153,275 +176,149 @@ class RunComposerState extends State<RunComposer>
 
   @override
   Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final areaBg = theme.colorScheme.card;
-    final borderColor = theme.colorScheme.border;
-    final compact = ShellLayout.isCompact(MediaQuery.sizeOf(context).width);
-    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-    final padH = compact ? 10.0 : 16.0;
+    final colors = ShadTheme.of(context).colorScheme;
     final hasFiles = _selectedFiles.isNotEmpty;
-
-    return Container(
-      padding: EdgeInsets.fromLTRB(
-        padH,
-        compact ? 8.0 : 6.0,
-        padH,
-        compact ? 10.0 + (keyboard > 0 ? 4.0 : 0.0) : 14.0,
-      ),
-      color: areaBg,
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.muted.withValues(alpha: 0.42),
-                    borderRadius: BorderRadius.circular(hasFiles ? 20 : 999),
-                    border: Border.all(
-                      color: borderColor.withValues(alpha: 0.75),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 460;
+        final showShortcuts = constraints.maxWidth >= 350;
+        final horizontal = compact ? 10.0 : 20.0;
+        return Container(
+          padding: EdgeInsets.fromLTRB(
+            horizontal,
+            10,
+            horizontal,
+            compact ? 10 : 16,
+          ),
+          decoration: BoxDecoration(
+            color: colors.card,
+            border: Border(
+              top: BorderSide(color: colors.border.withValues(alpha: .6)),
+            ),
+          ),
+          child: Container(
+            padding: EdgeInsets.all(compact ? 6 : 10),
+            decoration: BoxDecoration(
+              color: Color.lerp(colors.card, colors.muted, .5),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: colors.border),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (hasFiles) ...[
+                  ComposerAttachments(
+                    items: _selectedFiles,
+                    onRemove: (item) =>
+                        setState(() => _selectedFiles.remove(item)),
+                    onRetry: _prepare,
+                  ),
+                  const SizedBox(height: 10),
+                  Divider(
+                    height: 1,
+                    color: colors.border.withValues(alpha: .5),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                ComposerTextField(
+                  controller: _controller,
+                  focusNode: _focus,
+                  onSubmit: _submit,
+                  onPaste: _paste,
+                  onGenerateImage: _generateImage,
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    ZoraIconButton(
+                      icon: LucideIcons.image,
+                      color: colors.foreground,
+                      hoverColor: colors.muted,
+                      tooltip: '上传图片',
+                      onPressed: () => _pickFiles(imagesOnly: true),
                     ),
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 6,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_selectedFiles.isNotEmpty)
-                        Container(
-                          height: 64,
-                          margin: const EdgeInsets.only(bottom: 8),
-                          child: ListView.builder(
-                            scrollDirection: Axis.horizontal,
-                            itemCount: _selectedFiles.length,
-                            itemBuilder: (context, index) {
-                              final file = _selectedFiles[index];
-                              final isImage = [
-                                'jpg',
-                                'jpeg',
-                                'png',
-                                'gif',
-                                'webp',
-                              ].contains(file.extension?.toLowerCase());
-                              return Container(
-                                margin: const EdgeInsets.only(right: 8),
-                                padding: const EdgeInsets.all(6),
-                                decoration: BoxDecoration(
-                                  color: theme.colorScheme.muted,
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(
-                                    color: theme.colorScheme.border,
-                                  ),
+                    const SizedBox(width: 4),
+                    ZoraIconButton(
+                      icon: LucideIcons.paperclip,
+                      color: colors.foreground,
+                      hoverColor: colors.muted,
+                      tooltip: '添加附件',
+                      onPressed: _pickFiles,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: showShortcuts
+                          ? Text(
+                              'Enter 发送 · Shift+Enter 换行',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: colors.mutedForeground,
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                    const SizedBox(width: 8),
+                    ScaleTransition(
+                      scale: TweenSequence<double>([
+                        TweenSequenceItem(
+                          tween: Tween(begin: 1.0, end: .91),
+                          weight: 40,
+                        ),
+                        TweenSequenceItem(
+                          tween: Tween(begin: .91, end: 1.0),
+                          weight: 60,
+                        ),
+                      ]).animate(_sendPulse),
+                      child: Tooltip(
+                        message: _canSend || _sending
+                            ? '发送'
+                            : '请等待读取完成，或重试、移除失败的附件',
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: colors.primary,
+                            foregroundColor: colors.primaryForeground,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 6,
+                            ),
+                            minimumSize: const Size(0, 30),
+                            visualDensity: VisualDensity.standard,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            shape: const StadiumBorder(),
+                          ),
+                          onPressed: _canSend ? _submit : null,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text(
+                                '发送',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  height: 1.5,
+                                  fontWeight: FontWeight.w500,
                                 ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    if (isImage && file.path != null)
-                                      ClipRRect(
-                                        borderRadius: BorderRadius.circular(4),
-                                        child: Image.file(
-                                          File(file.path!),
-                                          width: 36,
-                                          height: 36,
-                                          fit: BoxFit.cover,
-                                        ),
-                                      )
-                                    else
-                                      Icon(
-                                        Icons.insert_drive_file_outlined,
-                                        size: 24,
-                                        color:
-                                            theme.colorScheme.mutedForeground,
-                                      ),
-                                    const SizedBox(width: 8),
-                                    Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: [
-                                        Container(
-                                          constraints: const BoxConstraints(
-                                            maxWidth: 120,
-                                          ),
-                                          child: Text(
-                                            file.name,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w500,
-                                              color:
-                                                  theme.colorScheme.foreground,
-                                            ),
-                                          ),
-                                        ),
-                                        Text(
-                                          _formatFileSize(file.size),
-                                          style: TextStyle(
-                                            fontSize: 9,
-                                            color: theme
-                                                .colorScheme
-                                                .mutedForeground,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(width: 4),
-                                    GestureDetector(
-                                      onTap: () {
-                                        setState(() {
-                                          _selectedFiles.removeAt(index);
-                                        });
-                                      },
-                                      child: MouseRegion(
-                                        cursor: SystemMouseCursors.click,
-                                        child: Padding(
-                                          padding: const EdgeInsets.all(2),
-                                          child: Icon(
-                                            Icons.close_rounded,
-                                            size: 14,
-                                            color: theme
-                                                .colorScheme
-                                                .mutedForeground,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              );
-                            },
+                              ),
+                              const SizedBox(width: 6),
+                              Icon(
+                                _sending
+                                    ? LucideIcons.check
+                                    : LucideIcons.arrowRight,
+                                size: 14,
+                              ),
+                            ],
                           ),
                         ),
-                      Row(
-                        children: [
-                          ZoraIconButton(
-                            icon: Icons.add_circle_outline_rounded,
-                            color: theme.colorScheme.mutedForeground,
-                            size: 30,
-                            iconSize: 19,
-                            onPressed: _pickFiles,
-                            tooltip: '上传文件与图片',
-                          ),
-                          const SizedBox(width: 4),
-                          ZoraIconButton(
-                            icon: Icons.auto_awesome_outlined,
-                            color: theme.colorScheme.mutedForeground,
-                            size: 30,
-                            iconSize: 17,
-                            onPressed: () {
-                              final cur = _controller.text.trim();
-                              if (cur.isEmpty) {
-                                setPrompt('生成一张图片：');
-                              } else if (!cur.startsWith('生成一张图片') &&
-                                  !cur.startsWith('生成图片')) {
-                                setPrompt('生成一张图片：$cur');
-                              }
-                            },
-                            tooltip: '生成图片',
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: _controller,
-                              onSubmitted: (_) => _submit(),
-                              decoration: const InputDecoration(
-                                hintText: '给 Zora 发送消息…',
-                                hintStyle: TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.grey,
-                                ),
-                                border: InputBorder.none,
-                                isDense: true,
-                                contentPadding: EdgeInsets.symmetric(
-                                  vertical: 8,
-                                ),
-                              ),
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: theme.colorScheme.foreground,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          ScaleTransition(
-                            scale: TweenSequence<double>([
-                              TweenSequenceItem(
-                                tween: Tween<double>(
-                                  begin: 1.0,
-                                  end: 0.86,
-                                ).chain(CurveTween(curve: Curves.easeOut)),
-                                weight: 40,
-                              ),
-                              TweenSequenceItem(
-                                tween: Tween<double>(
-                                  begin: 0.86,
-                                  end: 1.08,
-                                ).chain(CurveTween(curve: Curves.easeOut)),
-                                weight: 35,
-                              ),
-                              TweenSequenceItem(
-                                tween: Tween<double>(
-                                  begin: 1.08,
-                                  end: 1.0,
-                                ).chain(CurveTween(curve: Curves.easeOut)),
-                                weight: 25,
-                              ),
-                            ]).animate(_sendPulse),
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 200),
-                              width: 32,
-                              height: 32,
-                              decoration: BoxDecoration(
-                                color: _sending
-                                    ? theme.colorScheme.primary.withValues(
-                                        alpha: 0.75,
-                                      )
-                                    : theme.colorScheme.primary,
-                                shape: BoxShape.circle,
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: theme.colorScheme.primary.withValues(
-                                      alpha: 0.35,
-                                    ),
-                                    blurRadius: _sending ? 12 : 6,
-                                    offset: const Offset(0, 2),
-                                  ),
-                                ],
-                              ),
-                              child: IconButton(
-                                icon: AnimatedSwitcher(
-                                  duration: const Duration(milliseconds: 180),
-                                  child: Icon(
-                                    _sending
-                                        ? Icons.check_rounded
-                                        : Icons.send_rounded,
-                                    key: ValueKey(_sending),
-                                    size: 14,
-                                    color: theme.colorScheme.primaryForeground,
-                                  ),
-                                ),
-                                padding: EdgeInsets.zero,
-                                onPressed: _sending ? null : _submit,
-                                splashRadius: 16,
-                                tooltip: '发送',
-                              ),
-                            ),
-                          ),
-                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

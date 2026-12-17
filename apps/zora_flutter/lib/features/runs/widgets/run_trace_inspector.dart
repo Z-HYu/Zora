@@ -22,12 +22,14 @@ class RunTraceInspector extends StatefulWidget {
   final String? runId;
   final RunTimelineState? timelineState;
   final VoidCallback onClose;
+  final Widget? panelTitle;
 
   const RunTraceInspector({
     super.key,
     required this.runId,
     required this.timelineState,
     required this.onClose,
+    this.panelTitle,
   });
 
   @override
@@ -35,7 +37,10 @@ class RunTraceInspector extends StatefulWidget {
 }
 
 class _RunTraceInspectorState extends State<RunTraceInspector> {
-  String? _expandedSpanId;
+  // The sidebar unmounts inactive panels. Use a separate key from its scroll offset.
+  Object get _spanKey => (RunTraceInspector, widget.runId);
+  late String? _expandedSpanId = PageStorage.maybeOf(context)
+      ?.readState(context, identifier: _spanKey) as String?;
 
   void _copyJson(BuildContext context, Object data, String label) {
     final text = const JsonEncoder.withIndent('  ').convert(data);
@@ -76,7 +81,7 @@ class _RunTraceInspectorState extends State<RunTraceInspector> {
                 ),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: Text(
+                  child: widget.panelTitle ?? Text(
                     '链路追踪',
                     style: TextStyle(
                       fontSize: 12,
@@ -182,6 +187,11 @@ class _RunTraceInspectorState extends State<RunTraceInspector> {
                             setState(() {
                               _expandedSpanId =
                                   _expandedSpanId == span.id ? null : span.id;
+                              PageStorage.maybeOf(context)?.writeState(
+                                context,
+                                _expandedSpanId,
+                                identifier: _spanKey,
+                              );
                             });
                           },
                           onCopyPayload: () => _copyJson(

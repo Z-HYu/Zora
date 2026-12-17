@@ -28,6 +28,48 @@ void main() {
     );
   }
 
+  testWidgets('assistant keeps Stitch typography when streaming finishes', (
+    tester,
+  ) async {
+    for (final streaming in [true, false]) {
+      await tester.pumpWidget(
+        wrap(
+          AgUiFlatAssistantStream(
+            text: '已完成扫描，共识别出 **14 个** 安装包，预计释放 `4.82 GB`。\n\n- 扫描结果',
+            streaming: streaming,
+          ),
+        ),
+      );
+      final paragraph = tester.widget<Text>(find.textContaining('已完成扫描'));
+      final span = paragraph.textSpan!;
+      expect(span.style?.fontFamily, 'PingFang SC');
+      expect(span.style?.fontFamilyFallback?.first, 'Microsoft YaHei');
+      expect(span.style?.fontSize, 13);
+      expect(span.style?.height, 1.625);
+      expect(span.style?.fontWeight, FontWeight.normal);
+      final code = span.getSpanForPosition(
+        TextPosition(offset: span.toPlainText().indexOf('4.82 GB')),
+      );
+      expect(code?.style?.fontFamily, 'JetBrains Mono');
+      expect(code?.style?.fontSize, 11.5);
+      final item = tester.widget<Text>(find.textContaining('扫描结果'));
+      expect(item.textSpan?.style, span.style);
+    }
+  });
+
+  testWidgets('reasoning uses the smaller italic stream typography', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      wrap(const AgUiReasoningStream(text: '检查归档规则', streaming: true)),
+    );
+    final style = tester.widget<Text>(find.text('检查归档规则')).style!;
+    expect(style.fontFamily, 'PingFang SC');
+    expect(style.fontSize, 11.5);
+    expect(style.fontStyle, FontStyle.italic);
+    expect(style.height, 1.625);
+  });
+
   testWidgets('renders all Stitch AG-UI flat stream widgets cleanly',
       (WidgetTester tester) async {
     var resumed = false;

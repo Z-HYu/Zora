@@ -252,6 +252,47 @@ class _RunTimelineState extends State<RunTimeline> {
     return null;
   }
 
+  Widget _buildProcess(TimelineProcess process) {
+    final details = <ProcessStep>[];
+    final images = <ProcessStep>[];
+    for (final step in process.steps) {
+      // Image results belong to the conversation even after a turn completes.
+      if (step.kind == ProcessStepKind.tool &&
+          step.toolName == 'image.generate') {
+        // A cancelled or paused turn may have no tool.completed event.
+        final pending =
+            step.status == ProcessStepStatus.pending ||
+            step.status == ProcessStepStatus.running;
+        if (!pending || process.isRunning) images.add(step);
+      } else {
+        details.add(step);
+      }
+    }
+    final expanded =
+        _processExpandedOverride ?? process.forceExpand || process.isRunning;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (details.isNotEmpty)
+          _ProcessCard(
+            steps: details,
+            isRunning: process.isRunning,
+            expanded: expanded,
+            onToggleExpand: () =>
+                setState(() => _processExpandedOverride = !expanded),
+            onResolveApproval: widget.viewModel.resolveApproval,
+            onRevealArtifact: widget.viewModel.revealArtifact,
+          ),
+        for (final step in images)
+          AgUiToolCallCard(
+            key: ValueKey(step.id),
+            step: step,
+            onRevealArtifact: widget.viewModel.revealArtifact,
+          ),
+      ],
+    );
+  }
+
   Widget _buildItem(List<TimelineItem> items, int index) {
     final item = items[index];
     final key = _stableItemKey(item);
@@ -320,27 +361,7 @@ class _RunTimelineState extends State<RunTimeline> {
       TimelineSecurityAlert() => AgUiSecurityBanner(alert: item),
       TimelineStateDelta() => AgUiStateDeltaCard(delta: item),
       TimelineGenUiCard() => AgUiGenUiCard(card: item),
-      TimelineProcess(
-        :final steps,
-        :final isRunning,
-        :final forceExpand,
-      ) =>
-        _ProcessCard(
-          steps: steps,
-          isRunning: isRunning,
-          expanded: _processExpandedOverride ?? forceExpand || isRunning,
-          onToggleExpand: () {
-            setState(() {
-              final current =
-                  _processExpandedOverride ?? forceExpand || isRunning;
-              _processExpandedOverride = !current;
-            });
-          },
-          onResolveApproval: (id, decision) {
-            widget.viewModel.resolveApproval(id, decision);
-          },
-          onRevealArtifact: widget.viewModel.revealArtifact,
-        ),
+      TimelineProcess() => _buildProcess(item),
       TimelineReasoning(
         :final text,
         :final streaming,

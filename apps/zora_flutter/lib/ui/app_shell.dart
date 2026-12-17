@@ -8,7 +8,7 @@
 /// - 持有并启动 [RunViewModel]（工作区唯一事件订阅源）
 ///
 /// # 状态更新
-/// - 本地 UI 标志（settings/skills/sidebar）用 [setState]
+/// - 本地 UI 标志（settings/skills）用 [setState]，右栏由 [RightSidebarController] 管理
 /// - RunViewModel 数据用 [ListenableBuilder] 订阅，**禁止**在 listener 里
 ///   对整页 setState（会导致持续 rebuild，点不中 header 按钮）
 ///
@@ -35,7 +35,9 @@ import 'widgets/top_header.dart';
 
 /// Application chrome: layout + navigation only.
 class ZoraAppShell extends StatefulWidget {
-  const ZoraAppShell({super.key});
+  const ZoraAppShell({super.key, this.sidebarPanels = const {}});
+
+  final Map<SidebarPanel, WidgetBuilder> sidebarPanels;
 
   @override
   State<ZoraAppShell> createState() => _ZoraAppShellState();
@@ -48,10 +50,7 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
 
   bool _isSettingsOpen = false;
   bool _isSkillsOpen = false;
-  bool _isRightSidebarOpen = true;
-
-  /// User explicitly opened the inspector on a narrow window.
-  bool _inspectorPinned = false;
+  late final _sidebar = RightSidebarController(extensions: widget.sidebarPanels);
 
   CompactTab _compactTab = CompactTab.control;
 
@@ -59,12 +58,23 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
   void initState() {
     super.initState();
     _runVm = RunViewModel()..start();
-    // Only reacts to selection changes for local nav flags — not full rebuilds.
-    _runVm.addListener(_onSelectionMaybeChanged);
+    _runVm.addListener(_onRunChanged);
   }
 
-  void _onSelectionMaybeChanged() {
+  @override
+  void didUpdateWidget(ZoraAppShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.sidebarPanels != widget.sidebarPanels) {
+      _sidebar.updateExtensions(widget.sidebarPanels);
+    }
+  }
+
+  void _onRunChanged() {
     final selected = _runVm.selectedRunId;
+    _sidebar.observeRun(
+      selected,
+      selected == null ? null : _runVm.timelineFor(selected),
+    );
     if (selected == null || selected == _lastKnownSelectedRunId) return;
     _lastKnownSelectedRunId = selected;
     if (!_isSettingsOpen && !_isSkillsOpen) return;
@@ -82,7 +92,8 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
 
   @override
   void dispose() {
-    _runVm.removeListener(_onSelectionMaybeChanged);
+    _runVm.removeListener(_onRunChanged);
+    _sidebar.dispose();
     _runVm.dispose();
     super.dispose();
   }
@@ -173,22 +184,23 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
     final width = MediaQuery.sizeOf(context).width;
     final showing = ShellLayout.showInspector(
       width: width,
-      userOpen: _isRightSidebarOpen,
-      userPinned: _inspectorPinned,
+      userOpen: _sidebar.isOpen,
+      userPinned: _sidebar.isPinned,
     );
-    setState(() {
-      if (showing) {
-        _isRightSidebarOpen = false;
-        _inspectorPinned = false;
-      } else {
-        _isRightSidebarOpen = true;
-        _inspectorPinned = true;
-      }
-    });
+    if (showing) {
+      _sidebar.close();
+    } else {
+      _sidebar.show(_sidebar.panel);
+    }
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => RightSidebar(
+    controller: _sidebar,
+    child: Builder(builder: _buildChrome),
+  );
+
+  Widget _buildChrome(BuildContext context) {
     final theme = ShadTheme.of(context);
     final bgColor = theme.colorScheme.muted;
     final width = MediaQuery.sizeOf(context).width;
@@ -200,10 +212,11 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
         onTabChanged: (tab) => setState(() => _compactTab = tab),
       );
     }
+    final sidebar = RightSidebar.of(context);
     final showInspector = ShellLayout.showInspector(
       width: width,
-      userOpen: _isRightSidebarOpen,
-      userPinned: _inspectorPinned,
+      userOpen: sidebar.isOpen,
+      userPinned: sidebar.isPinned,
     );
     final showRunList = ShellLayout.showRunList(width);
 
@@ -355,7 +368,7 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
       padding: const EdgeInsets.fromLTRB(0, 4, 12, 12),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
-        width: _isRightSidebarOpen ? 280 : 0,
+        width: 280,
         decoration: BoxDecoration(
           color: theme.colorScheme.card,
           borderRadius: BorderRadius.circular(20),
@@ -372,14 +385,18 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(20),
-          child: RightSidebar(
+          child: RightSidebarHost(
             selectedRunId: selectedId,
             timelineState:
                 selectedId != null ? _runVm.timelineFor(selectedId) : null,
-            onClose: () => setState(() {
-              _isRightSidebarOpen = false;
-              _inspectorPinned = false;
-            }),
+            onReveal: _runVm.revealArtifact,
+            onAttach: _isSkillsOpen || _isSettingsOpen
+                ? null
+                : (files) {
+                    if (selectedId == _runVm.selectedRunId) {
+                      _composerKey.currentState?.addFiles(files);
+                    }
+                  },
           ),
         ),
       ),
@@ -397,12 +414,7 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         child: GestureDetector(
-          onTap: () {
-            setState(() {
-              _isRightSidebarOpen = true;
-              _inspectorPinned = true;
-            });
-          },
+          onTap: _toggleInspector,
           child: Container(
             padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
             decoration: BoxDecoration(
@@ -432,7 +444,7 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
                 RotatedBox(
                   quarterTurns: 3,
                   child: Text(
-                    'TRACE',
+                    _sidebar.panel.name.toUpperCase(),
                     style: TextStyle(
                       fontSize: 9,
                       fontWeight: FontWeight.bold,
