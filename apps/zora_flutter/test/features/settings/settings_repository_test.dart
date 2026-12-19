@@ -48,6 +48,46 @@ void main() {
       AgentClient().eventController.add(mockEvent);
     });
 
+    test(
+      'model probe forwards parameter choices and observed behavior',
+      () async {
+        final event = repository.modelTestStream.first;
+        AgentClient().eventController.add(
+          ZoraEvent(
+            eventId: 'probe',
+            type: 'model.test_response',
+            seq: 1,
+            createdAt: 1,
+            source: 'agent',
+            scope: 'settings',
+            payload: const {
+              'checks': {
+                'disable_thinking': {'detail': 'reasoning_still_observed'},
+              },
+              'capability': {
+                'parameter_schema': {
+                  'properties': {
+                    'thinking': {
+                      'enum': ['auto', 'on', 'off'],
+                    },
+                  },
+                },
+              },
+            },
+          ),
+        );
+        final payload = (await event).payload;
+        expect(
+          payload['capability']['parameter_schema']['properties']['thinking']['enum'],
+          contains('off'),
+        );
+        expect(
+          payload['checks']['disable_thinking']['detail'],
+          'reasoning_still_observed',
+        );
+      },
+    );
+
     test('loadAgentUrl returns platform default when unset', () async {
       expect(await repository.loadAgentUrl(), AgentEndpoint.defaultUrl());
     });

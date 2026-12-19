@@ -49,7 +49,7 @@ describe("thinking adapter R4", () => {
     expect(body["thinking"]).toBeUndefined();
   });
 
-  test("deepseek off sets enable_thinking false", () => {
+  test("deepseek off uses the native thinking control", () => {
     const body: Record<string, unknown> = {};
     applyThinkingToRequestBody({
       body,
@@ -58,7 +58,7 @@ describe("thinking adapter R4", () => {
       thinking: "off",
       capability: mergeCapability({ provider: "deepseek" })
     });
-    expect(body["enable_thinking"]).toBe(false);
+    expect(body).toEqual({ thinking: { type: "disabled" } });
   });
 
   test("qwen on sets enable_thinking true", () => {

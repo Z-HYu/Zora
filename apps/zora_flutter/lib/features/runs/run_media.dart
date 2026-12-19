@@ -1,30 +1,40 @@
 import '../../agent_client/event_reducer.dart';
+import 'tool_presentation.dart';
 import 'widgets/run_image_view.dart';
 import 'widgets/timeline_builder.dart';
 
+/// A slot follows request order even when another call finishes first.
+class RunMediaSlot {
+  const RunMediaSlot.ready(RunImage this.image) : pending = null;
+  const RunMediaSlot.loading(ProcessStep this.pending) : image = null;
+
+  final RunImage? image;
+  final ProcessStep? pending;
+}
+
 /// Session history uses the same attachment parsing and tool matching as chat.
 class RunMedia {
-  final List<RunImage> images;
+  final List<RunMediaSlot> slots;
   final List<MessageAttachment> files;
-  final ProcessStep? generating;
+  final List<RunImage> images;
+  ProcessStep? get generating =>
+      slots.map((slot) => slot.pending).whereType<ProcessStep>().lastOrNull;
 
-  const RunMedia._(this.images, this.files, this.generating);
+  RunMedia._(this.slots, this.files)
+    : images = slots.map((slot) => slot.image).whereType<RunImage>().toList();
 
   factory RunMedia.fromTimeline(RunTimelineState state) {
-    final images = <String, RunImage>{};
+    final slots = <Object, RunMediaSlot>{};
     final files = <MessageAttachment>[];
     final paths = <String>{};
-    ProcessStep? generating;
     for (final item in buildTimelineItems(state)) {
       if (item is TimelineUserMessage) {
         for (final file in item.attachments) {
           final path = item.isRemote ? null : localMediaPath(file.path);
           if (path != null && !paths.add(path)) continue;
           if (path != null && file.isImage) {
-            images[path] = RunImage(
-              path: path,
-              name: file.name,
-              size: file.sizeLabel,
+            slots[path] = RunMediaSlot.ready(
+              RunImage(path: path, name: file.name, size: file.sizeLabel),
             );
           } else {
             files.add(
@@ -39,33 +49,32 @@ class RunMedia {
         }
       } else if (item is TimelineProcess) {
         for (final step in item.steps) {
-          if (step.toolName != 'image.generate' &&
-              step.toolName != 'screen.capture') {
-            continue;
-          }
-          if (step.toolName == 'image.generate' &&
-              item.isRunning &&
-              (step.status == ProcessStepStatus.pending ||
-                  step.status == ProcessStepStatus.running)) {
-            generating = step;
+          if (!step.isImageGeneration && !step.isCapture) continue;
+          if (step.isImageGeneration && item.isRunning && step.isInFlight) {
+            final count = step.imageLayout.count;
+            for (var i = 0; i < count; i++) {
+              slots[(step.id, i)] = RunMediaSlot.loading(step);
+            }
           }
           for (final image in step.images) {
             final path = localMediaPath(image.path);
             if (path == null) continue;
             paths.add(path);
-            images[path] = RunImage(
-              name: path.split(RegExp(r'[/\\]')).last,
-              path: path,
-              dimensions: image.width != null && image.height != null
-                  ? '${image.width}×${image.height}'
-                  : null,
-              size: image.bytes == null ? null : mediaSize(image.bytes!),
+            slots[path] = RunMediaSlot.ready(
+              RunImage(
+                name: path.split(RegExp(r'[/\\]')).last,
+                path: path,
+                dimensions: image.width != null && image.height != null
+                    ? '${image.width}×${image.height}'
+                    : null,
+                size: image.bytes == null ? null : mediaSize(image.bytes!),
+              ),
             );
           }
         }
       }
     }
-    return RunMedia._(images.values.toList(), files, generating);
+    return RunMedia._(slots.values.toList(), files);
   }
 
   /// Ignore streaming text and reasoning deltas. Rebuild after optimistic
@@ -81,8 +90,21 @@ class RunMedia {
     }
     for (var i = old.length; i < events.length; i++) {
       final event = events[i];
-      if (event.type.startsWith('run.') ||
-          event.type.startsWith('tool.') && event.type != 'tool.args_delta') {
+      if (event.type == 'tool.args_delta') {
+        // Refresh on identification or a complete argument object, not on
+        // each token of a long prompt.
+        if (event.payload is! Map) continue;
+        final p = event.payload as Map;
+        final id = p['tool_call_id']?.toString();
+        if (ToolPresentation.forName(p['tool_name']) ==
+                ToolPresentation.imageGeneration &&
+            !before.toolArgs.containsKey(id)) {
+          return true;
+        }
+        if (after.toolArgs[id]?.trimRight().endsWith('}') == true) return true;
+        continue;
+      }
+      if (event.type.startsWith('run.') || event.type.startsWith('tool.')) {
         return true;
       }
       if (event.type.startsWith('message.') &&

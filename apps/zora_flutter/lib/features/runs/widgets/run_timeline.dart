@@ -38,7 +38,9 @@ class RunTimeline extends StatefulWidget {
 }
 
 class _RunTimelineState extends State<RunTimeline> {
-  final ScrollController _scrollController = ScrollController();
+  late final ScrollController _scrollController = ScrollController(
+    onAttach: _showLatestOnAttach,
+  );
   int _lastEventCount = 0;
   bool _wasTerminal = false;
   bool? _processExpandedOverride;
@@ -97,12 +99,6 @@ class _RunTimelineState extends State<RunTimeline> {
     final state = widget.viewModel.timelineFor(runId);
     final count = state.events.length;
 
-    var isAtBottom = true;
-    if (_scrollController.hasClients) {
-      final pos = _scrollController.position;
-      isAtBottom = pos.pixels >= pos.maxScrollExtent - 48.0;
-    }
-
     final grew = count > _lastEventCount;
     final newSlice =
         grew ? state.events.sublist(_lastEventCount) : state.events.sublist(0, 0);
@@ -117,14 +113,6 @@ class _RunTimelineState extends State<RunTimeline> {
     }
 
     setState(() => _lastEventCount = count);
-
-    if (grew && isAtBottom) {
-      if (batchIsReplay) {
-        _scrollToBottomInstant();
-      } else {
-        _scrollToBottom();
-      }
-    }
 
     if (state.isTerminal && !_wasTerminal) {
       _wasTerminal = true;
@@ -169,21 +157,18 @@ class _RunTimelineState extends State<RunTimeline> {
     return modelId;
   }
 
-  void _scrollToBottom() {
+  // The first layout has no previous metrics for the scroll physics to compare.
+  void _showLatestOnAttach(ScrollPosition position) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_scrollController.hasClients) return;
-      _scrollController.animateTo(
-        _scrollController.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 380),
-        curve: Curves.easeOutCubic,
-      );
-    });
-  }
-
-  void _scrollToBottomInstant() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_scrollController.hasClients) return;
-      _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+      if (!mounted ||
+          !_scrollController.positions.contains(position) ||
+          !position.hasContentDimensions ||
+          position.isScrollingNotifier.value ||
+          position.pixels != position.minScrollExtent ||
+          position.extentAfter == 0) {
+        return;
+      }
+      position.jumpTo(position.maxScrollExtent);
     });
   }
 
@@ -227,8 +212,9 @@ class _RunTimelineState extends State<RunTimeline> {
                   behavior: ScrollConfiguration.of(context)
                       .copyWith(scrollbars: false),
                   child: ListView.builder(
+                    key: ValueKey(widget.filterRunId),
                     controller: _scrollController,
-                    physics: const BouncingScrollPhysics(
+                    physics: const _TimelineScrollPhysics(
                       parent: AlwaysScrollableScrollPhysics(),
                     ),
                     padding: const EdgeInsets.fromLTRB(24, 16, 24, 28),
@@ -257,13 +243,9 @@ class _RunTimelineState extends State<RunTimeline> {
     final images = <ProcessStep>[];
     for (final step in process.steps) {
       // Image results belong to the conversation even after a turn completes.
-      if (step.kind == ProcessStepKind.tool &&
-          step.toolName == 'image.generate') {
+      if (step.isImageGeneration) {
         // A cancelled or paused turn may have no tool.completed event.
-        final pending =
-            step.status == ProcessStepStatus.pending ||
-            step.status == ProcessStepStatus.running;
-        if (!pending || process.isRunning) images.add(step);
+        if (!step.isInFlight || process.isRunning) images.add(step);
       } else {
         details.add(step);
       }
@@ -382,6 +364,37 @@ class _RunTimelineState extends State<RunTimeline> {
       slideBegin: slideBegin,
       delay: Duration(milliseconds: animate ? math.min(index * 24, 100) : 0),
       child: child,
+    );
+  }
+}
+
+/// Follow actual layout changes, including the final frames of animated Markdown.
+class _TimelineScrollPhysics extends BouncingScrollPhysics {
+  const _TimelineScrollPhysics({super.parent});
+
+  @override
+  _TimelineScrollPhysics applyTo(ScrollPhysics? ancestor) =>
+      _TimelineScrollPhysics(parent: buildParent(ancestor));
+
+  @override
+  double adjustPositionForNewDimensions({
+    required ScrollMetrics oldPosition,
+    required ScrollMetrics newPosition,
+    required bool isScrolling,
+    required double velocity,
+  }) {
+    // The old metrics can predate a wheel event. Compare the live offset with
+    // the previous bottom so even a small upward scroll releases the timeline.
+    if (!isScrolling &&
+        newPosition.pixels >= oldPosition.maxScrollExtent &&
+        newPosition.maxScrollExtent.isFinite) {
+      return newPosition.maxScrollExtent;
+    }
+    return super.adjustPositionForNewDimensions(
+      oldPosition: oldPosition,
+      newPosition: newPosition,
+      isScrolling: isScrolling,
+      velocity: velocity,
     );
   }
 }

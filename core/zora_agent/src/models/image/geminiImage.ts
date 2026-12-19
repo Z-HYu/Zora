@@ -6,10 +6,7 @@ import type {
   ImageProvider
 } from "./types";
 import { assertNotAborted, decodeBase64Image, downloadImageUrl } from "./utils";
-
-function isOfficialGoogleHost(endpoint: string): boolean {
-  return endpoint.toLowerCase().includes("generativelanguage.googleapis.com");
-}
+import { geminiAspectRatio, isOfficialGoogleHost } from "./geminiRatios";
 
 function buildGeminiGenerateContentUrl(endpoint: string, modelId: string): string {
   let base = endpoint.trim().replace(/\/+$/, "");
@@ -73,6 +70,7 @@ export class GeminiImageProvider implements ImageProvider {
       headers["x-goog-api-key"] = this.config.apiKey.trim();
     }
 
+    const aspectRatio = geminiAspectRatio(request.aspectRatio, request.size);
     const body = {
       contents: [
         {
@@ -80,7 +78,8 @@ export class GeminiImageProvider implements ImageProvider {
         }
       ],
       generationConfig: {
-        responseModalities: ["TEXT", "IMAGE"]
+        responseModalities: ["TEXT", "IMAGE"],
+        ...(aspectRatio ? { imageConfig: { aspectRatio } } : {})
       }
     };
 

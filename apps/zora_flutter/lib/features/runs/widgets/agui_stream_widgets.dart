@@ -723,7 +723,7 @@ class _AgUiToolCallCardState extends State<AgUiToolCallCard> {
     final step = widget.step;
     final primary = theme.colorScheme.primary;
     final muted = theme.colorScheme.mutedForeground;
-    final cleanName = step.toolName == 'image.generate'
+    final cleanName = step.isImageGeneration
         ? '图片生成'
         : step.title.replaceFirst('工具 · ', '');
 
@@ -810,15 +810,10 @@ class _AgUiToolCallCardState extends State<AgUiToolCallCard> {
       );
     }
 
-    final isRunning =
-        step.status == ProcessStepStatus.running ||
-        step.status == ProcessStepStatus.pending;
-    if (step.toolName == 'image.generate' && isRunning) {
-      return ImageGenerationProgress(step: step);
-    }
+    final isRunning = step.isInFlight;
     final hasImages =
         step.images.isNotEmpty || (step.imagePath?.isNotEmpty ?? false);
-    if (step.toolName == 'image.generate' && hasImages) {
+    if (step.isImageGeneration && (isRunning || hasImages)) {
       return RunImageResult(step: step, onReveal: widget.onRevealArtifact);
     }
     final durStr = formatAgUiDuration(step.durationMs);

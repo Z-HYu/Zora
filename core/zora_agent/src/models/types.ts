@@ -16,6 +16,7 @@ export interface ModelRequest {
   stream?: boolean;
   /** Routing / thinking policy for adapters */
   policy?: InferencePolicy;
+  onParameters?: (fields: Record<string, unknown>) => void;
 }
 
 export interface ModelStreamEvent {

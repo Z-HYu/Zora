@@ -1,0 +1,10 @@
+{
+  "id": "deepseek-flash",
+  "aliases": ["deepseek-v4-flash", "deepseek-v4-pro"],
+  "provider": "deepseek",
+  "purpose": "chat",
+  "parameters": {
+    "thinking": { "type": "string", "title": "思考模式", "enum": ["auto", "on", "off"], "default": "auto" },
+    "reasoningEffort": { "type": "string", "title": "思考强度", "enum": ["low", "high", "max"], "default": "high", "description": "仅在开启思考时生效" }
+  }
+}

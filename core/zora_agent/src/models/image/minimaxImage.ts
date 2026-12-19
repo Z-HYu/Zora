@@ -51,7 +51,7 @@ export class MiniMaxImageProvider implements ImageProvider {
       body: JSON.stringify({
         model: this.config.modelId.trim(),
         prompt: request.prompt,
-        aspect_ratio: sizeToAspectRatio(request.size),
+        aspect_ratio: request.aspectRatio ?? sizeToAspectRatio(request.size),
         response_format: "base64",
         n: count
       }),

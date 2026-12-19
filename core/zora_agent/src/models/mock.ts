@@ -13,15 +13,6 @@ function lastUserText(request: ModelRequest): string {
   return "";
 }
 
-function hasToolResult(request: ModelRequest): boolean {
-  return request.messages.some(
-    (m) =>
-      typeof m.content === "string" &&
-      !m.content.startsWith("<memory_context") &&
-      (m.content.includes("[tool_result") || m.content.startsWith("Recent observations:"))
-  );
-}
-
 function parseHeuristicTool(prompt: string): { name: string; input: unknown } | null {
   const lower = prompt.toLowerCase().trim();
   // Ignore tool_result injected messages
@@ -101,7 +92,7 @@ export class MockBackend implements ModelBackend {
     }
 
     // After a tool result, produce a final answer
-    if (hasToolResult(request)) {
+    if (prompt.startsWith("[tool_result") || prompt.startsWith("Recent observations:")) {
       yield* emitReasoning("根据工具返回结果整理结论。");
       const reply =
         prompt.includes("ERROR:") || prompt.includes("denied")
@@ -117,7 +108,7 @@ export class MockBackend implements ModelBackend {
     }
 
     // First turn: heuristic tool call from user intent
-    const tool = parseHeuristicTool(prompt);
+    const tool = request.policy?.allowTools === false ? null : parseHeuristicTool(prompt);
     if (tool) {
       yield* emitReasoning(`识别到需要调用工具 ${tool.name}。`);
       yield {

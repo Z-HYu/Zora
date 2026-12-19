@@ -43,7 +43,10 @@ export function toolEvidence(name: string, value: unknown, path?: string): strin
       typeof value["width"] === "number" && typeof value["height"] === "number"
         ? ` size=${value["width"]}x${value["height"]}`
         : "";
-    return `uri=${value["uri"]} path=${value["path"] ?? ""}${dims} bytes=${value["bytes"] ?? 0} model=${value["model"] ?? ""} count=${count}`;
+    const params = value["parameters"];
+    const warnings = record(params) && Array.isArray(params["warnings"]) ? params["warnings"] : [];
+    const note = warnings.length ? " warnings=" + warnings.join(",") : "";
+    return `uri=${value["uri"]} path=${value["path"] ?? ""}${dims} bytes=${value["bytes"] ?? 0} model=${value["model"] ?? ""} count=${count}${note}`;
   }
   if (name === "memory.search" && Array.isArray(value["hits"])) {
     const hits = value["hits"].filter(record);

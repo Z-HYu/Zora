@@ -16,12 +16,13 @@ import {
 import type { ImageEndpointConfig } from "./image";
 import { classifyEndpointNetwork, validateEndpointPrivacy } from "./networkPrivacy";
 import { runModelTest, validateProbeForAdd, type ModelTestInput } from "./probe";
+import { modelProperties, parameterSchema, storedParameters, validateParameters, type ModelIdentity } from "./registry";
 
 export { classifyEndpointNetwork, validateEndpointPrivacy };
 export type { ModelBackend, ModelPurpose };
 
 function rowToCapability(r: typeof modelEndpoints.$inferSelect): ModelCapability {
-  return capabilityFromRow({
+  const cap = capabilityFromRow({
     provider: r.provider,
     supportsThinking: r.supportsThinking,
     supportsDisableThinking: r.supportsDisableThinking,
@@ -29,6 +30,25 @@ function rowToCapability(r: typeof modelEndpoints.$inferSelect): ModelCapability
     thinkingOffValue: r.thinkingOffValue,
     defaultThinking: r.defaultThinking
   });
+  // Read legacy DeepSeek rows with the current wire format without turning a
+  // previous inconclusive probe into a verified one.
+  if (cap.provider === "deepseek") {
+    cap.thinkingControl = "deepseek_thinking";
+    cap.thinkingOffValue = "disabled";
+  }
+  return { ...cap, parameters: storedParameters(r, cap) };
+}
+
+function endpointParameters(model: ModelIdentity, cap: ModelCapability, raw: unknown) {
+  try {
+    const values = validateParameters(modelProperties(model, cap), raw === undefined ? {} : raw);
+    if (values["thinking"] !== undefined) {
+      cap.defaultThinking = values["thinking"] as ModelCapability["defaultThinking"];
+    }
+    return { ok: true as const, json: JSON.stringify(values) };
+  } catch (error) {
+    return { ok: false as const, code: "INVALID_MODEL_PARAMETERS", message: (error as Error).message };
+  }
 }
 
 export const modelRouter = {
@@ -114,6 +134,8 @@ export const modelRouter = {
         endpoint: r.endpoint,
         modelId: r.modelId,
         isActive: r.isActive,
+        parameter_schema: parameterSchema(r, cap),
+        parameters: cap.parameters,
         supports_thinking: cap.supportsThinking,
         supports_disable_thinking: cap.supportsDisableThinking,
         thinking_control: cap.thinkingControl,
@@ -189,6 +211,7 @@ export const modelRouter = {
       endpoint: row.endpoint,
       apiKey: row.apiKey,
       modelId: row.modelId,
+      parameters: storedParameters(row),
       purpose: parsePurpose(row.purpose)
     };
   },
@@ -211,6 +234,7 @@ export const modelRouter = {
   },
 
   addEndpoint(input: {
+    parameters?: unknown;
     name: string;
     endpoint: string;
     apiKey: string;
@@ -236,10 +260,12 @@ export const modelRouter = {
 
     const cap = mergeCapability({
       ...probe.capability,
-      ...input.capability,
+      defaultThinking: input.capability?.defaultThinking ?? probe.capability.defaultThinking,
       provider
     });
 
+    const params = endpointParameters({ ...input, purpose, provider }, cap, input.parameters);
+    if (!params.ok) return params;
     const id = `model_${Math.random().toString(36).substring(2, 9)}`;
     db.update(modelEndpoints).set({ isActive: 0 }).where(eq(modelEndpoints.purpose, purpose)).run();
 
@@ -253,6 +279,7 @@ export const modelRouter = {
         purpose,
         isActive: 1,
         createdAt: Date.now(),
+        parametersJson: params.json,
         provider: cap.provider,
         supportsThinking: cap.supportsThinking ? 1 : 0,
         supportsDisableThinking: cap.supportsDisableThinking ? 1 : 0,
@@ -265,6 +292,7 @@ export const modelRouter = {
   },
 
   updateEndpoint(input: {
+    parameters?: unknown;
     id: string;
     name: string;
     endpoint: string;
@@ -300,9 +328,14 @@ export const modelRouter = {
     }
     const cap = mergeCapability({
       ...probe.capability,
-      ...input.capability,
+      defaultThinking: input.capability?.defaultThinking ?? probe.capability.defaultThinking,
       provider
     });
+    const unchangedModel = existing.modelId === input.modelId && existing.provider === provider &&
+      existing.purpose === purpose && existing.endpoint === input.endpoint;
+    const params = endpointParameters({ ...input, purpose, provider }, cap,
+      input.parameters === undefined && unchangedModel ? storedParameters(existing, cap) : input.parameters);
+    if (!params.ok) return params;
     const makeActive = existing.isActive === 1 || input.activate === true;
     if (makeActive) {
       db.update(modelEndpoints).set({ isActive: 0 }).where(eq(modelEndpoints.purpose, purpose)).run();
@@ -320,6 +353,7 @@ export const modelRouter = {
         thinkingControl: cap.thinkingControl,
         thinkingOffValue: cap.thinkingOffValue ?? null,
         defaultThinking: cap.defaultThinking,
+        parametersJson: params.json,
         isActive: makeActive ? 1 : existing.isActive
       })
       .where(eq(modelEndpoints.id, input.id))

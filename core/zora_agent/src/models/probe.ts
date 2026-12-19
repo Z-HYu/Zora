@@ -13,6 +13,8 @@ import {
 } from "./capability";
 import { createImageProvider } from "./image";
 import type { ModelBackend } from "./types";
+import { parameterSchema } from "./registry";
+import { inferProviderFromEndpoint } from "./adapters/thinking";
 
 const PROBE_TTL_MS = 20 * 60 * 1000;
 
@@ -82,11 +84,13 @@ function makeBackend(input: ModelTestInput, provider: ModelProvider): ModelBacke
 
 async function collectShort(
   backend: ModelBackend,
+  capability: ModelCapability,
   userText: string,
-  opts?: { system?: string; thinkingOff?: boolean }
-): Promise<{ text: string; hadReasoning: boolean; error?: string }> {
+  opts?: { system?: string; thinking?: "on" | "off" }
+): Promise<{ text: string; hadReasoning: boolean; controlSent?: boolean; error?: string }> {
   let text = "";
   let hadReasoning = false;
+  let controlSent = backend.type === "mock";
   try {
     const stream = backend.generateStream({
       model: backend.id,
@@ -97,13 +101,18 @@ async function collectShort(
         { role: "user", content: userText }
       ],
       stream: true,
+      onParameters: fields => {
+        controlSent = ["thinking", "enable_thinking", "think", "reasoning_effort"].some(k => k in fields);
+      },
       policy: {
         complexity: "simple",
+        intent: "information",
+        toolMode: "none",
         allowTools: false,
-        thinking: opts?.thinkingOff ? "off" : "auto",
+        thinking: opts?.thinking ?? "auto",
         promptSuppressThinking: false,
-        dropReasoningEvents: true,
-        capability: mergeCapability({ provider: "openai_compatible" })
+        dropReasoningEvents: false,
+        capability
       }
     });
     const deadline = Date.now() + 45_000;
@@ -123,7 +132,7 @@ async function collectShort(
       error: e instanceof Error ? e.message : String(e)
     };
   }
-  return { text: text.trim(), hadReasoning };
+  return { text: text.trim(), hadReasoning, controlSent };
 }
 
 function buildImageProbeRequest(
@@ -185,7 +194,7 @@ export async function runModelTest(input: ModelTestInput): Promise<{
   const provider = parseProvider(input.provider);
   const purpose = parsePurpose(input.purpose);
   let capability = mergeCapability({
-    provider,
+    provider: inferProviderFromEndpoint(input.endpoint ?? "", provider),
     thinkingControl: input.thinkingControl as ModelCapability["thinkingControl"],
     thinkingOffValue: input.thinkingOffValue
   });
@@ -370,6 +379,7 @@ export async function runModelTest(input: ModelTestInput): Promise<{
         checks,
         capability: {
           provider: imgCapability.provider,
+          parameter_schema: parameterSchema(input, imgCapability),
           supports_thinking: false,
           supports_disable_thinking: false,
           thinking_control: "none",
@@ -383,7 +393,7 @@ export async function runModelTest(input: ModelTestInput): Promise<{
   const backend = makeBackend(input, provider);
 
   // T1 + T2: connectivity + streaming
-  const t1 = await collectShort(backend, "ping", {
+  const t1 = await collectShort(backend, capability, "ping", {
     system: "Reply with exactly: ok"
   });
   if (t1.error || !t1.text) {
@@ -411,8 +421,11 @@ export async function runModelTest(input: ModelTestInput): Promise<{
   checks["streaming"] = { ok: true };
   checks["sample_reply"] = t1.text.slice(0, 200);
 
-  // T3: thinking observed on a tiny prompt without suppress
-  const t3 = await collectShort(backend, "Say hi in one word.");
+  // Use the same prompt in both arms. HTTP success alone cannot prove that a
+  // gateway applied a thinking switch, especially when both replies are silent.
+  const canToggle = capability.supportsDisableThinking || capability.thinkingControl !== "none";
+  const question = "What is 17 times 23? Reply with the number only.";
+  const t3 = await collectShort(backend, capability, question, canToggle ? { thinking: "on" } : {});
   const thinkingObserved = t3.hadReasoning;
   checks["thinking_observed"] = thinkingObserved;
   if (thinkingObserved) {
@@ -420,25 +433,18 @@ export async function runModelTest(input: ModelTestInput): Promise<{
   }
 
   // T4: disable thinking — best-effort; failure only updates capability
-  let disableSupported = capability.supportsDisableThinking;
-  if (capability.supportsDisableThinking || capability.thinkingControl !== "none") {
-    const t4 = await collectShort(backend, "hi", {
-      system: "Be brief.",
-      thinkingOff: true
-    });
-    // If request worked, we mark disable as "attempted ok"; true support is vendor-specific.
-    disableSupported =
-      !t4.error && capability.supportsDisableThinking
-        ? capability.supportsDisableThinking
-        : capability.thinkingControl === "openai_effort" ||
-          capability.thinkingControl === "anthropic_thinking" ||
-          capability.thinkingControl === "ollama_think"
-          ? capability.supportsDisableThinking
-          : false;
+  if (canToggle) {
+    const t4 = await collectShort(backend, capability, question, { thinking: "off" });
+    const baseline = !t3.error && !!t3.text && t3.hadReasoning;
+    // Anthropic disables the opt-in feature by omitting the thinking object.
+    const controlSent = t4.controlSent || (t3.controlSent && capability.provider === "anthropic");
+    const disableSupported = baseline && !!controlSent && !t4.error && !!t4.text && !t4.hadReasoning;
     checks["disable_thinking"] = {
-      ok: !t4.error,
+      ok: disableSupported,
       supported: disableSupported,
-      detail: t4.error || (disableSupported ? "param_accepted" : "no_reliable_disable")
+      reasoning_observed: t4.hadReasoning,
+      detail: t4.error || (!t4.text ? "empty_response" : t4.hadReasoning ? "reasoning_still_observed"
+        : !controlSent ? "no_control_sent" : !baseline ? "inconclusive_baseline" : "verified")
     };
     capability = {
       ...capability,
@@ -454,7 +460,7 @@ export async function runModelTest(input: ModelTestInput): Promise<{
   }
 
   // T5: simple task simulation
-  const t5 = await collectShort(backend, "hi", {
+  const t5 = await collectShort(backend, capability, "hi", {
     system:
       "You are a brief assistant. 【简单任务】无需深度思考，直接简短回答。Reply in one short sentence."
   });
@@ -513,6 +519,7 @@ export async function runModelTest(input: ModelTestInput): Promise<{
       checks,
       capability: {
         provider: capability.provider,
+        parameter_schema: parameterSchema(input, capability),
         supports_thinking: capability.supportsThinking,
         supports_disable_thinking: capability.supportsDisableThinking,
         thinking_control: capability.thinkingControl,

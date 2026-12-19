@@ -85,7 +85,7 @@ class _RunMediaPanelState extends State<RunMediaPanel> {
   Widget build(BuildContext context) {
     final colors = ShadTheme.of(context).colorScheme;
     final enabled = widget.onAttach != null;
-    final images = _media.images;
+    final slots = _media.slots;
     final files = _media.files;
     final caption = TextStyle(fontSize: 11, color: colors.mutedForeground);
     return CallbackShortcuts(
@@ -144,18 +144,11 @@ class _RunMediaPanelState extends State<RunMediaPanel> {
                         ),
                       ),
                     ),
-                    if (_media.generating case final step?)
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-                          child: ImageGenerationProgress(step: step),
-                        ),
-                      ),
                     _SectionTitle(
-                      '本会话媒体 (${images.length})',
-                      hint: images.isEmpty ? null : '点击查看大图',
+                      '本会话媒体 (${_media.images.length})',
+                      hint: _media.images.isEmpty ? null : '点击查看大图',
                     ),
-                    if (images.isEmpty && _media.generating == null)
+                    if (slots.isEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
@@ -179,9 +172,36 @@ class _RunMediaPanelState extends State<RunMediaPanel> {
                               mainAxisSpacing: 8,
                               mainAxisExtent: 106,
                             ),
-                        itemCount: images.length,
+                        itemCount: slots.length,
                         itemBuilder: (context, index) {
-                          final image = images[index];
+                          final slot = slots[index];
+                          if (slot.pending case final step?) {
+                            return ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: Column(
+                                children: [
+                                  Expanded(
+                                    child: ImageGenerationProgress(
+                                      step: step,
+                                      compact: true,
+                                    ),
+                                  ),
+                                  SizedBox(
+                                    height: 24,
+                                    child: Center(
+                                      child: Text(
+                                        step.progress == null
+                                            ? '生成中…'
+                                            : '生成中 ${(step.progress! * 100).round()}%',
+                                        style: caption,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }
+                          final image = slot.image!;
                           return _Thumbnail(
                             image: image,
                             onReveal: widget.onReveal,
@@ -280,6 +300,7 @@ class _Thumbnail extends StatelessWidget {
         children: [
           Expanded(
             child: InkWell(
+              mouseCursor: SystemMouseCursors.click,
               onTap: () => image.preview(context, onReveal: onReveal),
               child: Image.file(
                 File(image.path),
@@ -352,6 +373,9 @@ class _FileTile extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
+        mouseCursor: onInsert == null
+            ? SystemMouseCursors.basic
+            : SystemMouseCursors.click,
         onTap: onInsert,
         child: Padding(
           padding: const EdgeInsets.all(10),

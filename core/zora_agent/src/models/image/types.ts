@@ -1,6 +1,7 @@
 export interface ImageGenerationRequest {
   prompt: string;
   size?: string;
+  aspectRatio?: string;
   quality?: string;
   count?: number;
 }
@@ -14,6 +15,7 @@ export interface GeneratedImage {
 }
 
 export interface ImageEndpointConfig {
+  parameters?: import("../registry").Parameters;
   id?: string;
   name?: string;
   provider: string;

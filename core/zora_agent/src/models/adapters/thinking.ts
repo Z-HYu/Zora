@@ -95,12 +95,10 @@ export function applyThinkingToRequestBody(options: {
       break;
     }
     case "deepseek": {
-      // Only models that document enable_thinking; still best-effort.
-      if (wantOff) {
-        body["enable_thinking"] = false;
-      } else if (wantOn) {
-        body["enable_thinking"] = true;
-      }
+      if (wantOff || wantOn) body["thinking"] = { type: wantOn ? "enabled" : "disabled" };
+      const effort = capability.parameters?.["reasoningEffort"];
+      if (wantOn && effort !== undefined) body["reasoning_effort"] = effort;
+      if (wantOn) delete body["temperature"];
       break;
     }
     case "qwen": {

@@ -626,6 +626,7 @@ async function handleCommand(ws: any, cmd: { type: string; payload?: any; actor_
 
     case "model.add": {
       const added = modelRouter.addEndpoint({
+        parameters: payload.capability?.parameters,
         name: String(payload.name ?? ""),
         endpoint: String(payload.endpoint ?? ""),
         apiKey: String(payload.api_key ?? ""),
@@ -699,6 +700,7 @@ async function handleCommand(ws: any, cmd: { type: string; payload?: any; actor_
         break;
       }
       const updated = modelRouter.updateEndpoint({
+        parameters: payload.capability?.parameters,
         id,
         name: String(payload.name ?? ""),
         endpoint: String(payload.endpoint ?? ""),

@@ -13,6 +13,7 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../../ui/widgets/app_toast.dart';
 import '../settings_view_model.dart';
+import 'model_parameter_fields.dart';
 import 'settings_surfaces.dart';
 
 typedef _ProviderPreset = ({String provider, String endpoint, String modelId});
@@ -43,7 +44,7 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
     'DeepSeek': (
       provider: 'deepseek',
       endpoint: 'https://api.deepseek.com/v1',
-      modelId: 'deepseek-chat',
+      modelId: 'deepseek-flash',
     ),
     'Gemini': (
       provider: 'gemini',
@@ -199,7 +200,7 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
       _apiKeyController,
       _modelIdController,
     ]) {
-      c.addListener(_onFormChanged);
+      c.addListener(_listenerFor(c));
     }
   }
 
@@ -213,7 +214,7 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
       _apiKeyController,
       _modelIdController,
     ]) {
-      c.removeListener(_onFormChanged);
+      c.removeListener(_listenerFor(c));
     }
     _nameController.dispose();
     _endpointController.dispose();
@@ -227,6 +228,17 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
         _bodyScrollController.hasClients && _bodyScrollController.offset > 4;
     if (scrolled != _isScrolled) {
       setState(() => _isScrolled = scrolled);
+    }
+  }
+
+  VoidCallback _listenerFor(TextEditingController controller) =>
+      controller == _apiKeyController || controller == _nameController
+      ? _onCredentialsChanged
+      : _onFormChanged;
+
+  void _onCredentialsChanged() {
+    if (!_suppressFormChange) {
+      widget.viewModel.invalidateProbe(keepParameters: true);
     }
   }
 
@@ -420,7 +432,7 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
         _suppressFormChange = false;
       }
     });
-    widget.viewModel.invalidateProbe();
+    widget.viewModel.invalidateProbe(editing: model);
     _scrollToForm();
   }
 
@@ -1157,6 +1169,13 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
                 ),
               ],
 
+              ModelParameterFields(
+                key: ValueKey(_editingModelId ?? 'new'),
+                parameters: vm.parameters,
+                notice: vm.parameterNotice,
+                onChanged: vm.setModelParameter,
+              ),
+
               if (_formPurpose == 'image_generation') ...[
                 const SizedBox(height: 12),
                 MouseRegion(
@@ -1167,7 +1186,7 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
                       setState(
                         () => _generateSampleImage = !_generateSampleImage,
                       );
-                      widget.viewModel.invalidateProbe();
+                      widget.viewModel.invalidateProbe(keepParameters: true);
                     },
                     child: Row(
                       children: [
@@ -1179,7 +1198,9 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
                             activeColor: palette.primary,
                             onChanged: (v) {
                               setState(() => _generateSampleImage = v == true);
-                              widget.viewModel.invalidateProbe();
+                              widget.viewModel.invalidateProbe(
+                                keepParameters: true,
+                              );
                             },
                           ),
                         ),
@@ -1223,9 +1244,7 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
                       _PillPrimaryButton(
                         label: isEditing ? '保存修改' : '保存并接入',
                         palette: palette,
-                        onPressed: vm.testPassed && !vm.isTesting
-                            ? _submitModel
-                            : null,
+                        onPressed: vm.canSaveModel ? _submitModel : null,
                       ),
                     ],
                   );

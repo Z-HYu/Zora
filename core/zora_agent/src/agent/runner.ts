@@ -15,6 +15,8 @@ import { skillMatcher } from "../skills/matcher";
 import { skillRegistry } from "../skills/registry";
 import { toolRegistry } from "../tools/registry";
 import { dispatchTool } from "../tools/dispatcher";
+import { imageLayoutForRequest, requestedImageSize } from "../models/parameterResolver";
+import { modelParameterTrace } from "../models/parameterTrace";
 import {
   detectInjection,
   getKillAbortSignal,
@@ -29,11 +31,11 @@ import {
   contextBuilder,
   type ModelContext
 } from "./context";
-import type { ModelMessage } from "../models/types";
+import type { ModelBackend, ModelMessage } from "../models/types";
 import type { ZoraEvent, ZoraEventType } from "../events/protocol";
 import type { EventBus, EventTransition } from "./events";
 import { collectModelResult } from "./output_parser";
-import { buildInferencePolicy, type InferencePolicy } from "../models/policy";
+import { buildInferencePolicy, permitsTool, type InferencePolicy } from "../models/policy";
 import {
   classifyFromMessages,
   parseModelRouteJson,
@@ -60,6 +62,8 @@ class RunPausedError extends Error {}
 export class AgentRunner {
   private eventDelayMs: number;
   private runAborts = new Map<string, AbortController>();
+  // RunState survives follow-up messages. traceId identifies just the current turn.
+  private readonly turnRoutes = new WeakMap<RunState, { traceId?: string; route: RouteResult }>();
 
   constructor(private options: RunnerOptions) {
     this.eventDelayMs = options.eventDelayMs ?? 0;
@@ -313,15 +317,11 @@ export class AgentRunner {
       if (state.status !== "running") return;
     }
 
-    // Route simple → direct answer; complex → ReAct (skip mid-loop resume).
     state = runStore.require(runId);
-    const needsRoute =
-      state.observations.length === 0 &&
-      !state.pendingToolCall &&
-      state.status === "running";
-
-    let policy: InferencePolicy | undefined;
-    if (needsRoute) {
+    if (state.status !== "running") return;
+    const prior = this.turnRoutes.get(state);
+    let route = prior && prior.traceId === state.traceId ? prior.route : undefined;
+    if (!route) {
       const routeStart = Date.now();
       const routeStartEvt = await this.emit(
         state,
@@ -329,9 +329,8 @@ export class AgentRunner {
         { step_name: "task_route", step_id: "route" },
         "system"
       );
-      let route = classifyFromMessages(state.messages, {
-        hasActiveSkill: Boolean(state.activeSkillId),
-        hasObservations: state.observations.length > 0
+      route = classifyFromMessages(state.messages, {
+        hasActiveSkill: Boolean(state.activeSkillId)
       });
       // R5 L2: gray zone → optional model classifier (thinking off)
       if (route.needsModelRoute) {
@@ -339,7 +338,8 @@ export class AgentRunner {
         if (l2) route = l2;
       }
       const capability = modelRouter.getCapability(state.modelId);
-      policy = buildInferencePolicy(route.complexity, capability);
+      this.turnRoutes.set(state, { traceId: state.traceId, route });
+      const policy = buildInferencePolicy(route, capability);
       await this.emit(
         state,
         "step.finished",
@@ -347,6 +347,9 @@ export class AgentRunner {
           step_name: "task_route",
           step_id: "route",
           complexity: route.complexity,
+          intent: policy.intent,
+          tool_mode: policy.toolMode,
+          tool_names: policy.toolNames,
           source: route.source,
           reason: route.reason,
           thinking: policy.thinking,
@@ -360,14 +363,9 @@ export class AgentRunner {
         source: route.source,
         reason: route.reason
       });
-      if (policy.complexity === "simple") {
-        await this.executeDirectAnswer(runId, policy);
-        return;
-      }
-    } else {
-      policy = buildInferencePolicy("complex", modelRouter.getCapability(state.modelId));
     }
 
+    // A direct answer is one iteration of the same loop, with no callable tools.
     while (true) {
       state = runStore.require(runId);
 
@@ -405,13 +403,12 @@ export class AgentRunner {
         return;
       }
 
-      // After first tool, stay complex
-      policy = buildInferencePolicy("complex", modelRouter.getCapability(state.modelId));
-      const context = await this.assembleContextWithTelemetry(state, policy, false);
+      const policy = buildInferencePolicy(route, modelRouter.getCapability(state.modelId));
+      const context = await this.assembleContextWithTelemetry(state, policy, backend);
       if (!context) return;
       runStore.incrementModelCalls(runId);
 
-      const modelResult = await this.streamAssistant(runId, context.messages, policy);
+      const modelResult = await this.streamAssistant(runId, context.messages, policy, backend);
       if (modelResult.kind === "failed") return;
       if (modelResult.kind === "paused") return;
 
@@ -421,7 +418,8 @@ export class AgentRunner {
       }
 
       if (modelResult.kind === "tool_call") {
-        const shouldContinue = await this.handleToolCall(runId, modelResult.toolCall);
+        const advertised = context.tools.some((tool) => tool.name === modelResult.toolCall.toolName);
+        const shouldContinue = await this.handleToolCall(runId, modelResult.toolCall, advertised);
         if (!shouldContinue) return;
         continue;
       }
@@ -484,60 +482,11 @@ export class AgentRunner {
     }
   }
 
-  /** Simple path: one-shot answer, no tool loop. */
-  private async executeDirectAnswer(
-    runId: string,
-    policy: InferencePolicy
-  ): Promise<void> {
-    let state = runStore.require(runId);
-    if (state.status === "cancelled") {
-      this.runAborts.delete(runId);
-      await this.emit(state, "run.cancelled", { status: "cancelled" }, "system");
-      return;
-    }
-
-    if (!this.runAborts.has(runId)) {
-      this.runAborts.set(runId, new AbortController());
-    }
-    if (state.status === "paused") return;
-    const budget = checkBudgets(state);
-    if (!budget.ok) {
-      await this.failRun(runId, budget.reason ?? "Budget exceeded");
-      return;
-    }
-    const backend = modelRouter.getBackend(state.modelId);
-    if (!modelRouter.validatePrivacyPolicy(backend, state.privacyMode)) {
-      await this.failRun(
-        runId,
-        `Security Policy Violation: Cloud model "${backend.name}" is blocked under LocalOnly mode.`
-      );
-      return;
-    }
-
-    runStore.incrementSteps(runId);
-    state = runStore.require(runId);
-    const context = await this.assembleContextWithTelemetry(state, policy, true);
-    if (!context) return;
-    runStore.incrementModelCalls(runId);
-    const modelResult = await this.streamAssistant(runId, context.messages, policy);
-    if (modelResult.kind === "failed") return;
-    if (modelResult.kind === "paused") return;
-
-    if (modelResult.kind === "tool_call") {
-      // Escalate to ReAct
-      const shouldContinue = await this.handleToolCall(runId, modelResult.toolCall);
-      if (!shouldContinue) return;
-      await this.executeRun(runId);
-      return;
-    }
-
-    await this.completeRun(runId, modelResult.text);
-  }
-
   private async streamAssistant(
     runId: string,
     messages: ModelMessage[],
-    policy: InferencePolicy
+    policy: InferencePolicy,
+    backend: ModelBackend
   ): Promise<
     | { kind: "final"; text: string }
     | { kind: "tool_call"; toolCall: ToolCallRequest }
@@ -546,7 +495,6 @@ export class AgentRunner {
   > {
     let state = runStore.require(runId);
     if (state.status === "paused") return { kind: "paused" };
-    const backend = modelRouter.getBackend(state.modelId);
     const assistantMsgId = newId("msg");
     const reasoningMsgId = newId("reason");
     const modelStart = Date.now();
@@ -563,6 +511,9 @@ export class AgentRunner {
     );
     const modelSpanId = modelStartEvt.event_id;
     let reasoningOpen = false;
+    let reasoningObserved = false;
+    let resolved: Record<string, unknown> = {};
+    const parameters = () => modelParameterTrace(policy, resolved, reasoningObserved);
     // Emit reasoning.* only when the model actually streams reasoning content.
     const openReasoning = async () => {
       if (reasoningOpen) return;
@@ -614,6 +565,7 @@ export class AgentRunner {
         model: backend.id,
         messages,
         stream: true,
+        onParameters: fields => { resolved = fields; },
         policy
       });
       const result = await Promise.race([
@@ -622,6 +574,7 @@ export class AgentRunner {
           messageId: assistantMsgId,
           skillId: state.activeSkillId,
           onReasoningDelta: async (delta) => {
+            reasoningObserved = true;
             if (runStore.require(runId).status === "paused") throw new RunPausedError();
             firstTokenAt ??= Date.now();
             // Model produced thinking → show in UI as 思考中
@@ -665,18 +618,13 @@ export class AgentRunner {
         firstTokenAt !== undefined ? Math.max(0, firstTokenAt - modelStart) : undefined;
 
       if (result.type === "tool_call") {
+        // The model can emit a native call or a text marker even on a no-tools turn.
+        if (!permitsTool(policy, result.toolCall.toolName)) {
+          throw new Error("Tool call outside the current turn's permitted scope");
+        }
+        // Keep the internal call/result pair for model history. The UI renders
+        // tool.* events, so it needs no synthetic "Calling tool" prose.
         const planText = `Calling tool ${result.toolCall.toolName}…`;
-        await this.emit(
-          state,
-          "message.delta",
-          {
-            message_id: assistantMsgId,
-            role: "assistant",
-            delta: planText
-          },
-          "agent",
-          modelSpanId
-        );
         await this.emit(
           state,
           "message.completed",
@@ -695,6 +643,7 @@ export class AgentRunner {
             model_name: backend.name,
             duration_ms: modelDurationMs,
             ttft_ms: ttftMs,
+            parameters: parameters(),
             outcome: result.type
           },
           "model",
@@ -745,6 +694,7 @@ export class AgentRunner {
           model_name: backend.name,
           duration_ms: modelDurationMs,
           ttft_ms: ttftMs,
+          parameters: parameters(),
           outcome: result.type
         },
         "model",
@@ -782,6 +732,7 @@ export class AgentRunner {
           model_id: backend.id,
           model_name: backend.name,
           duration_ms: Math.max(0, Date.now() - modelStart),
+          parameters: parameters(),
           error: message
         },
         "model",
@@ -792,7 +743,9 @@ export class AgentRunner {
     }
   }
 
-  private async handleToolCall(runId: string, toolCall: ToolCallRequest): Promise<boolean> {
+  private async handleToolCall(
+    runId: string, toolCall: ToolCallRequest, advertised: boolean
+  ): Promise<boolean> {
     let state = runStore.require(runId);
     runStore.incrementToolCalls(runId);
     state = runStore.require(runId);
@@ -835,6 +788,25 @@ export class AgentRunner {
       return true;
     }
 
+    if (!advertised) {
+      await this.recordToolOutcome(state, toolCall, dispatchOutcome(toolCall, {
+        ok: false, error: "Tool unavailable under current configuration or privacy policy."
+      }));
+      return true;
+    }
+    const imageLayout = toolCall.toolName === "image.generate"
+      ? imageLayoutForRequest(modelRouter.getActiveImageEndpoint(), toolCall.input,
+          requestedImageSize(state.messages.findLast(m => m.role === "user")?.content ?? ""))
+      : undefined;
+    const requestPayload = {
+      tool_call_id: toolCall.id,
+      tool_name: toolCall.toolName,
+      risk,
+      requires_approval: decision === "requires_approval",
+      skill_id: toolCall.skillId ?? null,
+      ...(imageLayout && { image_layout: imageLayout }),
+      preview
+    };
     if (decision === "requires_approval") {
       const approvalId = newId("appr");
       approvalRepository.addApproval(
@@ -847,19 +819,7 @@ export class AgentRunner {
       runStore.setWaitingForApproval(runId, approvalId, toolCall);
       runStore.setStatus(runId, "waiting_for_approval");
 
-      await this.emit(
-        state,
-        "tool.requested",
-        {
-          tool_call_id: toolCall.id,
-          tool_name: toolCall.toolName,
-          risk,
-          requires_approval: true,
-          skill_id: toolCall.skillId ?? null,
-          preview
-        },
-        "system"
-      );
+      await this.emit(state, "tool.requested", requestPayload, "system");
       await this.emit(state, "run.status_changed", { status: "waiting_for_approval" }, "system");
       await this.emit(
         state,
@@ -877,19 +837,7 @@ export class AgentRunner {
     }
 
     // Auto-approved path
-    await this.emit(
-      state,
-      "tool.requested",
-      {
-        tool_call_id: toolCall.id,
-        tool_name: toolCall.toolName,
-        risk,
-        requires_approval: false,
-        skill_id: toolCall.skillId ?? null,
-        preview
-      },
-      "system"
-    );
+    await this.emit(state, "tool.requested", requestPayload, "system");
 
     await this.executeToolAndRecord(runId, toolCall);
     return true;
@@ -1023,6 +971,9 @@ export class AgentRunner {
     let dispatch;
     try {
       dispatch = await dispatchTool(toolCall, {
+        exactImageSize: toolCall.toolName === "image.generate"
+          ? requestedImageSize(state.messages.findLast(m => m.role === "user")?.content ?? "")
+          : undefined,
         timeoutMs: state.budgets.toolTimeoutMs,
         signal: combinedToolAbort.signal,
         privacyMode: state.privacyMode
@@ -1154,18 +1105,15 @@ export class AgentRunner {
   private async assembleContextWithTelemetry(
     state: RunState,
     policy: InferencePolicy,
-    simple: boolean
+    backend: ModelBackend
   ): Promise<ModelContext | null> {
-    const backend = modelRouter.getBackend(state.modelId);
     const contextWindow =
       state.contextWindow ?? modelRouter.getContextWindow(state.modelId);
     const isCloudModel = modelRouter.isCloudBackend(backend);
 
     let context: ModelContext;
     try {
-      context = simple
-        ? contextBuilder.buildSimple(state, policy, { contextWindow, isCloudModel })
-        : contextBuilder.build(state, policy, { contextWindow, isCloudModel });
+      context = contextBuilder.build(state, policy, { backend, contextWindow, isCloudModel });
     } catch (err) {
       if (err instanceof ContextBudgetExceededError) {
         logger.error("context", "Context budget exceeded before model call", {
@@ -1215,9 +1163,7 @@ export class AgentRunner {
         };
         runStore.update(state.id, { compactionSummary: enriched });
         const refreshed = runStore.require(state.id);
-        context = simple
-          ? contextBuilder.buildSimple(refreshed, policy, { contextWindow, isCloudModel })
-          : contextBuilder.build(refreshed, policy, { contextWindow, isCloudModel });
+        context = contextBuilder.build(refreshed, policy, { backend, contextWindow, isCloudModel });
         if (context.budget.compaction.summary) {
           context.budget.compaction.summary = {
             ...context.budget.compaction.summary,

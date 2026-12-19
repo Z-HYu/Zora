@@ -1,0 +1,10 @@
+{
+  "id": "gpt-image-1",
+  "aliases": ["gpt-image-1-mini", "gpt-image-1.5"],
+  "provider": "openai",
+  "purpose": "image_generation",
+  "parameters": {
+    "size": { "type": "string", "title": "图片尺寸", "enum": ["1024x1024", "1024x1536", "1536x1024", "auto"], "default": "1024x1024" },
+    "quality": { "type": "string", "title": "生成质量", "enum": ["auto", "low", "medium", "high"], "default": "auto" }
+  }
+}

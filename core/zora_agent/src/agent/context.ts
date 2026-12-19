@@ -1,10 +1,10 @@
 import fs from "fs";
 import path from "path";
 import { autoRecall, formatMemoryContextBlock } from "../memory/inject";
-import { skillRegistry } from "../skills/registry";
-import { toolRegistry } from "../tools/registry";
+import { promptBuilder } from "./prompt/promptBuilder";
+import { capabilityResolver } from "./prompt/capabilityResolver";
 import type { InferencePolicy } from "../models/policy";
-import type { ContentPart, ModelMessage } from "../models/types";
+import type { ContentPart, ModelBackend, ModelMessage } from "../models/types";
 import type { Tool } from "../tools/types";
 import {
   compactMessages,
@@ -116,6 +116,7 @@ function formatUserModelContent(
 }
 
 export interface ContextBuildOptions {
+  backend?: ModelBackend;
   isCloudModel?: boolean;
   contextWindow?: number;
   enableMemoryRecall?: boolean;
@@ -166,39 +167,7 @@ export class ContextBudgetExceededError extends Error {
 
 const DEFAULT_CONTEXT_WINDOW = 32768;
 
-const BASE_SYSTEM = `You are Zora, a local-first automation agent.
-You may call tools when needed. Prefer concise answers.
-When you need a tool, emit exactly one block in this form (and nothing else before it):
-<<<tool_call>>>
-{"name":"tool.name","input":{...}}
-<<<end>>>
-When you have enough information, reply with the final answer as plain text (no tool_call block).
-Never invent tool results; wait for observations.`;
-
-const SIMPLE_SYSTEM = `You are Zora, a local-first assistant.
-Answer the user directly in clear, concise language.
-Do not call tools. Do not emit tool_call blocks. Do not pretend to access the local filesystem.`;
-
-/** Injected when simple task + model cannot disable thinking via API. */
-export const NO_THINK_PROMPT = `【简单任务】无需深度思考、无需推理过程，直接简短回答用户。不要输出思考步骤。
-[Task mode: simple] Do not use chain-of-thought or deep thinking. Final answer only.`;
-
-function formatToolDirectory(tools: Tool[]): string {
-  const lines = tools.map((t) => {
-    const props =
-      t.inputSchema && typeof t.inputSchema === "object" && t.inputSchema.properties
-        ? Object.keys(t.inputSchema.properties as Record<string, unknown>)
-        : [];
-    const req = new Set<string>(
-      Array.isArray(t.inputSchema?.required) ? (t.inputSchema.required as string[]) : []
-    );
-    const sig = props.map((k) => (req.has(k) ? k : `${k}?`)).join(", ");
-    const desc =
-      t.description.length > 72 ? `${t.description.slice(0, 69)}...` : t.description;
-    return `- ${t.name}(${sig}): ${desc}`;
-  });
-  return `Available tools:\n${lines.join("\n")}`;
-}
+export { NO_THINK_PROMPT } from "./prompt/promptBuilder";
 
 /**
  * Truncates a formatted tool result while reserving dedicated budget for the actual
@@ -350,11 +319,7 @@ export class ContextBuilder {
     policy?: InferencePolicy,
     extra?: ContextBuildOptions
   ): ModelContext {
-    return this.buildInternal(state, {
-      allowTools: policy?.allowTools !== false,
-      promptSuppressThinking: policy?.promptSuppressThinking === true,
-      ...extra
-    });
+    return this.buildInternal(state, policy, extra, false);
   }
 
   buildSimple(
@@ -362,53 +327,22 @@ export class ContextBuilder {
     policy?: InferencePolicy,
     extra?: ContextBuildOptions
   ): ModelContext {
-    return this.buildInternal(state, {
-      allowTools: false,
-      promptSuppressThinking: policy?.promptSuppressThinking === true,
-      ...extra
-    });
+    return this.buildInternal(state, policy, extra, true);
   }
 
   private buildInternal(
     state: RunState,
-    options: {
-      allowTools: boolean;
-      promptSuppressThinking: boolean;
-    } & ContextBuildOptions
+    policy: InferencePolicy | undefined,
+    options: ContextBuildOptions = {},
+    direct: boolean
   ): ModelContext {
-    const tools = options.allowTools ? toolRegistry.listTools() : [];
     const contextWindow =
       options.contextWindow ?? state.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
-
-    // Tier 1: Trusted system policies, compact tool directory & active skill rules
-    const prefixParts: string[] = [
-      options.allowTools ? BASE_SYSTEM : SIMPLE_SYSTEM
-    ];
-
-    if (options.allowTools && tools.length > 0) {
-      prefixParts.push(formatToolDirectory(tools));
-    }
-
-    if (options.promptSuppressThinking) {
-      prefixParts.push(NO_THINK_PROMPT);
-    }
-
-    if (options.allowTools && state.activeSkillId) {
-      const skill = skillRegistry.getSkill(state.activeSkillId);
-      if (skill?.instructions) {
-        prefixParts.push(
-          `Skill instructions for "${skill.metadata.name}":\n\n${skill.instructions}\n\nFollow the skill safety and workflow rules.`
-        );
-      }
-    }
-
-    if (state.privacyMode === "local_only") {
-      prefixParts.push(
-        "Privacy mode is local_only. Do not suggest uploading private files to cloud services."
-      );
-    }
-
-    const systemPrompt = prefixParts.join("\n\n");
+    const { systemPrompt, tools } = promptBuilder.build({
+      state, policy, direct, contextWindow,
+      snapshot: capabilityResolver.resolve(state, options.backend)
+    });
+    const includeToolHistory = !direct && policy?.allowTools !== false;
     const systemMsg: ModelMessage = { role: "system", content: systemPrompt };
     const systemTokens = estimateMessagesTokens([systemMsg]);
 
@@ -477,7 +411,7 @@ export class ContextBuilder {
       if (msg.role === "system") continue;
       if (msg.toolCallId) coveredToolCallIds.add(msg.toolCallId);
       if (msg.role === "tool") {
-        if (!options.allowTools) continue;
+        if (!includeToolHistory) continue;
         const call = conversationMessages.at(-1);
         latestResult = {
           role: "user",
@@ -502,7 +436,7 @@ export class ContextBuilder {
 
     // Tier 6a: Uncovered observations (only when not already covered by compacted messages/facts)
     let obsMsg: ModelMessage | null = null;
-    if (options.allowTools) {
+    if (includeToolHistory) {
       const uncoveredObs = state.observations
         .slice(-5)
         .filter((o) => !o.toolCallId || !coveredToolCallIds.has(o.toolCallId));

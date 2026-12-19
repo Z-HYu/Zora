@@ -20,6 +20,7 @@ export type ModelProvider =
 
 export type ThinkingControl =
   | "none"
+  | "deepseek_thinking"
   | "openai_effort"
   | "anthropic_thinking"
   | "ollama_think"
@@ -36,6 +37,7 @@ export function parsePurpose(raw?: unknown): ModelPurpose {
 }
 
 export interface ModelCapability {
+  parameters?: import("./registry").Parameters;
   provider: ModelProvider;
   supportsThinking: boolean;
   supportsDisableThinking: boolean;
@@ -104,8 +106,8 @@ export function capabilityPresetFor(provider: ModelProvider): ModelCapability {
         provider: "deepseek",
         supportsThinking: true,
         supportsDisableThinking: true,
-        thinkingControl: "custom",
-        thinkingOffValue: "enable_thinking=false",
+        thinkingControl: "deepseek_thinking",
+        thinkingOffValue: "disabled",
         defaultThinking: "auto"
       };
     case "qwen":

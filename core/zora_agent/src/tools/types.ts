@@ -1,6 +1,7 @@
 import type { PrivacyMode } from "../events/protocol";
 
 export interface ToolExecutionContext {
+  exactImageSize?: string;
   runId: string;
   toolCallId: string;
   privacyMode: PrivacyMode;

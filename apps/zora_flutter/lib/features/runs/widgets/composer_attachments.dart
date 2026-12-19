@@ -280,6 +280,7 @@ class _AttachmentTile extends StatelessWidget {
                       Material(
                         color: Colors.transparent,
                         child: InkWell(
+                          mouseCursor: SystemMouseCursors.click,
                           onTap: () => RunImage(
                             path: file.path!,
                             name: file.name,

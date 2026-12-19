@@ -1,50 +1,25 @@
 import { saveBinaryArtifact } from "../agent/artifacts";
 import { createImageProvider } from "../models/image";
 import { modelRouter, validateEndpointPrivacy } from "../models/router";
+import { imageToolSchema, resolveImageParameters } from "../models/parameterResolver";
 import { throwIfAborted, type Tool, type ToolExecutionContext } from "./types";
-
-interface ImageGenerateInput {
-  prompt?: string;
-  size?: string;
-  quality?: string;
-  count?: number;
-}
 
 export class ImageGenerateTool implements Tool {
   name = "image.generate";
   description = "Generate image(s) from a text prompt using the configured image generation model.";
   risk: "low" = "low";
   timeoutMs = 180_000;
-  inputSchema = {
-    type: "object",
-    properties: {
-      prompt: {
-        type: "string",
-        description: "Detailed visual prompt describing subject, style, composition, and lighting."
-      },
-      size: {
-        type: "string",
-        description: "Optional resolution such as 1024x1024, 1536x1024, or 1024x1536."
-      },
-      quality: {
-        type: "string",
-        description: "Optional quality tier supported by the active model (e.g. standard, hd, high)."
-      },
-      count: {
-        type: "number",
-        description: "Number of images to generate (1-4, default 1)."
-      }
-    },
-    required: ["prompt"]
-  };
+  get inputSchema() {
+    return imageToolSchema(modelRouter.getActiveImageEndpoint());
+  }
 
   async execute(
-    input: ImageGenerateInput,
+    input: Record<string, unknown>,
     signal?: AbortSignal,
     context?: ToolExecutionContext
   ) {
     throwIfAborted(signal);
-    const prompt = typeof input?.prompt === "string" ? input.prompt.trim() : "";
+    const prompt = typeof input?.["prompt"] === "string" ? input["prompt"].trim() : "";
     if (!prompt) {
       throw new Error("image.generate requires a non-empty prompt.");
     }
@@ -65,19 +40,10 @@ export class ImageGenerateTool implements Tool {
       );
     }
 
-    const count = Math.min(4, Math.max(1, Math.round(Number(input?.count) || 1)));
-    const size = typeof input?.size === "string" && input.size.trim()
-      ? input.size.trim()
-      : "1024x1024";
-    const quality = typeof input?.quality === "string" && input.quality.trim()
-      ? input.quality.trim()
-      : undefined;
-
+    const { prompt: _, ...parameters } = input;
+    const plan = resolveImageParameters(endpoint, parameters, context?.exactImageSize);
     const provider = createImageProvider(endpoint, privacyMode);
-    const generated = await provider.generate(
-      { prompt, size, quality, count },
-      signal
-    );
+    const generated = await provider.generate({ prompt, ...plan.resolved }, signal);
     throwIfAborted(signal);
 
     if (!generated.length) {
@@ -118,6 +84,7 @@ export class ImageGenerateTool implements Tool {
     const primary = saved[0]!;
     return {
       ok: true,
+      parameters: plan.trace({ width: primary.width, height: primary.height, count: saved.length }),
       artifactId: primary.artifactId,
       uri: primary.uri,
       path: primary.path,

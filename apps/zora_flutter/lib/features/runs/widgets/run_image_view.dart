@@ -180,20 +180,38 @@ class RunImageGrid extends StatelessWidget {
   final ValueChanged<String>? onReveal;
 
   @override
+  Widget build(BuildContext context) => RunImageGridLayout(
+    count: images.length,
+    itemBuilder: (_, index) =>
+        RunImageTile(image: images[index], onReveal: onReveal),
+  );
+}
+
+class RunImageGridLayout extends StatelessWidget {
+  const RunImageGridLayout({
+    super.key,
+    required this.count,
+    required this.itemBuilder,
+  });
+
+  final int count;
+  final IndexedWidgetBuilder itemBuilder;
+
+  @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      final single = images.length == 1;
+      final single = count == 1;
       final columns = single || constraints.maxWidth < 240 ? 1 : 2;
       final width = (constraints.maxWidth - (columns - 1) * 8) / columns;
       return Wrap(
         spacing: 8,
         runSpacing: 8,
         children: [
-          for (final image in images)
+          for (var i = 0; i < count; i++)
             SizedBox(
               width: single ? width.clamp(0, 360) : width,
               height: single ? (width * .56).clamp(120, 208) : 128,
-              child: RunImageTile(image: image, onReveal: onReveal),
+              child: itemBuilder(context, i),
             ),
         ],
       );
@@ -272,7 +290,7 @@ class _RunImageTileState extends State<RunImageTile> {
                       (box.maxWidth * MediaQuery.devicePixelRatioOf(context))
                           .round()
                           .clamp(1, 1600),
-                  fit: BoxFit.cover,
+                  fit: BoxFit.contain,
                   semanticLabel: image.name,
                   errorBuilder: (_, _, _) => const _MissingImage(),
                 ),
@@ -320,6 +338,7 @@ class _RunImageTileState extends State<RunImageTile> {
               Material(
                 color: Colors.transparent,
                 child: InkWell(
+                  mouseCursor: SystemMouseCursors.click,
                   onTap: () => image.preview(
                     context,
                     resolution: snapshot.data,

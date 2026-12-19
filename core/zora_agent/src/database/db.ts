@@ -251,6 +251,7 @@ export function initDatabase() {
     `ALTER TABLE model_endpoints ADD COLUMN thinking_off_value TEXT`,
     `ALTER TABLE model_endpoints ADD COLUMN default_thinking TEXT NOT NULL DEFAULT 'off'`,
     `ALTER TABLE model_endpoints ADD COLUMN context_window INTEGER`,
+    `ALTER TABLE model_endpoints ADD COLUMN parameters_json TEXT NOT NULL DEFAULT '{}'`,
     `ALTER TABLE model_endpoints ADD COLUMN purpose TEXT NOT NULL DEFAULT 'chat'`
   ];
   for (const sql of modelEndpointMigrations) {

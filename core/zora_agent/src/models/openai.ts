@@ -5,6 +5,7 @@ import type {
   ModelStreamEvent
 } from "./types";
 import type { ModelProvider } from "./capability";
+import { requestControls } from "./parameterTrace";
 import {
   applyThinkingToRequestBody,
   extractReasoningFromChunk,
@@ -373,6 +374,7 @@ export class OpenAICompatibleBackend implements ModelBackend {
         });
       }
 
+      request.onParameters?.(requestControls(body));
       const hasImageInput = request.messages.some(
         (m) => Array.isArray(m.content) && m.content.some((p) => p.type === "image_url")
       );

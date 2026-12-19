@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../agent_client/event_reducer.dart';
+import '../features/runs/tool_presentation.dart';
 
 enum SidebarPanel { trace, media, assistant, properties, plugin }
 
@@ -72,7 +73,8 @@ class RightSidebarController extends ChangeNotifier {
       if (!event.isReplay &&
           event.type == 'tool.requested' &&
           event.payload is Map &&
-          event.payload['tool_name'] == 'image.generate') {
+          ToolPresentation.forName(event.payload['tool_name']) ==
+              ToolPresentation.imageGeneration) {
         _panel = SidebarPanel.media;
         // Automatic selection must not force a collapsed narrow layout open.
         notifyListeners();

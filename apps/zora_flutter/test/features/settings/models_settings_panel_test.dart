@@ -70,6 +70,7 @@ class _FakeSettingsRepository extends SettingsRepository {
     int latencyMs = 42,
     String? errorCode,
     String? errorMessage,
+    Map<String, dynamic>? capability,
   }) {
     _modelTestController.add(
       ZoraEvent(
@@ -84,7 +85,7 @@ class _FakeSettingsRepository extends SettingsRepository {
                 'ok': true,
                 'probe_id': probeId,
                 'latency_ms': latencyMs,
-                'capability': {'chat': true},
+                'capability': capability ?? {'chat': true},
               }
             : {
                 'ok': false,
@@ -142,6 +143,7 @@ class _FakeSettingsRepository extends SettingsRepository {
     Map<String, dynamic>? capability,
   }) {
     addCalls.add({
+      'capability': capability,
       'name': name,
       'endpoint': endpoint,
       'apiKey': apiKey,
@@ -165,6 +167,7 @@ class _FakeSettingsRepository extends SettingsRepository {
     Map<String, dynamic>? capability,
   }) {
     updateCalls.add({
+      'capability': capability,
       'id': id,
       'name': name,
       'endpoint': endpoint,
@@ -464,7 +467,7 @@ void main() {
 
       expect(repo.testCalls, hasLength(1));
       expect(repo.testCalls.single['provider'], 'deepseek');
-      expect(repo.testCalls.single['modelId'], 'deepseek-chat');
+      expect(repo.testCalls.single['modelId'], 'deepseek-flash');
 
       repo.emitTestResult(ok: true, probeId: 'probe_ds_1', latencyMs: 55);
       await tester.pumpAndSettle();
@@ -475,6 +478,122 @@ void main() {
       expect(repo.addCalls, hasLength(1));
       expect(repo.addCalls.single['probeId'], 'probe_ds_1');
       expect(repo.addCalls.single['provider'], 'deepseek');
+    },
+  );
+
+  testWidgets(
+    'editing restores defaults and saves only schema fields after retesting',
+    (tester) async {
+      const schema = {
+        'type': 'object',
+        'properties': {
+          'thinking': {
+            'type': 'string',
+            'title': '思考模式',
+            'enum': ['auto', 'on', 'off'],
+            'default': 'auto',
+          },
+          'reasoningEffort': {
+            'type': 'string',
+            'title': '思考强度',
+            'enum': ['low', 'high', 'max'],
+            'default': 'high',
+          },
+        },
+      };
+      await pumpWidgetWithApp(
+        tester,
+        child: ModelsSettingsPanel(viewModel: viewModel),
+      );
+      final model = _sampleModels()[1]
+        ..['parameter_schema'] = schema
+        ..['parameters'] = {'thinking': 'off', 'reasoningEffort': 'max'};
+      repo.emitModels([model]);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('编辑').first);
+      await tester.pumpAndSettle();
+      final mode = find.byKey(const ValueKey('model-param-thinking'));
+      final effort = find.byKey(const ValueKey('model-param-reasoningEffort'));
+      expect(tester.widget<DropdownButton<Object>>(mode).value, 'off');
+      expect(tester.widget<DropdownButton<Object>>(effort).onChanged, isNull);
+      await tester.ensureVisible(mode);
+      await tester.tap(mode);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('开启').last);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<DropdownButton<Object>>(effort).onChanged,
+        isNotNull,
+      );
+      await tester.ensureVisible(find.text('测试连通性'));
+      await tester.tap(find.text('测试连通性'));
+      await tester.pump();
+      repo.emitTestResult(
+        ok: true,
+        capability: const {'parameter_schema': schema},
+      );
+      await tester.pumpAndSettle();
+      expect(viewModel.canSaveModel, isTrue);
+      await tester.ensureVisible(find.text('保存修改'));
+      await tester.tap(find.text('保存修改'));
+      await tester.pumpAndSettle();
+      expect(repo.updateCalls.single['capability'], {
+        'parameters': {'thinking': 'on', 'reasoningEffort': 'max'},
+      });
+      expect(mode, findsNothing);
+    },
+  );
+
+  testWidgets(
+    'image defaults show the actual resolution, no unrelated controls',
+    (tester) async {
+      await pumpWidgetWithApp(
+        tester,
+        child: ModelsSettingsPanel(viewModel: viewModel),
+        size: const Size(490, 1100),
+        themeMode: ThemeMode.dark,
+      );
+      repo.emitModels([
+        {
+          ..._sampleModels()[1],
+          'purpose': 'image_generation',
+          'modelId': 'gemini-2.5-flash-image',
+        },
+      ]);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('图片生成 (1)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('编辑').first);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('测试连通性'));
+      await tester.tap(find.text('测试连通性'));
+      await tester.pump();
+      repo.emitTestResult(
+        ok: true,
+        capability: const {
+          'parameter_schema': {
+            'properties': {
+              'aspectRatio': {
+                'type': 'string',
+                'title': '画面比例',
+                'enum': ['1:1', '9:16'],
+                'default': '1:1',
+                'resolutions': {'1:1': '1024x1024', '9:16': '768x1344'},
+              },
+            },
+          },
+        },
+      );
+      await tester.pumpAndSettle();
+      final ratio = find.byKey(const ValueKey('model-param-aspectRatio'));
+      await tester.ensureVisible(ratio);
+      await tester.tap(ratio);
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('768×1344').last);
+      await tester.pumpAndSettle();
+      expect(viewModel.parameters.values, {'aspectRatio': '9:16'});
+      expect(find.text('生成质量'), findsNothing);
+      expect(tester.takeException(), isNull);
     },
   );
 

@@ -83,6 +83,7 @@ export const modelEndpoints = sqliteTable('model_endpoints', {
   thinkingControl: text('thinking_control').notNull().default('none'),
   thinkingOffValue: text('thinking_off_value'),
   defaultThinking: text('default_thinking').notNull().default('off'),
+  parametersJson: text('parameters_json').notNull().default('{}'),
   contextWindow: integer('context_window'),
 });
 

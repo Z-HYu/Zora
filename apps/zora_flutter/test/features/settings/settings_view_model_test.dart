@@ -22,6 +22,39 @@ void main() {
       AgentClient.autoReconnect = true;
     });
 
+    test('validates the current schema and clears stale model values', () {
+      viewModel.invalidateProbe(
+        editing: {
+          'parameter_schema': {
+            'properties': {
+              'count': {
+                'type': 'integer',
+                'minimum': 1,
+                'maximum': 4,
+                'default': 1,
+              },
+              'size': {
+                'type': 'string',
+                'pattern': r'^\d+x\d+$',
+                'default': '1024x1024',
+              },
+            },
+          },
+          'parameters': {'count': 2, 'unused': 'old'},
+        },
+      );
+      expect(viewModel.parameters.values, {'count': 2, 'size': '1024x1024'});
+      viewModel.setModelParameter('count', 5);
+      expect(viewModel.parameters.isValid, isFalse);
+      viewModel.setModelParameter('count', 3);
+      viewModel.setModelParameter('size', 'bad size');
+      expect(viewModel.parameters.isValid, isFalse);
+      viewModel.setModelParameter('size', '1024x1536');
+      expect(viewModel.parameters.isValid, isTrue);
+      viewModel.invalidateProbe();
+      expect(viewModel.parameters.values, isEmpty);
+    });
+
     test('Initial states', () {
       expect(viewModel.activeTab, equals('general'));
       expect(viewModel.isLoadingModels, isTrue);

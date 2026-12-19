@@ -14,6 +14,7 @@ import 'dart:convert';
 
 import '../../../agent_client/event_reducer.dart';
 import '../../../agent_client/models.dart';
+import '../tool_presentation.dart';
 
 /// 时间线渲染单元。
 sealed class TimelineItem {
@@ -245,6 +246,17 @@ class ToolImageItem {
 }
 
 class ProcessStep {
+  ToolPresentation get presentation => kind == ProcessStepKind.tool
+      ? ToolPresentation.forName(toolName)
+      : ToolPresentation.standard;
+  bool get isImageGeneration => presentation == ToolPresentation.imageGeneration;
+  bool get isCapture => presentation == ToolPresentation.screenCapture;
+  bool get isInFlight =>
+      status == ProcessStepStatus.pending || status == ProcessStepStatus.running;
+  final ImageGenerationLayout? plannedImageLayout;
+  ImageGenerationLayout get imageLayout =>
+      plannedImageLayout ?? ImageGenerationLayout.parse(argsJson);
+
   final String id;
   final ProcessStepKind kind;
   final ProcessStepStatus status;
@@ -290,6 +302,7 @@ class ProcessStep {
     this.progress,
     this.progressMessage,
     this.imagePath,
+    this.plannedImageLayout,
     this.images = const [],
   });
 }
@@ -443,6 +456,46 @@ class _MsgAcc {
   });
 }
 
+// Older runtimes streamed the tool envelope and its internal transcript marker
+// as assistant text. Keep the source events intact for the trace inspector.
+final _legacyToolPlan = RegExp(r'^Calling tool [\w.:-]+(?:…|\.{3})\s*$');
+final _legacyToolBlock = RegExp(
+  r'<<<tool_call>>>[\s\S]*?<<<end>>>\s*Calling tool [\w.:-]+(?:…|\.{3})\s*$',
+  caseSensitive: false,
+);
+
+String _assistantDisplayText(String text, {required bool streaming}) {
+  final body = text.trimLeft();
+  if (body.contains('Calling tool ')) {
+    if (_legacyToolPlan.hasMatch(body)) return '';
+    final block = _legacyToolBlock.firstMatch(text);
+    if (block != null) return text.substring(0, block.start).trimRight();
+  }
+  if (!body.startsWith('<')) return text;
+
+  const marker = '<<<tool_call>>>';
+  final prefix = body.length < marker.length
+      ? body
+      : body.substring(0, marker.length);
+  if (!marker.startsWith(prefix.toLowerCase())) return text;
+  if (streaming) return '';
+
+  const end = '<<<end>>>';
+  final complete = body.trimRight();
+  if (!complete.endsWith(end)) return text;
+  try {
+    final call = jsonDecode(
+      complete.substring(marker.length, complete.length - end.length),
+    );
+    if (call is Map && (call['name'] ?? call['tool']) is String) {
+      return '';
+    }
+  } on FormatException {
+    // Malformed examples are ordinary assistant text.
+  }
+  return text;
+}
+
 String? _formatAttachmentSize(dynamic rawSize) {
   if (rawSize is! num) return null;
   final bytes = rawSize.toInt();
@@ -575,6 +628,7 @@ List<TimelineItem> _buildTurn(
   final toolRisk = <String, String>{};
   final toolImage = <String, String>{};
   final toolImages = <String, List<ToolImageItem>>{};
+  final imageLayouts = <String, ImageGenerationLayout>{};
   final toolOrder = <String>[];
   final toolAt = <String, int>{};
   final skillSteps = <ProcessStep>[];
@@ -594,6 +648,21 @@ List<TimelineItem> _buildTurn(
   final reasoningEncrypted = <String, bool>{};
 
   for (final e in turnEvents) {
+    // A partial replay can start at tool.started or tool.completed. Group
+    // these by call id just like a full stream, never by the result's path.
+    if (e.type.startsWith('tool.') && e.payload is Map) {
+      final p = e.payload as Map;
+      final tid = p['tool_call_id']?.toString();
+      final name = p['tool_name']?.toString();
+      if (tid != null && tid.isNotEmpty && name != null && name.isNotEmpty) {
+        if (!toolTitles.containsKey(tid)) toolOrder.add(tid);
+        toolTitles[tid] = name;
+        toolAt[tid] ??= e.createdAt;
+        if (p['image_layout'] is Map) {
+          imageLayouts[tid] = ImageGenerationLayout.parse(p['image_layout']);
+        }
+      }
+    }
     switch (e.type) {
       case 'run.started':
         startedAt = e.createdAt;
@@ -687,7 +756,15 @@ List<TimelineItem> _buildTurn(
           final reason = p['reason']?.toString();
           final parts = <String>[
             ?complexity,
-            if (thinking != null) 'thinking: $thinking',
+            if (thinking != null)
+              switch (thinking) {
+                'off' when turnEvents.any((e) => e.type == 'reasoning.message.delta') =>
+                  '请求关闭思考，仍收到推理',
+                'off' => '请求关闭思考',
+                'on' => '请求开启思考',
+                'auto' => '思考模式自动',
+                _ => 'thinking: $thinking',
+              },
             if (reason != null && reason.isNotEmpty) reason,
           ];
           final summary = parts.join(' · ');
@@ -904,7 +981,7 @@ List<TimelineItem> _buildTurn(
         if (e.payload is! Map) break;
         final p = e.payload as Map;
         final tid = p['tool_call_id']?.toString() ?? e.eventId;
-        final name = p['tool_name']?.toString() ?? 'tool';
+        final name = p['tool_name']?.toString() ?? toolTitles[tid] ?? 'tool';
         if (!toolOrder.contains(tid)) toolOrder.add(tid);
         toolTitles[tid] = name;
         toolStatus[tid] = ProcessStepStatus.pending;
@@ -975,11 +1052,14 @@ List<TimelineItem> _buildTurn(
           toolDuration[tid] = e.createdAt - toolStartedAt[tid]!;
         }
         final result = p['result'];
-        final imgs = imagesFromToolResult(result);
+        final presentation = ToolPresentation.forName(toolTitles[tid]);
+        final imgs = presentation == ToolPresentation.standard
+            ? const <ToolImageItem>[]
+            : imagesFromToolResult(result);
         if (imgs.isNotEmpty) {
           toolImages[tid] = imgs;
           toolImage[tid] = imgs.first.path;
-          if (toolTitles[tid] == 'screen.capture') {
+          if (presentation == ToolPresentation.screenCapture) {
             toolDetail[tid] = result is Map && result['bytes'] != null
                 ? 'PNG · ${result['bytes']} bytes'
                 : 'PNG';
@@ -989,6 +1069,12 @@ List<TimelineItem> _buildTurn(
                 ? '已生成 ${imgs.length} 张图片${primaryMeta.isNotEmpty ? ' · $primaryMeta' : ''}'
                 : (primaryMeta.isNotEmpty ? primaryMeta : 'PNG');
           }
+          toolResult[tid] = toolDetail[tid]!;
+        } else if (presentation == ToolPresentation.imageGeneration) {
+          toolStatus[tid] = ProcessStepStatus.failed;
+          toolDetail[tid] = result is Map && result['error'] != null
+              ? result['error'].toString()
+              : '没有收到可预览的图片';
           toolResult[tid] = toolDetail[tid]!;
         } else if (result is Map && result['unsupported'] == true) {
           toolDetail[tid] =
@@ -1164,6 +1250,7 @@ List<TimelineItem> _buildTurn(
         durationMs: toolDuration[tid],
         progress: toolProgress[tid],
         progressMessage: toolProgressMsg[tid],
+        plannedImageLayout: imageLayouts[tid],
         imagePath: toolImage[tid],
         images: toolImages[tid] ?? const [],
       ),
@@ -1272,14 +1359,15 @@ List<TimelineItem> _buildTurn(
 
   // 5) Assistants — skip empty shells (no content yet)
   for (final m in assistants) {
-    final text = textFor(m.id);
+    final streaming = !m.completed && isRunning;
+    final text = _assistantDisplayText(textFor(m.id), streaming: streaming);
     if (text.trim().isEmpty) continue;
     items.add(
       TimelineAssistantMessage(
         messageId: m.id,
         text: text,
         createdAt: m.firstAt,
-        streaming: !m.completed && isRunning,
+        streaming: streaming,
       ),
     );
   }
