@@ -17,6 +17,7 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../agent_client/agent_endpoint.dart';
@@ -456,15 +457,15 @@ class _SettingsPageState extends State<SettingsPage> {
           style: TextStyle(fontSize: 11, color: mutedTextColor),
         ),
         const SizedBox(height: 8),
-        ShadInput(
+        ZoraField(
           controller: _agentUrlController,
-          placeholder: Text(AgentEndpoint.defaultUrl()),
+          hint: AgentEndpoint.defaultUrl(),
         ),
         const SizedBox(height: 12),
         Align(
           alignment: Alignment.centerLeft,
-          child: ShadButton(
-            size: ShadButtonSize.sm,
+          child: ZoraButton(
+            small: true,
             onPressed: _applyAgentUrl,
             child: const Text('应用并重连'),
           ),
@@ -487,7 +488,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '开启后将融合系统主题色或您上传的本地图片取色，关闭则回退至纯净的黑白配色。',
+                    '开启后使用系统或本地图片的配色。关闭后，浅色模式使用默认的鼠尾草绿，深色模式使用默认深色配色。',
                     style: TextStyle(fontSize: 11, color: mutedTextColor),
                   ),
                 ],
@@ -496,7 +497,8 @@ class _SettingsPageState extends State<SettingsPage> {
             ValueListenableBuilder<bool>(
               valueListenable: useMaterialYouNotifier,
               builder: (context, enabled, child) {
-                return ShadSwitch(
+                return ZoraSwitch(
+                  label: 'Material You 动态主题取色',
                   value: enabled,
                   onChanged: (val) => useMaterialYouNotifier.value = val,
                 );
@@ -546,8 +548,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                   const SizedBox(width: 8),
                   if (hasImage) ...[
-                    ShadButton.outline(
-                      size: ShadButtonSize.sm,
+                    ZoraButton(
+                      small: true,
+                      variant: ZoraButtonVariant.outline,
                       onPressed: () {
                         clearMaterialYouImage();
                       },
@@ -555,8 +558,8 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                     const SizedBox(width: 8),
                   ],
-                  ShadButton(
-                    size: ShadButtonSize.sm,
+                  ZoraButton(
+                    small: true,
                     onPressed: () async {
                       try {
                         final result = await FilePicker.pickFiles(

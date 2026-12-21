@@ -54,11 +54,27 @@ lib/
 │   ├── app_shell.dart        # 宽屏三栏；窄屏交给 CompactChrome
 │   ├── compact_chrome.dart   # 手机 Control：底栏 助手/会话/审批/技能/设置
 │   ├── pages/pages.dart      # 欢迎页等轻量静态页
+│   ├── components/           # Zora Sage 基础控件、语义配色与交互样例
 │   └── widgets/              # 仅 chrome / 通用控件（含 app_toast.dart）
 │                             # 业务组件（带 runId 等）勿再往这塞
 │
 └── src/rust/                 # flutter_rust_bridge 生成代码（禁止手改）
 ```
+
+### Zora Sage 基础组件
+
+业务页面从 `package:zora_flutter/ui/components/components.dart` 引入通用控件。颜色跟随应用主题，页面只传入内容、状态和回调。
+
+| 用途 | 组件 |
+| --- | --- |
+| 操作 | `ZoraButton`、`ZoraIconButton` |
+| 输入、搜索和多行文本 | `ZoraField`、`ZoraSelect` |
+| 选择 | `ZoraSwitch`、`ZoraCheckbox`、`ZoraRadio`（配合 Flutter 的 `RadioGroup`） |
+| 状态和筛选 | `ZoraBadge`、`ZoraFilterChip`、`ZoraRemovableChip` |
+| 分段和分页 | `ZoraSegments`、`ZoraTabs` |
+| 提示、进度和浮层 | `ZoraAlert`、`ZoraProgress`、`ZoraPopover`、`ZoraMenuTrigger` |
+
+在 Flutter 项目目录运行 `flutter run -t lib/main.widgetbook.dart`，打开「Zora Sage 基础组件」的「交互样例」。也可以在 Flutter Widget Preview 中查看 `ui/components/gallery.dart` 的桌面和紧凑深色预览。样例使用独立的本地状态。
 
 ## 3. 扩展指南（按场景）
 

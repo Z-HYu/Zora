@@ -11,9 +11,8 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
-
-import '../../../ui/widgets/zora_icon_button.dart';
 
 /// Renders pending approvals; data owned by workspace state (e.g. RunViewModel).
 class ApprovalsPanel extends StatelessWidget {
@@ -83,7 +82,7 @@ class ApprovalsPanel extends StatelessWidget {
               : ListView.separated(
                   padding: const EdgeInsets.all(16),
                   itemCount: approvals.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 12),
+                  separatorBuilder: (_, _) => const SizedBox(height: 12),
                   itemBuilder: (context, index) {
                     return _ApprovalCard(
                       approval: approvals[index],
@@ -113,9 +112,8 @@ class _ApprovalCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
     final id = approval['id']?.toString() ?? '';
-    final runId = approval['runId']?.toString() ??
-        approval['run_id']?.toString() ??
-        '';
+    final runId =
+        approval['runId']?.toString() ?? approval['run_id']?.toString() ?? '';
     final summary = approval['summary']?.toString() ?? '需要审批的操作';
     final details = approval['details'];
     String detailText = '';
@@ -185,25 +183,16 @@ class _ApprovalCard extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              ShadButton.outline(
-                size: ShadButtonSize.sm,
-                onPressed: id.isEmpty
-                    ? null
-                    : () => onResolve(id, 'denied'),
-                child: Text(
-                  '拒绝',
-                  style: TextStyle(
-                    color: theme.colorScheme.destructive,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
+              ZoraButton(
+                variant: ZoraButtonVariant.danger,
+                small: true,
+                onPressed: id.isEmpty ? null : () => onResolve(id, 'denied'),
+                child: const Text('拒绝'),
               ),
               const SizedBox(width: 10),
-              ShadButton(
-                size: ShadButtonSize.sm,
-                onPressed: id.isEmpty
-                    ? null
-                    : () => onResolve(id, 'approved'),
+              ZoraButton(
+                small: true,
+                onPressed: id.isEmpty ? null : () => onResolve(id, 'approved'),
                 child: const Text('批准'),
               ),
             ],

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 
 import '../model_parameters.dart';
 import 'settings_surfaces.dart';
@@ -107,23 +108,6 @@ class ModelParameterFields extends StatelessWidget {
       return _labels[option] ?? option.toString();
     }
 
-    final style = TextStyle(
-      fontSize: 13,
-      color: disabled ? palette.mutedForeground : palette.foreground,
-    );
-    final border = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(10),
-      borderSide: BorderSide(color: palette.outline),
-    );
-    final decoration = InputDecoration(
-      filled: true,
-      fillColor: palette.surface,
-      enabledBorder: border,
-      border: border,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      isDense: true,
-      errorText: parameters.errorFor(name),
-    );
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Column(
@@ -139,41 +123,23 @@ class ModelParameterFields extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           if (options != null)
-            InputDecorator(
-              decoration: decoration,
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<Object>(
-                  key: ValueKey('model-param-$name'),
-                  value: value,
-                  isExpanded: true,
-                  isDense: true,
-                  borderRadius: BorderRadius.circular(12),
-                  dropdownColor: palette.surface,
-                  style: style,
-                  items: [
-                    for (final option in options)
-                      DropdownMenuItem(
-                        value: option,
-                        child: Text(
-                          label(option),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                  ],
-                  onChanged: disabled
-                      ? null
-                      : (choice) {
-                          if (choice != null) onChanged(name, choice);
-                        },
-                ),
-              ),
+            ZoraSelect<Object>(
+              inputKey: ValueKey('model-param-$name'),
+              value: value,
+              options: options,
+              label: label,
+              error: parameters.errorFor(name),
+              onChanged: disabled
+                  ? null
+                  : (choice) {
+                      if (choice != null) onChanged(name, choice);
+                    },
             )
           else
-            TextFormField(
+            ZoraField(
               key: ValueKey('model-param-$name'),
-              initialValue: value?.toString(),
-              style: style,
-              decoration: decoration,
+              initialValue: value?.toString() ?? '',
+              error: parameters.errorFor(name),
               onChanged: (text) => onChanged(
                 name,
                 field['type'] == 'integer' ? int.tryParse(text) ?? text : text,

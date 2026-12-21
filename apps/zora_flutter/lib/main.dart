@@ -27,11 +27,11 @@ import 'ui/app_shell.dart';
 // ---------------------------------------------------------------------------
 // 全局主题状态（临时放在 main；后续应迁到 app/theme_controller.dart）
 // ---------------------------------------------------------------------------
-final themeModeNotifier = ValueNotifier<ThemeMode>(ThemeMode.dark);
+final themeModeNotifier = ValueNotifier<ThemeMode>(ThemeMode.light);
 final userLightSchemeNotifier = ValueNotifier<ColorScheme?>(null);
 final userDarkSchemeNotifier = ValueNotifier<ColorScheme?>(null);
 final userSelectedImagePathNotifier = ValueNotifier<String?>(null);
-final useMaterialYouNotifier = ValueNotifier<bool>(true);
+final useMaterialYouNotifier = ValueNotifier<bool>(false);
 
 /// 从本地图片提取 Material You 浅/深配色并写入全局 notifier。
 ///
@@ -69,34 +69,25 @@ void clearMaterialYouImage() {
   userSelectedImagePathNotifier.value = null;
 }
 
+/// 首次启动使用浅绿色主题，保留用户明确选择的深色模式和动态取色。
+Future<void> restoreThemePreferences(SharedPreferences prefs) async {
+  themeModeNotifier.value = prefs.getString('theme_mode') == 'dark'
+      ? ThemeMode.dark
+      : ThemeMode.light;
+  final imagePath = prefs.getString('user_image_path');
+  final hasImage = imagePath != null && imagePath.isNotEmpty;
+  useMaterialYouNotifier.value = prefs.getBool('use_material_you') ?? hasImage;
+  if (hasImage && !await applyMaterialYouFromImagePath(imagePath)) {
+    debugPrint('Failed to restore custom color scheme from cache');
+  }
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
-  // 从 SharedPreferences 中加载缓存的主题模式和图片路径
   final prefs = await SharedPreferences.getInstance();
+  await restoreThemePreferences(prefs);
 
-  // 1. 加载 ThemeMode
-  final themeModeStr = prefs.getString('theme_mode');
-  if (themeModeStr == 'light') {
-    themeModeNotifier.value = ThemeMode.light;
-  } else if (themeModeStr == 'dark') {
-    themeModeNotifier.value = ThemeMode.dark;
-  }
-
-  // 2. 加载图片并提取 Material You 配色
-  final imagePath = prefs.getString('user_image_path');
-  if (imagePath != null && imagePath.isNotEmpty) {
-    final ok = await applyMaterialYouFromImagePath(imagePath);
-    if (!ok) {
-      debugPrint('Failed to restore custom color scheme from cache');
-    }
-  }
-
-  // 3. 加载 Material You 开启状态
-  final useMaterialYou = prefs.getBool('use_material_you') ?? true;
-  useMaterialYouNotifier.value = useMaterialYou;
-
-  // 4. 监听状态变化并自动保存
+  // 监听状态变化并自动保存
   themeModeNotifier.addListener(() {
     final val = themeModeNotifier.value;
     prefs.setString('theme_mode', val == ThemeMode.light ? 'light' : 'dark');

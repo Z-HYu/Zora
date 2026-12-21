@@ -328,7 +328,7 @@ void main() {
     await tester.tap(trigger);
     await tester.pumpAndSettle();
     final option = find.descendant(
-      of: find.byType(ShadOption<String>),
+      of: find.byType(MenuItemButton),
       matching: find.text(label),
     );
     await tester.ensureVisible(option);
@@ -391,7 +391,7 @@ void main() {
       ]) {
         expect(
           find.descendant(
-            of: find.byType(ShadOption<String>),
+            of: find.byType(MenuItemButton),
             matching: find.text(vendor),
           ),
           findsOneWidget,
@@ -399,7 +399,7 @@ void main() {
       }
 
       final sfOption = find.descendant(
-        of: find.byType(ShadOption<String>),
+        of: find.byType(MenuItemButton),
         matching: find.text('硅基流动 SiliconFlow'),
       );
       await tester.ensureVisible(sfOption);
@@ -514,15 +514,15 @@ void main() {
       await tester.pumpAndSettle();
       final mode = find.byKey(const ValueKey('model-param-thinking'));
       final effort = find.byKey(const ValueKey('model-param-reasoningEffort'));
-      expect(tester.widget<DropdownButton<Object>>(mode).value, 'off');
-      expect(tester.widget<DropdownButton<Object>>(effort).onChanged, isNull);
+      expect(find.descendant(of: mode, matching: find.text('关闭')), findsOneWidget);
+      expect(tester.widget<TextButton>(effort).onPressed, isNull);
       await tester.ensureVisible(mode);
       await tester.tap(mode);
       await tester.pumpAndSettle();
       await tester.tap(find.text('开启').last);
       await tester.pumpAndSettle();
       expect(
-        tester.widget<DropdownButton<Object>>(effort).onChanged,
+        tester.widget<TextButton>(effort).onPressed,
         isNotNull,
       );
       await tester.ensureVisible(find.text('测试连通性'));
@@ -635,7 +635,7 @@ void main() {
       await tester.drag(
         find.descendant(
           of: find.byType(ModelsSettingsPanel),
-          matching: find.byType(SingleChildScrollView),
+          matching: find.byWidgetPredicate((w) => w is SingleChildScrollView && w.scrollDirection == Axis.vertical),
         ),
         const Offset(0, -240),
       );

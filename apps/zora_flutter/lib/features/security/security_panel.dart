@@ -2,6 +2,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 class SecurityPanel extends StatelessWidget {
@@ -71,7 +72,8 @@ class SecurityPanel extends StatelessWidget {
                 ],
               ),
             ),
-            ShadSwitch(
+            ZoraSwitch(
+              label: '紧急停止',
               value: killEngaged,
               onChanged: loading ? null : onToggleKill,
             ),
@@ -113,9 +115,10 @@ class SecurityPanel extends StatelessWidget {
           style: TextStyle(fontSize: 11, color: muted),
         ),
         const SizedBox(height: 12),
-        ShadButton(
-          size: ShadButtonSize.sm,
-          onPressed: exporting ? null : onExport,
+        ZoraButton(
+          small: true,
+          loading: exporting,
+          onPressed: onExport,
           child: Text(exporting ? '导出中…' : '导出审计 JSON'),
         ),
       ],

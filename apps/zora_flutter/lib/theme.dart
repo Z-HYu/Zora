@@ -1,7 +1,7 @@
 /// Zora 全局主题与色板。
 ///
 /// # 本文件包含
-/// - Slate / 品牌色常量
+/// - 默认浅绿色、深色与动态配色
 /// - [ZoraTheme.getLightTheme] / [getDarkTheme]（含 dynamic Material You）
 /// - 兼容别名 lightTheme / darkTheme
 ///
@@ -31,6 +31,7 @@ class ZoraTheme {
   static const BorderRadius pillRadius = BorderRadius.all(Radius.circular(999));
 
   static ShadThemeData _buildShadTheme({
+    required Brightness brightness,
     required ShadColorScheme customScheme,
     required ShadTextTheme textTheme,
     required double toastShadowAlpha,
@@ -51,6 +52,8 @@ class ZoraTheme {
     );
 
     return ShadThemeData(
+      disabledOpacity: .45,
+      brightness: brightness,
       colorScheme: customScheme,
       primaryButtonTheme: ShadButtonTheme(
         cursor: SystemMouseCursors.click,
@@ -67,7 +70,9 @@ class ZoraTheme {
       destructiveButtonTheme: ShadButtonTheme(
         cursor: SystemMouseCursors.click,
         hoverBackgroundColor: customScheme.destructive.withValues(alpha: 0.9),
-        pressedBackgroundColor: customScheme.destructive.withValues(alpha: 0.82),
+        pressedBackgroundColor: customScheme.destructive.withValues(
+          alpha: 0.82,
+        ),
         decoration: pillNoBorder,
       ),
       outlineButtonTheme: ShadButtonTheme(
@@ -142,23 +147,22 @@ class ZoraTheme {
 
     return base.copyWith(
       iconButtonTheme: IconButtonThemeData(
-        style: IconButton.styleFrom(
-          shape: const CircleBorder(),
-          hoverColor: hoverFill,
-          highlightColor: pressedFill,
-        ).copyWith(
-          overlayColor: overlay,
-          mouseCursor: WidgetStateProperty.resolveWith((states) {
-            return states.contains(WidgetState.disabled)
-                ? SystemMouseCursors.basic
-                : SystemMouseCursors.click;
-          }),
-        ),
+        style:
+            IconButton.styleFrom(
+              shape: const CircleBorder(),
+              hoverColor: hoverFill,
+              highlightColor: pressedFill,
+            ).copyWith(
+              overlayColor: overlay,
+              mouseCursor: WidgetStateProperty.resolveWith((states) {
+                return states.contains(WidgetState.disabled)
+                    ? SystemMouseCursors.basic
+                    : SystemMouseCursors.click;
+              }),
+            ),
       ),
       textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(
-          shape: const StadiumBorder(),
-        ).copyWith(
+        style: TextButton.styleFrom(shape: const StadiumBorder()).copyWith(
           overlayColor: overlay,
           mouseCursor: WidgetStateProperty.resolveWith((states) {
             return states.contains(WidgetState.disabled)
@@ -168,9 +172,7 @@ class ZoraTheme {
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          shape: const StadiumBorder(),
-        ).copyWith(
+        style: OutlinedButton.styleFrom(shape: const StadiumBorder()).copyWith(
           overlayColor: overlay,
           mouseCursor: WidgetStateProperty.resolveWith((states) {
             return states.contains(WidgetState.disabled)
@@ -180,9 +182,7 @@ class ZoraTheme {
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
-        style: ElevatedButton.styleFrom(
-          shape: const StadiumBorder(),
-        ).copyWith(
+        style: ElevatedButton.styleFrom(shape: const StadiumBorder()).copyWith(
           overlayColor: overlay,
           mouseCursor: WidgetStateProperty.resolveWith((states) {
             return states.contains(WidgetState.disabled)
@@ -201,103 +201,89 @@ class ZoraTheme {
       'slate',
       brightness: Brightness.light,
     );
-    final primaryColor = dynamicScheme?.primary ?? blue600;
-    final primaryFgColor = dynamicScheme?.onPrimary ?? Colors.white;
-    final ringColor = dynamicScheme?.primary ?? blue600;
-
-    // Use dynamic Material You surface and background colors if available
-    final bgColor =
-        dynamicScheme?.surfaceContainerLowest ??
-        dynamicScheme?.surface ??
-        slate50;
-    final cardBg =
-        dynamicScheme?.surfaceContainerLow ??
-        dynamicScheme?.surfaceContainerHighest ??
-        Colors.white;
-    final borderColor =
-        dynamicScheme?.outlineVariant ?? dynamicScheme?.outline ?? slate200;
-    final accentBg =
-        dynamicScheme?.secondaryContainer ??
-        dynamicScheme?.primaryContainer ??
-        slate100;
-    final accentFg =
-        dynamicScheme?.onSecondaryContainer ??
-        dynamicScheme?.onPrimaryContainer ??
-        slate900;
-
+    final primary = dynamicScheme?.primary ?? const Color(0xff4b6649);
+    final surface =
+        dynamicScheme?.surfaceContainerLowest ?? const Color(0xfff7f9f5);
+    final card = dynamicScheme?.surfaceContainerLow ?? surface;
+    final foreground = dynamicScheme?.onSurface ?? const Color(0xff1d241c);
+    final mutedForeground =
+        dynamicScheme?.onSurfaceVariant ?? const Color(0xff4e574c);
+    final accent = dynamicScheme?.secondaryContainer ?? const Color(0xffc5d9c0);
     final customScheme = scheme.copyWith(
-      background: bgColor,
-      foreground: dynamicScheme?.onSurface ?? slate900,
-      card: cardBg,
-      cardForeground: dynamicScheme?.onSurface ?? slate900,
-      popover: cardBg,
-      popoverForeground: dynamicScheme?.onSurface ?? slate900,
-      primary: primaryColor,
-      primaryForeground: primaryFgColor,
-      secondary: dynamicScheme?.secondary ?? slate100,
-      secondaryForeground: dynamicScheme?.onSecondary ?? slate900,
-      muted: dynamicScheme?.surfaceContainerHighest ?? slate100,
-      mutedForeground: dynamicScheme?.onSurfaceVariant ?? slate500,
-      accent: accentBg,
-      accentForeground: accentFg,
-      border: borderColor,
-      input: cardBg,
-      ring: ringColor,
+      background: surface,
+      foreground: foreground,
+      card: card,
+      cardForeground: foreground,
+      popover: card,
+      popoverForeground: foreground,
+      primary: primary,
+      primaryForeground: dynamicScheme?.onPrimary ?? Colors.white,
+      secondary: dynamicScheme?.surfaceContainer ?? const Color(0xffeff2eb),
+      secondaryForeground: foreground,
+      muted: dynamicScheme?.surfaceContainerHighest ?? const Color(0xffe6eae1),
+      mutedForeground: mutedForeground,
+      accent: accent,
+      accentForeground: dynamicScheme?.onSecondaryContainer ?? foreground,
+      border: dynamicScheme?.outlineVariant ?? const Color(0xffd5ddd0),
+      input: dynamicScheme?.surfaceContainerHigh ?? const Color(0xffdce2d5),
+      ring: primary,
+      selection: accent,
     );
 
     return _buildShadTheme(
+      brightness: Brightness.light,
       customScheme: customScheme,
       toastShadowAlpha: 0.08,
       toastShadowBlur: 16,
       toastShadowOffsetY: 6,
       textTheme: ShadTextTheme(
-        h1: const TextStyle(
+        h1: TextStyle(
           fontSize: 32,
           fontWeight: FontWeight.bold,
           fontFamily: 'SF Pro Display',
-          color: slate900,
+          color: foreground,
         ),
-        h2: const TextStyle(
+        h2: TextStyle(
           fontSize: 24,
           fontWeight: FontWeight.w600,
           fontFamily: 'SF Pro Display',
-          color: slate900,
+          color: foreground,
         ),
-        h3: const TextStyle(
+        h3: TextStyle(
           fontSize: 20,
           fontWeight: FontWeight.w600,
           fontFamily: 'SF Pro Display',
-          color: slate900,
+          color: foreground,
         ),
-        h4: const TextStyle(
+        h4: TextStyle(
           fontSize: 16,
           fontWeight: FontWeight.w600,
           fontFamily: 'SF Pro Text',
-          color: slate900,
+          color: foreground,
         ),
-        p: const TextStyle(
+        p: TextStyle(
           fontSize: 14,
           fontWeight: FontWeight.normal,
           fontFamily: 'SF Pro Text',
-          color: Color(0xFF334155), // slate-700
+          color: foreground,
         ),
-        large: const TextStyle(
+        large: TextStyle(
           fontSize: 18,
           fontWeight: FontWeight.w600,
           fontFamily: 'SF Pro Display',
-          color: slate900,
+          color: foreground,
         ),
-        small: const TextStyle(
+        small: TextStyle(
           fontSize: 12,
           fontWeight: FontWeight.normal,
           fontFamily: 'SF Pro Text',
-          color: Color(0xFF64748B),
+          color: mutedForeground,
         ),
-        muted: const TextStyle(
+        muted: TextStyle(
           fontSize: 12,
           fontWeight: FontWeight.normal,
           fontFamily: 'SF Pro Text',
-          color: Color(0xFF64748B),
+          color: mutedForeground,
         ),
       ),
     );
@@ -355,6 +341,7 @@ class ZoraTheme {
     );
 
     return _buildShadTheme(
+      brightness: Brightness.dark,
       customScheme: customScheme,
       toastShadowAlpha: 0.35,
       toastShadowBlur: 18,

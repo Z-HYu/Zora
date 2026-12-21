@@ -10,43 +10,24 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 
 /// Compact header chip showing pending approval count.
 class ApprovalsBadge extends StatelessWidget {
   final int count;
   final VoidCallback? onTap;
 
-  const ApprovalsBadge({
-    super.key,
-    required this.count,
-    this.onTap,
-  });
+  const ApprovalsBadge({super.key, required this.count, this.onTap});
 
   @override
   Widget build(BuildContext context) {
     if (count <= 0) return const SizedBox.shrink();
 
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-          decoration: BoxDecoration(
-            color: Colors.amber.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(4),
-            border: Border.all(color: Colors.amber.withValues(alpha: 0.2)),
-          ),
-          child: Text(
-            '$count 个审批挂起',
-            style: const TextStyle(
-              fontSize: 10,
-              color: Colors.amber,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-        ),
-      ),
+    return ZoraBadge(
+      '$count 个审批挂起',
+      tone: ZoraTone.warning,
+      dot: true,
+      onTap: onTap,
     );
   }
 }

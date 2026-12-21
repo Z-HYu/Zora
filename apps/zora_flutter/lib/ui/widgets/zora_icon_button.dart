@@ -16,6 +16,8 @@ class ZoraIconButton extends StatefulWidget {
   final String? tooltip;
   final VoidCallback? onPressed;
   final bool isActive;
+  final bool outlined;
+  final bool onImage;
   final double size;
   final double iconSize;
   final Color? color;
@@ -29,12 +31,27 @@ class ZoraIconButton extends StatefulWidget {
     this.tooltip,
     this.onPressed,
     this.isActive = false,
+    this.outlined = false,
+    this.onImage = false,
     this.size = 32,
     this.iconSize = 16,
     this.color,
     this.activeColor,
     this.hoverColor,
   });
+
+  const ZoraIconButton.retry({
+    Key? key,
+    required VoidCallback? onPressed,
+    String tooltip = '重试',
+  }) : this(
+         key: key,
+         icon: LucideIcons.refreshCcw,
+         tooltip: tooltip,
+         size: 28,
+         iconSize: 14,
+         onPressed: onPressed,
+       );
 
   @override
   State<ZoraIconButton> createState() => _ZoraIconButtonState();
@@ -43,24 +60,37 @@ class ZoraIconButton extends StatefulWidget {
 class _ZoraIconButtonState extends State<ZoraIconButton> {
   bool _hovered = false;
   bool _pressed = false;
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
     final enabled = widget.onPressed != null;
-    final base = widget.hoverColor ?? theme.colorScheme.accent;
+    final base =
+        widget.hoverColor ??
+        (widget.outlined
+            ? theme.colorScheme.secondary
+            : theme.colorScheme.accent);
 
     final Color bg;
     if (!enabled) {
-      bg = base.withValues(alpha: 0);
+      bg = widget.outlined ? theme.colorScheme.card : base.withValues(alpha: 0);
+    } else if (widget.onImage) {
+      bg = Colors.black.withValues(
+        alpha: _pressed
+            ? .92
+            : _hovered || _focused
+            ? .85
+            : .65,
+      );
     } else if (_pressed) {
       bg = base.withValues(alpha: 0.92);
     } else if (widget.isActive) {
       bg = _hovered ? base : base.withValues(alpha: 0.88);
-    } else if (_hovered) {
+    } else if (_hovered || _focused) {
       bg = base.withValues(alpha: 0.65);
     } else {
-      bg = base.withValues(alpha: 0);
+      bg = widget.outlined ? theme.colorScheme.card : base.withValues(alpha: 0);
     }
 
     final Color fg;
@@ -68,9 +98,11 @@ class _ZoraIconButtonState extends State<ZoraIconButton> {
       fg = (widget.color ?? theme.colorScheme.mutedForeground).withValues(
         alpha: 0.45,
       );
+    } else if (widget.onImage) {
+      fg = Colors.white;
     } else if (widget.isActive) {
       fg = widget.activeColor ?? theme.colorScheme.primary;
-    } else if (_hovered) {
+    } else if (_hovered || _focused) {
       fg = theme.colorScheme.foreground;
     } else {
       fg = widget.color ?? theme.colorScheme.mutedForeground;
@@ -83,13 +115,16 @@ class _ZoraIconButtonState extends State<ZoraIconButton> {
       onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
       onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
+        duration: const Duration(milliseconds: 150),
         curve: Curves.easeOut,
         width: widget.size,
         height: widget.size,
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: bg,
+          border: widget.outlined
+              ? Border.all(color: theme.colorScheme.border)
+              : null,
           borderRadius: BorderRadius.circular(999),
         ),
         child: Icon(
@@ -100,21 +135,32 @@ class _ZoraIconButtonState extends State<ZoraIconButton> {
       ),
     );
 
-    final withTooltip =
-        widget.tooltip != null && widget.tooltip!.isNotEmpty
-            ? Tooltip(message: widget.tooltip!, child: core)
-            : core;
+    final withTooltip = widget.tooltip != null && widget.tooltip!.isNotEmpty
+        ? Tooltip(message: widget.tooltip!, child: core)
+        : core;
 
     return MouseRegion(
       cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
       onEnter: enabled ? (_) => setState(() => _hovered = true) : null,
       onExit: enabled
           ? (_) => setState(() {
-                _hovered = false;
-                _pressed = false;
-              })
+              _hovered = false;
+              _pressed = false;
+            })
           : null,
-      child: withTooltip,
+      child: FocusableActionDetector(
+        enabled: enabled,
+        onShowFocusHighlight: (v) => setState(() => _focused = v),
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              widget.onPressed?.call();
+              return null;
+            },
+          ),
+        },
+        child: Semantics(button: true, enabled: enabled, child: withTooltip),
+      ),
     );
   }
 }

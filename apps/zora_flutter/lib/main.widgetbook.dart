@@ -4,6 +4,7 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 import 'ui/widgets/voice_input.dart';
 import 'ui/app_shell.dart';
 import 'theme.dart';
+import 'ui/components/gallery.dart';
 
 void main() {
   runApp(const WidgetbookApp());
@@ -16,6 +17,15 @@ class WidgetbookApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return Widgetbook(
       directories: [
+        WidgetbookComponent(
+          name: 'Zora Sage 基础组件',
+          useCases: [
+            WidgetbookUseCase(
+              name: '交互样例',
+              builder: (_) => const ZoraComponentGallery(),
+            ),
+          ],
+        ),
         WidgetbookFolder(
           name: 'Widgets',
           children: [
@@ -52,8 +62,10 @@ class WidgetbookApp extends StatelessWidget {
       ],
       appBuilder: (context, child) {
         return ShadApp(
-          theme: ZoraTheme.darkTheme,
-          themeMode: ThemeMode.dark,
+          theme: ZoraTheme.lightTheme,
+          darkTheme: ZoraTheme.darkTheme,
+          materialThemeBuilder: ZoraTheme.buildMaterialTheme,
+          themeMode: ThemeMode.light,
           home: child,
         );
       },

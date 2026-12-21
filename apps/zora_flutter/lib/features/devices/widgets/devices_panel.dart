@@ -2,6 +2,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -71,16 +72,26 @@ class _DevicesPanelState extends State<DevicesPanel> {
             padding: const EdgeInsets.only(bottom: 12),
             child: Text(
               _vm.error!,
-              style: TextStyle(color: theme.colorScheme.destructive, fontSize: 12),
+              style: TextStyle(
+                color: theme.colorScheme.destructive,
+                fontSize: 12,
+              ),
             ),
           ),
         _nodeCard(theme, header, muted),
         const SizedBox(height: 16),
-        if (compact) _phonePairForm(theme) else _desktopPairing(theme, header, muted),
+        if (compact)
+          _phonePairForm(theme)
+        else
+          _desktopPairing(theme, header, muted),
         const SizedBox(height: 20),
         Text(
           '已配对设备',
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: header),
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.bold,
+            color: header,
+          ),
         ),
         const SizedBox(height: 8),
         if (_vm.clients.isEmpty)
@@ -127,7 +138,7 @@ class _DevicesPanelState extends State<DevicesPanel> {
               ],
             ),
           ),
-          _pill('在线', Colors.green),
+          const ZoraBadge('在线', tone: ZoraTone.success, dot: true),
         ],
       ),
     );
@@ -152,8 +163,8 @@ class _DevicesPanelState extends State<DevicesPanel> {
             style: TextStyle(fontWeight: FontWeight.bold, color: header),
           ),
           const SizedBox(height: 8),
-          ShadButton(
-            size: ShadButtonSize.sm,
+          ZoraButton(
+            small: true,
             onPressed: _vm.startPairing,
             child: Text(code == null ? '生成配对码' : '刷新配对码'),
           ),
@@ -187,7 +198,8 @@ class _DevicesPanelState extends State<DevicesPanel> {
                         '5 分钟内有效。手机在设置 → 设备里输入这对数字。',
                         style: TextStyle(fontSize: 11, color: muted),
                       ),
-                      TextButton(
+                      ZoraButton(
+                        variant: ZoraButtonVariant.ghost,
                         onPressed: () {
                           Clipboard.setData(ClipboardData(text: code));
                           AppToast.success(context, '已复制配对码');
@@ -221,21 +233,19 @@ class _DevicesPanelState extends State<DevicesPanel> {
         Row(
           children: [
             Expanded(
-              child: ShadInput(
-                controller: _codeController,
-                placeholder: const Text('123456'),
-              ),
+              child: ZoraField(controller: _codeController, hint: '123456'),
             ),
             const SizedBox(width: 8),
-            ShadButton(
-              size: ShadButtonSize.sm,
+            ZoraButton(
+              small: true,
               onPressed: () => _vm.submitCode(_codeController.text),
               child: const Text('配对'),
             ),
           ],
         ),
         if (_vm.isPaired)
-          TextButton(
+          ZoraButton(
+            variant: ZoraButtonVariant.danger,
             onPressed: _vm.forgetPairing,
             child: const Text('解除配对'),
           ),
@@ -284,31 +294,17 @@ class _DevicesPanelState extends State<DevicesPanel> {
               ],
             ),
           ),
-          _pill(online ? '在线' : '离线', online ? Colors.green : muted),
-          IconButton(
+          ZoraBadge(
+            online ? '在线' : '离线',
+            tone: online ? ZoraTone.success : ZoraTone.neutral,
+            dot: true,
+          ),
+          ZoraIconButton(
             tooltip: '撤销配对',
-            icon: Icon(Icons.link_off, size: 16, color: muted),
+            icon: Icons.link_off,
             onPressed: id.isEmpty ? null : () => _vm.revoke(id),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _pill(String label, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: color,
-          fontSize: 10,
-          fontWeight: FontWeight.bold,
-        ),
       ),
     );
   }

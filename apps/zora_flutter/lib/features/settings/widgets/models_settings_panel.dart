@@ -9,7 +9,7 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 
 import '../../../ui/widgets/app_toast.dart';
 import '../settings_view_model.dart';
@@ -167,8 +167,8 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
 
   Map<String, _ProviderPreset> get _activePresets =>
       _formPurpose == 'image_generation'
-          ? _imageProviderPresets
-          : _providerPresets;
+      ? _imageProviderPresets
+      : _providerPresets;
 
   List<String> get _providerOptionKeys {
     if (_formPurpose == 'image_generation') {
@@ -489,7 +489,10 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
       AppToast.info(context, '请填写名称、接口地址与模型 ID。');
       return;
     }
-    if (provider != 'mock' && !isMockImage && apiKey.isEmpty && editing == null) {
+    if (provider != 'mock' &&
+        !isMockImage &&
+        apiKey.isEmpty &&
+        editing == null) {
       AppToast.info(context, '请填写 API Key。');
       return;
     }
@@ -587,7 +590,6 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _buildPurposeSwitcher(
-              palette: palette,
               chatCount: chatList.length,
               imageCount: imageList.length,
             ),
@@ -621,16 +623,10 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
             ],
 
             const SizedBox(height: 24),
-            Divider(
-              height: 1,
-              color: palette.outline.withValues(alpha: 0.7),
-            ),
+            Divider(height: 1, color: palette.outline.withValues(alpha: 0.7)),
             const SizedBox(height: 18),
 
-            Container(
-              key: _formSectionKey,
-              child: _buildFormSection(palette),
-            ),
+            Container(key: _formSectionKey, child: _buildFormSection(palette)),
           ],
         );
 
@@ -704,15 +700,14 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
   }
 
   Widget _buildHeader(SettingsSurfacePalette palette) {
-    final addBtn = _PillPrimaryButton(
-      label: '+ 接入新模型',
-      palette: palette,
+    final addBtn = ZoraButton(
       onPressed: () {
         if (_editingModelId != null) {
           _cancelEdit(keepPurpose: _activePurposeFilter);
         }
         _scrollToForm();
       },
+      child: const Text('+ 接入新模型'),
     );
 
     final titleBlock = Column(
@@ -740,11 +735,7 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
         if (constraints.maxWidth < 460) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              titleBlock,
-              const SizedBox(height: 12),
-              addBtn,
-            ],
+            children: [titleBlock, const SizedBox(height: 12), addBtn],
           );
         }
         return Row(
@@ -760,39 +751,23 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
   }
 
   Widget _buildPurposeSwitcher({
-    required SettingsSurfacePalette palette,
     required int chatCount,
     required int imageCount,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: palette.surfaceLow,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: palette.outline.withValues(alpha: 0.85)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _PurposeSegmentButton(
-            icon: Icons.chat_bubble_outline_rounded,
-            label: '对话模型 ($chatCount)',
-            selected: _activePurposeFilter == 'chat',
-            palette: palette,
-            onTap: () => _selectPurposeFilter('chat'),
-          ),
-          const SizedBox(width: 4),
-          _PurposeSegmentButton(
-            icon: Icons.image_outlined,
-            label: '图片生成 ($imageCount)',
-            selected: _activePurposeFilter == 'image_generation',
-            palette: palette,
-            onTap: () => _selectPurposeFilter('image_generation'),
-          ),
-        ],
-      ),
-    );
-  }
+  }) => Align(
+    alignment: Alignment.centerLeft,
+    child: ZoraSegments<String>(
+      options: {
+        'chat': '对话模型 ($chatCount)',
+        'image_generation': '图片生成 ($imageCount)',
+      },
+      icons: const {
+        'chat': Icons.chat_bubble_outline_rounded,
+        'image_generation': Icons.image_outlined,
+      },
+      value: _activePurposeFilter,
+      onChanged: _selectPurposeFilter,
+    ),
+  );
 
   Widget _buildSpotlightSection({
     required SettingsSurfacePalette palette,
@@ -884,10 +859,10 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
                   ),
                 ),
                 const SizedBox(width: 10),
-                _PillOutlineButton(
-                  label: '去配置',
-                  palette: palette,
+                ZoraButton(
+                  variant: ZoraButtonVariant.outline,
                   onPressed: _scrollToForm,
+                  child: const Text('去配置'),
                 ),
               ],
             ),
@@ -942,9 +917,7 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
               ),
             ),
             child: Text(
-              hasActive
-                  ? '暂无其他备选模型，可在下方继续接入新端点。'
-                  : '当前列表为空，请在下方注册新模型。',
+              hasActive ? '暂无其他备选模型，可在下方继续接入新端点。' : '当前列表为空，请在下方注册新模型。',
               style: TextStyle(fontSize: 12, color: palette.mutedForeground),
             ),
           )
@@ -1011,10 +984,10 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
               ),
             ),
             if (isEditing)
-              _PillGhostButton(
-                label: '取消编辑',
-                palette: palette,
+              ZoraButton(
+                variant: ZoraButtonVariant.ghost,
                 onPressed: () => _cancelEdit(),
+                child: const Text('取消编辑'),
               )
             else
               Flexible(
@@ -1056,16 +1029,16 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  _SelectablePillChip(
+                  ZoraFilterChip(
                     label: '对话模型 (Chat)',
                     selected: _formPurpose == 'chat',
-                    palette: palette,
+
                     onTap: () => _selectFormPurpose('chat'),
                   ),
-                  _SelectablePillChip(
+                  ZoraFilterChip(
                     label: '图片生成 (Image)',
                     selected: _formPurpose == 'image_generation',
-                    palette: palette,
+
                     onTap: () => _selectFormPurpose('image_generation'),
                   ),
                 ],
@@ -1113,9 +1086,7 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
                   final apiKeyField = _FormFieldBlock(
                     label: '访问密钥 (API Key)',
                     controller: _apiKeyController,
-                    hintText: isEditing
-                        ? '留空保持原密钥'
-                        : 'sk-••••••••••••',
+                    hintText: isEditing ? '留空保持原密钥' : 'sk-••••••••••••',
                     palette: palette,
                     mono: true,
                     obscureText: true,
@@ -1178,45 +1149,13 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
 
               if (_formPurpose == 'image_generation') ...[
                 const SizedBox(height: 12),
-                MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {
-                      setState(
-                        () => _generateSampleImage = !_generateSampleImage,
-                      );
-                      widget.viewModel.invalidateProbe(keepParameters: true);
-                    },
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 24,
-                          height: 24,
-                          child: Checkbox(
-                            value: _generateSampleImage,
-                            activeColor: palette.primary,
-                            onChanged: (v) {
-                              setState(() => _generateSampleImage = v == true);
-                              widget.viewModel.invalidateProbe(
-                                keepParameters: true,
-                              );
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            '测试时生成一张样例图验证（可能产生生图计费，默认仅检查鉴权）',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: palette.mutedForeground,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                ZoraCheckbox(
+                  value: _generateSampleImage,
+                  label: '测试时生成一张样例图验证（可能产生生图计费，默认仅检查鉴权）',
+                  onChanged: (value) {
+                    setState(() => _generateSampleImage = value);
+                    widget.viewModel.invalidateProbe(keepParameters: true);
+                  },
                 ),
               ],
 
@@ -1224,27 +1163,30 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
               LayoutBuilder(
                 builder: (context, constraints) {
                   final statusWidget = vm.testMessage != null
-                      ? _TestStatusBanner(
-                          message: vm.testMessage!,
-                          passed: vm.testPassed,
-                          testing: vm.isTesting,
-                          palette: palette,
+                      ? ZoraAlert(
+                          vm.testMessage!,
+                          tone: vm.isTesting
+                              ? ZoraTone.info
+                              : vm.testPassed
+                              ? ZoraTone.success
+                              : ZoraTone.danger,
                         )
                       : null;
 
                   final actionButtons = Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      _PillGhostButton(
-                        label: vm.isTesting ? '测试中…' : '测试连通性',
-                        palette: palette,
+                      ZoraButton(
+                        variant: ZoraButtonVariant.ghost,
+                        loading: vm.isTesting,
                         onPressed: vm.isTesting ? null : _testModel,
+                        child: Text(vm.isTesting ? '测试中…' : '测试连通性'),
                       ),
                       const SizedBox(width: 8),
-                      _PillPrimaryButton(
-                        label: isEditing ? '保存修改' : '保存并接入',
-                        palette: palette,
+                      ZoraButton(
+                        variant: ZoraButtonVariant.primary,
                         onPressed: vm.canSaveModel ? _submitModel : null,
+                        child: Text(isEditing ? '保存修改' : '保存并接入'),
                       ),
                     ],
                   );
@@ -1359,42 +1301,8 @@ class _ActiveModelSpotlightCard extends StatelessWidget {
                         color: palette.foreground,
                       ),
                     ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: palette.primary,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        '使用中',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w500,
-                          color: palette.primaryForeground,
-                        ),
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: palette.surface,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        protocol,
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w500,
-                          color: palette.mutedForeground,
-                        ),
-                      ),
-                    ),
+                    const ZoraBadge('使用中', tone: ZoraTone.success, dot: true),
+                    ZoraBadge(protocol),
                   ],
                 ),
                 const SizedBox(height: 5),
@@ -1417,27 +1325,23 @@ class _ActiveModelSpotlightCard extends StatelessWidget {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                _CircleIconButton(
+                ZoraIconButton(
                   icon: Icons.edit_outlined,
                   tooltip: '编辑配置',
                   size: 36,
                   iconSize: 16,
-                  baseFill: palette.surface,
-                  hoverFill: palette.surfaceContainer,
-                  borderColor: palette.outline,
-                  iconColor: palette.foreground,
-                  onTap: onEdit,
+                  outlined: true,
+                  onPressed: onEdit,
                 ),
                 const SizedBox(width: 6),
-                _CircleIconButton(
+                ZoraIconButton(
                   icon: Icons.delete_outline_rounded,
                   tooltip: '删除',
                   size: 36,
                   iconSize: 16,
-                  baseFill: palette.errorContainer.withValues(alpha: 0),
-                  hoverFill: palette.errorContainer,
-                  iconColor: palette.destructive,
-                  onTap: onDelete,
+                  hoverColor: palette.errorContainer,
+                  color: palette.destructive,
+                  onPressed: onDelete,
                 ),
               ],
             ),
@@ -1536,24 +1440,7 @@ class _StandbyModelRowState extends State<_StandbyModelRow> {
                           color: palette.foreground,
                         ),
                       ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: palette.surfaceVariant,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          widget.protocol,
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w500,
-                            color: palette.mutedForeground,
-                          ),
-                        ),
-                      ),
+                      ZoraBadge(widget.protocol),
                     ],
                   ),
                   const SizedBox(height: 3),
@@ -1576,173 +1463,35 @@ class _StandbyModelRowState extends State<_StandbyModelRow> {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                _PillOutlineButton(
-                  label: '启用',
-                  palette: palette,
-                  hoverFill: palette.primaryContainer,
+                ZoraButton(
+                  small: true,
+                  variant: ZoraButtonVariant.outline,
                   onPressed: widget.onActivate,
+                  child: const Text('启用'),
                 ),
                 if (!isMock) ...[
                   const SizedBox(width: 6),
-                  _CircleIconButton(
+                  ZoraIconButton(
                     icon: Icons.edit_outlined,
                     tooltip: '编辑',
                     size: 32,
                     iconSize: 15,
-                    baseFill: palette.surfaceVariant.withValues(alpha: 0),
-                    hoverFill: palette.surfaceVariant,
-                    iconColor: palette.mutedForeground,
-                    onTap: widget.onEdit,
+                    onPressed: widget.onEdit,
                   ),
                   const SizedBox(width: 2),
-                  _CircleIconButton(
+                  ZoraIconButton(
                     icon: Icons.delete_outline_rounded,
                     tooltip: '删除',
                     size: 32,
                     iconSize: 15,
-                    baseFill: palette.errorContainer.withValues(alpha: 0),
-                    hoverFill: palette.errorContainer,
-                    iconColor: palette.destructive,
-                    onTap: widget.onDelete,
+                    hoverColor: palette.errorContainer,
+                    color: palette.destructive,
+                    onPressed: widget.onDelete,
                   ),
                 ],
               ],
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PurposeSegmentButton extends StatefulWidget {
-  final IconData icon;
-  final String label;
-  final bool selected;
-  final SettingsSurfacePalette palette;
-  final VoidCallback onTap;
-
-  const _PurposeSegmentButton({
-    required this.icon,
-    required this.label,
-    required this.selected,
-    required this.palette,
-    required this.onTap,
-  });
-
-  @override
-  State<_PurposeSegmentButton> createState() => _PurposeSegmentButtonState();
-}
-
-class _PurposeSegmentButtonState extends State<_PurposeSegmentButton> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = widget.palette;
-    final bg = widget.selected
-        ? p.primaryContainer
-        : _hovered
-        ? p.surfaceContainer
-        : p.surfaceContainer.withValues(alpha: 0);
-
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          curve: Curves.easeOut,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(999),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                widget.icon,
-                size: 14,
-                color: widget.selected ? p.primary : p.mutedForeground,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                widget.label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: widget.selected
-                      ? FontWeight.w600
-                      : FontWeight.w500,
-                  color: widget.selected ? p.foreground : p.mutedForeground,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SelectablePillChip extends StatefulWidget {
-  final String label;
-  final bool selected;
-  final SettingsSurfacePalette palette;
-  final VoidCallback onTap;
-
-  const _SelectablePillChip({
-    required this.label,
-    required this.selected,
-    required this.palette,
-    required this.onTap,
-  });
-
-  @override
-  State<_SelectablePillChip> createState() => _SelectablePillChipState();
-}
-
-class _SelectablePillChipState extends State<_SelectablePillChip> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = widget.palette;
-    final bg = widget.selected
-        ? p.primaryContainer
-        : _hovered
-        ? p.surfaceContainer
-        : p.surface;
-
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          curve: Curves.easeOut,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-              color: widget.selected
-                  ? p.primary.withValues(alpha: 0.35)
-                  : p.outline,
-            ),
-          ),
-          child: Text(
-            widget.label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: widget.selected ? FontWeight.w500 : FontWeight.w400,
-              color: widget.selected ? p.foreground : p.mutedForeground,
-            ),
-          ),
         ),
       ),
     );
@@ -1785,53 +1534,12 @@ class _ProviderSelectBlock extends StatelessWidget {
           cursor: SystemMouseCursors.click,
           child: SizedBox(
             width: double.infinity,
-            child: ShadSelect<String>(
-              key: ValueKey(selectKeySeed),
-              placeholder: Text(
-                '选择服务商',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: palette.mutedForeground.withValues(alpha: 0.7),
-                ),
-              ),
-              initialValue: selectedValue,
-              minWidth: 200,
-              maxHeight: 280,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-              decoration: ShadDecoration(
-                color: palette.surface,
-                border: ShadBorder.all(
-                  color: palette.outline,
-                  width: 1,
-                  radius: BorderRadius.circular(12),
-                ),
-                focusedBorder: ShadBorder.all(
-                  color: palette.primary,
-                  width: 1.4,
-                  radius: BorderRadius.circular(12),
-                ),
-              ),
-              trailing: Icon(
-                Icons.keyboard_arrow_down_rounded,
-                size: 16,
-                color: palette.mutedForeground,
-              ),
-              options: [
-                for (final key in optionKeys)
-                  ShadOption<String>(
-                    value: key,
-                    child: Text(
-                      labelForKey(key),
-                      style: TextStyle(fontSize: 12, color: palette.foreground),
-                    ),
-                  ),
-              ],
-              selectedOptionBuilder: (context, value) => Text(
-                labelForKey(value),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12, color: palette.foreground),
-              ),
+            child: ZoraSelect<String>(
+              inputKey: ValueKey(selectKeySeed),
+              options: optionKeys,
+              value: selectedValue,
+              placeholder: '选择服务商',
+              label: labelForKey,
               onChanged: onChanged,
             ),
           ),
@@ -1872,342 +1580,13 @@ class _FormFieldBlock extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 5),
-        TextField(
+        ZoraField(
           controller: controller,
           obscureText: obscureText,
-          style: TextStyle(
-            fontSize: 12,
-            color: palette.foreground,
-            fontFamily: mono ? 'JetBrains Mono' : null,
-            fontFamilyFallback: mono
-                ? _ModelsSettingsPanelState._monoFallback
-                : null,
-          ),
-          decoration: InputDecoration(
-            hintText: hintText,
-            hintStyle: TextStyle(
-              fontSize: 12,
-              color: palette.mutedForeground.withValues(alpha: 0.6),
-              fontFamily: mono ? 'JetBrains Mono' : null,
-              fontFamilyFallback: mono
-                  ? _ModelsSettingsPanelState._monoFallback
-                  : null,
-            ),
-            filled: true,
-            fillColor: palette.surface,
-            isDense: true,
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 12,
-              vertical: 10,
-            ),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: palette.outline),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: palette.outline),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: palette.primary, width: 1.4),
-            ),
-          ),
+          hint: hintText,
+          mono: mono,
         ),
       ],
-    );
-  }
-}
-
-class _TestStatusBanner extends StatelessWidget {
-  final String message;
-  final bool passed;
-  final bool testing;
-  final SettingsSurfacePalette palette;
-
-  const _TestStatusBanner({
-    required this.message,
-    required this.passed,
-    required this.testing,
-    required this.palette,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final Color color;
-    final IconData icon;
-    if (testing) {
-      color = palette.mutedForeground;
-      icon = Icons.sync_rounded;
-    } else if (passed) {
-      color = const Color(0xFF10B981);
-      icon = Icons.check_circle_outline_rounded;
-    } else {
-      color = palette.destructive;
-      icon = Icons.error_outline_rounded;
-    }
-
-    return Row(
-      children: [
-        Icon(icon, size: 15, color: color),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(
-            message,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 12, color: color),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _PillPrimaryButton extends StatefulWidget {
-  final String label;
-  final SettingsSurfacePalette palette;
-  final VoidCallback? onPressed;
-
-  const _PillPrimaryButton({
-    required this.label,
-    required this.palette,
-    required this.onPressed,
-  });
-
-  @override
-  State<_PillPrimaryButton> createState() => _PillPrimaryButtonState();
-}
-
-class _PillPrimaryButtonState extends State<_PillPrimaryButton> {
-  bool _hovered = false;
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = widget.palette;
-    final enabled = widget.onPressed != null;
-    final base = p.primary;
-    final bg = !enabled
-        ? base.withValues(alpha: 0.45)
-        : _pressed
-        ? Color.alphaBlend(Colors.black.withValues(alpha: 0.16), base)
-        : _hovered
-        ? Color.alphaBlend(Colors.black.withValues(alpha: 0.1), base)
-        : base;
-
-    return MouseRegion(
-      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-      onEnter: enabled ? (_) => setState(() => _hovered = true) : null,
-      onExit: enabled
-          ? (_) => setState(() {
-                _hovered = false;
-                _pressed = false;
-              })
-          : null,
-      child: GestureDetector(
-        onTap: widget.onPressed,
-        onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
-        onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
-        onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          curve: Curves.easeOut,
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(999),
-          ),
-          child: Text(
-            widget.label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color: enabled
-                  ? p.primaryForeground
-                  : p.primaryForeground.withValues(alpha: 0.8),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PillOutlineButton extends StatefulWidget {
-  final String label;
-  final SettingsSurfacePalette palette;
-  final Color? hoverFill;
-  final VoidCallback? onPressed;
-
-  const _PillOutlineButton({
-    required this.label,
-    required this.palette,
-    this.hoverFill,
-    required this.onPressed,
-  });
-
-  @override
-  State<_PillOutlineButton> createState() => _PillOutlineButtonState();
-}
-
-class _PillOutlineButtonState extends State<_PillOutlineButton> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = widget.palette;
-    final hoverColor = widget.hoverFill ?? p.surfaceContainer;
-    final bg = _hovered ? hoverColor : p.surface;
-
-    return MouseRegion(
-      cursor: widget.onPressed != null
-          ? SystemMouseCursors.click
-          : SystemMouseCursors.basic,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onPressed,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          curve: Curves.easeOut,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: p.outline),
-          ),
-          child: Text(
-            widget.label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color: p.foreground,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PillGhostButton extends StatefulWidget {
-  final String label;
-  final SettingsSurfacePalette palette;
-  final VoidCallback? onPressed;
-
-  const _PillGhostButton({
-    required this.label,
-    required this.palette,
-    required this.onPressed,
-  });
-
-  @override
-  State<_PillGhostButton> createState() => _PillGhostButtonState();
-}
-
-class _PillGhostButtonState extends State<_PillGhostButton> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = widget.palette;
-    final enabled = widget.onPressed != null;
-    final bg = enabled && _hovered
-        ? p.surfaceContainer
-        : p.surfaceContainer.withValues(alpha: 0);
-
-    return MouseRegion(
-      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-      onEnter: enabled ? (_) => setState(() => _hovered = true) : null,
-      onExit: enabled ? (_) => setState(() => _hovered = false) : null,
-      child: GestureDetector(
-        onTap: widget.onPressed,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          curve: Curves.easeOut,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(999),
-          ),
-          child: Text(
-            widget.label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color: enabled
-                  ? p.mutedForeground
-                  : p.mutedForeground.withValues(alpha: 0.45),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CircleIconButton extends StatefulWidget {
-  final IconData icon;
-  final String tooltip;
-  final double size;
-  final double iconSize;
-  final Color baseFill;
-  final Color hoverFill;
-  final Color? borderColor;
-  final Color iconColor;
-  final VoidCallback onTap;
-
-  const _CircleIconButton({
-    required this.icon,
-    required this.tooltip,
-    required this.size,
-    required this.iconSize,
-    required this.baseFill,
-    required this.hoverFill,
-    this.borderColor,
-    required this.iconColor,
-    required this.onTap,
-  });
-
-  @override
-  State<_CircleIconButton> createState() => _CircleIconButtonState();
-}
-
-class _CircleIconButtonState extends State<_CircleIconButton> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final core = GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: widget.onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
-        curve: Curves.easeOut,
-        width: widget.size,
-        height: widget.size,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: _hovered ? widget.hoverFill : widget.baseFill,
-          borderRadius: BorderRadius.circular(999),
-          border: widget.borderColor != null
-              ? Border.all(color: widget.borderColor!)
-              : null,
-        ),
-        child: Icon(
-          widget.icon,
-          size: widget.iconSize,
-          color: widget.iconColor,
-        ),
-      ),
-    );
-
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: Tooltip(message: widget.tooltip, child: core),
     );
   }
 }
