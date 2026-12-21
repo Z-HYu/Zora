@@ -12,6 +12,16 @@ typedef WebWorkspace = ({
   String html,
 });
 
+/// One native channel per trusted page. The app supplies the policy and SDK.
+typedef WebReply = Future<void> Function(Map<String, Object?> message);
+typedef WebBridgeFactory =
+    WebMessageBridge Function(WebWorkspace workspace, WebReply reply);
+
+abstract interface class WebMessageBridge {
+  void receive(String message);
+  void dispose();
+}
+
 /// A null checkpoint vetoes release. An empty string means no state to restore.
 abstract interface class WebHostInstance {
   set onTerminated(VoidCallback? callback);
@@ -37,8 +47,8 @@ class WebHostRepository {
   }
 }
 
-/// This adapter has no Agent bridge, network API or file capabilities exposed
-/// by the host. CSP is defense in depth, not isolation for untrusted scripts.
+/// No channel is registered unless the host explicitly binds a trusted page.
+/// CSP is defense in depth, not isolation for untrusted scripts.
 class LocalWebView implements WebHostInstance {
   LocalWebView(this.controller);
   final WebViewController controller;
@@ -46,6 +56,24 @@ class LocalWebView implements WebHostInstance {
   VoidCallback? onTerminated;
   Completer<void>? _pending;
   bool _disposed = false;
+  WebMessageBridge? _bridge;
+
+  void bind(WebWorkspace workspace, WebBridgeFactory factory) {
+    if (_disposed || _bridge != null) throw StateError('Invalid binding');
+    _bridge = factory(workspace, (message) async {
+      if (_disposed || _bridge == null) return;
+      // JSON remains data, including quotes, line breaks and __proto__ keys.
+      final data = jsonEncode(jsonEncode(message));
+      await controller.runJavaScript(
+        'window.__zoraReceive(JSON.parse($data));',
+      );
+    });
+  }
+
+  void _revokeBridge() {
+    _bridge?.dispose();
+    _bridge = null;
+  }
 
   static const _header = '''<!doctype html><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
@@ -58,10 +86,28 @@ class LocalWebView implements WebHostInstance {
     try {
       await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
       if (_disposed) return;
+      final bridged = _bridge != null;
+      if (bridged) {
+        await controller.addJavaScriptChannel(
+          'ZoraBridge',
+          onMessageReceived: (message) => _bridge?.receive(message.message),
+        );
+        if (_disposed) return;
+      }
+      var started = false;
       await controller.setNavigationDelegate(
         NavigationDelegate(
+          onPageStarted: (_) {
+            // A native reload must never inherit the previous page's grant.
+            if (bridged && (started || done.isCompleted)) {
+              _revokeBridge();
+              onTerminated?.call();
+            }
+            started = true;
+          },
           onNavigationRequest: (request) =>
-              request.isMainFrame &&
+              (!bridged || !done.isCompleted) &&
+                  request.isMainFrame &&
                   (request.url == 'about:blank' ||
                       (defaultTargetPlatform == TargetPlatform.android &&
                           request.url.startsWith('data:text/html')))
@@ -132,6 +178,7 @@ class LocalWebView implements WebHostInstance {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _revokeBridge();
     onTerminated = null;
     final pending = _pending;
     if (pending != null && !pending.isCompleted) pending.complete();

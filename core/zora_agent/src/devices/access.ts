@@ -47,7 +47,7 @@ export function authorizeWsCommand(
   if (PUBLIC_COMMANDS.has(type)) return { ok: true };
   if (isLocalAdmin(ws)) return { ok: true };
   if (livePairedIdentity(ws)) {
-    if (LOCAL_ADMIN_ONLY.has(type) || (type.startsWith("skill.") && type !== "skill.list")) {
+    if (LOCAL_ADMIN_ONLY.has(type) || type.startsWith("plugin.") || (type.startsWith("skill.") && type !== "skill.list")) {
       return {
         ok: false,
         error:

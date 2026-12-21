@@ -62,6 +62,7 @@ test: test-agent test-dart
 test-agent: check-agent-env
 	@echo "Running Bun/TypeScript agent tests..."
 	cd $(AGENT_ROOT) && $(BUN) test
+	$(BUN) test packages/plugin-sdk
 
 test-rust: check-env
 	@echo "Running Rust core unit tests..."

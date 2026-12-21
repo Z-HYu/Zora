@@ -44,6 +44,7 @@ import {
 } from "./devices";
 import { handleSecurityCommand, redactValue } from "./security";
 import { handleMemoryCommand } from "./memory";
+import { createPluginHostKey, PluginGateway } from "./plugins/gateway";
 
 const port = getListenPort();
 const hostname = getListenHostname();
@@ -145,6 +146,7 @@ if (import.meta.main) {
     }
   })();
 
+  const plugins = new PluginGateway(createPluginHostKey());
   const server = Bun.serve<{ browser: boolean }>({
     port,
     hostname,
@@ -193,7 +195,12 @@ if (import.meta.main) {
             return;
           }
 
-          void handleCommand(ws, result.data);
+          // Plugin traffic has its own authorization and unicast responses.
+          if (result.data.type.startsWith("plugin.")) {
+            plugins.handle(ws, result.data);
+          } else {
+            void handleCommand(ws, result.data);
+          }
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : "Unknown error";
           logger.error("ws", "Error processing websocket message", { error: message });
@@ -210,6 +217,7 @@ if (import.meta.main) {
       },
       close(ws, code) {
         allSockets.delete(ws);
+        plugins.close(ws);
         skillRegistry.discard(ws);
         noteSocketClose(ws);
         for (const [runId, set] of runSockets) {

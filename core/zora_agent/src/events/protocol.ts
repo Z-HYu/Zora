@@ -33,6 +33,7 @@ export const PrivacyModeSchema = z.enum(["local_only", "allow_lan", "allow_cloud
 export type PrivacyMode = z.infer<typeof PrivacyModeSchema>;
 
 export const ZoraEventTypeSchema = z.enum([
+  "plugin.reply", "plugin.stream",
   // Run lifecycle
   "run.started",
   "run.status_changed",
@@ -144,6 +145,7 @@ export const ZoraEventSchema = z.object({
 export type ZoraEvent = z.infer<typeof ZoraEventSchema>;
 
 export const ZoraCommandTypeSchema = z.enum([
+  "plugin.open", "plugin.start", "plugin.cancel",
   "run.create",
   "run.list",
   "run.delete",

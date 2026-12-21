@@ -31,6 +31,11 @@ dependencies:
   flutter:
     sdk: flutter
 
+  zora_web_host:
+    path: packages/zora_web_host
+  zora_plugin_sdk:
+    path: ../../packages/plugin-sdk
+
   flutter_rust_bridge: 2.12.0
   cupertino_icons: ^1.0.8
   mix: any
@@ -45,6 +50,7 @@ dependencies:
   pasteboard: ^0.6.2
   shared_preferences: ^2.5.5
   qr_flutter: ^4.1.0
+  uuid: ^4.5.3
   crypto: ^3.0.8
   cryptography: ^2.7.0
 
@@ -71,6 +77,8 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+  assets:
+    - assets/plugins/translation.html
 
   # To add assets to your application, add an assets section, like this:
   # assets:

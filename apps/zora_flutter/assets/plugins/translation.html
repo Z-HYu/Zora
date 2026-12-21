@@ -1,0 +1,161 @@
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #fafbf9; --card: white; --text: #19251e; --muted: #58695e;
+    --line: #dce5df; --accent: #1e6244; --tint: #e7f3ea; --on: white; --error: #ae382d;
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+    color: var(--text); background: var(--bg);
+  }
+  @media(prefers-color-scheme: dark) {
+    :root { --bg:#151a17; --card:#1d2520; --text:#edf4f0; --muted:#a0b4a8;
+      --line:#36483d; --accent:#a4dfba; --on:#143822; --tint:#243e30; --error:#ffb2ab }
+  }
+  * { box-sizing: border-box }
+  body { margin:0 }
+  main { max-width:1320px; min-height:100vh; margin:auto; padding:clamp(18px,4vw,56px);
+    display:flex; flex-direction:column; gap:20px }
+  section { flex:1; display:grid; grid-template-columns:1fr 1fr; gap:16px }
+  article { min-width:0; display:flex; flex-direction:column; background:var(--card);
+    border:1px solid var(--line); border-radius:20px; padding:18px 22px }
+  header, footer { display:flex; gap:12px; align-items:center; justify-content:space-between }
+  header { min-height:46px; padding-bottom:12px; border-bottom:1px solid var(--line); font-weight:600 }
+  textarea { flex:1; width:100%; resize:none; border:none; padding:18px 0; background:none;
+    color:inherit; font-family:inherit; font-size:17px; line-height:1.75; min-height:180px }
+  textarea:focus { outline:none }
+  article:focus-within { border-color:var(--accent) }
+  textarea::placeholder { color:var(--muted); opacity:.75 }
+  #result { background:var(--tint) }
+  select, button { border:1px solid var(--line); border-radius:10px; background:var(--card);
+    color:inherit; font:inherit; font-weight:500; padding:6px 14px; cursor:pointer }
+  button:disabled { opacity:.5; cursor:default }
+  #translate { border:none; background:var(--accent); color:var(--on); font-weight:600;
+    font-size:15px; min-width:128px; padding:12px 24px }
+  #translate:enabled:hover { filter:brightness(1.1) }
+  small, output { font-size:13px; color:var(--muted) }
+  #status[data-error=true] { color:var(--error) }
+  @media (max-width:680px) { section { grid-template-columns:1fr } textarea { min-height:120px }
+    main { gap:12px } article { padding:14px 16px } }
+</style>
+<main lang="zh-CN">
+  <section>
+    <article>
+      <header><label for="source">原文</label><small>自动识别语言</small></header>
+      <textarea id="source" maxlength="12000" placeholder="输入或粘贴要翻译的文字" spellcheck="false"></textarea>
+      <footer><small id="count">0 / 12000</small><button id="clear" disabled>清空</button></footer>
+    </article>
+    <article id="result">
+      <header>
+        <label for="target">译文</label>
+        <select id="target" aria-label="目标语言">
+          <option>中文</option><option>英语</option><option>日语</option><option>韩语</option>
+          <option>法语</option><option>德语</option><option>西班牙语</option>
+        </select>
+      </header>
+      <textarea id="output" readonly aria-label="译文" placeholder="译文会显示在这里"></textarea>
+      <footer><small id="model">Zora · 当前聊天模型</small><button id="copy" disabled>复制译文</button></footer>
+    </article>
+  </section>
+  <footer>
+    <output id="status" aria-live="polite">正在连接插件…</output>
+    <button id="translate" disabled>翻译</button>
+  </footer>
+</main>
+<script>
+(() => {
+  const el = id => document.getElementById(id);
+  const source = el("source"), target = el("target"), output = el("output"), button = el("translate");
+  let ready = false, busy = false, taskId = null;
+  const errors = {
+    MODEL_UNAVAILABLE: "请在系统设置中启用真实的聊天模型后重试。",
+    HOST_DISCONNECTED: "未连接本机 Zora，请检查连接后重试。",
+    CAPABILITY_DENIED: "无法验证本机插件权限，请重启或更新 Zora。",
+    PRIVACY_DENIED: "隐私设置不允许调用当前模型。",
+    SECURITY_STOPPED: "Zora 已暂停执行，请在安全面板恢复。",
+    INVALID_INPUT: "请检查原文长度和目标语言。",
+    QUOTA_EXCEEDED: "请求过于频繁，请稍后重试。",
+    STREAM_INTERRUPTED: "译文传输中断，请重试。",
+    TIMEOUT: "请求超时，请检查本机 Agent 版本与模型连接。"
+  };
+  function status(value, error = false) {
+    el("status").textContent = value;
+    el("status").dataset.error = String(error);
+  }
+  function refresh() {
+    el("count").textContent = source.value.length + " / 12000";
+    el("clear").disabled = busy || !source.value;
+    el("copy").disabled = !output.value;
+    source.readOnly = busy;
+    target.disabled = busy;
+    button.textContent = busy ? "停止" : "翻译";
+    button.disabled = !ready || (busy ? !taskId : !source.value.trim());
+  }
+  function finish(message, error) {
+    busy = false;
+    taskId = null;
+    status(message, error);
+    refresh();
+  }
+  function failed({code}) {
+    finish(errors[code] || "翻译失败，请检查模型配置后重试。", true);
+  }
+  function edited() {
+    if (busy) return;
+    output.value = "";
+    if (ready) status("⌘ / Ctrl + Enter 翻译");
+    refresh();
+  }
+  source.oninput = target.onchange = edited;
+  el("clear").onclick = () => { source.value = ""; edited(); source.focus(); };
+  el("copy").onclick = () => {
+    output.focus();
+    output.select();
+    status(document.execCommand("copy") ? "已复制译文" : "已选中译文，请使用系统复制快捷键。");
+  };
+  source.onkeydown = e => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !busy && !e.isComposing) button.click();
+  };
+  button.onclick = async () => {
+    if (busy) {
+      button.disabled = true;
+      const id = taskId;
+      try { await zora.agent.cancel(id); }
+      catch { if (taskId === id) { status("停止失败，请重试。", true); refresh(); } }
+      return;
+    }
+    busy = true;
+    output.value = "";
+    status("正在翻译…");
+    refresh();
+    try {
+      const task = await zora.agent.startTask({
+        actionId: "translation.translate_selection",
+        input: {text: source.value, target_language: target.value}
+      });
+      taskId = task.taskId;
+      refresh();
+    } catch (e) { failed(e); }
+  };
+  zora.agent.subscribe(event => {
+    if (taskId !== event.taskId) return;
+    switch (event.type) {
+      case "agent.delta":
+        output.value += event.text;
+        output.scrollTop = output.scrollHeight;
+        el("copy").disabled = false;
+        break;
+      case "agent.completed": finish("翻译完成"); break;
+      case "agent.cancelled": finish("已停止，已保留收到的译文。"); break;
+      case "agent.failed": failed(event); break;
+    }
+  });
+  window.zoraView = {
+    canRelease: () => !busy,
+    save: () => ({text:source.value, target:target.value, output:output.value}),
+    restore(view) {
+      if (!view) return;
+      source.value = view.text; target.value = view.target; output.value = view.output; refresh();
+    }
+  };
+  zora.ready.then(() => { ready = true; status("⌘ / Ctrl + Enter 翻译"); refresh(); }).catch(failed);
+})();
+</script>

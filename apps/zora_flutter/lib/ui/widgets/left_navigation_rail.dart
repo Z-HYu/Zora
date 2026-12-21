@@ -22,6 +22,7 @@ class LeftNavigationRail extends StatelessWidget {
   final VoidCallback onHomeTap;
   final VoidCallback onSkillsTap;
   final VoidCallback onSettingsTap;
+  final VoidCallback? onTranslationTap;
 
   const LeftNavigationRail({
     super.key,
@@ -31,6 +32,7 @@ class LeftNavigationRail extends StatelessWidget {
     required this.onHomeTap,
     required this.onSkillsTap,
     required this.onSettingsTap,
+    this.onTranslationTap,
   });
 
   @override
@@ -83,6 +85,17 @@ class LeftNavigationRail extends StatelessWidget {
             onTap: onSkillsTap,
           ),
 
+          if (onTranslationTap case final open?) ...[
+            const SizedBox(height: 10),
+            _buildRailItem(
+              context: context,
+              icon: Icons.translate_rounded,
+              activeIcon: Icons.translate_rounded,
+              isActive: false,
+              tooltip: '翻译',
+              onTap: open,
+            ),
+          ],
           const Spacer(),
 
           _buildRailItem(

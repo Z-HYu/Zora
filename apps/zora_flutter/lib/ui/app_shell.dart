@@ -28,6 +28,7 @@ import '../features/settings/settings_page.dart';
 import '../features/settings/widgets/settings_surfaces.dart';
 import '../features/skills/skill_models.dart';
 import '../features/skills/skills_page.dart';
+import '../features/translation/translation_page.dart';
 import 'compact_chrome.dart';
 import 'shell_layout.dart';
 import 'widgets/left_navigation_rail.dart';
@@ -254,6 +255,9 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
                   isSkillsActive: _isSkillsOpen,
                   isSettingsActive: _isSettingsOpen,
                   onHomeTap: _goHome,
+                  onTranslationTap: TranslationPage.supported
+                      ? () => TranslationPage.open(context)
+                      : null,
                   onSkillsTap: _goSkills,
                   onSettingsTap: _showSettingsDialog,
                 ),

@@ -63,6 +63,8 @@ Tool Schema:
 
 ## 3. 架构位置
 
+macOS 内置翻译插件已接入[受限 SDK](../packages/plugin-sdk/README.md)。Flutter 通过现有本机 WebSocket 发送 `plugin.open`、`plugin.start`、`plugin.cancel`。Bun 仅向原连接发送 `plugin.reply`（按 `payload.command_id` 关联）和 `plugin.stream`（按 `payload.task_id` 与 `seq` 排序）。临时翻译任务不创建 run，也不写入聊天回放。断线或事件缺失时报告中断，用户可以重新发起。
+
 工作区扩展见 [任务工作区插件方案](workspace-plugins.md#84-command-和-event)：增加 workspace/document/job 事件，文档操作采用 revision 与幂等 ID，手工编辑使用独立 workspace stream。本文原有 run stream 保留；禁止将文档更新编码成 message.delta，或为每次编辑伪造 run。
 
 ```text

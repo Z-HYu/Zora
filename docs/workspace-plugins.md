@@ -1,10 +1,12 @@
 # Zora 可插拔工作区与 UI 插件完整方案
 
-日期：2026-11-24
+更新于 2026-12-19
 
-版本：v0.3，对话开发与实时预览版
+版本 v0.4 · 本机插件通信与权限隔离
 
-状态：设计方案，供后续 agent 分阶段实现；本文件不表示已有插件运行时
+本文是分阶段设计。macOS 已接入[可信内置翻译页、JS Bridge 和 SDK v1](../packages/plugin-sdk/README.md)。本机 Plugin Gateway 仅处理该页面的临时翻译任务。下文的通用接口、独立安装、文档服务和插件直连仍是规划。
+
+**桌面版由用户本机的 Bun Agent Runtime 担任服务端。** 插件网关（Plugin Gateway）运行在这个进程内，无需另起服务或部署云服务器。首版由 Flutter 转发插件请求。只有性能测试证明有必要且平台通过隔离验收后，才允许插件通过专用 WebSocket 直接访问网关。使用云模型仍需联网，并受隐私策略约束。
 
 ## 1. 产品目标
 
@@ -14,7 +16,7 @@
 
 主界面围绕 workspace/document，而不只围绕 run。一份文档可以经过多次 agent run；关闭视图不等于取消任务，暂停 agent 不禁止用户编辑。
 
-v0.3 的产品承诺与优先级：
+### 首版产品目标
 
 - 默认创作入口是对话：用户说“开发插件”，立即新增草稿入口；主区域展示界面，右侧对话持续修改，不要求进入独立 IDE。
 - 用户可从本地文件、下载地址或插件目录独立安装插件，不需要重新编译主 App。
@@ -36,6 +38,9 @@ v0.3 的产品承诺与优先级：
 | `lib/features/runs/widgets/run_detail_pane.dart` | 固定 RunTimeline、模型菜单、暂停按钮 | timeline 可复用到助手面板，模型/暂停控制由宿主统一提供 |
 | `lib/features/runs/run_view_model.dart` | 管理 run 和事件订阅 | 保留执行状态，避免再承载所有编辑器文档状态 |
 | `lib/agent_client/event_reducer.dart` | 消费 agent 事件 | 分发 workspace/document/job 事件到独立 repository |
+| `apps/zora_flutter/packages/zora_web_host/` | 管理可信 HTML、可见性与内存快照，支持显式绑定实例级 Bridge | 保留可信页面适配器，另行验证插件来源、存储和网络隔离 |
+| `core/zora_agent/src/devices/presence.ts`、`core/zora_agent/src/devices/access.ts` | 按本机地址识别 `local_ui`，按宿主或配对设备身份授权 | 宿主连接独立认证，插件会话单独登记，不继承本机管理员或配对设备权限 |
+| `core/zora_agent/src/index.ts` | 普通 run 事件向已授权连接广播，plugin.* 由受限网关单独校验和单播 | 明确区分连接类型，插件请求和事件均走专用网关 |
 | `core/zora_agent/src/agent/task_router.ts` | 已有任务路由入口 | 经独立插件匹配服务选择可用工作区 |
 | `docs/skills.md` | skill 可声明 UI 需求 | UI 声明引用已注册插件能力，不负责加载任意代码 |
 
@@ -51,7 +56,8 @@ Zora Shell：全局导航 / 工作区 tabs / 审批 / 连接状态
       Chat | Translation | Image Studio | Slides | Whiteboard
   WorkspaceRepository / DocumentRepository / ArtifactRepository
     AgentClient：commands + events + snapshots
-      Bun Runtime
+      本机 Bun Agent Runtime
+        Plugin Gateway（验证插件实例、逐请求授权、按范围推送事件）
         Plugin Registry / Action Dispatcher / Document Service / Job Service
         Agent Loop / Skills / Model Router / Tools / Policy / Audit
 ```
@@ -221,7 +227,7 @@ interface WorkspaceAction {
 
 边界 schema 统一管理，wire JSON 沿用 snake_case。主体身份、plugin ID、权限由已认证连接/插件实例注入；不能信任 UI 自报的 actor。ACK 仅表示受理，持久化结果由事件或 snapshot 确认。
 
-生命周期：discover -> validate -> register -> create/open -> activate -> suspend -> dispose。suspend 保存视图和已提交文档状态，释放高频监听；恢复重新拉 snapshot/revision。dispose 注销订阅和桥接令牌。
+生命周期为 discover -> validate -> register -> create/open -> activate -> suspend -> dispose。suspend 保存视图和已提交文档状态，释放高频监听。恢复时重新拉取 snapshot/revision。dispose 撤销实例会话、订阅和临时资源访问权。
 
 关闭 UI 不默认取消后台 job；用户可选择关闭视图或取消任务。未保存 draft 在关闭前提交或保留本地恢复副本。插件崩溃时展示宿主错误视图，保留文档和重新加载入口，不影响其它工作区。
 
@@ -253,12 +259,48 @@ interface WorkspaceAction {
 |---|---|---|
 | 安装/启用 | 更新 registry，新工作区即刻可用 | 不改旧文档 |
 | 暂挂视图 | 保存 draft/视图状态，取消非必要监听；后台任务可继续 | 保留文档和恢复副本 |
-| 禁用 | 先保存或显式放弃 draft，再卸载 UI；撤销 bridge，禁止新动作；独立后台 job 由宿主接管 | 保留安装与成果 |
+| 禁用 | 先保存或显式放弃 draft，再卸载 UI。撤销该插件全部实例会话，禁止新动作。独立后台 job 由宿主接管 | 保留安装与成果 |
 | 卸载 | 先完成禁用，取消需要该插件执行环境的任务；独立宿主 job 可继续 | 删除未被引用的安装版本，保留文档/成果 |
 | 升级 | 下载并校验新版本，新工作区使用新版本；活动工作区固定旧版本直到关闭 | 数据迁移另走事务 |
 | 回滚 | 新打开的工作区改用旧插件版本 | 已迁移文档需兼容检查或恢复迁移前副本 |
 
 插件 UI 热插拔不等于活动代码热替换。禁用撤销能力时，已派发的外部副作用不能保证撤回，宿主展示其真实状态。坏插件无法响应保存时，保留最后一次已确认文档和已有 draft 副本，不承诺恢复未上报的内存内容。
+
+### 7.3 桌面端通信路径
+
+插件只调用第 7.1 节的 SDK。Flutter 负责展示授权、审批与文件选择界面。Bun 负责核实身份、裁决权限、执行任务和保存数据。SDK 下的传输适配器由宿主选择，插件无权指定 Runtime 地址或切换为管理连接。
+
+```text
+默认    WebView SDK → JS Bridge → Flutter Repository → AgentClient → 本机 Bun Plugin Gateway
+可选    WebView SDK ─────────────── 专用 WebSocket ────────────────→ 同一个 Plugin Gateway
+资源    WebView SDK → 当前实例获准使用的资源通道 → Artifact Service
+```
+
+| 场景 | 首版实现 | 可选优化 |
+|---|---|---|
+| 初始化、主题、可见性、文件选择、审批 | Flutter 通过 JS Bridge 传递必要的状态和结果，审批决定经可信宿主通道提交 | 即使启用直连，这些交互仍由宿主管理 |
+| 动作、文档操作、AI 增量、任务进度 | Bridge 转发 JSON 请求、响应和事件，复用 AgentClient 的 WebSocket | 通过插件专用 WebSocket 收发相同消息，省去 Flutter 的逐条转发 |
+| 图片、音视频、导入导出 | 消息只携带 artifact 引用或上传句柄，内容按需分块传输 | 可由宿主拦截资源请求或提供受限的本机 HTTP 资源接口，每次读取均校验授权 |
+| 光标、拖拽、笔迹采样 | 在 Web 编辑器内处理，按操作批次提交文档变更 | 无需跨进程逐帧同步 |
+
+#### 可信页面如何收发消息
+
+Flutter 在加载页面前通过 [addJavaScriptChannel](https://pub.dev/documentation/webview_flutter/latest/webview_flutter/WebViewController/addJavaScriptChannel.html) 注册 `ZoraBridge`。页面调用 `window.ZoraBridge.postMessage(JSON.stringify(request))` 发送请求。Flutter 用 [runJavaScript](https://pub.dev/documentation/webview_flutter/latest/webview_flutter/WebViewController/runJavaScript.html) 调用 SDK 固定接收函数，参数按 JSON 安全编码，禁止把消息内容拼成可执行脚本。SDK 按 `request_id` 完成 Promise，按 `stream_id` 分发事件，超时或页面销毁时清理等待项。开放第三方页面前还须验证消息来源和主框架身份，见第 11 节。
+
+以翻译为例，用户点击「翻译选段」后，SDK 提交 `translation.translate_selection`、段落 ID、目标语言与基线 revision。即使经宿主连接转发，Bun 也使用绑定的插件会话校验选区和权限。受理后返回任务 ID，进度和译文提案只发给获准订阅该任务的实例。用户接受提案时再次校验文档权限和 revision。
+
+#### 何时值得启用直连
+
+先测默认路径。首段文本立即投递，后续可尝试每 16–33 ms 合并同一任务的连续文本增量，结束或报错前送完剩余内容。批量发送时保留原事件顺序和游标，不延迟审批或取消。该窗口是待测参数。
+
+在同一设备和构建模式下回放固定事件流，对比两条路径的往返延迟、首段显示延迟、队列积压、掉帧和峰值内存。只有在优化后仍存在可复现的转发瓶颈且直连有实测收益时，才考虑按平台启用直连。
+
+### 7.4 实例会话与可选 WebSocket 直连
+
+1. **创建会话。** Flutter 经独立认证的宿主连接请求打开插件。Bun 核验正式版的启用状态和安装摘要，开发预览则核验开发会话和候选构建摘要。每个实例单独绑定本机用户、插件 ID、版本、摘要、来源、工作区、授权范围、有效期及运行环境。默认路径由宿主把请求关联到对应会话，无需向页面发放网络凭证。
+2. **协商直连。** 仅当平台已通过第 11 节隔离要求、宿主选用直连且页面来源和主框架均已验证时，Bun 才签发短时、一次性、不透明的 Ticket。Flutter 经该实例的 Bridge 交付。Ticket 仅在内存中短暂使用，不进入 URL、日志、持久存储或插件包。页面永远拿不到宿主凭证。
+3. **绑定连接。** 桌面插件入口仅在回环地址接受连接。升级时精确校验目标地址、路径和允许的 Origin，拒绝未知或 `null` 来源。首帧仅允许提交 Ticket。网关核验来源、用途、有效期和会话状态，原子消费 Ticket 后将身份绑定到该连接。认证前不处理业务、不订阅事件，失败或超时即关闭。Origin 和本机地址均不能替代认证。
+4. **中断与撤销。** 断线后由宿主重新确认实例并按需签发新 Ticket。恢复使用原有游标，未确认写入沿用 `command_id` 查询或幂等重试。认证或授权失败不得换通道重试。导航、重载、关闭、过期、撤权或禁用时，Bun 立即使相关会话、未用 Ticket 和资源句柄失效，停止投递并断开对应连接。后台任务按第 7.2 节处理。
 
 ## 8. 文档、成果和事件
 
@@ -345,9 +387,31 @@ task_router 返回 task_type、plugin_id 候选、置信度、所需能力和原
 
 ## 11. 插件信任、版本与平台限制
 
-内置 Flutter renderer 是受审查的应用代码，不声称在进程内安全隔离。声明式 Surface 限制组件/属性/动作/大小。第三方 Web UI 不直接获得 runtime socket、文件系统、API key 或完整会话。
+### 11.1 本机 Plugin Gateway 的授权边界
 
-Web bridge 为每个实例绑定来源、workspace 和一次性会话能力，校验消息 schema、action allowlist、权限、频率与容量。禁止任意 navigate、file URL 和原生桥接；外链由宿主处理。Web iframe 按独立来源和 sandbox/CSP 配置；原生 WebView 通过平台机制实现并实测网络约束，不能把 CSP 单独当作绝对网络沙箱。不满足隔离要求时禁止安装第三方执行 UI。
+同一 Bun 进程内分别处理 Flutter 宿主、已配对设备和插件三类请求。宿主通过受保护的本机 IPC 或宿主专用凭证认证，设备沿用配对认证。插件只使用第 7.4 节的实例会话。仅凭回环地址、WebSocket 路径或客户端自报的 `actor_id` 都不能取得宿主权限。插件不加入宿主和设备的广播集合，也不能调用配对、授权审批、模型配置或安全策略管理接口。
+
+**有效权限取清单声明、用户授权、当前系统策略和实例资源范围的交集。** 默认拒绝未登记的动作。Bridge 转发与专用 WebSocket 共用同一套校验，即使插件绕过 SDK 发送消息，Bun 仍执行以下检查。
+
+| 检查点 | 网关及底层服务必须执行的检查 |
+|---|---|
+| 请求入口 | 每次检查会话有效性、版本和启用状态。限制连接数、帧大小、频率和并发量。按已验证的安装清单解析动作和输入 schema，禁止透传任意 Runtime 命令 |
+| 文档和成果 | 用户、插件实例、工作区和预览环境由会话确定。对每个目标文档、选区、job、artifact 校验归属与具体操作权限，提交时复核授权和 revision。资源 URL 和下载请求遵循相同范围 |
+| 模型与工具 | `agent.task` 只允许发起获准的任务。`model.text` 等模型能力另行匹配。沿用隐私策略、预算、工具白名单和 Policy/Approval，禁止借 Agent 调用扩大插件权限或取得密钥 |
+| 订阅和恢复 | 建立订阅、实时推送、历史回放、快照和幂等结果返回均按当前授权筛选，只返回该实例获准看到的字段。慢消费者使用有界队列，超限后按游标恢复 |
+| 撤权与审计 | 撤权后停止推送，排队中的写入及外部操作在执行前复核。记录动作、授权结果和错误码，日志不包含凭证、消息正文或完整文档 |
+
+例如同一个翻译插件同时打开 A、B 两份文档时，A 实例即使持有 B 的文档 ID 或任务 ID，也不能读取 B 的快照、订阅译文、取消任务或下载成果。开发预览与正式实例遵循同样的隔离规则。
+
+### 11.2 WebView 隔离
+
+内置 Flutter renderer 作为受审查的宿主代码运行。声明式 Surface 限制组件、属性、动作和大小。第三方 Web UI 不能获得宿主或设备的 Runtime 连接、原始文件路径、API key 或完整用户会话。
+
+为插件实例分配可验证的独立来源，隔离 Cookie、缓存和持久存储。预览与生产分区。禁止任意导航、子框架取用桥接能力、直接访问文件或通用原生接口。外链由宿主处理。默认禁止外联，仅按协商结果允许当前网关和受控资源通道。Web iframe 使用 sandbox 与 CSP，原生 WebView 还须通过平台机制验证实际网络限制。
+
+现有 `LocalWebView.load` 通过 `controller.loadHtmlString` 加载可信页面。不能为了直连而放行所有本机端口、通配来源或 `null` 来源。若只有直连条件不满足，保留已通过验证的 Bridge 路径。若平台无法隔离不可信页面，则不执行第三方插件代码，仅由宿主提供可用的只读查看或导出。
+
+### 11.3 版本与平台支持
 
 远程手机的 UI 插件资产从自身可信安装来源获得，远端节点只能发送数据与兼容能力描述，不能随事件注入执行脚本。每端 renderer 的功能可以降级；后台执行器按实际目标设备做权限裁决。
 
@@ -379,13 +443,14 @@ apps/zora_flutter/lib/
     chat/              # 包装已有 Runs UI
 core/zora_agent/src/
   plugins/             # manifest、registry、resolver、actions
+    gateway/           # 进程内插件会话、授权、请求分发、事件过滤和可选直连入口
     development/       # 草稿、受控构建、预览候选、测试与启用编排
   workspaces/          # workspace service
   documents/           # schema、operations、revision、proposals
   artifacts/           # blob storage、引用、导出
   jobs/                # 生成/转换生命周期
 packages/
-  plugin-sdk/          # Web SDK，类型与桥接；框架无关
+  plugin-sdk/          # 框架无关的 Web SDK，封装 Bridge、资源通道和可选 WebSocket
   plugin-testkit/      # mock host、协议 fixtures 与契约测试
   plugin-cli/          # 可选高级入口；复用开发服务的校验与打包逻辑
 plugins/
@@ -497,9 +562,9 @@ zora-plugin install ./dist/my-workspace.zoraplug
 
 | 阶段 | 交付 | 验收 |
 |---|---|---|
-| P0 Contract | manifest/schema、文档/事件/SDK fixtures、开发会话/构建/安装状态机；核对 run 语义 | 三种 manifest 可校验；旧 event 可读；revision、generation 与幂等规则可测试 |
+| P0 Contract | manifest/schema、文档/事件/SDK fixtures、实例会话与授权范围、开发会话/构建/安装状态机 | 三种 manifest 可校验，旧 run 事件可读，授权、revision、generation 与幂等规则可测试 |
 | P1 Workspace Host | 主区域槽位、chat adapter、workspace/document/artifact 服务 | 旧聊天/暂停/换模型正常；手工编辑不依赖 run；重启可恢复 |
-| P2 Web Host + SDK | 平台 adapter、单 primary WebView、桥接协商、generic actions、mock testkit | 独立 Web UI 读写文档并调用 mock agent；来源伪造/越权拒绝；输入法可用 |
+| P2 Web Host + SDK | 平台适配器、单 primary WebView、桥接协商、宿主认证、本机 Plugin Gateway、通用动作和 mock testkit | 独立 Web UI 经 Bridge 读写文档并调用 mock agent，验证输入法、来源、实例隔离和撤权，记录性能基线 |
 | P3 对话开发闭环 | P3a 安装器；P3b 草稿入口与助手；P3c 受控构建/候选预览；P3d 自测/启用 | 空白入口立即出现；旧预览不中断；过时构建被拒绝；安装失败可恢复；不要求操作 CLI |
 | P4 Translation 端到端样例 | 对话生成独立 Web 源码/包、分段编辑、真实文字模型 adapter、proposal、undo、导出 | 在 Zora 内创建、修改、测试、启用并导出包；另一干净 App 导入后可用；无模型时明确未验证 |
 | P5 Declarative Builder | catalog、模板、布局/动作配置、预览和打包 | 普通用户生成并分享新表单工作区；不写代码，能力缺失可降级 |
@@ -541,12 +606,20 @@ P3 的内部步骤不可颠倒：先复用安全安装/打包核心，再持久�
 20. 预览无法修改生产文档或读取生产密钥；测试副作用需审批；路径逃逸和构建进程遗留有测试。
 21. 启用安装的摘要与测试/用户确认的 build 一致；期间新增源码使旧确认失效，活动正式实例不被热替换。
 22. 完全通过对话完成翻译插件创建、至少两轮 UI 修改、自测、启用和导出；不需要终端/文件树。窄屏可在预览与对话间切换且不丢状态。
+23. 同一插件的两个实例和开发预览之间不能交叉读取、写入、回放、订阅、取消任务或下载资源。未经宿主认证的本机连接没有管理权限，也收不到全局广播。
+24. 撤权后旧实例收不到后续事件，失效句柄不可读取，排队操作不能越权提交。重连不得重复写入或重复计费。
+
+**专用 WebSocket 默认关闭，不阻塞 P0–P4。** 各平台启用前须额外通过以下验收。
+
+- 对照第 7.3 节记录两条路径的性能和资源占用。使用相同契约用例验证授权、错误、取消、恢复和幂等行为一致。
+- 来源不符、Ticket 过期或重复使用时拒绝连接认证，并发兑换至多成功一次。认证前无业务数据，认证失败不回退到宿主权限。撤权或重载后旧连接、订阅和资源句柄全部失效。
 
 交给实现 agent 的提示：
 
 ```text
 依据 docs/workspace-plugins.md 实现当前指定阶段，先读现有 Flutter 架构规则和 Event/Skill 文档。
-按 v0.3 完成当前阶段；P0-P4 交付 chat adapter、Web Host/SDK、安装器、原位对话开发和 translation .zoraplug。
+按 v0.4 完成当前阶段，P0-P4 交付 chat adapter、Web Host/SDK、安装器、原位对话开发和 translation .zoraplug。
+先经 Bridge 和 AgentClient 转发到本机 Bun Plugin Gateway。插件按实例授权，禁止复用管理权限或全局广播。
 用户说开发插件即创建持久化空白入口；主区域预览、右侧对话，不创建独立 IDE 或默认文件树/终端。
 按 P3a-P3d 接安装核心、草稿/对话、受控构建、测试/启用；复用 Agent Loop，不复制执行引擎。
 草稿 revision、可用 preview build、installed version 分离；拒绝过时构建，失败保留旧预览，启用固定摘要。
@@ -559,6 +632,8 @@ P5-P8 按依赖逐阶段实施，版本与平台能力通过测试后再声明�
 
 ## 15. 外部参考
 
+- [OWASP WebSocket 安全指南](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html) 涵盖来源校验、会话、逐消息授权和资源限制。
+- [Android WebView 原生桥接](https://developer.android.com/develop/ui/views/layout/webapps/native-api-access-jsbridge) 与 [Apple WebKit 消息回复](https://developer.apple.com/documentation/webkit/wkscriptmessagehandlerwithreply) 可用于评估平台适配器。
 - [Flutter 架构概览](https://docs.flutter.dev/resources/architectural-overview)：编译模式与平台嵌入。
 - [Flutter GenUI](https://docs.flutter.dev/ai/genui)：组件目录与生成式交互。
 - [A2UI](https://a2ui.org/)：声明式界面参考；实现前锁定具体协议与 renderer 版本。

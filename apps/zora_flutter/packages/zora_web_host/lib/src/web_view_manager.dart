@@ -35,6 +35,7 @@ class _Entry {
 class WebViewManager extends ChangeNotifier {
   WebViewManager({
     this.repository = const WebHostRepository(),
+    this.bridgeFactory,
     int? maxResident,
     Duration? idleTimeout,
     this.loadTimeout = const Duration(seconds: 15),
@@ -49,6 +50,7 @@ class WebViewManager extends ChangeNotifier {
       defaultTargetPlatform == TargetPlatform.android;
 
   final WebHostRepository repository;
+  final WebBridgeFactory? bridgeFactory;
   final int maxResident;
   final Duration idleTimeout;
   final Duration loadTimeout;
@@ -226,6 +228,11 @@ class WebViewManager extends ChangeNotifier {
         entry.error = StateError('Web content process terminated');
         notifyListeners();
       };
+      final factory = bridgeFactory;
+      if (factory != null) {
+        if (instance is! LocalWebView) throw UnsupportedError('No JS bridge');
+        instance.bind(entry.workspace, factory);
+      }
       await instance
           .load(entry.workspace.html, entry.checkpoint)
           .timeout(loadTimeout);

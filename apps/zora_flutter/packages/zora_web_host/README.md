@@ -1,6 +1,6 @@
 # Zora WebView 管理
 
-本包管理 Flutter 窗口内的可信本地页面。主应用尚未引用它。包内不读取 AgentClient、用户凭据或工作区文件，也不提供工具调用接口。
+本包管理 Flutter 窗口内的可信本地页面。主应用的 macOS 内置翻译页已接入。包内不读取 AgentClient、用户凭据或工作区文件，也不提供工具调用接口。
 
 ## 挂载
 
@@ -48,7 +48,9 @@ window.zoraView = {
 
 默认适配器基于 webview_flutter，提供 macOS、iOS、Android 路径。macOS 沙盒测试壳需要启用网络客户端 entitlement。Windows、Linux 和 Web 需额外的 repository 和 viewBuilder，默认返回不支持的平台错误。
 
-只加载宿主自带的可信 HTML 片段。页面使用内联 JS、CSS 和 data 图片。导航拦截和 CSP 不能保证第三方代码隔离，也不提供独立 Cookie 和存储分区。不要使用远程网页、用户上传或模型生成的 HTML。未接入 Agent Bridge、插件安装、跨重启恢复或第三方权限策略。
+只加载宿主自带的可信 HTML 片段。页面使用内联 JS、CSS 和 data 图片。导航拦截和 CSP 不能保证第三方代码隔离，也不提供独立 Cookie 和存储分区。不要使用远程网页、用户上传或模型生成的 HTML。不支持插件安装、跨重启恢复或第三方权限策略。
+
+默认不注册 JS 通道。显式传入 `WebViewManager(bridgeFactory: ...)` 时，宿主为每个可信页面创建独立的 `WebMessageBridge`，通过 `ZoraBridge` 接收 JSON，以固定接收函数回传。重载或释放页面时撤销旧绑定。身份和动作校验见[应用层 Bridge](../../lib/workspace_host/plugin_bridge.dart)。
 
 ## 验证
 

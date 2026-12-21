@@ -19,6 +19,7 @@ import '../features/runs/widgets/run_composer.dart';
 import '../features/runs/widgets/run_list_sidebar.dart';
 import '../features/settings/settings_page.dart';
 import '../features/skills/skills_page.dart';
+import '../features/translation/translation_page.dart';
 import 'shell_layout.dart';
 import 'widgets/compact_nav_bar.dart';
 import 'widgets/connection_status_label.dart';
@@ -155,6 +156,12 @@ class _CompactStatusBar extends StatelessWidget {
         child: Row(
           children: [
             const Expanded(child: ConnectionStatusLabel()),
+            if (TranslationPage.supported)
+              IconButton(
+                tooltip: '翻译',
+                onPressed: () => TranslationPage.open(context),
+                icon: const Icon(Icons.translate_rounded),
+              ),
             ZoraButton(
               variant: ZoraButtonVariant.ghost,
               onPressed: onNewChat,

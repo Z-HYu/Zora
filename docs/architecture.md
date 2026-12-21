@@ -582,6 +582,7 @@ PDF/文件
 
 - Flutter WorkspaceHost 挂载插件主视图、工具栏、资源导航与属性面板；聊天作为默认插件和可选助手面板。
 - Bun 侧注册插件能力、路由动作、管理文档 revision、artifact 和异步 job；工具执行复用已有 Policy/Approval。
+- 桌面端的 Plugin Gateway 在现有本机 Bun 进程内运行。首版通过 JS Bridge 和 AgentClient 转发，网关按实例授权并过滤事件。仅在性能和隔离验收通过后开放[插件专用 WebSocket](workspace-plugins.md#73-桌面端通信路径)，插件始终无权使用宿主管理连接。
 - workspace/document 与 run 分离，一份文档可经历多次任务；Agent 以基于 revision 的 proposal 修改文档。
 - UI 分为内置 Flutter、受控声明式 Surface、隔离 Web 编辑器三种；不承诺任意下载 Dart 代码直接加载。
 - Web 工作区是开放 UI 的主要扩展方式，支持 .zoraplug 独立下载/导入、启停和卸载；用户通过框架无关 SDK 编写界面，无需修改宿主核心。
@@ -1189,7 +1190,7 @@ Agent prompt：
 Agent prompt：
 
 ```text
-按 docs/workspace-plugins.md v0.3 完成 P0-P4，复用已有 RunPage 和 AgentClient。
+按 docs/workspace-plugins.md v0.4 完成 P0-P4，复用已有 RunPage 和 AgentClient。
 引入 WorkspaceHost、Web Host/SDK、安装器与带 revision 的 Document Service。
 默认交付原位对话开发：空白入口、右侧对话、主区域预览、自测和启用，不先做独立 IDE。
 Development Service 复用 Agent Loop；隔离草稿/预览/正式版本和数据，拒绝过时构建，失败保留旧预览。
