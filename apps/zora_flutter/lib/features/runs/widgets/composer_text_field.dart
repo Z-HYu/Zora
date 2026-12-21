@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 import 'package:flutter/services.dart';
-import 'package:shadcn_ui/shadcn_ui.dart';
 
 typedef ComposerPasteHandler = Future<void> Function(VoidCallback pasteText);
 
@@ -88,38 +88,19 @@ class ComposerTextField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ShadTheme.of(context).colorScheme;
-    final textStyle = TextStyle(
-      fontSize: 13,
-      height: 22 / 13,
-      color: colors.foreground,
-    );
     return Actions(
       actions: {PasteTextIntent: _ComposerPasteAction(onPaste)},
       child: Focus(
         canRequestFocus: false,
         onKeyEvent: _handleEnter,
-        child: TextField(
+        child: ZoraField(
+          kind: ZoraFieldKind.embedded,
           controller: controller,
           focusNode: focusNode,
-          minLines: 2,
-          maxLines: 6,
           textInputAction: TextInputAction.send,
           onSubmitted: (_) => onSubmit(),
           contextMenuBuilder: _contextMenu,
-          decoration: InputDecoration(
-            visualDensity: VisualDensity.standard,
-            hintText: '补充说明或继续提问，支持粘贴截图或换行输入多行指令…',
-            hintMaxLines: 2,
-            hintStyle: textStyle.copyWith(color: colors.mutedForeground),
-            border: InputBorder.none,
-            isDense: true,
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 4,
-              vertical: 2,
-            ),
-          ),
-          style: textStyle,
+          hint: '补充说明或继续提问，支持粘贴截图或换行输入多行指令…',
         ),
       ),
     );

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
@@ -86,7 +87,7 @@ void main() {
   final result = find.byType(RunImageResult);
 
   testWidgets(
-    'reserves the resolved pixels on request, keeps the same card on progress and completion',
+    'reserves the resolved pixels on request, keeps the same bounds on progress and completion',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(900, 1300);
@@ -114,7 +115,7 @@ void main() {
       });
       await tester.pumpWidget(card());
       expect(pending, findsNothing);
-      expect(find.text('保存原图'), findsOneWidget);
+      expect(find.byTooltip('保存原图'), findsNothing);
       expect(tester.getRect(tile), bounds);
       expect(tester.getRect(result), wholeCard);
     },
@@ -129,14 +130,112 @@ void main() {
       });
       await tester.pumpWidget(card());
       final bounds = tester.getRect(pending);
-      expect(bounds.height, closeTo(600 * .7, .01));
+      expect(bounds.height, closeTo(340, .01));
       expect(bounds.width / bounds.height, closeTo(768 / 1344, .00001));
       stream.emit('tool.completed', {
         'result': {'path': path, 'width': 768, 'height': 1344},
       });
       await tester.pumpWidget(card());
       expect(tester.getRect(tile), bounds);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(500, 360);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(tile).height, closeTo(360 * .7, .01));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: tester.getCenter(tile));
+      addTearDown(mouse.removePointer);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('放大预览'));
+      await tester.pumpAndSettle();
+      expect(find.byType(InteractiveViewer), findsOneWidget);
     },
+  );
+
+  testWidgets(
+    'portrait actions and size are confined to hover and clicks open the original',
+    (tester) async {
+      stream.emit('tool.requested', {'tool_name': 'image.generate'});
+      stream.emit('tool.completed', {
+        'result': {
+          'path': path,
+          'width': 768,
+          'height': 1344,
+          'bytes': 1258291,
+        },
+      });
+      await tester.pumpWidget(card());
+      final bounds = tester.getRect(tile);
+      expect(bounds.width, closeTo(340 * 768 / 1344, .01));
+      expect(bounds.left, tester.getRect(result).left);
+      expect(tester.getSize(result).height, bounds.height + 16);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(
+        location: bounds.centerRight + const Offset(15, 0),
+      );
+      addTearDown(mouse.removePointer);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('放大预览'), findsNothing);
+      expect(find.text('768×1344 · 1.2 MB'), findsNothing);
+      await mouse.moveTo(bounds.center);
+      await tester.pumpAndSettle();
+      for (final label in [
+        '放大预览',
+        '保存原图',
+        if (RunImage.canCopy) '复制图片',
+        '打开所在目录',
+      ]) {
+        final action = find.byTooltip(label);
+        expect(action.hitTestable(), findsOneWidget);
+        expect(bounds.contains(tester.getCenter(action)), isTrue);
+      }
+      expect(find.text('768×1344 · 1.2 MB'), findsOneWidget);
+      await mouse.moveTo(bounds.centerRight + const Offset(15, 0));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('保存原图'), findsNothing);
+      expect(find.text('768×1344 · 1.2 MB'), findsNothing);
+      expect(tester.getRect(tile), bounds);
+      await mouse.moveTo(bounds.center);
+      await tester.pumpAndSettle();
+      await tester.tapAt(bounds.center);
+      await tester.pumpAndSettle();
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      expect(find.text('sky.png · 768×1344 · 1.2 MB'), findsOneWidget);
+      final viewer = find.byType(InteractiveViewer);
+      final transform = tester
+          .widget<InteractiveViewer>(viewer)
+          .transformationController!;
+      await tester.tap(viewer);
+      await tester.pumpAndSettle();
+      expect(transform.value.getMaxScaleOnAxis(), closeTo(1.5, .001));
+      await tester.tap(viewer);
+      await tester.pumpAndSettle();
+      expect(transform.value.isIdentity(), isTrue);
+    },
+  );
+
+  testWidgets(
+    'copy sends the original bytes to the clipboard plugin',
+    (tester) async {
+      const channel = MethodChannel('pasteboard');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      MethodCall? copied;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        copied = call;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(app(const SizedBox()));
+      final context = tester.element(find.byType(Scaffold));
+      final image = RunImage(path: path, name: 'sky.png');
+      await tester.runAsync(() => image.copy(context));
+      expect(copied?.method, 'writeImage');
+      expect(copied?.arguments, File(path).readAsBytesSync());
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    },
+    skip: !Platform.isMacOS && !Platform.isIOS && !Platform.isAndroid,
   );
 
   testWidgets(
@@ -234,7 +333,7 @@ void main() {
       });
       await tester.pumpWidget(both());
       await tester.pump();
-      expect(cursor(), SystemMouseCursors.click);
+      expect(cursor(), SystemMouseCursors.zoomIn);
       final thumbnail = find.descendant(
         of: find.byType(RunMediaPanel),
         matching: find.byType(Image),

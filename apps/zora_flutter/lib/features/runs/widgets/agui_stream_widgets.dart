@@ -10,10 +10,12 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_smooth_markdown/flutter_smooth_markdown.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
+import '../../../ui/widgets/app_toast.dart';
 import 'run_image_result.dart';
 import 'run_image_view.dart';
 import 'timeline_builder.dart';
@@ -110,11 +112,21 @@ class AgUiUserBubble extends StatelessWidget {
     this.attachments = const [],
   });
 
+  Future<void> _copyMessage(BuildContext context) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      if (context.mounted) AppToast.success(context, '消息已复制');
+    } on PlatformException {
+      if (context.mounted) AppToast.error(context, '复制失败，请重试');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
     final primary = theme.colorScheme.primary;
     final hasMedia = attachments.isNotEmpty;
+    final hasText = text.trim().isNotEmpty;
 
     return Padding(
       padding: const EdgeInsets.only(top: 6, bottom: 10),
@@ -124,28 +136,10 @@ class AgUiUserBubble extends StatelessWidget {
           if (isRemote)
             Padding(
               padding: const EdgeInsets.only(bottom: 5),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.muted.withValues(alpha: 0.7),
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: theme.colorScheme.border),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.smartphone_rounded, size: 12, color: primary),
-                    const SizedBox(width: 4),
-                    Text(
-                      '远程加密指令 · scope: remote',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w500,
-                        color: primary,
-                      ),
-                    ),
-                  ],
-                ),
+              child: const ZoraBadge(
+                '远程加密指令 · scope: remote',
+                tone: ZoraTone.info,
+                leading: Icon(Icons.smartphone_rounded, size: 12),
               ),
             ),
           Align(
@@ -182,18 +176,20 @@ class AgUiUserBubble extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (attachments.isNotEmpty) ...[
+                      if (hasMedia) ...[
                         _UserAttachmentList(attachments: attachments),
-                        if (text.trim().isNotEmpty) const SizedBox(height: 10),
+                        if (hasText) const SizedBox(height: 10),
                       ],
-                      if (text.trim().isNotEmpty)
-                        Text(
-                          text,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            height: 1.48,
-                            color: theme.colorScheme.foreground,
-                            fontFamilyFallback: agUiSansFonts,
+                      if (hasText)
+                        SelectionArea(
+                          child: Text(
+                            text,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              height: 1.48,
+                              color: theme.colorScheme.foreground,
+                              fontFamilyFallback: agUiSansFonts,
+                            ),
                           ),
                         ),
                     ],
@@ -202,15 +198,32 @@ class AgUiUserBubble extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            timeLabel,
-            style: TextStyle(
-              fontSize: 10,
-              fontFamily: 'SF Mono',
-              fontFamilyFallback: agUiMonoFonts,
-              color: theme.colorScheme.mutedForeground,
-            ),
+          if (!hasText) const SizedBox(height: 4),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (hasText) ...[
+                ZoraIconButton(
+                  icon: LucideIcons.copy,
+                  tooltip: '复制消息',
+                  size: 24,
+                  iconSize: 12,
+                  onPressed: () => _copyMessage(context),
+                ),
+                const SizedBox(width: 4),
+              ],
+              Flexible(
+                child: Text(
+                  timeLabel,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontFamily: 'SF Mono',
+                    fontFamilyFallback: agUiMonoFonts,
+                    color: theme.colorScheme.mutedForeground,
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -486,7 +499,8 @@ class _AgUiReasoningStreamState extends State<AgUiReasoningStream> {
     final muted = theme.colorScheme.mutedForeground;
     // 流式时默认展开，结束后自动折叠为紧凑单行（用户点击可随时切换）
     final isExpanded =
-        _expandedOverride ?? (widget.streaming && widget.text.trim().isNotEmpty);
+        _expandedOverride ??
+        (widget.streaming && widget.text.trim().isNotEmpty);
     final hasBody = widget.text.trim().isNotEmpty;
     final durLabel = formatAgUiDuration(widget.durationMs);
     final title = widget.streaming
@@ -643,56 +657,14 @@ class AgUiStepPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final primary = theme.colorScheme.primary;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Align(
         alignment: Alignment.centerLeft,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.muted.withValues(alpha: 0.55),
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: theme.colorScheme.border),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 6,
-                height: 6,
-                decoration: BoxDecoration(
-                  color: primary,
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                stepName == 'task_route' ? '路由判定' : stepName,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: theme.colorScheme.foreground,
-                ),
-              ),
-              if (summary.isNotEmpty) ...[
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    summary,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontFamily: 'SF Mono',
-                      fontFamilyFallback: agUiMonoFonts,
-                      color: theme.colorScheme.mutedForeground,
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
+        child: ZoraBadge(
+          stepName == 'task_route' ? '路由判定' : stepName,
+          detail: summary,
+          dot: true,
         ),
       ),
     );
@@ -770,24 +742,9 @@ class _AgUiToolCallCardState extends State<AgUiToolCallCard> {
                     ),
                   ),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 1.5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    isDenied ? 'tool.denied' : 'tool.failed',
-                    style: TextStyle(
-                      fontSize: 9.5,
-                      fontFamily: 'SF Mono',
-                      fontFamilyFallback: agUiMonoFonts,
-                      color: accent,
-                    ),
-                  ),
+                ZoraBadge(
+                  isDenied ? 'tool.denied' : 'tool.failed',
+                  tone: isDenied ? ZoraTone.neutral : ZoraTone.warning,
                 ),
               ],
             ),
@@ -820,73 +777,37 @@ class _AgUiToolCallCardState extends State<AgUiToolCallCard> {
     final statusBadgeText = isRunning
         ? '执行中'
         : (durStr.isNotEmpty ? '✓ 执行成功 ($durStr)' : '✓ 执行成功');
-    final statusBadgeBg = isRunning
-        ? primary.withValues(alpha: 0.14)
-        : const Color(0xFF10B981).withValues(alpha: 0.14);
-    final statusBadgeFg = isRunning ? primary : const Color(0xFF047857);
-
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 8,
+            runSpacing: 4,
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                decoration: BoxDecoration(
-                  color: primary.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.settings_rounded, size: 12, color: primary),
-                    const SizedBox(width: 5),
-                    Text(
-                      cleanName,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        fontFamily: 'SF Mono',
-                        fontFamilyFallback: agUiMonoFonts,
-                        color: theme.colorScheme.foreground,
-                      ),
-                    ),
-                  ],
+              ZoraBadge(
+                cleanName,
+                tone: ZoraTone.info,
+                leading: Icon(
+                  Icons.settings_rounded,
+                  size: 12,
+                  color: ZoraPalette.of(context).tone(ZoraTone.info).ink,
                 ),
               ),
-              const Spacer(),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: statusBadgeBg,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (isRunning) ...[
-                      SizedBox(
-                        width: 10,
-                        height: 10,
+              ZoraBadge(
+                statusBadgeText,
+                tone: isRunning ? ZoraTone.info : ZoraTone.success,
+                leading: isRunning
+                    ? SizedBox.square(
+                        dimension: 10,
                         child: CircularProgressIndicator(
                           strokeWidth: 1.5,
-                          color: statusBadgeFg,
+                          color: primary,
                         ),
-                      ),
-                      const SizedBox(width: 5),
-                    ],
-                    Text(
-                      statusBadgeText,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w600,
-                        color: statusBadgeFg,
-                      ),
-                    ),
-                  ],
-                ),
+                      )
+                    : null,
               ),
             ],
           ),
@@ -981,12 +902,7 @@ class _AgUiToolCallCardState extends State<AgUiToolCallCard> {
                           const SizedBox(height: 6),
                           ClipRRect(
                             borderRadius: BorderRadius.circular(999),
-                            child: LinearProgressIndicator(
-                              value: step.progress,
-                              minHeight: 5,
-                              backgroundColor: theme.colorScheme.border,
-                              valueColor: AlwaysStoppedAnimation(primary),
-                            ),
+                            child: ZoraProgress(value: step.progress),
                           ),
                         ],
                       ],
@@ -1073,83 +989,16 @@ class AgUiSecurityBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final isViolation = alert.kind == SecurityAlertKind.policyViolation;
-    final accent =
-        isViolation ? theme.colorScheme.destructive : Colors.amber.shade800;
-    final bg = isViolation
-        ? theme.colorScheme.destructive.withValues(alpha: 0.1)
-        : Colors.amber.withValues(alpha: 0.12);
-    final border = accent.withValues(alpha: 0.35);
-
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 6),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: border),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            isViolation ? Icons.lock_outline_rounded : Icons.shield_outlined,
-            size: 16,
-            color: accent,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        alert.title,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: accent,
-                        ),
-                      ),
-                    ),
-                    if (alert.ruleTag != null)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 1.5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: accent.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          alert.ruleTag!,
-                          style: TextStyle(
-                            fontSize: 9.5,
-                            fontFamily: 'SF Mono',
-                            fontFamilyFallback: agUiMonoFonts,
-                            color: accent,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  alert.detail,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    height: 1.4,
-                    color: theme.colorScheme.foreground.withValues(alpha: 0.88),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+    final violation = alert.kind == SecurityAlertKind.policyViolation;
+    final tone = violation ? ZoraTone.danger : ZoraTone.warning;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: ZoraAlert(
+        alert.detail,
+        title: alert.title,
+        tone: tone,
+        icon: violation ? Icons.lock_outline_rounded : Icons.shield_outlined,
+        tag: alert.ruleTag,
       ),
     );
   }
@@ -1300,86 +1149,18 @@ class AgUiErrorBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final danger = theme.colorScheme.destructive;
-
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-      decoration: BoxDecoration(
-        color: danger.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: danger.withValues(alpha: 0.28)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Icon(Icons.warning_amber_rounded, size: 18, color: danger),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      item.recoverable ? '可恢复异常 (RUN_ERROR)' : '运行失败 · $timeLabel',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: danger,
-                      ),
-                    ),
-                    if (item.code != null && item.code!.isNotEmpty) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 1.5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.card.withValues(alpha: 0.7),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          item.code!,
-                          style: TextStyle(
-                            fontSize: 9.5,
-                            fontFamily: 'SF Mono',
-                            fontFamilyFallback: agUiMonoFonts,
-                            color: danger,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  item.retryCount != null
-                      ? '${item.error}（第 ${item.retryCount} 次自动重试）'
-                      : item.error,
-                  style: TextStyle(
-                    fontSize: 12,
-                    height: 1.4,
-                    color: danger.withValues(alpha: 0.9),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (onRetry != null) ...[
-            const SizedBox(width: 10),
-            ShadButton.outline(
-              size: ShadButtonSize.sm,
-              onPressed: onRetry,
-              child: Text(
-                '重试',
-                style: TextStyle(color: danger, fontWeight: FontWeight.w600),
-              ),
-            ),
-          ],
-        ],
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: ZoraAlert(
+        item.retryCount != null
+            ? '${item.error}（第 ${item.retryCount} 次自动重试）'
+            : item.error,
+        tone: ZoraTone.danger,
+        title: item.recoverable ? '可恢复异常 (RUN_ERROR)' : '运行失败 · $timeLabel',
+        tag: item.code,
+        trailing: onRetry == null
+            ? null
+            : ZoraIconButton.retry(onPressed: onRetry),
       ),
     );
   }
@@ -1394,32 +1175,13 @@ class AgUiModelChangedDivider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
-    final muted = theme.colorScheme.mutedForeground;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
+        spacing: 10,
         children: [
           Expanded(child: Divider(height: 1, color: theme.colorScheme.border)),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.muted.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: theme.colorScheme.border),
-              ),
-              child: Text(
-                '✦ 此会话已切换模型至 $modelLabel',
-                style: TextStyle(
-                  fontSize: 10.5,
-                  fontFamily: 'SF Mono',
-                  fontFamilyFallback: agUiMonoFonts,
-                  color: muted,
-                ),
-              ),
-            ),
-          ),
+          Flexible(flex: 5, child: ZoraBadge('✦ 此会话已切换模型至 $modelLabel')),
           Expanded(child: Divider(height: 1, color: theme.colorScheme.border)),
         ],
       ),
@@ -1435,36 +1197,19 @@ class AgUiPausedBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = Colors.orange.shade800;
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-      decoration: BoxDecoration(
-        color: Colors.orange.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.orange.withValues(alpha: 0.32)),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.pause_circle_outline_rounded, size: 17, color: accent),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              '流式生成已暂停 · 已保留当前上下文',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: accent,
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: ZoraAlert(
+        '流式生成已暂停 · 已保留当前上下文',
+        tone: ZoraTone.warning,
+        icon: Icons.pause_circle_outline_rounded,
+        trailing: onResume == null
+            ? null
+            : ZoraButton(
+                small: true,
+                onPressed: onResume,
+                child: const Text('继续生成'),
               ),
-            ),
-          ),
-          if (onResume != null)
-            ShadButton(
-              size: ShadButtonSize.sm,
-              onPressed: onResume,
-              child: const Text('继续生成'),
-            ),
-        ],
       ),
     );
   }
@@ -1476,6 +1221,7 @@ class AgUiCompletedFooter extends StatelessWidget {
   final int? durationMs;
   final int toolCount;
   final String? copyText;
+  final VoidCallback? onRetry;
 
   const AgUiCompletedFooter({
     super.key,
@@ -1483,6 +1229,7 @@ class AgUiCompletedFooter extends StatelessWidget {
     this.durationMs,
     this.toolCount = 0,
     this.copyText,
+    this.onRetry,
   });
 
   @override
@@ -1521,6 +1268,7 @@ class AgUiCompletedFooter extends StatelessWidget {
               ),
             ),
           ),
+          if (onRetry != null) ZoraIconButton.retry(onPressed: onRetry),
           if (copyText != null && copyText!.trim().isNotEmpty)
             MouseRegion(
               cursor: SystemMouseCursors.click,
@@ -1538,10 +1286,7 @@ class AgUiCompletedFooter extends StatelessWidget {
                     children: [
                       Icon(Icons.copy_rounded, size: 12, color: muted),
                       const SizedBox(width: 4),
-                      Text(
-                        '复制',
-                        style: TextStyle(fontSize: 11, color: muted),
-                      ),
+                      Text('复制', style: TextStyle(fontSize: 11, color: muted)),
                     ],
                   ),
                 ),
@@ -1650,8 +1395,8 @@ class AgUiGenUiCard extends StatelessWidget {
               card.props.isEmpty
                   ? '已通过白名单校验，等待交互输入'
                   : card.props.entries
-                      .map((e) => '${e.key}: ${e.value}')
-                      .join('\n'),
+                        .map((e) => '${e.key}: ${e.value}')
+                        .join('\n'),
               style: TextStyle(
                 fontSize: 11.5,
                 height: 1.45,

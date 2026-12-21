@@ -358,7 +358,7 @@ void main() {
       final input = find.byType(TextField);
       final field = tester.getRect(input);
       final tray = tester.getRect(find.byType(ComposerAttachments));
-      final upload = tester.getRect(find.byTooltip('上传图片'));
+      final upload = tester.getRect(find.byTooltip('添加附件或图片'));
       final send = tester.getRect(find.byType(FilledButton));
       expect(
         tester.widget<TextField>(input).decoration?.hintText,
@@ -437,7 +437,49 @@ void main() {
       },
     );
 
-    testWidgets('narrow dark composer keeps prompt and attachment buttons', (
+    testWidgets(
+      'image mode preserves the exact prompt and ordered files for one turn',
+      (tester) async {
+        final controller = TextEditingController();
+        addTearDown(controller.dispose);
+        final other = File('${dir.path}/second.png')
+          ..writeAsBytesSync(File(photo.path!).readAsBytesSync());
+        messenger.setMockMethodCallHandler(
+          pasteboard,
+          (call) async =>
+              call.method == 'files' ? [photo.path, other.path] : null,
+        );
+        await tester.pumpWidget(
+          _wrap(RunComposer(viewModel: vm, controller: controller)),
+        );
+        await tester.tap(find.byTooltip('添加附件或图片'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('生成图片'));
+        await tester.pumpAndSettle();
+        const prompt = '  combine first and second\n  keep original detail  ';
+        await tester.enterText(find.byType(TextField), prompt);
+        await shortcut(tester);
+        await waitForPaste(tester);
+        await tester.tap(find.byTooltip('发送'));
+        await tester.pumpAndSettle();
+        expect(vm.sent?.first, {
+          'type': 'text',
+          'text': prompt,
+          'intent': 'image.generate',
+        });
+        expect(vm.sent?.skip(1).map((part) => part['path']), [
+          photo.path,
+          other.path,
+        ]);
+        await tester.enterText(find.byType(TextField), '普通对话');
+        await tester.tap(find.byTooltip('发送'));
+        await tester.pumpAndSettle();
+        expect(vm.sent?.single, {'type': 'text', 'text': '普通对话'});
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+
+    testWidgets('narrow dark composer keeps prompt and attachment menu', (
       tester,
     ) async {
       final controller = TextEditingController(text: '山间小屋');
@@ -449,16 +491,23 @@ void main() {
           dark: true,
         ),
       );
-      expect(find.byTooltip('上传图片'), findsOneWidget);
-      expect(find.byTooltip('添加附件'), findsOneWidget);
+      expect(find.byTooltip('添加附件或图片'), findsOneWidget);
+      expect(find.text('上传图片'), findsNothing);
+      expect(find.text('添加文件附件'), findsNothing);
       await tester.longPress(find.byType(TextField));
       await tester.pumpAndSettle();
       await tester.tap(find.text('生成图片'));
       await tester.pump();
-      expect(controller.text, '生成一张图片：山间小屋');
+      expect(controller.text, '山间小屋');
+      expect(find.text('生图直连'), findsOneWidget);
       await tester.tap(find.byTooltip('发送'));
       await tester.pumpAndSettle();
-      expect(vm.sent?.single['text'], '生成一张图片：山间小屋');
+      expect(vm.sent?.single, {
+        'type': 'text',
+        'text': '山间小屋',
+        'intent': 'image.generate',
+      });
+      expect(find.text('生图直连'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });
@@ -605,11 +654,16 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('执行过程 · 1 步'), findsOneWidget);
-        expect(find.text('poster.PNG'), findsOneWidget);
-        expect(find.text('1×1 · 2 KB · test-model'), findsOneWidget);
-        expect(find.text('保存原图').hitTestable(), findsOneWidget);
-        await tester.tap(find.text('放大'));
+        expect(find.text('poster.PNG'), findsNothing);
+        expect(find.text('1×1 · 2 KB · test-model'), findsNothing);
+        expect(find.byTooltip('保存原图'), findsNothing);
+        await tester.tap(find.byType(RunImageTile));
         await tester.pumpAndSettle();
+        expect(
+          find.text('poster.PNG · 1×1 · 2 KB · test-model'),
+          findsOneWidget,
+        );
+        expect(find.byTooltip('保存原图').hitTestable(), findsOneWidget);
         expect(find.byType(InteractiveViewer), findsOneWidget);
         expect(tester.takeException(), isNull);
       },

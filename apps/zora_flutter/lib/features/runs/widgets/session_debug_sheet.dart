@@ -3,13 +3,12 @@ library;
 
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 import 'package:flutter/services.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../../ui/widgets/app_toast.dart';
-import '../../../ui/widgets/zora_icon_button.dart';
 import '../run_view_model.dart';
 
 /// Opens a multi-tab debug dialog bound to [viewModel] (live updates).
@@ -31,8 +30,10 @@ Future<void> showSessionDebugSheet({
       builder: (ctx) {
         return Dialog(
           backgroundColor: Colors.transparent,
-          insetPadding:
-              const EdgeInsets.symmetric(horizontal: 28, vertical: 28),
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 28,
+            vertical: 28,
+          ),
           child: Material(
             type: MaterialType.transparency,
             child: ListenableBuilder(
@@ -59,10 +60,7 @@ class _SessionDebugPanel extends StatefulWidget {
   final RunViewModel viewModel;
   final VoidCallback onClose;
 
-  const _SessionDebugPanel({
-    required this.viewModel,
-    required this.onClose,
-  });
+  const _SessionDebugPanel({required this.viewModel, required this.onClose});
 
   @override
   State<_SessionDebugPanel> createState() => _SessionDebugPanelState();
@@ -72,14 +70,7 @@ class _SessionDebugPanelState extends State<_SessionDebugPanel>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
 
-  static const _tabLabels = [
-    '概览',
-    '会话行',
-    '事件',
-    '消息',
-    'UI 项',
-    'JSON',
-  ];
+  static const _tabLabels = ['概览', '会话行', '事件', '消息', 'UI 项', 'JSON'];
 
   @override
   void initState() {
@@ -175,10 +166,12 @@ class _SessionDebugPanelState extends State<_SessionDebugPanel>
                       ],
                     ),
                   ),
-                  TextButton.icon(
+                  ZoraButton(
+                    small: true,
+                    variant: ZoraButtonVariant.ghost,
                     onPressed: () => _copy(_json, '完整 JSON'),
                     icon: const Icon(Icons.copy_all_outlined, size: 16),
-                    label: const Text('复制全部'),
+                    child: const Text('复制全部'),
                   ),
                   ZoraIconButton(
                     onPressed: widget.onClose,
@@ -192,18 +185,8 @@ class _SessionDebugPanelState extends State<_SessionDebugPanel>
             ),
             Material(
               color: theme.colorScheme.background,
-              child: TabBar(
-                controller: _tabs,
-                isScrollable: true,
-                tabAlignment: TabAlignment.start,
-                labelStyle: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-                tabs: [for (final t in _tabLabels) Tab(text: t)],
-              ),
+              child: ZoraTabs(controller: _tabs, labels: _tabLabels),
             ),
-            const Divider(height: 1),
             Expanded(
               child: TabBarView(
                 controller: _tabs,
@@ -215,17 +198,15 @@ class _SessionDebugPanelState extends State<_SessionDebugPanel>
                     onCopyEvent: (json) => _copy(json, '事件'),
                   ),
                   _MessagesTab(
-                    messages: ((snap['timeline_state'] as Map?)?['messages']
+                    messages:
+                        ((snap['timeline_state'] as Map?)?['messages']
                             as Map?) ??
                         const {},
                   ),
                   _UiItemsTab(
                     items: (snap['timeline_items'] as List?) ?? const [],
                   ),
-                  _JsonTab(
-                    json: _json,
-                    onCopy: () => _copy(_json, '完整 JSON'),
-                  ),
+                  _JsonTab(json: _json, onCopy: () => _copy(_json, '完整 JSON')),
                 ],
               ),
             ),
@@ -336,8 +317,9 @@ class _RunRowTab extends StatelessWidget {
         ),
       );
     }
-    final map =
-        row is Map ? Map<String, dynamic>.from(row) : <String, dynamic>{'value': row};
+    final map = row is Map
+        ? Map<String, dynamic>.from(row)
+        : <String, dynamic>{'value': row};
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -392,9 +374,8 @@ class _EventsTab extends StatelessWidget {
           borderRadius: BorderRadius.circular(10),
           child: InkWell(
             borderRadius: BorderRadius.circular(10),
-            onTap: () => onCopyEvent(
-              const JsonEncoder.withIndent('  ').convert(e),
-            ),
+            onTap: () =>
+                onCopyEvent(const JsonEncoder.withIndent('  ').convert(e)),
             child: Padding(
               padding: const EdgeInsets.all(10),
               child: Column(
@@ -408,8 +389,9 @@ class _EventsTab extends StatelessWidget {
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: theme.colorScheme.primary
-                              .withValues(alpha: 0.12),
+                          color: theme.colorScheme.primary.withValues(
+                            alpha: 0.12,
+                          ),
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
@@ -591,10 +573,12 @@ class _JsonTab extends StatelessWidget {
       children: [
         Align(
           alignment: Alignment.centerRight,
-          child: TextButton.icon(
+          child: ZoraButton(
+            small: true,
+            variant: ZoraButtonVariant.ghost,
             onPressed: onCopy,
             icon: const Icon(Icons.copy, size: 14),
-            label: const Text('复制'),
+            child: const Text('复制'),
           ),
         ),
         Expanded(

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -8,6 +9,7 @@ import 'package:zora_flutter/agent_client/agent_client.dart';
 import 'package:zora_flutter/features/runs/run_repository.dart';
 import 'package:zora_flutter/features/runs/run_view_model.dart';
 import 'package:zora_flutter/features/runs/widgets/agui_stream_widgets.dart';
+import 'package:zora_flutter/features/runs/widgets/run_image_view.dart';
 import 'package:zora_flutter/features/runs/widgets/timeline_builder.dart';
 
 const _pngBase64 =
@@ -191,13 +193,18 @@ void main() {
         ),
       ),
     );
-    expect(find.text('已生成 2 张图片'), findsOneWidget);
-    expect(find.text('放大检视'), findsOneWidget);
-    expect(find.text('另存为'), findsOneWidget);
-    expect(find.text('打开目录'), findsOneWidget);
-
-    await tester.tap(find.text('打开目录'));
-    expect(revealed, imgFile1.path);
+    final tiles = find.byType(RunImageTile);
+    expect(tiles, findsNWidgets(2));
+    expect(find.text('已生成 2 张图片'), findsNothing);
+    expect(find.byTooltip('打开所在目录'), findsNothing);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(tiles.last));
+    addTearDown(mouse.removePointer);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('打开所在目录'), findsOneWidget);
+    await tester.tap(find.byTooltip('打开所在目录'));
+    expect(revealed, imgFile2.path);
+    expect(find.byType(InteractiveViewer), findsNothing);
 
     // screen.capture keeps original desktop capture heading
     final capStep = ProcessStep(

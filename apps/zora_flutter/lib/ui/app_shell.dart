@@ -26,6 +26,7 @@ import '../features/runs/widgets/run_list_sidebar.dart';
 import '../features/runs/widgets/session_debug_sheet.dart';
 import '../features/settings/settings_page.dart';
 import '../features/settings/widgets/settings_surfaces.dart';
+import '../features/skills/skill_models.dart';
 import '../features/skills/skills_page.dart';
 import 'compact_chrome.dart';
 import 'shell_layout.dart';
@@ -50,7 +51,9 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
 
   bool _isSettingsOpen = false;
   bool _isSkillsOpen = false;
-  late final _sidebar = RightSidebarController(extensions: widget.sidebarPanels);
+  late final _sidebar = RightSidebarController(
+    extensions: widget.sidebarPanels,
+  );
 
   CompactTab _compactTab = CompactTab.control;
 
@@ -117,9 +120,7 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
             decoration: BoxDecoration(
               color: palette.surface,
               borderRadius: BorderRadius.circular(24),
-              border: Border.all(
-                color: palette.outline,
-              ),
+              border: Border.all(color: palette.outline),
               boxShadow: [
                 BoxShadow(
                   color: Colors.black.withValues(alpha: 0.15),
@@ -144,6 +145,13 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
     setState(() {
       _isSettingsOpen = false;
       _isSkillsOpen = false;
+    });
+  }
+
+  void _useSkill(SkillChoice choice) {
+    _goHome();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _composerKey.currentState?.useSkill(choice);
     });
   }
 
@@ -240,6 +248,7 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
           Expanded(
             child: Row(
               children: [
+                const SizedBox(width: 8),
                 LeftNavigationRail(
                   isHomeActive: !_isSettingsOpen && !_isSkillsOpen,
                   isSkillsActive: _isSkillsOpen,
@@ -255,6 +264,7 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
                     builder: (context, _) {
                       return Row(
                         children: [
+                          if (showRunList) const SizedBox(width: 8),
                           if (showRunList) _buildLeftSidebarCard(theme),
                           Expanded(
                             child: Stack(
@@ -265,11 +275,11 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
                                   children: [
                                     Expanded(
                                       child: Padding(
-                                        padding: EdgeInsets.fromLTRB(
+                                        padding: const EdgeInsets.fromLTRB(
                                           8,
-                                          4,
-                                          showInspector ? 10 : 12,
-                                          12,
+                                          2,
+                                          8,
+                                          8,
                                         ),
                                         child: _buildCentralCard(theme),
                                       ),
@@ -303,7 +313,7 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
 
     // Seamlessly blends into the outer canvas background like the Stitch design.
     return SizedBox(
-      width: 228,
+      width: 208,
       child: RunListSidebar(
         runs: runsList,
         selectedRunId: _runVm.selectedRunId,
@@ -333,62 +343,43 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
     );
   }
 
-  Widget _buildCentralCard(ShadThemeData theme) {
+  Widget _workspaceCard(ShadThemeData theme, Widget child) {
+    const radius = BorderRadius.all(Radius.circular(24));
     return Container(
       decoration: BoxDecoration(
         color: theme.colorScheme.card,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: theme.colorScheme.border.withValues(alpha: 0.7),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 14,
-            offset: const Offset(0, 4),
-          ),
-        ],
+        borderRadius: radius,
+        border: Border.all(color: theme.colorScheme.border),
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: _isSkillsOpen
-            ? SkillsPage(onClose: () => setState(() => _isSkillsOpen = false))
-            : RunPage(
-                viewModel: _runVm,
-                composerKey: _composerKey,
-                showComposer: !_isSettingsOpen && !_isSkillsOpen,
-              ),
-      ),
+      child: ClipRRect(borderRadius: radius, child: child),
     );
   }
+
+  Widget _buildCentralCard(ShadThemeData theme) => _workspaceCard(
+    theme,
+    _isSkillsOpen
+        ? SkillsPage(onClose: _goHome, onUseSkill: _useSkill)
+        : RunPage(
+            viewModel: _runVm,
+            composerKey: _composerKey,
+            showComposer: !_isSettingsOpen,
+          ),
+  );
 
   Widget _buildRightSidebarCard(ShadThemeData theme) {
     final selectedId = _runVm.selectedRunId;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(0, 4, 12, 12),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        width: 280,
-        decoration: BoxDecoration(
-          color: theme.colorScheme.card,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: theme.colorScheme.border.withValues(alpha: 0.7),
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.03),
-              blurRadius: 14,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(20),
-          child: RightSidebarHost(
+      padding: const EdgeInsets.fromLTRB(0, 2, 8, 8),
+      child: SizedBox(
+        width: 256,
+        child: _workspaceCard(
+          theme,
+          RightSidebarHost(
+            preferredPanel: _isSkillsOpen ? SidebarPanel.media : null,
             selectedRunId: selectedId,
-            timelineState:
-                selectedId != null ? _runVm.timelineFor(selectedId) : null,
+            timelineState: selectedId != null
+                ? _runVm.timelineFor(selectedId)
+                : null,
             onReveal: _runVm.revealArtifact,
             onAttach: _isSkillsOpen || _isSettingsOpen
                 ? null

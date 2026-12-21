@@ -1,0 +1,159 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:zora_flutter/features/runs/run_repository.dart';
+import 'package:zora_flutter/features/runs/run_view_model.dart';
+import 'package:zora_flutter/features/runs/widgets/run_composer.dart';
+import 'package:zora_flutter/features/runs/widgets/run_detail_pane.dart';
+import 'package:zora_flutter/theme.dart';
+import 'package:zora_flutter/ui/components/fields.dart';
+
+class _Repository extends RunRepository {
+  String? sentModel;
+  String? sentRun;
+
+  @override
+  void replayRun(String runId) {}
+
+  @override
+  Future<bool> createRun(
+    String prompt, {
+    String? runId,
+    List<Map<String, dynamic>>? input,
+    String? modelId,
+    Map<String, dynamic>? skillSelection,
+    String privacyMode = 'allow_cloud',
+  }) async {
+    sentRun = runId;
+    sentModel = modelId;
+    return true;
+  }
+}
+
+class _ModelPickerViewModel extends RunViewModel {
+  _ModelPickerViewModel({required super.repository});
+
+  String? pinned;
+  @override
+  bool get supportsSkillSelection => true;
+
+  @override
+  List<dynamic> get runs => [
+    {'id': 'run', 'title': '测试', 'modelId': pinned},
+    ...super.runs,
+  ];
+
+  @override
+  List<Map<String, dynamic>> get models => const [
+    {
+      'id': 'endpoint-a',
+      'name': 'DeepSeek',
+      'modelId': 'deepseek-chat',
+      'isActive': 1,
+    },
+    {'id': 'endpoint-b', 'name': 'DeepSeek', 'model_id': 'deepseek-reasoner'},
+    {'id': 'legacy', 'name': '本地模型', 'modelId': '  '},
+  ];
+
+  @override
+  void setRunModel(String runId, String modelId) {
+    expect(runId, 'run');
+    pinned = modelId;
+    notifyListeners();
+  }
+}
+
+void main() {
+  Widget app(RunViewModel vm, {double width = 780}) => ShadApp(
+    theme: ZoraTheme.lightTheme,
+    home: Scaffold(
+      body: Align(
+        alignment: Alignment.bottomCenter,
+        child: SizedBox(
+          width: width,
+          child: ListenableBuilder(
+            listenable: vm,
+            builder: (_, _) => RunComposer(viewModel: vm),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  final picker = find.byType(ZoraSelect<String>);
+
+  testWidgets(
+    'compact picker is left of Send and switches an existing run by endpoint ID',
+    (tester) async {
+      final vm = _ModelPickerViewModel(repository: _Repository())
+        ..selectRun('run');
+      addTearDown(vm.dispose);
+      await tester.pumpWidget(
+        ShadApp(
+          theme: ZoraTheme.lightTheme,
+          home: Scaffold(
+            body: RunDetailPane(viewModel: vm, runId: 'run'),
+          ),
+        ),
+      );
+      expect(picker, findsNothing);
+      for (final width in [320.0, 430.0, 460.0, 660.0, 780.0]) {
+        await tester.pumpWidget(app(vm, width: width));
+        await tester.pump();
+        final select = tester.getRect(picker);
+        final send = tester.getRect(find.byType(FilledButton));
+        expect(select.height, lessThanOrEqualTo(32));
+        expect(select.center.dy, closeTo(send.center.dy, 1));
+        expect(send.left - select.right, closeTo(8, 1));
+        expect(tester.takeException(), isNull);
+      }
+      expect(find.text('deepseek-chat'), findsOneWidget);
+      expect(find.text('默认'), findsOneWidget);
+      await tester.tap(find.text('deepseek-chat'));
+      await tester.pumpAndSettle();
+      expect(find.text('DeepSeek'), findsNothing);
+      expect(find.text('deepseek-chat'), findsNWidgets(2));
+      expect(find.text('deepseek-reasoner'), findsOneWidget);
+      expect(find.text('本地模型'), findsOneWidget);
+      expect(
+        tester.getRect(find.byType(MenuItemButton).last).bottom,
+        lessThanOrEqualTo(tester.getRect(picker).top),
+      );
+      await tester.tap(find.text('deepseek-reasoner'));
+      await tester.pumpAndSettle();
+      expect(vm.pinned, 'endpoint-b');
+      expect(find.text('deepseek-reasoner'), findsOneWidget);
+      expect(find.text('deepseek-chat'), findsNothing);
+      expect(find.text('默认'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'first send uses the draft model and leaves the next new chat on its default',
+    (tester) async {
+      final repo = _Repository();
+      final vm = _ModelPickerViewModel(repository: repo);
+      addTearDown(vm.dispose);
+      await tester.pumpWidget(app(vm, width: 320));
+      await tester.enterText(find.byType(TextField), '你好');
+      await tester.tap(find.text('deepseek-chat'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('deepseek-reasoner'));
+      await tester.pumpAndSettle();
+      expect(vm.selectedRunId, isNull);
+      expect(vm.pinned, isNull);
+      expect(find.text('你好'), findsOneWidget);
+      await tester.tap(find.text('发送'));
+      await tester.pumpAndSettle();
+      expect(repo.sentModel, 'endpoint-b');
+      expect(repo.sentRun, isNotNull);
+      expect(repo.sentRun, vm.selectedRunId);
+      expect(find.text('deepseek-reasoner'), findsOneWidget);
+      vm.selectRun(null);
+      await tester.pumpAndSettle();
+      expect(find.text('deepseek-chat'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+}

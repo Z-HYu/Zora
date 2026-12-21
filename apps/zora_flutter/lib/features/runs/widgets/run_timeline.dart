@@ -13,6 +13,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../../agent_client/event_reducer.dart';
@@ -100,8 +101,9 @@ class _RunTimelineState extends State<RunTimeline> {
     final count = state.events.length;
 
     final grew = count > _lastEventCount;
-    final newSlice =
-        grew ? state.events.sublist(_lastEventCount) : state.events.sublist(0, 0);
+    final newSlice = grew
+        ? state.events.sublist(_lastEventCount)
+        : state.events.sublist(0, 0);
     final batchIsReplay =
         newSlice.isNotEmpty && newSlice.every((e) => e.isReplay);
 
@@ -209,8 +211,9 @@ class _RunTimelineState extends State<RunTimeline> {
                 thickness: 5,
                 radius: const Radius.circular(3),
                 child: ScrollConfiguration(
-                  behavior: ScrollConfiguration.of(context)
-                      .copyWith(scrollbars: false),
+                  behavior: ScrollConfiguration.of(
+                    context,
+                  ).copyWith(scrollbars: false),
                   child: ListView.builder(
                     key: ValueKey(widget.filterRunId),
                     controller: _scrollController,
@@ -275,6 +278,15 @@ class _RunTimelineState extends State<RunTimeline> {
     );
   }
 
+  VoidCallback? _retryAction(TimelineUserMessage? message) {
+    final runId = widget.filterRunId;
+    final vm = widget.viewModel;
+    if (runId == null || message == null || !vm.canRetryTurn(runId, message)) {
+      return null;
+    }
+    return () => vm.retryTurn(runId, message);
+  }
+
   Widget _buildItem(List<TimelineItem> items, int index) {
     final item = items[index];
     final key = _stableItemKey(item);
@@ -303,13 +315,13 @@ class _RunTimelineState extends State<RunTimeline> {
       TimelineAssistantMessage(:final text, :final streaming) =>
         AgUiFlatAssistantStream(text: text, streaming: streaming),
       TimelineMetaStarted(:final createdAt, :final live) => _MetaLine(
-          icon: Icons.play_arrow_rounded,
-          text: '已开始 · ${_formatClock(createdAt)}',
-          color: live
-              ? ShadTheme.of(context).colorScheme.primary
-              : ShadTheme.of(context).colorScheme.mutedForeground,
-          live: live,
-        ),
+        icon: Icons.play_arrow_rounded,
+        text: '已开始 · ${_formatClock(createdAt)}',
+        color: live
+            ? ShadTheme.of(context).colorScheme.primary
+            : ShadTheme.of(context).colorScheme.mutedForeground,
+        live: live,
+      ),
       TimelineMetaCompleted(
         :final createdAt,
         :final durationMs,
@@ -320,26 +332,31 @@ class _RunTimelineState extends State<RunTimeline> {
           durationMs: durationMs,
           toolCount: toolCount,
           copyText: _lastAssistantTextBefore(items, index),
+          onRetry: _retryAction(item.retryMessage),
         ),
       TimelineMetaCancelled(:final createdAt) => _MetaLine(
-          icon: Icons.cancel_outlined,
-          text: '任务已取消 · ${_formatClock(createdAt)}',
-          color: ShadTheme.of(context).colorScheme.mutedForeground,
-        ),
+        icon: Icons.cancel_outlined,
+        text: '任务已取消 · ${_formatClock(createdAt)}',
+        onRetry: _retryAction(item.retryMessage),
+        color: ShadTheme.of(context).colorScheme.mutedForeground,
+      ),
       TimelineRunPaused() => AgUiPausedBanner(
-          onResume: runId != null ? () => widget.viewModel.resumeRun(runId) : null,
-        ),
+        onResume: runId != null
+            ? () => widget.viewModel.resumeRun(runId)
+            : null,
+      ),
       TimelineModelChanged(:final modelId) => AgUiModelChangedDivider(
-          modelLabel: _resolveModelLabel(modelId),
-        ),
+        modelLabel: _resolveModelLabel(modelId),
+      ),
       TimelineMetaFailed() => AgUiErrorBanner(
-          item: item,
-          timeLabel: _formatClock(item.createdAt),
-        ),
+        item: item,
+        onRetry: _retryAction(item.retryMessage),
+        timeLabel: _formatClock(item.createdAt),
+      ),
       TimelineStepPill(:final stepName, :final summary) => AgUiStepPill(
-          stepName: stepName,
-          summary: summary,
-        ),
+        stepName: stepName,
+        summary: summary,
+      ),
       TimelineSecurityAlert() => AgUiSecurityBanner(alert: item),
       TimelineStateDelta() => AgUiStateDeltaCard(delta: item),
       TimelineGenUiCard() => AgUiGenUiCard(card: item),
@@ -459,8 +476,10 @@ class _AppearState extends State<_Appear> with SingleTickerProviderStateMixin {
     );
     final curve = CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
     _fade = curve;
-    _slide = Tween<Offset>(begin: widget.slideBegin, end: Offset.zero)
-        .animate(curve);
+    _slide = Tween<Offset>(
+      begin: widget.slideBegin,
+      end: Offset.zero,
+    ).animate(curve);
 
     if (widget.animate) {
       if (widget.delay == Duration.zero) {
@@ -563,11 +582,13 @@ class _MetaLine extends StatelessWidget {
   final String text;
   final Color color;
   final bool live;
+  final VoidCallback? onRetry;
 
   const _MetaLine({
     required this.icon,
     required this.text,
     required this.color,
+    this.onRetry,
     this.live = false,
   });
 
@@ -589,7 +610,7 @@ class _MetaLine extends StatelessWidget {
               child: Icon(icon, size: 12, color: color),
             ),
           const SizedBox(width: 8),
-          Flexible(
+          Expanded(
             child: Text(
               text,
               style: TextStyle(
@@ -599,6 +620,7 @@ class _MetaLine extends StatelessWidget {
               ),
             ),
           ),
+          if (onRetry != null) ZoraIconButton.retry(onPressed: onRetry),
         ],
       ),
     );
@@ -810,10 +832,7 @@ class _ProcessCard extends StatelessWidget {
       case ProcessStepKind.skill:
         return _SkillActivationChip(step: step);
       case ProcessStepKind.tool:
-        return AgUiToolCallCard(
-          step: step,
-          onRevealArtifact: onRevealArtifact,
-        );
+        return AgUiToolCallCard(step: step, onRevealArtifact: onRevealArtifact);
       case ProcessStepKind.approval:
         return _ApprovalStepCard(step: step, onResolve: onResolveApproval);
     }
@@ -826,54 +845,13 @@ class _SkillActivationChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final primary = theme.colorScheme.primary;
-
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-        decoration: BoxDecoration(
-          color: primary.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: primary.withValues(alpha: 0.25)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.extension_outlined, size: 14, color: primary),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                step.title,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: theme.colorScheme.foreground,
-                ),
-              ),
-            ),
-            if (step.detail != null && step.detail!.isNotEmpty) ...[
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                decoration: BoxDecoration(
-                  color: primary,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(
-                  step.detail!,
-                  style: const TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      children: [
+        ZoraBadge(step.title, tone: ZoraTone.success),
+        if (step.detail?.isNotEmpty == true) ZoraBadge(step.detail!),
+      ],
     );
   }
 }
@@ -891,17 +869,17 @@ class _ApprovalStepCard extends StatelessWidget {
 
     // 1) 待审批挂起态：醒目琥珀色卡片 + 风险标 + 命令框 + 批准/拒绝按钮
     if (step.status == ProcessStepStatus.waiting && step.approvalId != null) {
-      final amber = Colors.amber.shade800;
-      final danger = theme.colorScheme.destructive;
+      final warning = ZoraPalette.of(context).tone(ZoraTone.warning);
+      final amber = warning.ink;
       final riskText = (step.riskLevel ?? 'high').toUpperCase();
 
       return Container(
         width: double.infinity,
         padding: const EdgeInsets.all(13),
         decoration: BoxDecoration(
-          color: Colors.amber.withValues(alpha: 0.1),
+          color: warning.fill.withValues(alpha: .6),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Colors.amber.withValues(alpha: 0.45)),
+          border: Border.all(color: amber.withValues(alpha: .25)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -920,24 +898,12 @@ class _ApprovalStepCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: amber,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
+                Flexible(
+                  child: ZoraBadge(
                     step.isRemote ? '$riskText · 远程提权' : '$riskText RISK',
-                    style: const TextStyle(
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w700,
-                      fontFamily: 'SF Mono',
-                      fontFamilyFallback: agUiMonoFonts,
-                      color: Colors.white,
-                    ),
+                    tone: step.isRemote || riskText == 'HIGH'
+                        ? ZoraTone.danger
+                        : ZoraTone.warning,
                   ),
                 ),
               ],
@@ -962,9 +928,7 @@ class _ApprovalStepCard extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: theme.colorScheme.card,
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: Colors.amber.withValues(alpha: 0.3),
-                  ),
+                  border: Border.all(color: amber.withValues(alpha: .25)),
                 ),
                 child: Text(
                   step.approvalCommand!,
@@ -981,20 +945,15 @@ class _ApprovalStepCard extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                ShadButton.outline(
-                  size: ShadButtonSize.sm,
+                ZoraButton(
+                  variant: ZoraButtonVariant.danger,
+                  small: true,
                   onPressed: () => onResolve(step.approvalId!, 'denied'),
-                  child: Text(
-                    '拒绝',
-                    style: TextStyle(
-                      color: danger,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+                  child: const Text('拒绝'),
                 ),
                 const SizedBox(width: 8),
-                ShadButton(
-                  size: ShadButtonSize.sm,
+                ZoraButton(
+                  small: true,
                   onPressed: () => onResolve(step.approvalId!, 'approved'),
                   child: const Text('批准执行'),
                 ),

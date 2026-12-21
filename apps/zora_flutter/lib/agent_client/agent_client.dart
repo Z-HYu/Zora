@@ -89,6 +89,8 @@ class AgentClient {
 
   String get actorId => _actorId;
   String get targetDeviceId => _targetDeviceId;
+  bool get supportsSkillManagement =>
+      !isPaired && (Platform.isMacOS || Platform.isLinux || Platform.isWindows);
   bool get isPaired => _pairingToken != null && _pairingToken!.isNotEmpty;
 
   void setActor(String clientId) {
@@ -228,6 +230,7 @@ class AgentClient {
 
   /// Returns false if the command could not be sent (e.g. disconnected).
   bool sendCommand({
+    String? commandId,
     required String type,
     required String actorId,
     required String targetDeviceId,
@@ -241,7 +244,7 @@ class AgentClient {
     }
 
     final command = {
-      'command_id': 'cmd_${DateTime.now().millisecondsSinceEpoch}',
+      'command_id': commandId ?? 'cmd_${DateTime.now().microsecondsSinceEpoch}',
       'type': type,
       'created_at': DateTime.now().millisecondsSinceEpoch,
       'actor_id': actorId,
@@ -299,15 +302,6 @@ class AgentClient {
       actorId: 'user_local',
       targetDeviceId: 'device_local',
       payload: {},
-    );
-  }
-
-  void toggleSkill(String skillId, bool enabled) {
-    sendCommand(
-      type: 'skill.toggle',
-      actorId: 'user_local',
-      targetDeviceId: 'device_local',
-      payload: {'id': skillId, 'enabled': enabled},
     );
   }
 
@@ -461,6 +455,7 @@ class AgentClient {
   Future<bool> createRun(
     String prompt, {
     String? runId,
+    Map<String, dynamic>? skillSelection,
     List<Map<String, dynamic>>? input,
     String? modelId,
     String privacyMode = 'allow_cloud',
@@ -486,6 +481,7 @@ class AgentClient {
         targetDeviceId: _targetDeviceId,
         payload: {
           'input': parts,
+          'skill_selection': ?skillSelection,
           'privacy_mode': privacyMode,
           if (runId != null) 'run_id': runId,
           if (modelId != null) 'model_id': modelId,

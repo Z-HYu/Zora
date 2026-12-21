@@ -24,6 +24,7 @@ class RunRepository {
 
   Stream<ZoraEvent> get events => _client.events;
   Stream<bool> get connectionStatus => _client.connectionStatus;
+  bool get supportsSkillSelection => _client.supportsSkillManagement;
   bool get isConnected => _client.isConnected;
   String get agentUrl => _client.serverUrl;
 
@@ -49,6 +50,7 @@ class RunRepository {
     String? runId,
     List<Map<String, dynamic>>? input,
     String? modelId,
+    Map<String, dynamic>? skillSelection,
     String privacyMode = 'allow_cloud',
   }) {
     return _client.createRun(
@@ -56,6 +58,7 @@ class RunRepository {
       runId: runId,
       input: input,
       modelId: modelId,
+      skillSelection: skillSelection,
       privacyMode: privacyMode,
     );
   }

@@ -50,11 +50,39 @@ void main() {
 
     test('separates the requested thinking mode from observed reasoning', () {
       emit('step.finished', {'step_name': 'task_route', 'thinking': 'off'});
-      String summary() =>
-          buildTimelineItems(state).whereType<TimelineStepPill>().single.summary;
+      String summary() => buildTimelineItems(
+        state,
+      ).whereType<TimelineStepPill>().single.summary;
       expect(summary(), '请求关闭思考');
       emit('reasoning.message.delta', {'message_id': 'r1', 'delta': 'summary'});
       expect(summary(), '请求关闭思考，仍收到推理');
+    });
+
+    test('direct image replay needs no assistant message or model span', () {
+      delta('user', '雨后的城市', role: 'user');
+      emit('step.finished', {
+        'step_name': 'task_route',
+        'reason': 'image_direct',
+        'thinking': 'off',
+      });
+      emit('tool.requested', {
+        'tool_call_id': 'direct',
+        'tool_name': 'image.generate',
+        'preview': {'prompt': '雨后的城市'},
+      });
+      emit('tool.completed', {
+        'tool_call_id': 'direct',
+        'result': {'ok': true, 'path': '/tmp/city.png'},
+      });
+      emit('run.completed', {'status': 'completed'});
+      final items = buildTimelineItems(state);
+      expect(
+        items.whereType<TimelineStepPill>().single.summary,
+        '生图直连 · 已跳过主模型',
+      );
+      final step = items.whereType<TimelineProcess>().single.steps.single;
+      expect(step.images.single.path, '/tmp/city.png');
+      expect(replies(), isEmpty);
     });
 
     test('split legacy markers leave one image step and a clean reply', () {

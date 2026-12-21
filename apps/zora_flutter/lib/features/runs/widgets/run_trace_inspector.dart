@@ -9,12 +9,12 @@ library;
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 import 'package:flutter/services.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../../agent_client/event_reducer.dart';
 import '../../../ui/widgets/app_toast.dart';
-import '../../../ui/widgets/zora_icon_button.dart';
 import 'agui_stream_widgets.dart';
 import 'trace_builder.dart';
 
@@ -39,8 +39,9 @@ class RunTraceInspector extends StatefulWidget {
 class _RunTraceInspectorState extends State<RunTraceInspector> {
   // The sidebar unmounts inactive panels. Use a separate key from its scroll offset.
   Object get _spanKey => (RunTraceInspector, widget.runId);
-  late String? _expandedSpanId = PageStorage.maybeOf(context)
-      ?.readState(context, identifier: _spanKey) as String?;
+  late String? _expandedSpanId =
+      PageStorage.maybeOf(context)?.readState(context, identifier: _spanKey)
+          as String?;
 
   void _copyJson(BuildContext context, Object data, String label) {
     final text = const JsonEncoder.withIndent('  ').convert(data);
@@ -81,15 +82,17 @@ class _RunTraceInspectorState extends State<RunTraceInspector> {
                 ),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: widget.panelTitle ?? Text(
-                    '链路追踪',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: theme.colorScheme.foreground,
-                    ),
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  child:
+                      widget.panelTitle ??
+                      Text(
+                        '链路追踪',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: theme.colorScheme.foreground,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
                 ),
                 if (summary.traceId != null)
                   Container(
@@ -121,32 +124,28 @@ class _RunTraceInspectorState extends State<RunTraceInspector> {
                     size: 26,
                     iconSize: 13,
                     tooltip: '复制完整 Trace JSON',
-                    onPressed: () => _copyJson(
-                      context,
-                      {
-                        'run_id': widget.runId,
-                        'trace_id': summary.traceId,
-                        'total_duration_ms': summary.totalDurationMs,
-                        'ttft_ms': summary.ttftMs,
-                        'spans': summary.spans
-                            .map(
-                              (s) => {
-                                'id': s.id,
-                                'parent_id': s.parentId,
-                                'kind': s.kind.name,
-                                'name': s.name,
-                                'status': s.status.name,
-                                'start_at': s.startAt,
-                                'end_at': s.endAt,
-                                'duration_ms': s.durationMs,
-                                if (s.ttftMs != null) 'ttft_ms': s.ttftMs,
-                                'payload': s.payload,
-                              },
-                            )
-                            .toList(),
-                      },
-                      'Trace JSON',
-                    ),
+                    onPressed: () => _copyJson(context, {
+                      'run_id': widget.runId,
+                      'trace_id': summary.traceId,
+                      'total_duration_ms': summary.totalDurationMs,
+                      'ttft_ms': summary.ttftMs,
+                      'spans': summary.spans
+                          .map(
+                            (s) => {
+                              'id': s.id,
+                              'parent_id': s.parentId,
+                              'kind': s.kind.name,
+                              'name': s.name,
+                              'status': s.status.name,
+                              'start_at': s.startAt,
+                              'end_at': s.endAt,
+                              'duration_ms': s.durationMs,
+                              if (s.ttftMs != null) 'ttft_ms': s.ttftMs,
+                              'payload': s.payload,
+                            },
+                          )
+                          .toList(),
+                    }, 'Trace JSON'),
                   ),
                 ZoraIconButton(
                   icon: Icons.chevron_right_rounded,
@@ -185,8 +184,9 @@ class _RunTraceInspectorState extends State<RunTraceInspector> {
                           expanded: _expandedSpanId == span.id,
                           onToggle: () {
                             setState(() {
-                              _expandedSpanId =
-                                  _expandedSpanId == span.id ? null : span.id;
+                              _expandedSpanId = _expandedSpanId == span.id
+                                  ? null
+                                  : span.id;
                               PageStorage.maybeOf(context)?.writeState(
                                 context,
                                 _expandedSpanId,
@@ -194,19 +194,15 @@ class _RunTraceInspectorState extends State<RunTraceInspector> {
                               );
                             });
                           },
-                          onCopyPayload: () => _copyJson(
-                            context,
-                            {
-                              'id': span.id,
-                              'parent_id': span.parentId,
-                              'trace_id': span.traceId,
-                              'kind': span.kind.name,
-                              'duration_ms': span.durationMs,
-                              if (span.ttftMs != null) 'ttft_ms': span.ttftMs,
-                              'payload': span.payload,
-                            },
-                            span.name,
-                          ),
+                          onCopyPayload: () => _copyJson(context, {
+                            'id': span.id,
+                            'parent_id': span.parentId,
+                            'trace_id': span.traceId,
+                            'kind': span.kind.name,
+                            'duration_ms': span.durationMs,
+                            if (span.ttftMs != null) 'ttft_ms': span.ttftMs,
+                            'payload': span.payload,
+                          }, span.name),
                         ),
                     ],
                   ),
@@ -265,8 +261,9 @@ class _RunTraceInspectorState extends State<RunTraceInspector> {
     final totalLabel = summary.totalDurationMs != null
         ? formatAgUiDuration(summary.totalDurationMs)
         : '--';
-    final ttftLabel =
-        summary.ttftMs != null ? formatAgUiDuration(summary.ttftMs) : '--';
+    final ttftLabel = summary.ttftMs != null
+        ? formatAgUiDuration(summary.ttftMs)
+        : '--';
 
     return Column(
       children: [
@@ -392,59 +389,29 @@ class _ContextBudgetCard extends StatelessWidget {
           const SizedBox(height: 5),
           ClipRRect(
             borderRadius: BorderRadius.circular(999),
-            child: LinearProgressIndicator(
-              value: util.clamp(0.02, 1.0),
-              minHeight: 4,
-              backgroundColor: theme.colorScheme.border.withValues(alpha: 0.5),
-              valueColor: AlwaysStoppedAnimation<Color>(barColor),
-            ),
+            child: ZoraProgress(value: util.clamp(.02, 1.0), color: barColor),
           ),
-          if (summary.injectedMemoryCount > 0 || summary.compactionCount > 0) ...[
+          if (summary.injectedMemoryCount > 0 ||
+              summary.compactionCount > 0) ...[
             const SizedBox(height: 6),
             Wrap(
               spacing: 6,
               runSpacing: 4,
               children: [
                 if (summary.injectedMemoryCount > 0)
-                  _TinyPill(
-                    label: '记忆命中 ${summary.injectedMemoryCount}',
-                    color: Colors.cyan.shade700,
+                  ZoraBadge(
+                    '记忆命中 ${summary.injectedMemoryCount}',
+                    tone: ZoraTone.info,
                   ),
                 if (summary.compactionCount > 0)
-                  _TinyPill(
-                    label: '压缩 ${summary.compactionCount} 次',
-                    color: Colors.orange.shade700,
+                  ZoraBadge(
+                    '压缩 ${summary.compactionCount} 次',
+                    tone: ZoraTone.warning,
                   ),
               ],
             ),
           ],
         ],
-      ),
-    );
-  }
-}
-
-class _TinyPill extends StatelessWidget {
-  final String label;
-  final Color color;
-
-  const _TinyPill({required this.label, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 9.5,
-          fontWeight: FontWeight.w600,
-          color: color,
-        ),
       ),
     );
   }
@@ -528,7 +495,9 @@ class _SpanRow extends StatelessWidget {
   });
 
   Color _kindColor(ShadThemeData theme) {
-    if (span.status == TraceSpanStatus.error) return theme.colorScheme.destructive;
+    if (span.status == TraceSpanStatus.error) {
+      return theme.colorScheme.destructive;
+    }
     if (span.status == TraceSpanStatus.waiting) return Colors.amber.shade700;
     if (span.status == TraceSpanStatus.denied) return Colors.blueGrey;
     switch (span.kind) {
@@ -564,7 +533,10 @@ class _SpanRow extends StatelessWidget {
       0.0,
       0.95,
     );
-    final durRatio = (span.effectiveDurationMs / totalWindow).clamp(0.04, 1.0 - startOffset);
+    final durRatio = (span.effectiveDurationMs / totalWindow).clamp(
+      0.04,
+      1.0 - startOffset,
+    );
     final indent = (span.depth.clamp(0, 2) * 10).toDouble();
     final durText = span.durationMs != null
         ? formatAgUiDuration(span.durationMs)
@@ -654,13 +626,21 @@ class _SpanRow extends StatelessWidget {
                       child: LayoutBuilder(
                         builder: (context, constraints) {
                           final barW = constraints.maxWidth;
-                          final left = (barW * startOffset).clamp(0.0, barW - 4);
-                          final width = (barW * durRatio).clamp(4.0, barW - left);
+                          final left = (barW * startOffset).clamp(
+                            0.0,
+                            barW - 4,
+                          );
+                          final width = (barW * durRatio).clamp(
+                            4.0,
+                            barW - left,
+                          );
                           return Container(
                             height: 4,
                             width: barW,
                             decoration: BoxDecoration(
-                              color: theme.colorScheme.border.withValues(alpha: 0.45),
+                              color: theme.colorScheme.border.withValues(
+                                alpha: 0.45,
+                              ),
                               borderRadius: BorderRadius.circular(999),
                             ),
                             child: Stack(
@@ -748,7 +728,9 @@ class _SpanRow extends StatelessWidget {
                         border: Border.all(color: theme.colorScheme.border),
                       ),
                       child: SelectableText(
-                        const JsonEncoder.withIndent('  ').convert(span.payload),
+                        const JsonEncoder.withIndent(
+                          '  ',
+                        ).convert(span.payload),
                         style: TextStyle(
                           fontSize: 9.5,
                           fontFamily: 'SF Mono',

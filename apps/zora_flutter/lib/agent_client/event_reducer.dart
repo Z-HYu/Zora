@@ -27,11 +27,14 @@ import 'models.dart';
 class RunTimelineState {
   final List<ZoraEvent> events;
   final Map<String, String> messages;
+
   /// Reasoning message text by message_id (from reasoning.message.delta).
   final Map<String, String> reasoning;
+
   /// Streaming tool arguments JSON by tool_call_id (from tool.args_delta).
   final Map<String, String> toolArgs;
   final Map<String, ZoraEvent> pendingApprovals;
+
   /// Latest known run status (`running`, `paused`, `waiting_for_approval`, `completed`, `failed`, `cancelled`).
   final String? runStatus;
   final bool isTerminal;
@@ -76,10 +79,7 @@ class WorkspaceEventState {
   final List<dynamic> runs;
   final List<dynamic> approvals;
 
-  const WorkspaceEventState({
-    this.runs = const [],
-    this.approvals = const [],
-  });
+  const WorkspaceEventState({this.runs = const [], this.approvals = const []});
 
   WorkspaceEventState copyWith({
     List<dynamic>? runs,
@@ -95,6 +95,21 @@ class WorkspaceEventState {
 /// 纯状态机：Event in → 新 state out（null 表示忽略该事件）。
 class EventReducer {
   const EventReducer();
+
+  // Management replies have seq=0 and are correlated by command_id, outside run timelines.
+  Map<String, dynamic>? skillReply(ZoraEvent event) {
+    if (!const {
+          'skill.list_response',
+          'skill.changed',
+          'skill.response',
+          'skill.error',
+          'error',
+        }.contains(event.type) ||
+        event.payload is! Map) {
+      return null;
+    }
+    return Map<String, dynamic>.from(event.payload as Map);
+  }
 
   /// 归约单 run 时间线。重复 [event.eventId] 返回 null。
   RunTimelineState? reduceTimeline(RunTimelineState current, ZoraEvent event) {
@@ -202,12 +217,30 @@ class EventReducer {
     );
   }
 
+  Set<String> removedHistoryIds(ZoraEvent event) {
+    if (event.type != 'run.history_removed' ||
+        event.isReplay ||
+        event.payload is! Map) {
+      return const {};
+    }
+    final ids = (event.payload as Map)['ids'];
+    return ids is List ? ids.whereType<String>().toSet() : const {};
+  }
+
   /// 归约工作区列表。与 timeline 无关的事件返回 null。
   WorkspaceEventState? reduceWorkspace(
     WorkspaceEventState current,
     ZoraEvent event,
   ) {
     switch (event.type) {
+      case 'run.history_removed':
+        final removed = removedHistoryIds(event);
+        if (removed.isEmpty) return null;
+        return current.copyWith(
+          runs: current.runs
+              .where((row) => row is! Map || !removed.contains(row['id']))
+              .toList(),
+        );
       case 'run.list_response':
         if (event.payload is! Map) return null;
         final runs = (event.payload as Map)['runs'] as List<dynamic>? ?? [];

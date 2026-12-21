@@ -306,7 +306,12 @@ RunTraceSummary buildRunTrace(RunTimelineState state) {
         final complexity = p['complexity']?.toString();
         final thinking = p['thinking']?.toString();
         final detailParts = <String>[
-          ?complexity,
+          if (p['execution_mode'] == 'local')
+            '本地执行'
+          else if (p['execution_mode'] == 'hybrid')
+            '模型路由 · 本地执行'
+          else
+            ?complexity,
           if (thinking != null) 'thinking:$thinking',
         ];
         if (existing != null) {
@@ -343,7 +348,9 @@ RunTraceSummary buildRunTrace(RunTimelineState state) {
           parentId: e.parentEventId ?? activeRunSpan?.id,
           traceId: e.traceId,
           kind: TraceSpanKind.model,
-          name: 'Model · $modelLabel',
+          name: p['purpose'] == 'routing'
+              ? '路由模型 · $modelLabel'
+              : 'Model · $modelLabel',
           detail: step != null ? 'Step $step' : null,
           status: TraceSpanStatus.running,
           startAt: e.createdAt,

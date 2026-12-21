@@ -26,12 +26,18 @@ class MessageAttachment {
   final String name;
   final String? path;
   final String? sizeLabel;
+  final String? mime;
+  final int? size;
+  final String? uri;
   final bool isImage;
 
   const MessageAttachment({
     required this.name,
     this.path,
     this.sizeLabel,
+    this.mime,
+    this.size,
+    this.uri,
     this.isImage = false,
   });
 }
@@ -42,6 +48,9 @@ class TimelineUserMessage extends TimelineItem {
   final int createdAt;
   final String scope;
   final List<MessageAttachment> attachments;
+  final bool directImage;
+  final String privacyMode;
+  final Map<String, dynamic>? skillSelection;
 
   const TimelineUserMessage({
     required this.messageId,
@@ -49,6 +58,9 @@ class TimelineUserMessage extends TimelineItem {
     required this.createdAt,
     this.scope = 'local',
     this.attachments = const [],
+    this.directImage = false,
+    this.privacyMode = 'allow_cloud',
+    this.skillSelection,
   });
 
   bool get isRemote => scope == 'remote' || scope == 'relay';
@@ -75,10 +87,12 @@ class TimelineMetaStarted extends TimelineItem {
 }
 
 class TimelineMetaCompleted extends TimelineItem {
+  final TimelineUserMessage? retryMessage;
   final int createdAt;
   final int? durationMs;
   final int toolCount;
   const TimelineMetaCompleted({
+    this.retryMessage,
     required this.createdAt,
     this.durationMs,
     this.toolCount = 0,
@@ -86,8 +100,9 @@ class TimelineMetaCompleted extends TimelineItem {
 }
 
 class TimelineMetaCancelled extends TimelineItem {
+  final TimelineUserMessage? retryMessage;
   final int createdAt;
-  const TimelineMetaCancelled({required this.createdAt});
+  const TimelineMetaCancelled({required this.createdAt, this.retryMessage});
 }
 
 class TimelineRunPaused extends TimelineItem {
@@ -107,12 +122,14 @@ class TimelineModelChanged extends TimelineItem {
 }
 
 class TimelineMetaFailed extends TimelineItem {
+  final TimelineUserMessage? retryMessage;
   final int createdAt;
   final String error;
   final String? code;
   final bool recoverable;
   final int? retryCount;
   const TimelineMetaFailed({
+    this.retryMessage,
     required this.createdAt,
     required this.error,
     this.code,
@@ -537,6 +554,9 @@ List<MessageAttachment> _parseMessageAttachments(dynamic raw) {
         name: name,
         path: effectivePath,
         sizeLabel: _formatAttachmentSize(item['size']),
+        mime: mime,
+        size: item['size'] is num ? (item['size'] as num).toInt() : null,
+        uri: rawUri,
         isImage: isImage,
       ),
     );
@@ -611,6 +631,9 @@ List<TimelineItem> _buildTurn(
   bool failRecoverable = false;
   int? failRetryCount;
   var hasTerminal = false;
+  var directImage = false;
+  var privacyMode = 'allow_cloud';
+  Map<String, dynamic>? skillSelection;
   var isCancelled = false;
 
   final messages = <String, _MsgAcc>{};
@@ -754,6 +777,7 @@ List<TimelineItem> _buildTurn(
           final complexity = p['complexity']?.toString();
           final thinking = p['thinking']?.toString();
           final reason = p['reason']?.toString();
+          if (name == 'task_route' && reason == 'image_direct') directImage = true;
           final parts = <String>[
             ?complexity,
             if (thinking != null)
@@ -765,9 +789,30 @@ List<TimelineItem> _buildTurn(
                 'auto' => '思考模式自动',
                 _ => 'thinking: $thinking',
               },
-            if (reason != null && reason.isNotEmpty) reason,
+            if (reason != null && reason.isNotEmpty && reason != 'model_route') reason,
           ];
-          final summary = parts.join(' · ');
+          final summary = name != 'task_route'
+              ? parts.join(' · ')
+              : switch (reason) {
+                  'image_direct' => '生图直连 · 已跳过主模型',
+                  'self_management' when p['source'] == 'model' =>
+                    '模型识别意图 · 自管理技能 · 本地执行',
+                  'self_management' => '本地执行 · 自管理技能 · 未调用模型',
+                  'history_help' => '本地帮助 · 未调用模型',
+                  'history_clarify' when p['classifier'] == 'failed' =>
+                    '模型路由失败 · 请补充指令',
+                  'history_clarify' when p['classifier'] == 'clarify' =>
+                    '模型识别意图 · 需要确认范围',
+                  'history_clarify' => '本地检查 · 未调用模型',
+                  'model_skill' => '模型选择技能 · ${p['skill_id'] ?? '自动匹配'}',
+                  'model_route' => ['模型路由', ...parts].join(' · '),
+                  'skill_unavailable' => '模型选择的技能不可用',
+                  'route_clarify' when p['classifier'] == 'failed' =>
+                    '模型路由失败 · 请补充指令',
+                  'route_clarify' => '本地检查 · 需要确认操作',
+                  _ when p['classifier'] == 'failed' => '模型路由失败 · 已回退',
+                  _ => parts.join(' · '),
+                };
           final isDup = stepPills.any(
             (existing) =>
                 existing.stepName == name && existing.summary == summary,
@@ -928,6 +973,14 @@ List<TimelineItem> _buildTurn(
         } else {
           if (p['role'] != null) messages[id]!.role = role;
         }
+        if (messages[id]!.role == 'user') {
+          if (p['direct_image'] == true) directImage = true;
+          if (p['privacy_mode'] case final String mode) privacyMode = mode;
+          if (p['remote'] == true) messages[id]!.scope = 'remote';
+          if (p['skill_selection'] case final Map selection) {
+            skillSelection = Map<String, dynamic>.from(selection);
+          }
+        }
         final parsedAtts = _parseMessageAttachments(p['attachments']);
         if (parsedAtts.isNotEmpty) {
           messages[id]!.attachments = parsedAtts;
@@ -960,9 +1013,19 @@ List<TimelineItem> _buildTurn(
           reasoningEndAt[rid] = e.createdAt;
         }
         break;
+      case 'skill.matched':
+        if (e.payload is Map && e.payload['candidates'] is List) {
+          skillSteps.add(ProcessStep(id:'skill_${e.eventId}',kind:ProcessStepKind.skill,
+            status:ProcessStepStatus.done,title:'多个技能匹配，请手动选择',
+            detail:(e.payload['candidates'] as List).join(' · '),createdAt:e.createdAt));
+        }
+        break;
       case 'skill.activated':
         if (e.payload is! Map) break;
         final p = e.payload as Map;
+        if (p['selection'] == 'explicit' && p['skill_id'] is String) {
+          skillSelection ??= {'mode': 'explicit', 'id': p['skill_id']};
+        }
         final name = p['skill_name']?.toString() ?? 'Skill';
         final ver = p['version']?.toString() ?? '';
         final score = p['match_score'];
@@ -972,7 +1035,7 @@ List<TimelineItem> _buildTurn(
             kind: ProcessStepKind.skill,
             status: ProcessStepStatus.done,
             title: '已激活技能 · $name${ver.isNotEmpty ? ' v$ver' : ''}',
-            detail: score != null ? '匹配评分 $score%' : null,
+            detail: p['reason']?.toString() ?? (score != null ? '匹配评分 $score%' : null),
             createdAt: e.createdAt,
           ),
         );
@@ -1276,21 +1339,28 @@ List<TimelineItem> _buildTurn(
   final items = <TimelineItem>[];
 
   // 1) Users
+  TimelineUserMessage? retryMessage;
   for (final m in users) {
     final rawText = textFor(m.id);
     if (rawText.trim().isEmpty && m.attachments.isEmpty) continue;
     final (cleanText, legacyAttachments) = _splitUserAttachments(rawText);
     final attachments =
         m.attachments.isNotEmpty ? m.attachments : legacyAttachments;
-    items.add(
-      TimelineUserMessage(
-        messageId: m.id,
-        text: cleanText,
-        createdAt: m.firstAt,
-        scope: m.scope,
-        attachments: attachments,
-      ),
+    final message = TimelineUserMessage(
+      messageId: m.id,
+      text: cleanText,
+      createdAt: m.firstAt,
+      scope: m.scope,
+      attachments: attachments,
+      directImage: directImage,
+      privacyMode: privacyMode,
+      skillSelection: skillSelection,
     );
+    items.add(message);
+    // Legacy paths parsed from free text are display-only.
+    retryMessage = legacyAttachments.isNotEmpty && m.attachments.isEmpty
+        ? null
+        : message;
   }
 
   // 2) Started — copy「已开始」; [live] only drives icon pulse while turn runs.
@@ -1382,10 +1452,11 @@ List<TimelineItem> _buildTurn(
   if (isPausedNow) {
     items.add(TimelineRunPaused(createdAt: pausedAt ?? startedAt ?? 0));
   } else if (isCancelled && cancelledAt != null) {
-    items.add(TimelineMetaCancelled(createdAt: cancelledAt));
+    items.add(TimelineMetaCancelled(createdAt: cancelledAt, retryMessage: retryMessage));
   } else if (failError != null && completedAt != null) {
     items.add(
       TimelineMetaFailed(
+        retryMessage: retryMessage,
         createdAt: completedAt,
         error: failError,
         code: failCode,
@@ -1397,6 +1468,7 @@ List<TimelineItem> _buildTurn(
     final dur = startedAt != null ? completedAt - startedAt : null;
     items.add(
       TimelineMetaCompleted(
+        retryMessage: retryMessage,
         createdAt: completedAt,
         durationMs: dur,
         toolCount: toolOrder.length,

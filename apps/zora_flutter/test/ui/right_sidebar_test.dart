@@ -240,7 +240,7 @@ void main() {
       expect(find.text('媒体与附件面板'), findsOneWidget);
       expect(
         tester.getSize(find.byType(RightSidebarHost)).width,
-        inInclusiveRange(278, 280),
+        254, // Shared 256 px panel minus the two 1 px borders.
       );
       await tester.tap(
         find.descendant(

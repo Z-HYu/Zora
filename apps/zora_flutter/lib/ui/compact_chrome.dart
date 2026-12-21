@@ -9,6 +9,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../features/approvals/widgets/approvals_panel.dart';
@@ -70,7 +71,12 @@ class CompactChrome extends StatelessWidget {
                       RunPage(viewModel: runVm, composerKey: composerKey),
                       _buildRunsTab(theme),
                       _buildApprovalsTab(),
-                      const SkillsPage(),
+                      SkillsPage(
+                        onUseSkill: (choice) {
+                          onTabChanged(CompactTab.control);
+                          composerKey.currentState?.useSkill(choice);
+                        },
+                      ),
                       const SettingsPage(),
                     ],
                   );
@@ -149,7 +155,11 @@ class _CompactStatusBar extends StatelessWidget {
         child: Row(
           children: [
             const Expanded(child: ConnectionStatusLabel()),
-            TextButton(onPressed: onNewChat, child: const Text('新对话')),
+            ZoraButton(
+              variant: ZoraButtonVariant.ghost,
+              onPressed: onNewChat,
+              child: const Text('新对话'),
+            ),
           ],
         ),
       ),

@@ -238,7 +238,7 @@ void main() {
     await tester.pump();
     expect(resumed, isTrue);
 
-    final retryBtn = find.textContaining('重试');
+    final retryBtn = find.byTooltip('重试');
     await tester.ensureVisible(retryBtn);
     await tester.tap(retryBtn);
     await tester.pump();

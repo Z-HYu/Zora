@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 class VoiceInputWidget extends StatefulWidget {
@@ -60,8 +61,8 @@ class _VoiceInputWidgetState extends State<VoiceInputWidget>
                   height: 120 + (_animationController.value * 40),
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: Colors.blue.withOpacity(
-                      _isListening
+                    color: Colors.blue.withValues(
+                      alpha: _isListening
                           ? (0.2 * (1 - _animationController.value))
                           : 0.0,
                     ),
@@ -77,8 +78,8 @@ class _VoiceInputWidgetState extends State<VoiceInputWidget>
                   height: 90 + (_animationController.value * 20),
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: Colors.blue.withOpacity(
-                      _isListening
+                    color: Colors.blue.withValues(
+                      alpha: _isListening
                           ? (0.4 * (1 - _animationController.value))
                           : 0.0,
                     ),
@@ -101,7 +102,7 @@ class _VoiceInputWidgetState extends State<VoiceInputWidget>
                     boxShadow: [
                       BoxShadow(
                         color: (_isListening ? Colors.red : Colors.blue)
-                            .withOpacity(0.5),
+                            .withValues(alpha: 0.5),
                         blurRadius: 15,
                         spreadRadius: 2,
                       ),
@@ -135,23 +136,20 @@ class _VoiceInputWidgetState extends State<VoiceInputWidget>
           padding: const EdgeInsets.symmetric(horizontal: 32),
           child: Container(
             decoration: BoxDecoration(
-              color: const Color(0xFF1E293B),
+              color: ShadTheme.of(context).colorScheme.card,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: Colors.white10),
+              border: Border.all(
+                color: ShadTheme.of(context).colorScheme.border,
+              ),
             ),
             child: Row(
               children: [
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: TextField(
+                    child: ZoraField(
                       controller: _textController,
-                      style: const TextStyle(color: Colors.white, fontSize: 16),
-                      decoration: const InputDecoration(
-                        border: InputBorder.none,
-                        hintText: 'Enter command for Zora...',
-                        hintStyle: TextStyle(color: Colors.grey),
-                      ),
+                      hint: 'Enter command for Zora...',
                       onSubmitted: (val) {
                         if (val.isNotEmpty) {
                           widget.onSubmitted?.call(val);
@@ -161,9 +159,9 @@ class _VoiceInputWidgetState extends State<VoiceInputWidget>
                     ),
                   ),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.send, color: Colors.blue),
-                  mouseCursor: SystemMouseCursors.click,
+                ZoraIconButton(
+                  icon: Icons.send,
+                  tooltip: '发送',
                   onPressed: () {
                     if (_textController.text.isNotEmpty) {
                       widget.onSubmitted?.call(_textController.text);

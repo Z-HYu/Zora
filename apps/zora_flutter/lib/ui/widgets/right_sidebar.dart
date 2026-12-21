@@ -1,12 +1,12 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../agent_client/event_reducer.dart';
 import '../../features/runs/widgets/run_media_panel.dart';
 import '../../features/runs/widgets/run_trace_inspector.dart';
 import '../right_sidebar_controller.dart';
-import 'zora_icon_button.dart';
 
 export '../right_sidebar_controller.dart';
 
@@ -34,12 +34,14 @@ class RightSidebarHost extends StatelessWidget {
   const RightSidebarHost({
     super.key,
     this.selectedRunId,
+    this.preferredPanel,
     this.timelineState,
     this.onAttach,
     this.onReveal,
   });
 
   final String? selectedRunId;
+  final SidebarPanel? preferredPanel;
   final RunTimelineState? timelineState;
   final ValueChanged<List<PlatformFile>>? onAttach;
   final ValueChanged<String>? onReveal;
@@ -48,9 +50,11 @@ class RightSidebarHost extends StatelessWidget {
   Widget build(BuildContext context) {
     final sidebar = RightSidebar.of(context);
     if (!sidebar.isOpen) return const SizedBox.shrink();
-    final panel = sidebar.panel;
+    final panel = sidebar.isPinned
+        ? sidebar.panel
+        : preferredPanel ?? sidebar.panel;
     final key = PageStorageKey((panel, selectedRunId));
-    final title = _PanelMenu(sidebar: sidebar);
+    final title = _PanelMenu(sidebar: sidebar, current: panel);
     return switch (panel) {
       SidebarPanel.trace => RunTraceInspector(
         key: key,
@@ -93,25 +97,19 @@ class RightSidebarHost extends StatelessWidget {
 }
 
 class _PanelMenu extends StatelessWidget {
-  const _PanelMenu({required this.sidebar});
+  const _PanelMenu({required this.sidebar, required this.current});
+
+  final SidebarPanel current;
 
   final RightSidebarController sidebar;
 
   @override
   Widget build(BuildContext context) {
     final colors = ShadTheme.of(context).colorScheme;
-    final current = sidebar.panel;
     return Align(
       alignment: Alignment.centerLeft,
-      child: PopupMenuButton<SidebarPanel>(
+      child: ZoraPopover<SidebarPanel>(
         tooltip: '切换侧栏面板',
-        position: PopupMenuPosition.under,
-        offset: const Offset(0, 6),
-        color: colors.card,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: colors.border),
-        ),
         onSelected: sidebar.show,
         itemBuilder: (context) => [
           for (final panel in sidebar.panels)

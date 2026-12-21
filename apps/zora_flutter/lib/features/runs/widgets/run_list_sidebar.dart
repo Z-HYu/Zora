@@ -15,6 +15,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../../ui/widgets/app_toast.dart';
@@ -62,7 +63,7 @@ class _RunListSidebarState extends State<RunListSidebar> {
   };
 
   String? _hoveredRunId;
-  bool _hoveredNewChat = false;
+
   String? _hoveredToolLink;
 
   String _cleanTitle(String? rawTitle) {
@@ -130,97 +131,27 @@ class _RunListSidebarState extends State<RunListSidebar> {
             padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
             child: Column(
               children: [
-                // New Chat button
-                MouseRegion(
-                  onEnter: (_) => setState(() => _hoveredNewChat = true),
-                  onExit: (_) => setState(() => _hoveredNewChat = false),
-                  cursor: SystemMouseCursors.click,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: widget.onNewChatTap,
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 140),
-                      curve: Curves.easeOut,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: isHomeActive
-                            ? theme.colorScheme.card.withValues(alpha: 0.9)
-                            : (_hoveredNewChat
-                                  ? theme.colorScheme.card.withValues(
-                                      alpha: 0.65,
-                                    )
-                                  : theme.colorScheme.card.withValues(
-                                      alpha: 0.0,
-                                    )),
-                        borderRadius: BorderRadius.circular(999),
-                        border: isHomeActive
-                            ? Border.all(
-                                color: borderColor.withValues(alpha: 0.7),
-                              )
-                            : null,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(Icons.add, size: 16, color: activeTextColor),
-                          const SizedBox(width: 8),
-                          Text(
-                            '新对话',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              color: activeTextColor,
-                            ),
-                          ),
-                        ],
-                      ),
+                SizedBox(
+                  width: double.infinity,
+                  child: ZoraButton(
+                    variant: isHomeActive
+                        ? ZoraButtonVariant.outline
+                        : ZoraButtonVariant.ghost,
+                    onPressed: widget.onNewChatTap,
+                    child: const Row(
+                      children: [
+                        Icon(Icons.add, size: 16),
+                        SizedBox(width: 8),
+                        Text('新对话'),
+                      ],
                     ),
                   ),
                 ),
                 const SizedBox(height: 8),
-
-                // Search Input field
-                Container(
-                  height: 30,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.card.withValues(alpha: 0.72),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                      color: borderColor.withValues(alpha: 0.65),
-                    ),
-                  ),
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: Row(
-                    children: [
-                      Icon(Icons.search, size: 14, color: headingColor),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: TextField(
-                          onChanged: (val) {
-                            setState(() {
-                              _searchQuery = val;
-                            });
-                          },
-                          decoration: const InputDecoration(
-                            hintText: '搜索历史任务...',
-                            hintStyle: TextStyle(
-                              fontSize: 11,
-                              color: Colors.grey,
-                            ),
-                            border: InputBorder.none,
-                            isDense: true,
-                            contentPadding: EdgeInsets.zero,
-                          ),
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: activeTextColor,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                ZoraField(
+                  kind: ZoraFieldKind.search,
+                  hint: '搜索历史任务...',
+                  onChanged: (value) => setState(() => _searchQuery = value),
                 ),
                 if (widget.showChromeLinks) ...[
                   const SizedBox(height: 12),
@@ -234,11 +165,10 @@ class _RunListSidebarState extends State<RunListSidebar> {
                   _buildSidebarToolLink(
                     Icons.extension_outlined,
                     '技能管理',
-                    (widget.selectedRunId == null &&
-                            !widget.isSettingsOpen &&
-                            widget.isSkillsOpen)
+                    widget.isSkillsOpen
                         ? theme.colorScheme.primary
                         : activeTextColor,
+                    selected: widget.isSkillsOpen,
                     onTap: widget.onSkillsTap,
                   ),
                   const SizedBox(height: 2),
@@ -427,6 +357,7 @@ class _RunListSidebarState extends State<RunListSidebar> {
     String label,
     Color activeColor, {
     required VoidCallback onTap,
+    bool selected = false,
   }) {
     final theme = ShadTheme.of(context);
     final isHovered = _hoveredToolLink == label;
@@ -443,10 +374,12 @@ class _RunListSidebarState extends State<RunListSidebar> {
           curve: Curves.easeOut,
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(
-            color: isHovered
+            color: selected
+                ? theme.colorScheme.accent
+                : isHovered
                 ? theme.colorScheme.accent.withValues(alpha: 0.72)
                 : theme.colorScheme.accent.withValues(alpha: 0.0),
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: BorderRadius.circular(selected ? 12 : 999),
           ),
           child: Row(
             children: [
@@ -456,8 +389,8 @@ class _RunListSidebarState extends State<RunListSidebar> {
                 label,
                 style: TextStyle(
                   fontSize: 12,
-                  fontWeight: FontWeight.normal,
-                  color: activeColor,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+                  color: selected ? theme.colorScheme.foreground : activeColor,
                 ),
               ),
             ],
@@ -572,22 +505,15 @@ class _RunListSidebarState extends State<RunListSidebar> {
           ),
           actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           actions: [
-            TextButton(
+            ZoraButton(
+              variant: ZoraButtonVariant.ghost,
               onPressed: () => Navigator.of(ctx).pop(false),
-              child: Text(
-                '取消',
-                style: TextStyle(color: theme.colorScheme.mutedForeground),
-              ),
+              child: const Text('取消'),
             ),
-            TextButton(
+            ZoraButton(
+              variant: ZoraButtonVariant.danger,
               onPressed: () => Navigator.of(ctx).pop(true),
-              child: Text(
-                '确认删除',
-                style: TextStyle(
-                  color: theme.colorScheme.destructive,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+              child: const Text('确认删除'),
             ),
           ],
         );

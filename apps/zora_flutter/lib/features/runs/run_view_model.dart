@@ -48,6 +48,7 @@ class RunViewModel extends ChangeNotifier {
   final Map<String, RunTimelineState> _timelines = {};
   List<Map<String, dynamic>> _models = const [];
   String? _selectedRunId;
+  String? _draftModelId;
   bool _started = false;
   bool _disposed = false;
   bool _notifyScheduled = false;
@@ -65,6 +66,7 @@ class RunViewModel extends ChangeNotifier {
   );
   bool get hasActiveImageModel =>
       imageModels.any((m) => m['isActive'] == 1 || m['isActive'] == true);
+  bool get supportsSkillSelection => _repository.supportsSkillSelection;
   String? get selectedRunId => _selectedRunId;
 
   RunTimelineState timelineFor(String runId) =>
@@ -122,6 +124,13 @@ class RunViewModel extends ChangeNotifier {
             .toList(growable: false);
         changed = true;
       }
+    }
+
+    final removed = _reducer.removedHistoryIds(event);
+    if (removed.isNotEmpty) {
+      _timelines.removeWhere((id, _) => removed.contains(id));
+      if (removed.contains(_selectedRunId)) _selectedRunId = null;
+      changed = true;
     }
 
     if (_applyRunPatch(event)) changed = true;
@@ -268,13 +277,30 @@ class RunViewModel extends ChangeNotifier {
     _repository.revealArtifact(path);
   }
 
-  String? _modelIdForCreate(String runId) {
-    final existing = _workspace.runs.whereType<Map>().where(
-      (run) => run['id']?.toString() == runId,
-    );
-    for (final run in existing) {
-      final id = run['modelId']?.toString();
-      if (id != null && id.isNotEmpty) return id;
+  String? get composerModelId => _modelIdForCreate(selectedRunId);
+
+  void selectComposerModel(String modelId) {
+    final runId = selectedRunId;
+    if (runId != null) {
+      setRunModel(runId, modelId);
+      return;
+    }
+    _draftModelId = modelId;
+    _notifyLater();
+  }
+
+  String? _modelIdForCreate(String? runId) {
+    if (runId == null) {
+      if (_draftModelId != null &&
+          models.any((model) => model['id'] == _draftModelId)) {
+        return _draftModelId;
+      }
+    } else {
+      for (final run in runs.whereType<Map>()) {
+        if (run['id']?.toString() != runId) continue;
+        final id = run['modelId']?.toString();
+        if (id != null && id.isNotEmpty) return id;
+      }
     }
     for (final model in models) {
       if (model['isActive'] == 1 || model['isActive'] == true) {
@@ -361,6 +387,9 @@ class RunViewModel extends ChangeNotifier {
     String runId,
     String prompt, {
     required bool isNewRun,
+    String? modelId,
+    required String privacyMode,
+    Map<String, dynamic>? skillSelection,
     List<Map<String, dynamic>>? input,
   }) {
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -403,7 +432,11 @@ class RunViewModel extends ChangeNotifier {
           'message_id': msgId,
           'role': 'user',
           'optimistic': true,
+          'privacy_mode': privacyMode,
           if (attachments.isNotEmpty) 'attachments': attachments,
+          if (input?.any((part) => part['intent'] == 'image.generate') == true)
+            'direct_image': true,
+          'skill_selection': ?skillSelection,
         },
       ),
     );
@@ -449,6 +482,7 @@ class RunViewModel extends ChangeNotifier {
         runs: [
           {
             'id': runId,
+            'modelId': ?modelId,
             'status': 'running',
             'title': title,
             'createdAt': now,
@@ -460,24 +494,82 @@ class RunViewModel extends ChangeNotifier {
     }
   }
 
+  bool canRetryTurn(String runId, TimelineUserMessage message) {
+    final timeline = timelineFor(runId);
+    return timeline.isTerminal &&
+        timeline.pendingApprovals.isEmpty &&
+        !message.isRemote &&
+        message.attachments.every((file) => file.path?.isNotEmpty == true);
+  }
+
+  void retryTurn(String runId, TimelineUserMessage message) {
+    // Recheck synchronously: a second click can precede the optimistic rebuild.
+    if (!canRetryTurn(runId, message)) return;
+    final input = <Map<String, dynamic>>[
+      {
+        'type': 'text',
+        'text': message.text,
+        if (message.directImage) 'intent': 'image.generate',
+      },
+      for (final file in message.attachments)
+        {
+          'type': file.isImage ? 'image' : 'file',
+          'name': file.name,
+          'path': ?file.path,
+          'uri': ?file.uri,
+          'mime': ?file.mime,
+          'size': ?file.size,
+        },
+    ];
+    createSkillRun(
+      message.text,
+      runId: runId,
+      input: input,
+      skillSelection: message.skillSelection,
+      privacyMode: message.privacyMode,
+    );
+  }
+
   void createRun(
     String prompt, {
     String? runId,
     List<Map<String, dynamic>>? input,
+  }) => createSkillRun(prompt, runId: runId, input: input);
+
+  void createSkillRun(
+    String prompt, {
+    String? runId,
+    List<Map<String, dynamic>>? input,
+    Map<String, dynamic>? skillSelection,
+    String privacyMode = 'allow_cloud',
   }) {
     // Client-generated id so UI can bind timeline before the first server event.
     final isNew = runId == null && _selectedRunId == null;
     final effectiveId = runId ?? _selectedRunId ?? _newLocalId('run');
     final text = prompt.trim().isEmpty ? '（空消息）' : prompt;
 
+    final modelId = isNew ? composerModelId : _modelIdForCreate(effectiveId);
+    if (isNew) _draftModelId = null;
     _selectedRunId = effectiveId;
     _injectOptimisticUserTurn(
       effectiveId,
       text,
       isNewRun: isNew,
+      modelId: modelId,
+      privacyMode: privacyMode,
       input: input,
+      skillSelection: skillSelection,
     );
-    unawaited(_dispatchCreateRun(effectiveId, text, input));
+    unawaited(
+      _dispatchCreateRun(
+        effectiveId,
+        text,
+        input,
+        skillSelection,
+        privacyMode,
+        modelId,
+      ),
+    );
     _notifyLater();
   }
 
@@ -485,12 +577,17 @@ class RunViewModel extends ChangeNotifier {
     String runId,
     String text,
     List<Map<String, dynamic>>? input,
+    Map<String, dynamic>? skillSelection,
+    String privacyMode,
+    String? modelId,
   ) async {
     final sent = await _repository.createRun(
       text,
+      skillSelection: skillSelection,
+      privacyMode: privacyMode,
       runId: runId,
       input: input,
-      modelId: _modelIdForCreate(runId),
+      modelId: modelId,
     );
     if (!sent) {
       _injectRunFailed(

@@ -2,9 +2,9 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
-import '../../../ui/widgets/zora_icon_button.dart';
 import 'run_image_view.dart';
 
 enum AttachmentStatus { reading, ready, failed }
@@ -240,13 +240,11 @@ class _AttachmentTile extends StatelessWidget {
                                 ),
                               ),
                               SizedBox(height: 4),
-                              LinearProgressIndicator(
+                              ZoraProgress(
                                 color: Colors.white,
                                 backgroundColor: Colors.white30,
                                 minHeight: 4,
-                                borderRadius: BorderRadius.all(
-                                  Radius.circular(2),
-                                ),
+
                                 semanticsLabel: '读取图片中',
                               ),
                             ],
