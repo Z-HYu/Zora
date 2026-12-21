@@ -14,7 +14,8 @@ test("scans and registers skills in SQLite", () => {
   const organizer = list.find(s => s.metadata.id === "file-organizer");
   expect(organizer).toBeDefined();
   expect(organizer!.metadata.name).toBe("File Organizer");
-  expect(organizer!.instructions).toContain("Infer Target Directory");
+  expect(organizer).not.toHaveProperty("instructions");
+  expect(skillRegistry.load("file-organizer").instructions).toContain("Infer Target Directory");
 });
 
 test("matches skills based on trigger words", () => {

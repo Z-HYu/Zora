@@ -2,8 +2,8 @@
   "schema_version": "zora.skill.v1",
   "id": "file-organizer",
   "name": "File Organizer",
-  "version": "0.1.0",
-  "description": "Organize local files into clean structured folders with user approval.",
+  "version": "0.2.0",
+  "description": "根据粘贴的文件清单生成分类建议，不访问或移动文件。",
   "author": "zora",
   "license": "MIT",
   "triggers": [
@@ -13,28 +13,9 @@
     "归档文件",
     "整理Downloads"
   ],
-  "capabilities": [
-    "file.read",
-    "file.write",
-    "file.move"
-  ],
-  "permissions": [
-    {
-      "id": "read_target_folder",
-      "risk": "medium",
-      "reason": "Read files in the folder selected by the user."
-    },
-    {
-      "id": "move_files",
-      "risk": "high",
-      "reason": "Move files after the user approves the organization plan."
-    }
-  ],
-  "tools": [
-    "file.read",
-    "file.write",
-    "shell.run"
-  ],
+  "capabilities": [],
+  "permissions": [],
+  "tools": [],
   "platforms": [
     "macos",
     "windows",

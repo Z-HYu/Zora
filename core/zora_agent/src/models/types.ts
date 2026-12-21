@@ -14,6 +14,7 @@ export interface ModelRequest {
   messages: ModelMessage[];
   temperature?: number;
   stream?: boolean;
+  signal?: AbortSignal;
   /** Routing / thinking policy for adapters */
   policy?: InferencePolicy;
   onParameters?: (fields: Record<string, unknown>) => void;

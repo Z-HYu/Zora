@@ -5,7 +5,7 @@ export interface BudgetResult {
   reason?: string;
 }
 
-export function checkBudgets(state: RunState): BudgetResult {
+export function checkBudgets(state: RunState, needsModel = true): BudgetResult {
   const { budgets, counters } = state;
 
   if (counters.steps >= budgets.maxSteps) {
@@ -14,7 +14,7 @@ export function checkBudgets(state: RunState): BudgetResult {
   if (counters.toolCalls >= budgets.maxToolCalls) {
     return { ok: false, reason: `Budget exceeded: maxToolCalls (${budgets.maxToolCalls})` };
   }
-  if (counters.modelCalls >= budgets.maxModelCalls) {
+  if (needsModel && counters.modelCalls >= budgets.maxModelCalls) {
     return { ok: false, reason: `Budget exceeded: maxModelCalls (${budgets.maxModelCalls})` };
   }
   const elapsed = Date.now() - counters.startedAt;

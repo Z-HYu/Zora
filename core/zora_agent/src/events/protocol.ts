@@ -7,7 +7,7 @@ export const EventScopeSchema = z.enum(["local", "remote", "relay"]);
 export type EventScope = z.infer<typeof EventScopeSchema>;
 
 export const ContentPartSchema = z.union([
-  z.object({ type: z.literal("text"), text: z.string() }),
+  z.object({ type: z.literal("text"), text: z.string(), intent: z.literal("image.generate").optional() }),
   z.object({
     type: z.literal("image"),
     uri: z.string().optional(),
@@ -44,6 +44,7 @@ export const ZoraEventTypeSchema = z.enum([
   "run.model_changed",
   "run.list_response",
   "run.delete_response",
+  "run.history_removed",
   // Step
   "step.started",
   "step.finished",
@@ -86,7 +87,7 @@ export const ZoraEventTypeSchema = z.enum([
   "skill.permission_required",
   "skill.validation_failed",
   "skill.completed",
-  "skill.list_response",
+  "skill.list_response", "skill.response", "skill.changed", "skill.error",
   // A2UI / GenUI
   "ui.render_requested",
   "ui.action_requested",
@@ -160,7 +161,8 @@ export const ZoraCommandTypeSchema = z.enum([
   "model.activate",
   "model.delete",
   "skill.list",
-  "skill.toggle",
+  "skill.toggle", "skill.configure", "skill.detail", "skill.rescan", "skill.match.preview",
+  "skill.import.preview", "skill.import.cancel", "skill.import.commit", "skill.rollback", "skill.uninstall",
   "artifact.reveal",
   "ui.action",
   "events.subscribe",

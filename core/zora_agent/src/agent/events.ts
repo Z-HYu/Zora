@@ -64,6 +64,7 @@ export class EventBus {
 
     const shouldAudit =
       options.audit === true ||
+      type.startsWith("skill.") ||
       type.startsWith("tool.") ||
       type.startsWith("approval.") ||
       type.startsWith("policy.") ||

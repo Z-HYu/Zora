@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -153,6 +154,7 @@ describe("Context & Memory real WebSocket E2E (with cold-restart hydration)", ()
       env: {
         ...process.env,
         HOME: tmpHome,
+        ZORA_USER: "default",
         ZORA_HOME: path.join(tmpHome, ".zora"),
         ZORA_WORKSPACE: tmpWs,
         ZORA_AGENT_PORT: String(port)
@@ -161,6 +163,150 @@ describe("Context & Memory real WebSocket E2E (with cold-restart hydration)", ()
       stderr: "pipe"
     });
   }
+
+  test("cold restart reports 41 interrupted conversations and protects 6 approvals", async () => {
+    const port = await getFreePort();
+    proc1 = spawnAgent(port);
+    await waitForHealth(port);
+    const db = new Database(path.join(tmpHome, ".zora", "users", "default", "data", "zora.db"), { readwrite: true });
+    proc1.kill();
+    await proc1.exited;
+    const old = Date.now() - 100 * 86400000;
+    const ids = Array.from({ length: 41 }, (_, i) => "old_" + i);
+    for (const id of ids) {
+      db.run("INSERT INTO runs(id,device_id,status,input_json,created_at,updated_at) VALUES (?,'local','running','[]',?,?)", [id, old, old]);
+    }
+    for (let i = 0; i < 6; i++) {
+      const id = "waiting_" + i;
+      db.run("INSERT INTO runs(id,device_id,status,input_json,created_at,updated_at) VALUES (?,'local','waiting_for_approval','[]',?,?)", [id, old, old]);
+      db.run("INSERT INTO approvals(id,run_id,summary,details_json,status,created_at) VALUES (?,?,'review','{}','pending',?)", ["a_"+i,id,old]);
+    }
+    const next = await getFreePort();
+    proc2 = spawnAgent(next);
+    await waitForHealth(next);
+    const desktop = await TestWsClient.connect(`ws://127.0.0.1:${next}`);
+    const observer = await TestWsClient.connect(`ws://127.0.0.1:${next}`);
+    try {
+      const run_id = "test_interrupted";
+      desktop.sendCommand("run.create", {run_id, model_id: "mock-backend", input:"清理2个月前的对话"});
+      const approval = await desktop.waitForFrame(f => f.type === "approval.requested" && f.run_id === run_id);
+      expect(approval.frame.payload?.["summary"]).toContain("重启前中断 41 条");
+      const count = db.query("SELECT COUNT(*) n FROM runs WHERE updated_at=?");
+      expect(count.get(old)).toEqual({n:47});
+      desktop.sendCommand("approval.resolve", { approval_id:approval.frame.payload?.["approval_id"],decision:"approved" });
+      for (const client of [desktop, observer]) {
+        const removed = await client.waitForFrame(f => f.type === "run.history_removed");
+        expect(removed.frame.payload?.["ids"]).toEqual([...ids].sort());
+      }
+      await desktop.waitForFrame(f => f.type==="run.completed" && f.run_id===run_id);
+      expect(count.get(old)).toEqual({n:6});
+      expect(db.query("SELECT COUNT(*) n FROM approvals WHERE status='pending'").get()).toEqual({n:6});
+      expect(desktop.getFrames().some(f => f.type==="message.delta" && String(f.payload?.["delta"]).includes("6 条待审批"))).toBe(true);
+    } finally {
+      desktop.close();
+      observer.close();
+      db.close();
+    }
+  }, 20000);
+
+  test("history cleanup waits for local approval and invalidates both clients after commit", async () => {
+    const port = await getFreePort();
+    proc1 = spawnAgent(port);
+    await waitForHealth(port);
+    const url = `ws://127.0.0.1:${port}`;
+    const desktop = await TestWsClient.connect(url);
+    const observer = await TestWsClient.connect(url);
+    const db = new Database(path.join(tmpHome, ".zora", "users", "default", "data", "zora.db"), { readwrite: true });
+    try {
+      const old = Date.now() - 70 * 86400000;
+      db.run(`INSERT INTO runs(id, device_id, status, input_json, created_at, updated_at)
+              VALUES ('test_history', 'local', 'completed', '[]', ?, ?)`, [old, old]);
+      const run_id = "test_management";
+      desktop.sendCommand("run.create", { run_id, model_id: "mock-backend", input: "清理1个月前的历史对话" });
+      const approval = await desktop.waitForFrame(f => f.type === "approval.requested" && f.run_id === run_id);
+      expect(approval.frame.payload?.["summary"]).toContain("永久删除 1 条");
+      const find = db.query("SELECT id FROM runs WHERE id = 'test_history'");
+      expect(find.get()).not.toBeNull();
+      desktop.sendCommand("approval.resolve", { approval_id: approval.frame.payload?.["approval_id"], decision: "approved" });
+      for (const client of [desktop, observer]) {
+        const removed = await client.waitForFrame(f => f.type === "run.history_removed");
+        expect(removed.frame.payload?.["ids"]).toEqual(["test_history"]);
+      }
+      await desktop.waitForFrame(f => f.type === "run.completed" && f.run_id === run_id);
+      expect(find.get()).toBeNull();
+      expect(desktop.getFrames().some(f => f.type === "message.delta" &&
+        String(f.payload?.["delta"]).includes("已永久删除 1 条"))).toBe(true);
+    } finally {
+      db.close();
+      desktop.close();
+      observer.close();
+    }
+  }, 20000);
+
+  test("restart expires an unconfirmed cleanup without touching history", async () => {
+    const port = await getFreePort();
+    proc1 = spawnAgent(port);
+    await waitForHealth(port);
+    const client = await TestWsClient.connect(`ws://127.0.0.1:${port}`);
+    const db = new Database(path.join(tmpHome, ".zora", "users", "default", "data", "zora.db"), { readwrite: true });
+    try {
+      const run_id = "test_restart";
+      db.run(`INSERT INTO runs(id, device_id, status, input_json, created_at, updated_at)
+              VALUES ('test_history', 'local', 'completed', '[]', 1, 1)`);
+      client.sendCommand("run.create", { run_id, model_id: "mock-backend", input: "清理一个月前的历史对话" });
+      await client.waitForFrame(f => f.type === "approval.requested");
+      client.close();
+      proc1.kill();
+      await proc1.exited;
+      const next = await getFreePort();
+      proc2 = spawnAgent(next);
+      await waitForHealth(next);
+      expect(db.query("SELECT id FROM runs WHERE id='test_history'").get()).not.toBeNull();
+      expect(db.query("SELECT status FROM runs WHERE id=?").get(run_id)).toEqual({status: "cancelled"});
+      expect(db.query("SELECT status FROM approvals WHERE run_id=?").get(run_id)).toEqual({status: "cancelled"});
+      expect(db.query("SELECT id FROM event_log WHERE run_id=? AND type='approval.expired'").get(run_id)).not.toBeNull();
+    } finally {
+      db.close();
+      client.close();
+    }
+  }, 20000);
+
+  test("local skill import, restart, explicit activation, replay and uninstall", async () => {
+    const port = await getFreePort();
+    proc1 = spawnAgent(port);
+    await waitForHealth(port);
+    const client = await TestWsClient.connect(`ws://127.0.0.1:${port}`);
+    const dir = path.join(tmpWs, "meeting-notes");
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, "SKILL.md"), "---\nname: meeting-notes\ndescription: Notes\n---\nSummarize the user's notes.");
+    client.sendCommand("skill.import.preview", { path: dir });
+    const preview = await client.waitForFrame(f => f.type === "skill.response");
+    client.sendCommand("skill.import.commit", {token:preview.frame.payload?.["token"], enabled:true});
+    await client.waitForFrame(f => f.type==="skill.response" && f.payload?.["id"]==="meeting-notes",preview.index+1);
+    client.close();
+    proc1.kill();
+    await proc1.exited;
+    const next = await getFreePort();
+    proc2 = spawnAgent(next);
+    await waitForHealth(next);
+    const restarted = await TestWsClient.connect(`ws://127.0.0.1:${next}`);
+    restarted.sendCommand("skill.list");
+    const list = await restarted.waitForFrame(f => f.type==="skill.list_response");
+    const row = (list.frame.payload?.["skills"] as Array<Record<string,unknown>>).find(s=>s["id"]==="meeting-notes")!;
+    expect(row["enabled"]).toBe(true);
+    expect(row).not.toHaveProperty("instructions");
+    const run_id="run_test_notes";
+    restarted.sendCommand("run.create", {run_id,model_id:"mock-backend",input:"总结会议",skill_selection:{mode:"explicit",id:"meeting-notes"}});
+    const done=await restarted.waitForFrame(f=>f.type==="run.completed"&&f.run_id===run_id);
+    restarted.sendCommand("events.replay",{run_id,from_seq:1});
+    const replay=await restarted.waitForFrame(f=>f.type==="skill.activated",done.index+1);
+    expect(replay.frame.payload?.["digest"]).toEqual(row["digest"]);
+    expect(replay.frame.payload?.["selection"]).toBe("explicit");
+    restarted.sendCommand("skill.uninstall",{id:row["id"],revision:row["revision"]});
+    await restarted.waitForFrame(f=>f.type==="skill.response" && f.payload?.["id"]==="meeting-notes");
+    expect(fs.existsSync(path.join(dir,"SKILL.md"))).toBe(true);
+    restarted.close();
+  }, 20000);
 
   test("full lifecycle: memory WS commands -> run.create with recall + trace -> cold restart -> resume run with DB hydration", async () => {
     const port1 = await getFreePort();

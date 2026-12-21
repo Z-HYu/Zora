@@ -54,6 +54,9 @@ export class GeminiImageProvider implements ImageProvider {
       return this.generateNativeContent(request, modelId, signal);
     }
 
+    if (request.referenceImages?.length) {
+      throw new Error("当前 Gemini 兼容接口或 Imagen 不支持参考图，请使用 Gemini 原生生图接口。");
+    }
     return this.generateCompatImages(request, modelId, isGoogle, isImagen, signal);
   }
 
@@ -74,7 +77,12 @@ export class GeminiImageProvider implements ImageProvider {
     const body = {
       contents: [
         {
-          parts: [{ text: request.prompt }]
+          parts: [
+            ...(request.referenceImages ?? []).map(ref => ({
+              inlineData: { mimeType: ref.mime, data: Buffer.from(ref.bytes).toString("base64") }
+            })),
+            { text: request.prompt }
+          ]
         }
       ],
       generationConfig: {

@@ -36,6 +36,7 @@ export class MiniMaxImageProvider implements ImageProvider {
       throw new Error(privacy.reason || "Privacy policy blocked MiniMax image endpoint");
     }
 
+    if (request.referenceImages?.length) throw new Error("当前 MiniMax 文生图接口不支持通用参考图。");
     const count = Math.min(4, Math.max(1, request.count ?? 1));
     const url = buildMiniMaxImageUrl(this.config.endpoint);
     const headers: Record<string, string> = {

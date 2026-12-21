@@ -1,3 +1,8 @@
+import { managementRequest, SELF_MANAGEMENT } from "./skills/selfManagementIntent";
+import { captureInterruptedHistory } from "./tools/historyScope";
+import { expireHistoryApprovals } from "./tools/selfManagement";
+import { skillCommand } from "./skills/commands";
+import { selectionSchema, type SkillSelection } from "./skills/matcher";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -30,6 +35,7 @@ import {
 } from "./host";
 import {
   authorizeWsCommand,
+  isLocalAdmin,
   forEachAuthorizedSocket,
   handleDeviceCommand,
   loadOrCreateIdentity,
@@ -48,7 +54,17 @@ const runSockets = new Map<string, Set<any>>();
 const allSockets = new Set<any>();
 
 const eventBus = new EventBus();
-const runner = new AgentRunner({ events: eventBus, eventDelayMs: 50 });
+const runner = new AgentRunner({
+  events: eventBus,
+  eventDelayMs: 50,
+  onHistoryRemoved(ids) {
+    for (const id of ids) runSockets.delete(id);
+    broadcastJson({
+      schema_version: "zora.event.v1", event_id: crypto.randomUUID(), type: "run.history_removed",
+      seq: 0, created_at: Date.now(), source: "system", scope: "local", payload: { ids }
+    });
+  }
+});
 
 function deliverEvent(event: ZoraEvent): void {
   if (!event.run_id) return;
@@ -129,7 +145,7 @@ if (import.meta.main) {
     }
   })();
 
-  const server = Bun.serve({
+  const server = Bun.serve<{ browser: boolean }>({
     port,
     hostname,
     fetch(req, server) {
@@ -137,7 +153,7 @@ if (import.meta.main) {
       if (url.pathname === "/health" || url.pathname === "/version") {
         return Response.json(getHealthStatus());
       }
-      if (server.upgrade(req)) {
+      if (server.upgrade(req, { data: { browser: req.headers.has("origin") } })) {
         return undefined;
       }
       return new Response("Zora Agent WebSocket Server. Please connect via WebSocket.", {
@@ -194,6 +210,7 @@ if (import.meta.main) {
       },
       close(ws, code) {
         allSockets.delete(ws);
+        skillRegistry.discard(ws);
         noteSocketClose(ws);
         for (const [runId, set] of runSockets) {
           set.delete(ws);
@@ -214,6 +231,8 @@ if (import.meta.main) {
     url: lockUrl(hostname, boundPort)
   };
   writeAgentLock(lock);
+  expireHistoryApprovals(getNextSeqForRun);
+  captureInterruptedHistory(lock.startedAt);
   logger.info("server", "Agent lock written", { url: lock.url, pid: lock.pid });
 
   const cleanup = () => removeAgentLockIfOwner(process.pid);
@@ -264,6 +283,7 @@ function sendJson(ws: any, event: Record<string, unknown>): void {
 function startCreatedRun(
   ws: any,
   args: {
+    skillSelection?: SkillSelection;
     inputParts: ContentPart[];
     privacyMode: PrivacyMode;
     runId?: string;
@@ -278,10 +298,12 @@ function startCreatedRun(
     runId: args.runId,
     threadId: args.threadId,
     input: args.inputParts,
+    skillSelection: args.skillSelection,
     privacyMode: args.privacyMode,
     modelId: args.modelId,
     deviceId: node.deviceId,
     userId: args.actorId ?? "user_local",
+    browser: ws.data?.browser === true,
     remote: args.remote === true
   });
 
@@ -315,7 +337,7 @@ function startCreatedRun(
   });
 }
 
-async function handleCommand(ws: any, cmd: { type: string; payload?: any; actor_id?: string; target_device_id?: string }): Promise<void> {
+async function handleCommand(ws: any, cmd: { command_id: string; type: string; payload?: any; actor_id?: string; target_device_id?: string }): Promise<void> {
   const { type, payload = {} } = cmd;
 
   const auth = authorizeWsCommand(ws, type);
@@ -328,7 +350,7 @@ async function handleCommand(ws: any, cmd: { type: string; payload?: any; actor_
       created_at: Date.now(),
       source: "system",
       scope: "remote",
-      payload: { code: "FORBIDDEN", message: auth.error }
+      payload: { command_id: cmd.command_id, code: "FORBIDDEN", message: auth.error }
     });
     return;
   }
@@ -374,6 +396,20 @@ async function handleCommand(ws: any, cmd: { type: string; payload?: any; actor_
       broadcast: (evt) => broadcastJson(evt as unknown as Record<string, unknown>)
     })
   ) {
+    return;
+  }
+
+  if (type.startsWith("skill.")) {
+    if (ws.data?.browser && type !== "skill.list") {
+      sendJson(ws, {schema_version:"zora.event.v1",type:"skill.error",event_id:crypto.randomUUID(),
+        seq:0,created_at:Date.now(),source:"system",scope:"local",
+        payload:{command_id:cmd.command_id,code:"FORBIDDEN",message:"请通过桌面应用管理技能"}});
+      return;
+    }
+    sendJson(ws, skillCommand(ws,type,payload,cmd.command_id, () => broadcastJson({
+      schema_version: "zora.event.v1", event_id: crypto.randomUUID(), type: "skill.changed",
+      seq: 0, created_at: Date.now(), source: "system", scope: "local", payload: {}
+    })));
     return;
   }
 
@@ -463,11 +499,19 @@ async function handleCommand(ws: any, cmd: { type: string; payload?: any; actor_
       const inputParts: ContentPart[] = Array.isArray(payload.input)
         ? payload.input
         : [{ type: "text", text: String(payload.input ?? "Hello") }];
+      if (ws.data?.browser && (payload.skill_selection?.id === SELF_MANAGEMENT ||
+          inputParts.some(part => part?.type === "text" && typeof part.text === "string" && managementRequest(part.text)))) {
+        sendJson(ws, { schema_version: "zora.event.v1", type: "error", event_id: crypto.randomUUID(),
+          seq: 0, created_at: Date.now(), source: "system", scope: "local",
+          payload: { command_id: cmd.command_id, code: "FORBIDDEN", message: "请在本机桌面端使用 Zora 自管理" } });
+        return;
+      }
       const privacyMode = (payload.privacy_mode || "local_only") as PrivacyMode;
 
       try {
         startCreatedRun(ws, {
           inputParts,
+          skillSelection: selectionSchema.optional().parse(payload.skill_selection),
           privacyMode,
           runId: payload.run_id,
           threadId: payload.thread_id,
@@ -815,6 +859,12 @@ async function handleCommand(ws: any, cmd: { type: string; payload?: any; actor_
       const { approval_id, decision } = payload;
       logger.info("approval", `Resolved approval ${approval_id} -> ${decision}`);
       const state = runStore.findByApprovalId(approval_id);
+      if (state?.activeSkillId === SELF_MANAGEMENT && (!isLocalAdmin(ws) || ws.data?.browser)) {
+        sendJson(ws, {schema_version:"zora.event.v1",type:"error",event_id:crypto.randomUUID(),
+          seq:0,created_at:Date.now(),source:"system",scope:"local",
+          payload:{command_id:cmd.command_id,code:"FORBIDDEN",message:"请在本机桌面端审批历史清理"}});
+        return;
+      }
       if (state) bindSocket(state.id, ws);
       try {
         await runner.resolveApproval(
@@ -842,66 +892,6 @@ async function handleCommand(ws: any, cmd: { type: string; payload?: any; actor_
           source: "system",
           scope: "local",
           payload: { approvals: list }
-        })
-      );
-      break;
-    }
-
-    case "skill.list": {
-      const list = skillRegistry.getSkills().map((s) => ({
-        id: s.metadata.id,
-        name: s.metadata.name,
-        version: s.metadata.version,
-        description: s.metadata.description,
-        triggers: s.metadata.triggers,
-        capabilities: s.metadata.capabilities,
-        permissions: s.metadata.permissions,
-        tools: s.metadata.tools,
-        platforms: s.metadata.platforms,
-        enabled: s.enabled,
-        instructions: s.instructions
-      }));
-      ws.send(
-        JSON.stringify({
-          schema_version: "zora.event.v1",
-          event_id: `evt_skills_${Date.now()}`,
-          type: "skill.list_response",
-          seq: 0,
-          created_at: Date.now(),
-          source: "system",
-          scope: "local",
-          payload: { skills: list }
-        })
-      );
-      break;
-    }
-
-    case "skill.toggle": {
-      const { id, enabled } = payload;
-      skillRegistry.toggleSkill(id, enabled);
-      const list = skillRegistry.getSkills().map((s) => ({
-        id: s.metadata.id,
-        name: s.metadata.name,
-        version: s.metadata.version,
-        description: s.metadata.description,
-        triggers: s.metadata.triggers,
-        capabilities: s.metadata.capabilities,
-        permissions: s.metadata.permissions,
-        tools: s.metadata.tools,
-        platforms: s.metadata.platforms,
-        enabled: s.enabled,
-        instructions: s.instructions
-      }));
-      ws.send(
-        JSON.stringify({
-          schema_version: "zora.event.v1",
-          event_id: `evt_skills_${Date.now()}`,
-          type: "skill.list_response",
-          seq: 0,
-          created_at: Date.now(),
-          source: "system",
-          scope: "local",
-          payload: { skills: list }
         })
       );
       break;

@@ -1,3 +1,4 @@
+import { managementTools, SELF_MANAGEMENT } from "../../skills/selfManagementIntent";
 import { getAutomationAdapter, LinuxAutomationAdapter } from "../../automation";
 import { modelRouter, validateEndpointPrivacy } from "../../models/router";
 import type { ModelBackend } from "../../models/types";
@@ -27,7 +28,8 @@ function modelLabel(value: unknown): string {
 
 export class CapabilityResolver {
   resolve(state: RunState, backend: ModelBackend = modelRouter.getBackend(state.modelId)): CapabilitySnapshot {
-    const registered = toolRegistry.listTools();
+    const registered = toolRegistry.listTools().filter(tool =>
+      !managementTools.has(tool.name) || (!state.remote && state.activeSkillId === SELF_MANAGEMENT));
     const image = registered.some((t) => t.name === "image.generate")
       ? modelRouter.getActiveImageEndpoint() : null;
     const paused = isKillSwitchEngaged();

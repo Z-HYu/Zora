@@ -100,10 +100,28 @@ export class OpenAIImageProvider implements ImageProvider {
       headers["Authorization"] = `Bearer ${this.config.apiKey.trim()}`;
     }
 
-    const response = await fetch(buildImagesUrl(this.config.endpoint), {
+    let url = buildImagesUrl(this.config.endpoint);
+    let payloadBody: string | FormData;
+    if (request.referenceImages?.length) {
+      if (!/^gpt-image-/i.test(this.config.modelId.trim())) {
+        throw new Error("当前生图接口不支持参考图，请切换到支持图片编辑的模型。");
+      }
+      url = url.replace(/\/images\/generations$/i, "/images/edits");
+      const form = new FormData();
+      for (const [key, value] of Object.entries(body)) form.append(key, String(value));
+      for (const [index, ref] of request.referenceImages.entries()) {
+        const file = new Blob([new Uint8Array(ref.bytes)], { type: ref.mime });
+        form.append("image[]", file, "reference-" + (index + 1) + "." + ref.mime.split("/")[1]);
+      }
+      delete headers["Content-Type"]; // fetch supplies the multipart boundary.
+      payloadBody = form;
+    } else {
+      payloadBody = JSON.stringify(body);
+    }
+    const response = await fetch(url, {
       method: "POST",
       headers,
-      body: JSON.stringify(body),
+      body: payloadBody,
       signal
     });
 

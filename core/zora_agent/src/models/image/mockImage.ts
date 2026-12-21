@@ -28,6 +28,7 @@ export class MockImageProvider implements ImageProvider {
     if (signal?.aborted) {
       throw Object.assign(new Error("Image generation aborted"), { aborted: true });
     }
+    if (request.referenceImages?.length) throw new Error("模拟生图模型无法处理参考图，请切换生图模型。");
     const count = Math.min(4, Math.max(1, request.count ?? 1));
     const bytes = Uint8Array.from(Buffer.from(MOCK_PNG_BASE64, "base64"));
     const { width, height } = parseRequestedSize(request.size);

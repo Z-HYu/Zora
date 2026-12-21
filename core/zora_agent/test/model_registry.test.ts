@@ -80,7 +80,7 @@ test("settings probe, add, update and activation use the same validated schema a
   expect(image.inputSchema.properties.aspectRatio.default).toBe("9:16");
 });
 
-test("portrait generation traces both model calls, the wire ratio and the returned PNG independently", async () => {
+test("multi-step generation keeps legacy tool arguments, model spans and actual output dimensions", async () => {
   const requests: Record<string, unknown>[] = [];
   const events = new EventBus();
   const history: ZoraEvent[] = [];
@@ -106,7 +106,7 @@ test("portrait generation traces both model calls, the wire ratio and the return
     };
     return new Response("data: " + JSON.stringify({ choices: [{ delta }] }) + "\n\ndata: [DONE]\n\n");
   }) as typeof fetch;
-  for (const config of [chat, google]) {
+  for (const config of [{ ...chat, parameters: { thinking: "off" } }, google]) {
     const probe = await modelRouter.testEndpoint(config);
     const added = modelRouter.addEndpoint({ ...config, probeId: String(probe.payload["probe_id"]) });
     if (!added.ok) throw new Error(added.message);
@@ -116,7 +116,7 @@ test("portrait generation traces both model calls, the wire ratio and the return
   const runner = new AgentRunner({ events });
   const state = runner.createRun({
     privacyMode: "allow_cloud", modelId: created[0],
-    input: [{ type: "text", text: "生成一张竖版山水图片" }]
+    input: [{ type: "text", text: "生成一张竖版山水图片，然后总结生成结果" }]
   });
   runs.push(state.id);
   await runner.startRun(state.id);

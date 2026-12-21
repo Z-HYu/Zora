@@ -1,191 +1,460 @@
-import fs from "fs";
-import path from "path";
-import { logger, zoraPaths } from "../host";
+import fs from "node:fs";
+import path from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { sqlite } from "../database/db";
 import { skillRepository } from "../database/repository";
+import { zoraPaths } from "../host";
+import {
+  check,
+  checkEntry,
+  compatibility,
+  indexNative,
+  SkillError,
+  type SkillMetadata,
+  type Snapshot,
+  snapshot,
+} from "./pack";
 
-export interface SkillMetadata {
+export type { SkillMetadata } from "./pack";
+type Source = "builtin" | "managed" | "legacy";
+interface Row {
   id: string;
-  name: string;
-  version: string;
-  description: string;
-  triggers: string[];
-  capabilities: string[];
-  permissions: Array<{ id: string; risk: string; reason: string }>;
-  tools: string[];
-  platforms: string[];
-  entry: string;
+  source: Source;
+  origin: string;
+  digest: string | null;
+  path: string;
+  metadata_json: string;
+  enabled: number;
+  auto: number;
+  revision: number;
+  issue: string | null;
 }
-
-export interface LoadedSkill {
+interface Version {
+  metadata_json: string;
+  digest: string;
+  version: string;
+  installed_at: number;
+  path: string;
+  skill_id: string;
+}
+export interface Activation {
   metadata: SkillMetadata;
   instructions: string;
+  digest: string;
   path: string;
-  enabled: boolean;
+}
+interface Preview {
+  pack: Snapshot;
+  origin: string;
+  revision: number;
+  expires: number;
+  owner: object;
+}
+const root = path.join(zoraPaths.userHome, "skill-versions");
+const packaged = import.meta.file === "index.js";
+const builtins = packaged
+  ? path.join(import.meta.dir, "skills")
+  : path.resolve(import.meta.dir, "../../../../skills");
+
+function verifyRelease() {
+  const manifest = JSON.parse(fs.readFileSync(path.join(import.meta.dir, "skills.json"), "utf8"));
+  const ids = new Set<string>();
+  for (const [name, digest] of Object.entries(manifest)) {
+    check(/^[a-z0-9-]+\/(skill\.json|SKILL\.md)$/.test(name), "内置技能清单无效");
+    check(
+      createHash("sha256").update(fs.readFileSync(path.join(builtins, name))).digest("hex") === digest,
+      "内置技能校验失败",
+    );
+    ids.add(name.split("/")[0]!);
+  }
+  check(ids.has("file-organizer") && ids.has("zora-self-management"), "缺少内置技能");
+  for (const id of ids) {
+    check(manifest[id + "/skill.json"] && manifest[id + "/SKILL.md"], "内置技能清单不完整");
+  }
+  return ids;
+}
+const readRow = (id: string) => sqlite.query<Row, [string]>("SELECT * FROM skills WHERE id=?").get(id);
+const rows = () => sqlite.query<Row, []>("SELECT * FROM skills ORDER BY name,id").all();
+const versions = (id: string) =>
+  sqlite.query<Version, [string]>(
+    "SELECT * FROM skill_versions WHERE skill_id=? ORDER BY installed_at DESC,rowid DESC",
+  ).all(id);
+
+function item(row: Row) {
+  let metadata: SkillMetadata;
+  try {
+    metadata = JSON.parse(row.metadata_json);
+    check(
+      Array.isArray(metadata.tools) && Array.isArray(metadata.triggers) &&
+        Array.isArray(metadata.platforms) && Array.isArray(metadata.permissions),
+      "元数据无效",
+    );
+  } catch {
+    metadata = {
+      id: row.id,
+      name: row.id,
+      description: "技能信息损坏",
+      version: "—",
+      schema_version: "zora.skill.v1",
+      triggers: [],
+      tools: [],
+      permissions: [],
+      capabilities: [],
+      platforms: [],
+      entry: "SKILL.md",
+    };
+  }
+  return {
+    metadata,
+    source: row.source,
+    path: row.path,
+    revision: row.revision,
+    digest: row.digest,
+    enabled: !!row.enabled,
+    auto: !!row.auto,
+    issue: row.issue || compatibility(metadata).join("，"),
+  };
 }
 
 export class SkillRegistry {
-  private static instance: SkillRegistry;
-  private memorySkills = new Map<string, LoadedSkill>();
-
-  private constructor() {}
-
-  public static getInstance(): SkillRegistry {
-    if (!SkillRegistry.instance) {
-      SkillRegistry.instance = new SkillRegistry();
-    }
-    return SkillRegistry.instance;
+  private previews = new Map<string, Preview>();
+  private pins = new Map<string, number>();
+  private active = new Map<Activation, () => void>();
+  private onRevoke(id: string) {
+    for (const [pack, cancel] of this.active) if (pack.metadata.id === id) cancel();
   }
 
-  /**
-   * Scans both workspace/built-in and runtime directories for skills.
-   */
-  public async scan(): Promise<void> {
-    const scanPaths: string[] = [];
-
-    // 1. Built-in workspace path (during development)
-    const devSkillsPath = path.resolve(__dirname, "../../../../skills");
-    if (fs.existsSync(devSkillsPath)) {
-      scanPaths.push(devSkillsPath);
-    }
-
-    // 2. User unified ~/.zora/skills directory (runtime custom installations)
-    const userSkillsPath = zoraPaths.skills;
-    if (fs.existsSync(userSkillsPath)) {
-      scanPaths.push(userSkillsPath);
-    } else {
-      try {
-        fs.mkdirSync(userSkillsPath, { recursive: true });
-      } catch (e) {
-        logger.error("skills", "Failed to create user skills directory", {
-          error: e instanceof Error ? e.message : String(e)
-        });
-      }
-    }
-
-    logger.info("skills", "Scanning skill directories", { paths: scanPaths });
-
-    for (const basePath of scanPaths) {
-      try {
-        const entries = fs.readdirSync(basePath);
-        for (const entry of entries) {
-          const entryPath = path.join(basePath, entry);
-          if (fs.statSync(entryPath).isDirectory()) {
-            await this.loadSkillFromDir(entryPath);
-          }
+  scan() {
+    fs.mkdirSync(root, { recursive: true });
+    check(fs.lstatSync(root).isDirectory(), "托管目录不可用");
+    const allowed = packaged ? verifyRelease() : null;
+    const previous = rows();
+    const seen = new Set<string>();
+    const conflicts = new Set<string>();
+    const errors: string[] = [];
+    const candidates: { source: Source; dir: string; metadata: SkillMetadata }[] = [];
+    for (const [source, dir] of [["builtin", builtins], ["legacy", zoraPaths.skills]] as const) {
+      if (!fs.existsSync(dir) || !fs.lstatSync(dir).isDirectory()) continue;
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name.startsWith(".") || (!entry.isDirectory() && !entry.isSymbolicLink())) continue;
+        if (source === "builtin" && allowed && !allowed.has(entry.name)) continue;
+        const folder = path.join(dir, entry.name);
+        if (source === "legacy" && sqlite.query("SELECT 1 FROM skill_imports WHERE origin=?").get(folder)) {
+          continue;
         }
-      } catch (err) {
-        logger.error("skills", `Error scanning path ${basePath}`, {
-          error: err instanceof Error ? err.message : String(err)
-        });
-      }
-    }
-  }
-
-  private async loadSkillFromDir(dirPath: string): Promise<void> {
-    const jsonPath = path.join(dirPath, "skill.json");
-    if (!fs.existsSync(jsonPath)) {
-      return;
-    }
-
-    try {
-      const rawJson = fs.readFileSync(jsonPath, "utf-8");
-      const metadata = JSON.parse(rawJson) as SkillMetadata;
-
-      // Basic validation
-      if (!metadata.id || !metadata.name || !metadata.version) {
-        logger.error("skills", `Invalid skill metadata in ${jsonPath}`);
-        return;
-      }
-
-      // Read instructions if entry exists
-      const entryName = metadata.entry || "SKILL.md";
-      const entryPath = path.join(dirPath, entryName);
-      let instructions = "";
-      if (fs.existsSync(entryPath)) {
-        instructions = fs.readFileSync(entryPath, "utf-8");
-      } else {
-        instructions = `# ${metadata.name}\n\n${metadata.description}`;
-      }
-
-      // Upsert into DB
-      skillRepository.upsertSkill(
-        metadata.id,
-        metadata.name,
-        metadata.version,
-        metadata.description,
-        dirPath,
-        rawJson
-      );
-
-      // Check enabled status in DB
-      const dbSkill = skillRepository.getSkill(metadata.id);
-      const enabled = dbSkill ? dbSkill.enabled === 1 : true;
-
-      this.memorySkills.set(metadata.id, {
-        metadata,
-        instructions,
-        path: dirPath,
-        enabled
-      });
-
-      logger.info("skills", `Loaded skill ${metadata.name} v${metadata.version}`, {
-        id: metadata.id,
-        enabled
-      });
-    } catch (err) {
-      logger.error("skills", `Failed to load skill from ${dirPath}`, {
-        error: err instanceof Error ? err.message : String(err)
-      });
-    }
-  }
-
-  public getSkills(): LoadedSkill[] {
-    // Sync memory state with DB enabled status
-    const dbSkills = skillRepository.getSkills();
-    const result: LoadedSkill[] = [];
-    
-    for (const dbSkill of dbSkills) {
-      const memSkill = this.memorySkills.get(dbSkill.id);
-      if (memSkill) {
-        memSkill.enabled = dbSkill.enabled === 1;
-        result.push(memSkill);
-      } else {
-        // Fallback or rebuild if not loaded (e.g. registry path changed or deleted on disk)
         try {
-          const metadata = JSON.parse(dbSkill.metadataJson) as SkillMetadata;
-          result.push({
-            metadata,
-            instructions: "",
-            path: dbSkill.path,
-            enabled: dbSkill.enabled === 1
-          });
+          const metadata = indexNative(folder);
+          if (seen.has(metadata.id)) {
+            conflicts.add(metadata.id);
+            continue;
+          }
+          seen.add(metadata.id);
+          candidates.push({ source, dir: folder, metadata });
         } catch (e) {
-          // ignore
+          errors.push(entry.name + " · " + (e instanceof SkillError ? e.message : "清单或入口无效"));
         }
       }
     }
-    return result;
+    sqlite.transaction(() => {
+      for (const row of previous) {
+        if (row.source === "managed") {
+          let issue = row.issue;
+          if (issue === "技能 ID 冲突" || issue === "版本目录丢失") issue = null;
+          try {
+            checkEntry(row.path, item(row).metadata.entry);
+          } catch {
+            issue = "版本目录丢失";
+          }
+          this.issue(row.id, seen.has(row.id) ? "技能 ID 冲突" : issue);
+        } else if (!seen.has(row.id)) this.issue(row.id, "技能已丢失或损坏");
+      }
+      for (const { source, dir, metadata } of candidates) {
+        const old = readRow(metadata.id);
+        if (old?.source === "managed") continue;
+        const json = JSON.stringify(metadata);
+        const issue = conflicts.has(metadata.id)
+          ? "技能 ID 冲突"
+          : source === "legacy"
+          ? "请通过导入原目录确认迁移"
+          : null;
+        if (old?.path === dir && old.metadata_json === json && old.source === source && old.issue === issue) {
+          continue;
+        }
+        skillRepository.upsertSkill(
+          metadata.id,
+          metadata.name,
+          metadata.version,
+          metadata.description,
+          dir,
+          json,
+        );
+        sqlite.run("UPDATE skills SET source=?,origin=?,issue=?,revision=revision+1 WHERE id=?", [
+          source,
+          dir,
+          issue,
+          metadata.id,
+        ]);
+      }
+    })();
+    for (const row of rows()) if (row.issue) this.onRevoke(row.id);
+    this.collect();
+    return errors;
   }
 
-  public toggleSkill(id: string, enabled: boolean): void {
-    skillRepository.setEnabled(id, enabled);
-    const memSkill = this.memorySkills.get(id);
-    if (memSkill) {
-      memSkill.enabled = enabled;
+  private issue(id: string, issue: string | null) {
+    sqlite.run("UPDATE skills SET issue=?, revision=revision+1 WHERE id=? AND issue IS NOT ?", [
+      issue,
+      id,
+      issue,
+    ]);
+  }
+  getSkills() {
+    return rows().map(item);
+  }
+  getSkill(id: string) {
+    const row = readRow(id);
+    return row ? item(row) : null;
+  }
+  require(id: string, revision?: number) {
+    const row = readRow(id);
+    check(row, "技能不存在，请刷新", "NOT_FOUND");
+    check(revision === undefined || row.revision === revision, "技能已变化，请刷新", "STALE");
+    return row;
+  }
+
+  detail(id: string, digest?: string) {
+    const row = this.require(id);
+    check(!digest || digest === row.digest, "版本已变化，请刷新", "STALE");
+    const skill = item(row);
+    const history = sqlite.query(
+      "SELECT version,selection,status,created_at FROM skill_activations WHERE skill_id=? ORDER BY created_at DESC LIMIT 8",
+    ).all(id);
+    let instructions = "";
+    let issue = skill.issue;
+    if (row.source && !row.issue?.includes("冲突")) {
+      try {
+        instructions = this.load(id, false).instructions;
+      } catch {
+        issue = "文件已变化或损坏，请重新导入";
+        if (row.source === "managed") this.issue(id, issue);
+      }
+    }
+    return {
+      ...skill.metadata,
+      issue,
+      instructions,
+      history,
+      versions: versions(id).map((v) => ({
+        ...JSON.parse(v.metadata_json),
+        digest: v.digest,
+        version: v.version,
+        installed_at: v.installed_at,
+      })),
+    };
+  }
+
+  load(id: string, active = true, checkDependencies = active): Activation {
+    const row = this.require(id);
+    if (active) check(row.enabled && !item(row).issue, "技能不可用或已停用", "UNAVAILABLE");
+    const pack = snapshot(row.path, id);
+    check(
+      pack.metadata.id === id && (!row.digest || pack.digest === row.digest) &&
+        JSON.stringify(pack.metadata) === row.metadata_json,
+      "技能内容已变化，请重新扫描",
+      "STALE",
+    );
+    if (checkDependencies) check(!pack.blockers.length, pack.blockers.join("，"));
+    return { metadata: pack.metadata, digest: pack.digest, instructions: pack.instructions, path: row.path };
+  }
+
+  pin(pack: Activation, cancel: () => void) {
+    this.active.set(pack, cancel);
+    this.pins.set(pack.path, (this.pins.get(pack.path) ?? 0) + 1);
+  }
+  release(pack: Activation) {
+    this.active.delete(pack);
+    const count = this.pins.get(pack.path) ?? 0;
+    if (count > 1) this.pins.set(pack.path, count - 1);
+    else this.pins.delete(pack.path);
+    if (this.getSkill(pack.metadata.id)?.digest !== pack.digest && pack.path.startsWith(root + path.sep)) {
+      this.collect();
+    }
+  }
+  valid(pack: Activation) {
+    const current = this.getSkill(pack.metadata.id);
+    if (!current?.enabled || current.issue) return false;
+    try {
+      return snapshot(pack.path, pack.metadata.id).digest === pack.digest;
+    } catch {
+      return false;
     }
   }
 
-  public getSkill(id: string): LoadedSkill | null {
-    const memSkill = this.memorySkills.get(id);
-    if (!memSkill) return null;
-    
-    // Sync status with DB
-    const dbSkill = skillRepository.getSkill(id);
-    if (dbSkill) {
-      memSkill.enabled = dbSkill.enabled === 1;
+  toggleSkill(id: string, enabled: boolean, revision?: number) {
+    const row = this.require(id, revision);
+    if (enabled) this.load(id, false, true);
+    check(!enabled || !item(row).issue, "请先解决技能异常");
+    sqlite.run("UPDATE skills SET enabled=?,revision=revision+1 WHERE id=?", [Number(enabled), id]);
+    if (!enabled) this.onRevoke(id);
+  }
+  configure(id: string, auto: boolean, revision: number) {
+    const row = this.require(id, revision);
+    check(!auto || item(row).metadata.triggers.length, "技能没有触发词");
+    sqlite.run("UPDATE skills SET auto=?,revision=revision+1 WHERE id=?", [Number(auto), id]);
+  }
+
+  preview(origin: string, owner: object) {
+    for (const [key, val] of this.previews) {
+      if (val.expires <= Date.now() || val.owner === owner) this.previews.delete(key);
     }
-    return memSkill;
+    check(this.previews.size < 8, "预览过多，请稍后再试");
+    check(path.isAbsolute(origin), "请选择绝对路径");
+    origin = path.resolve(origin);
+    check(!path.resolve(origin).startsWith(root + path.sep), "请选择原始技能目录");
+    const pack = snapshot(origin);
+    const { metadata, digest, blockers, instructions } = pack;
+    const old = readRow(metadata.id);
+    check(
+      old?.source !== "builtin" && !fs.existsSync(path.join(builtins, metadata.id)),
+      "内置技能 ID 已保留",
+      "CONFLICT",
+    );
+    check(!old || old.origin === origin || old.digest === digest, "同名技能来自其他目录", "CONFLICT");
+    check(!old?.issue?.includes("冲突"), "请先解决 ID 冲突", "CONFLICT");
+    const previous = old ? this.detail(old.id) : null;
+    const current = readRow(metadata.id);
+    const token = randomUUID();
+    this.previews.set(token, {
+      pack,
+      origin,
+      owner,
+      expires: Date.now() + 300000,
+      revision: current?.revision ?? -1,
+    });
+    return {
+      token,
+      ...metadata,
+      instructions,
+      digest,
+      blockers,
+      files: [...pack.files.keys()],
+      previous,
+      enabled: !!old?.enabled,
+      unchanged: current?.digest === digest && !current?.issue,
+    };
+  }
+  discard(owner: object) {
+    for (const [key, val] of this.previews) if (val.owner === owner) this.previews.delete(key);
+  }
+  commit(token: string, owner: object, enabled: boolean) {
+    const preview = this.previews.get(token);
+    check(
+      preview && preview.owner === owner && preview.expires > Date.now(),
+      "预览已过期，请重新选择",
+      "EXPIRED",
+    );
+    const { pack, origin, revision } = preview;
+    const { metadata: m, digest, blockers } = pack;
+    const old = readRow(m.id);
+    check((old?.revision ?? -1) === revision, "技能已变化，请重新预览", "STALE");
+    this.previews.delete(token);
+    if (old?.digest === digest && !old.issue) return m.id;
+    check(!enabled || !blockers.length, blockers.join("，"));
+    check(fs.lstatSync(root).isDirectory(), "托管目录不可用");
+    const target = path.join(root, digest);
+    if (fs.existsSync(target)) {
+      let healthy = false;
+      try {
+        healthy = snapshot(target, m.id).digest === digest;
+      } catch { /* Preserve the damaged copy for inspection. */ }
+      if (!healthy) fs.renameSync(target, path.join(root, "damaged-" + randomUUID()));
+    }
+    if (!fs.existsSync(target)) {
+      const stage = fs.mkdtempSync(path.join(root, "stage-"));
+      try {
+        for (const [name, bytes] of pack.files) {
+          const file = path.join(stage, name);
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.writeFileSync(file, bytes, { flag: "wx", mode: 0o600 });
+        }
+        fs.renameSync(stage, target);
+      } finally {
+        fs.rmSync(stage, { recursive: true, force: true });
+      }
+    }
+    check(snapshot(target, m.id).digest === digest, "托管副本校验失败");
+    sqlite.transaction(() => {
+      const json = JSON.stringify(m);
+      skillRepository.upsertSkill(m.id, m.name, m.version, m.description, target, json);
+      if (old?.digest) {
+        sqlite.run("UPDATE skill_versions SET installed_at=? WHERE skill_id=? AND digest=?", [
+          Date.now(),
+          m.id,
+          old.digest,
+        ]);
+      }
+      sqlite.run("INSERT OR REPLACE INTO skill_versions VALUES (?,?,?,?,?,?)", [
+        m.id,
+        digest,
+        m.version,
+        target,
+        json,
+        Date.now(),
+      ]);
+      sqlite.run("INSERT OR IGNORE INTO skill_imports VALUES (?)", [origin]);
+      sqlite.run(
+        `UPDATE skills SET source='managed',origin=?,digest=?,enabled=?,auto=?,issue=?,revision=revision+1 WHERE id=?`,
+        [origin, digest, Number(enabled), old?.auto ?? 0, blockers.join("，") || null, m.id],
+      );
+    })();
+    if (!enabled) this.onRevoke(m.id);
+    this.collect();
+    return m.id;
+  }
+  rollback(id: string, digest: string, revision: number) {
+    const row = this.require(id, revision);
+    const v = versions(id).find((v) => v.digest === digest);
+    check(row.source === "managed" && v && !row.issue?.includes("冲突"), "目标版本不可用");
+    const pack = snapshot(v.path, id);
+    check(pack.digest === digest && !pack.blockers.length, "版本损坏或缺少依赖");
+    const m = pack.metadata;
+    sqlite.run(
+      "UPDATE skills SET digest=?,name=?,description=?,version=?,path=?,metadata_json=?,issue=NULL,revision=revision+1 WHERE id=?",
+      [digest, m.name, m.description, m.version, v.path, JSON.stringify(m), id],
+    );
+  }
+  uninstall(id: string, revision: number) {
+    const row = this.require(id, revision);
+    check(row.source === "managed", "仅可卸载托管技能");
+    sqlite.transaction(() => {
+      sqlite.run("DELETE FROM skills WHERE id=?", [id]);
+      sqlite.run("DELETE FROM skill_versions WHERE skill_id=?", [id]);
+    })();
+    this.onRevoke(id);
+    this.collect();
+  }
+  private collect() {
+    const keep = new Set(this.pins.keys());
+    for (const row of rows()) {
+      let previous = false;
+      for (const version of versions(row.id)) {
+        if (version.digest !== row.digest && !keep.has(version.path)) {
+          if (previous) {
+            sqlite.run("DELETE FROM skill_versions WHERE skill_id=? AND digest=?", [row.id, version.digest]);
+            continue;
+          }
+          previous = true;
+        }
+        keep.add(version.path);
+      }
+    }
+    if (!fs.existsSync(root) || !fs.lstatSync(root).isDirectory()) return;
+    for (const name of fs.readdirSync(root)) {
+      const dir = path.join(root, name);
+      if (/^(?:[a-f0-9]{64}|stage-[a-zA-Z0-9]{6})$/.test(name) && !keep.has(dir)) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
   }
 }
-
-export const skillRegistry = SkillRegistry.getInstance();
+export const skillRegistry = new SkillRegistry();

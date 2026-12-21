@@ -1,3 +1,4 @@
+import { readReferences } from "./imageReferences";
 import { saveBinaryArtifact } from "../agent/artifacts";
 import { createImageProvider } from "../models/image";
 import { modelRouter, validateEndpointPrivacy } from "../models/router";
@@ -19,8 +20,8 @@ export class ImageGenerateTool implements Tool {
     context?: ToolExecutionContext
   ) {
     throwIfAborted(signal);
-    const prompt = typeof input?.["prompt"] === "string" ? input["prompt"].trim() : "";
-    if (!prompt) {
+    const prompt = typeof input?.["prompt"] === "string" ? input["prompt"] : "";
+    if (!prompt.trim()) {
       throw new Error("image.generate requires a non-empty prompt.");
     }
 
@@ -43,7 +44,10 @@ export class ImageGenerateTool implements Tool {
     const { prompt: _, ...parameters } = input;
     const plan = resolveImageParameters(endpoint, parameters, context?.exactImageSize);
     const provider = createImageProvider(endpoint, privacyMode);
-    const generated = await provider.generate({ prompt, ...plan.resolved }, signal);
+    const referenceImages = await readReferences(context, signal);
+    const generated = await provider.generate({
+      prompt, ...plan.resolved, ...(referenceImages.length && { referenceImages })
+    }, signal);
     throwIfAborted(signal);
 
     if (!generated.length) {
@@ -94,6 +98,7 @@ export class ImageGenerateTool implements Tool {
       bytes: primary.bytes,
       model: endpoint.modelId,
       provider: endpoint.provider,
+      referenceCount: referenceImages.length,
       prompt,
       ...(primary.revisedPrompt ? { revisedPrompt: primary.revisedPrompt } : {}),
       images: saved

@@ -246,6 +246,7 @@ MVP command 列表：
 | `run.paused` | 暂停 |
 | `run.resumed` | 恢复 |
 | `run.cancelled` | 取消 |
+| `run.history_removed` | 批量清理提交后向已连接客户端广播。`payload.ids` 仅包含已删除的对话 ID。无 `run_id`，`seq=0`，不持久化、不回放。客户端同步清除列表项、时间线和已删除的选中项。 |
 | `run.completed` | 完成 |
 | `run.failed` | 失败 |
 | `step.started` | 可选：子步骤开始（对齐 AG-UI `STEP_STARTED`） |

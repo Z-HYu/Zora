@@ -64,11 +64,13 @@ export function extractAttachments(parts: ContentPart[]): MessageAttachment[] {
 }
 
 export interface CreateRunInput {
+  skillSelection?: RunState["skillSelection"];
   runId?: string;
   threadId?: string;
   userId?: string;
   deviceId?: string;
   remote?: boolean;
+  browser?: boolean;
   input: ContentPart[];
   privacyMode?: PrivacyMode;
   modelId?: string;
@@ -109,6 +111,7 @@ export class RunStore {
       };
       existing.messages.push(userMsg);
       existing.input = input.input;
+      existing.browser = input.browser;
       existing.status = "running";
       existing.updatedAt = now;
       existing.error = undefined;
@@ -127,6 +130,12 @@ export class RunStore {
       existing.counters.toolCalls = 0;
       existing.counters.startedAt = now;
       existing.traceId = undefined;
+      existing.skillSelection = input.skillSelection;
+      existing.activeSkillId = undefined;
+      existing.skillActivationId = undefined;
+      existing.skill = undefined;
+      existing.skillDenied = false;
+      existing.approvedToolCall = undefined;
       existing.rootEventId = undefined;
       runRepository.createRun(
         id,
@@ -145,6 +154,7 @@ export class RunStore {
       userId: input.userId ?? "user_local",
       deviceId: input.deviceId ?? "device_local",
       remote: input.remote === true,
+      browser: input.browser,
       status: "pending",
       input: input.input,
       messages:
@@ -160,6 +170,7 @@ export class RunStore {
             ]
           : [],
       observations: [],
+      skillSelection: input.skillSelection,
       privacyMode: input.privacyMode ?? "local_only",
       modelId: input.modelId,
       contextWindow: input.contextWindow,

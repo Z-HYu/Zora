@@ -1,68 +1,61 @@
+import { managementRequest, SELF_MANAGEMENT } from "./selfManagementIntent";
 import { skillRegistry } from "./registry";
+import { classifyTaskHeuristic } from "../agent/task_router";
+import type { TaskIntent } from "../models/policy";
+import { z } from "zod";
+import { skillId } from "./pack";
 
+export const selectionSchema = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("auto") }).strict(),
+  z.object({ mode: z.literal("off") }).strict(),
+  z.object({ mode: z.literal("explicit"), id: skillId }).strict(),
+]);
+export type SkillSelection = z.infer<typeof selectionSchema>;
 export interface SkillMatch {
   skillId: string;
-  score: number; // 0.0 to 1.0
+  score: number;
   reason: string;
 }
 
 export class SkillMatcher {
-  /**
-   * Matches user input against all enabled skills triggers.
-   * Returns the best match above score threshold 0.5, or null if none.
-   */
-  public match(input: string): SkillMatch | null {
-    const skills = skillRegistry.getSkills().filter(s => s.enabled);
-    let bestMatch: SkillMatch | null = null;
-
-    const cleanInput = input.trim().toLowerCase();
-    if (cleanInput.length === 0) return null;
-
-    for (const skill of skills) {
-      let highestScore = 0;
-      let matchedTrigger = "";
-
-      const triggers = skill.metadata.triggers || [];
-      for (const trigger of triggers) {
-        const cleanTrigger = trigger.trim().toLowerCase();
-        if (cleanTrigger.length === 0) continue;
-
-        if (cleanInput === cleanTrigger) {
-          highestScore = 1.0;
-          matchedTrigger = trigger;
-          break; // Perfect match
-        } else if (cleanInput.includes(cleanTrigger)) {
-          // Trigger is a substring of user input (e.g. "整理文件" in "帮我整理文件吧")
-          // Calculate score based on ratio of trigger length to input length
-          const score = 0.5 + 0.4 * (cleanTrigger.length / cleanInput.length);
-          if (score > highestScore) {
-            highestScore = score;
-            matchedTrigger = trigger;
-          }
-        } else if (cleanTrigger.includes(cleanInput) && cleanInput.length >= 2) {
-          // User input is a substring of trigger (e.g. "整理" in "整理文件")
-          const score = 0.4 + 0.3 * (cleanInput.length / cleanTrigger.length);
-          if (score > highestScore) {
-            highestScore = score;
-            matchedTrigger = trigger;
-          }
-        }
+  preview(input: string, intent: TaskIntent = classifyTaskHeuristic(input).intent) {
+    const text = input.trim().toLowerCase();
+    const management = managementRequest(input);
+    const candidates: SkillMatch[] = [];
+    const blocked: string[] = [];
+    for (const skill of skillRegistry.getSkills()) {
+      const m = skill.metadata;
+      // A mention in a file, prompt or request for advice never triggers history management.
+      if ((m.id === SELF_MANAGEMENT) !== !!management) continue;
+      const trigger = management
+        ? text
+        : m.triggers.map((t) => t.toLowerCase()).filter((t) => t && text.includes(t))
+          .sort((a, b) => b.length - a.length)[0];
+      if (!trigger) continue;
+      const reason = skill.issue ||
+        (!skill.enabled
+          ? "已停用"
+          : !skill.auto
+          ? "仅手动"
+          : m.tools.length && intent !== "execution"
+          ? "当前仅咨询或规划"
+          : "");
+      if (reason) {
+        blocked.push(m.name + " · " + reason);
+        continue;
       }
-
-      // We only consider matches with a score above 0.5
-      if (highestScore >= 0.5) {
-        if (!bestMatch || highestScore > bestMatch.score) {
-          bestMatch = {
-            skillId: skill.metadata.id,
-            score: highestScore,
-            reason: `匹配到触发词: "${matchedTrigger}"`
-          };
-        }
-      }
+      candidates.push({
+        skillId: m.id,
+        score: text === trigger ? 1 : .5 + .4 * trigger.length / text.length,
+        reason: management ? "本机自管理指令" : "匹配触发词「" + trigger + "」",
+      });
     }
-
-    return bestMatch;
+    candidates.sort((a, b) => b.score - a.score || a.skillId.localeCompare(b.skillId));
+    const best = candidates.filter((item) => item.score === candidates[0]?.score);
+    return { match: best.length === 1 ? best[0]! : null, candidates: best, blocked };
+  }
+  match(input: string) {
+    return this.preview(input).match;
   }
 }
-
 export const skillMatcher = new SkillMatcher();

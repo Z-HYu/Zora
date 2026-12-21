@@ -344,7 +344,11 @@ export class ContextBuilder {
     });
     const includeToolHistory = !direct && policy?.allowTools !== false;
     const systemMsg: ModelMessage = { role: "system", content: systemPrompt };
-    const systemTokens = estimateMessagesTokens([systemMsg]);
+    // Reserve the entire reference outside compressible history. Never promote imported text to system role.
+    const prefix: ModelMessage[] = [systemMsg];
+    if (state.skill) prefix.push({ role: "user", content: "[Skill reference, lower priority] " +
+      JSON.stringify({ id: state.skill.metadata.id, instructions: state.skill.instructions }) });
+    const systemTokens = estimateMessagesTokens(prefix);
 
     const outputReserve = Math.min(
       4096,
@@ -363,12 +367,15 @@ export class ContextBuilder {
     const summaryCap = Math.min(Math.floor(remainingAfterSystem * 0.30), 1024);
 
     // 3-Stage progressive compaction over uncompacted history
-    const compaction = compactMessages(state.messages, {
+    // Keep direct image prompts and reference files out of subsequent chat and compaction.
+    const historyMessages = state.messages.map(m => m.directImage
+      ? { ...m, content: "[图片生成请求]", attachments: undefined } : m);
+    const compaction = compactMessages(historyMessages, {
       messageBudgetTokens: remainingAfterSystem,
       existingSummary: state.compactionSummary
     });
 
-    const messages: ModelMessage[] = [systemMsg];
+    const messages: ModelMessage[] = [...prefix];
     const conversationMessages: ModelMessage[] = [];
     const history = compaction.summary;
 

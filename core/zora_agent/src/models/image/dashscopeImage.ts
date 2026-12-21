@@ -67,6 +67,35 @@ export class DashScopeImageProvider implements ImageProvider {
       headers["Authorization"] = `Bearer ${this.config.apiKey.trim()}`;
     }
 
+    if (request.referenceImages?.length) {
+      if (!/^qwen-image-(?:edit|2\.0)/i.test(this.config.modelId)) {
+        throw new Error("当前通义文生图模型不支持参考图，请切换到 Qwen-Image-Edit 或 Qwen-Image-2.0。");
+      }
+      const limit = this.config.modelId === "qwen-image-edit" ? 1 : 3;
+      if (request.referenceImages.length > limit) throw new Error("当前通义模型最多支持 " + limit + " 张参考图。");
+      delete headers["X-DashScope-Async"];
+      const content = [
+        ...request.referenceImages.map(ref => ({
+          image: "data:" + ref.mime + ";base64," + Buffer.from(ref.bytes).toString("base64")
+        })),
+        { text: request.prompt }
+      ];
+      const response = await fetch(origin + "/api/v1/services/aigc/multimodal-generation/generation", {
+        method: "POST", headers, signal,
+        body: JSON.stringify({
+          model: this.config.modelId.trim(),
+          input: { messages: [{ role: "user", content }] },
+          parameters: { n: count, prompt_extend: false, size: dims.width + "*" + dims.height }
+        })
+      });
+      if (!response.ok) throw new Error("通义图片编辑请求失败 HTTP " + response.status);
+      const data = await response.json() as {
+        output?: { choices?: { message?: { content?: { image?: string }[] } }[] }
+      };
+      const urls = data.output?.choices?.flatMap(choice => choice.message?.content ?? []) ?? [];
+      return this.collectResults(urls.map(item => ({ url: item.image })), signal);
+    }
+
     const submitResp = await fetch(submitUrl, {
       method: "POST",
       headers,

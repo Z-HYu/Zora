@@ -1,9 +1,14 @@
+import { asksAboutHistory, managementRequest, STATUS, PREVIEW, DELETE } from "../skills/selfManagementIntent";
 import type { TaskIntent, TaskPlan } from "../models/policy";
 
 export interface RouteResult extends TaskPlan {
   source: "heuristic" | "model" | "default";
   reason: string;
   needsModelRoute?: boolean;
+  skillId?: string;
+  management?: import("../skills/selfManagementIntent").ManagementRequest;
+  localReply?: string;
+  classifier?: "matched" | "clarify" | "failed";
 }
 
 const CAPABILITY_QUERY =
@@ -39,11 +44,14 @@ export function classifyTaskHeuristic(
   if (!text) return { ...simple, intent: "conversation", reason: "empty_input" };
 
   // Asking about a capability or planning an action grants no permission to act.
+  if (asksAboutHistory(text)) {
+    return { ...simple, intent: CAPABILITY_QUERY.test(text) ? "capability_query" : "information", reason: "history_help" };
+  }
   if ((CAPABILITY_QUERY.test(text) || /^(?:可以|能否|能|会|支持).*(?:吗|么|[?？])$/.test(command)) &&
       !/[?？。！]\s*\S/.test(text)) {
     return { ...simple, intent: "capability_query", reason: "capability_query" };
   }
-  if (/只(?:给|要|需).*方案|不要执行|仅讨论|do not execute|plan only/i.test(text) ||
+  if (/只(?:给|要|需).*方案|不要执行|(?:不要|禁止|别)(?:再|帮我)?(?:整理|调用|移动|删除|操作|运行|写入)|仅讨论|do not execute|plan only/i.test(text) ||
       (PLAN_ONLY.test(text) && !MULTI_STEP.test(text))) {
     return { ...simple, complexity: "complex", intent: "planning", reason: "planning" };
   }
@@ -53,6 +61,12 @@ export function classifyTaskHeuristic(
     return { ...simple, intent: "information", reason: "explanation" };
   }
 
+  const management = managementRequest(text);
+  if (management) {
+    const toolNames = management.action === "status" ? [STATUS] : management.action === "delete"
+      ? [PREVIEW, DELETE] : management.action === "preview" ? [PREVIEW] : [];
+    return { ...execute, reason: "self_management", toolNames, thinking: "off" };
+  }
   const tool = singleTool(command);
   if (tool && !MULTI_STEP.test(command)) {
     const image = tool === "image.generate";
@@ -68,12 +82,15 @@ export function classifyTaskHeuristic(
   }
   if (tool || /^(?:shell\.|file\.|mv\b|rm\b|cp\b|mkdir\b|curl\b|wget\b|open\b|delete\b|create\b|update\b|install\b|下载|执行|运行|删除|创建|整理|扫描)/i.test(command) ||
       (/^(?:分析|检查|查找)/.test(command) && MULTI_STEP.test(command))) {
-    return { ...execute, reason: "tool_intent" };
+    // Known tools and explicit commands already have a deterministic route,
+    // even when the request also asks for a follow-up summary.
+    const needsModelRoute = !tool && (command.length > 16 || /这些|那些|之前的|上次的|过期|没用|不需要/.test(command)) &&
+      /^(整理|扫描|检查|查找|分析|创建|删除|下载|create\b|delete\b|update\b)/i.test(command);
+    return { ...execute, reason: "tool_intent", needsModelRoute };
   }
   if (text.length <= 40 && GREETING.test(text)) {
     return { ...simple, intent: "conversation", reason: "chitchat" };
   }
-  if (options?.hasActiveSkill) return { ...execute, reason: "active_skill" };
   if (options?.hasObservations) return { ...execute, reason: "has_observations" };
   if (text.length <= 80 && (/[?？]$/.test(text) || text.length <= 24) &&
       !/(文件|目录|路径|命令|终端|shell|代码库|仓库)/i.test(text)) {
@@ -89,7 +106,10 @@ plans, explanations and hypothetical actions do not. Judge complexity independen
 
 export function parseModelRouteJson(raw: string): RouteResult | null {
   try {
-    const obj = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== "object" || Array.isArray(obj) ||
+        Object.keys(obj).some(k => !["intent", "complexity", "route", "reason", "skillId"].includes(k)) ||
+        ("skillId" in obj && (typeof obj.skillId !== "string" || !obj.skillId.trim()))) return null;
     const complexity = (obj.complexity ?? obj.route ?? "").toLowerCase();
     if (complexity !== "simple" && complexity !== "complex") return null;
     const intents: TaskIntent[] = ["conversation", "capability_query", "information", "planning", "execution"];
@@ -97,6 +117,7 @@ export function parseModelRouteJson(raw: string): RouteResult | null {
     const intent = intents.find((value) => value === obj.intent) ?? "information";
     return {
       complexity, intent, source: "model",
+      ...(typeof obj.skillId === "string" ? {skillId: obj.skillId} : {}),
       reason: typeof obj.reason === "string" ? obj.reason.slice(0, 100) : "model_route"
     };
   } catch {

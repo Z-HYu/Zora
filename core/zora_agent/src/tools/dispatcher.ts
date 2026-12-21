@@ -4,6 +4,8 @@ import type { ToolCallRequest } from "../agent/state";
 
 export interface DispatchOptions {
   exactImageSize?: string;
+  imageAttachments?: readonly import("../agent/state").MessageAttachment[];
+  allowLocalImages?: boolean;
   timeoutMs: number;
   signal?: AbortSignal;
   privacyMode?: PrivacyMode;
@@ -47,6 +49,8 @@ export async function dispatchTool(
   try {
     const result = await tool.execute(toolCall.input, combined.signal, {
       exactImageSize: options.exactImageSize,
+      imageAttachments: options.imageAttachments,
+      allowLocalImages: options.allowLocalImages,
       runId: toolCall.runId,
       toolCallId: toolCall.id,
       privacyMode: options.privacyMode ?? "local_only",

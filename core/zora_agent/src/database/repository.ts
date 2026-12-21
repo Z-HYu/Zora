@@ -105,7 +105,7 @@ export const runRepository = {
 
   /** Delete run and related rows (messages, events, tools, approvals, skill activations, summaries). */
   deleteRun(id: string): boolean {
-    const existing = db.select().from(runs).where(eq(runs.id, id)).all();
+    const existing = db.select({ id: runs.id }).from(runs).where(eq(runs.id, id)).all();
     if (existing.length === 0) return false;
     db.delete(messages).where(eq(messages.runId, id)).run();
     db.delete(eventLog).where(eq(eventLog.runId, id)).run();
@@ -189,6 +189,7 @@ export const messageRepository = {
           : "user") as "system" | "user" | "assistant" | "tool",
         content: text,
         ...(attachments && attachments.length > 0 ? { attachments } : {}),
+        ...(parsed?.direct_image === true ? { directImage: true } : {}),
         toolCallId: typeof parsed?.tool_call_id === "string" ? parsed.tool_call_id : undefined,
         toolName: typeof parsed?.tool_name === "string" ? parsed.tool_name : undefined,
         toolStatus,
@@ -326,7 +327,7 @@ export const auditRepository = {
 };
 
 export const toolCallRepository = {
-  addToolCall(id: string, runId: string, toolName: string, input: any, risk: string, skillId?: string) {
+  addToolCall(id: string, runId: string, toolName: string, input: any, risk: string, skillId?: string, skillActivationId?: string) {
     db.insert(toolCalls).values({
       id,
       runId,
@@ -335,6 +336,7 @@ export const toolCallRepository = {
       risk,
       status: "requested",
       skillId: skillId || null,
+      skillActivationId,
       createdAt: Date.now()
     }).run();
   },
@@ -516,11 +518,12 @@ export const skillRepository = {
     return rows[0] || null;
   },
 
-  addSkillActivation(id: string, skillId: string, runId: string, matchScore: number, reason?: string) {
+  addSkillActivation(id: string, skillId: string, runId: string, matchScore: number, reason?: string, details?: { traceId?: string; digest: string; version: string; selection: string }) {
     db.insert(skillActivations).values({
       id,
       skillId,
       runId,
+      ...details,
       matchScore,
       reason: reason || null,
       status: "activated",
@@ -528,7 +531,7 @@ export const skillRepository = {
     }).run();
   },
 
-  completeSkillActivation(id: string, status: "completed" | "failed") {
+  completeSkillActivation(id: string, status: "completed" | "failed" | "cancelled") {
     db.update(skillActivations).set({
       status,
       completedAt: Date.now()

@@ -1,3 +1,4 @@
+import { migrateSkills } from "../skills/storage";
 import { Database } from "bun:sqlite";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import * as schema from "./schema";
@@ -176,6 +177,13 @@ export function initDatabase() {
   sqlite.run(`
     CREATE INDEX IF NOT EXISTS idx_run_summaries_run ON run_summaries(run_id, created_at);
   `);
+  // Avoid rescanning each child table once per reviewed conversation during bulk cleanup.
+  sqlite.exec(`
+    CREATE INDEX IF NOT EXISTS idx_messages_run ON messages(run_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_tool_calls_run ON tool_calls(run_id);
+    CREATE INDEX IF NOT EXISTS idx_approvals_run_status ON approvals(run_id, status);
+    CREATE INDEX IF NOT EXISTS idx_skill_activations_run ON skill_activations(run_id);
+  `);
 
   sqlite.run(`
     CREATE TABLE IF NOT EXISTS memories (
@@ -262,6 +270,7 @@ export function initDatabase() {
     }
   }
 
+  migrateSkills(sqlite);
   logger.info("db", "SQLite database initialized successfully.");
 }
 

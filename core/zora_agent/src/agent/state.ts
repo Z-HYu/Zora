@@ -31,6 +31,7 @@ export interface AgentMessage {
   role: AgentMessageRole;
   content: string;
   attachments?: MessageAttachment[];
+  directImage?: boolean;
   toolCallId?: string;
   toolName?: string;
   toolStatus?: ToolMessageStatus;
@@ -87,10 +88,14 @@ export interface RunState {
   deviceId: string;
   /** True when created from a paired Control CommandEnvelope. */
   remote: boolean;
+  browser?: boolean;
   status: RunStatus;
   input: ContentPart[];
   messages: AgentMessage[];
   observations: Observation[];
+  skillSelection?: import("../skills/matcher").SkillSelection;
+  skill?: import("../skills/registry").Activation;
+  skillDenied?: boolean;
   activeSkillId?: string;
   skillActivationId?: string;
   pendingApprovalId?: string;

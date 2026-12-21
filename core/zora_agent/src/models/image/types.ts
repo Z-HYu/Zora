@@ -1,4 +1,10 @@
+export interface ImageReference {
+  mime: string;
+  bytes: Uint8Array;
+}
+
 export interface ImageGenerationRequest {
+  referenceImages?: readonly ImageReference[];
   prompt: string;
   size?: string;
   aspectRatio?: string;
