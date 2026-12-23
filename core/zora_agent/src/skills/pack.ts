@@ -3,6 +3,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { toolRegistry } from "../tools/registry";
+import { managementTools } from "./selfManagementIntent";
 
 export class SkillError extends Error {
   constructor(public code: string, message: string) {
@@ -14,31 +15,36 @@ export function check(ok: unknown, message: string, code = "INVALID_PACK"): asse
 }
 
 export const skillId = z.string().max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
-const label = z.string().trim().min(1).max(128);
-const description = z.string().trim().min(1).max(1024);
-const version = z.string().max(96).regex(
+const descriptionSchema = z.string().trim().min(1).max(1024);
+const semverSchema = z.string().max(96).regex(
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[\w.-]+)?(?:\+[\w.-]+)?$/,
 );
-const names = z.array(label).max(100);
-const manifest = z.object({
-  schema_version: z.literal("zora.skill.v1"),
-  id: skillId,
-  name: label,
-  description,
-  version,
-  triggers: names,
-  capabilities: names,
-  tools: names.default([]),
-  permissions: z.array(z.object({
-    id: label,
-    risk: z.enum(["low", "medium", "high", "critical"]),
-    reason: description,
-  })).max(100),
-  platforms: z.array(z.enum(["macos", "windows", "linux", "ios", "android"])).min(1),
-  entry: z.string().max(240).regex(/^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.md$/),
-  mcp_dependencies: z.array(z.unknown()).optional(),
-});
-export type SkillMetadata = z.infer<typeof manifest>;
+
+const PLATFORMS = ["macos", "windows", "linux", "ios", "android"] as const;
+export type Platform = (typeof PLATFORMS)[number];
+const platformSet = new Set<string>(PLATFORMS);
+
+export interface SkillPermission {
+  id: string;
+  risk: "low" | "medium" | "high" | "critical";
+  reason: string;
+}
+
+export interface SkillMetadata {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  license?: string;
+  compatibility?: string;
+  triggers: string[];
+  capabilities: string[];
+  tools: string[];
+  permissions: SkillPermission[];
+  platforms: Platform[];
+  entry: "SKILL.md";
+}
+
 export interface Snapshot {
   metadata: SkillMetadata;
   digest: string;
@@ -47,15 +53,49 @@ export interface Snapshot {
   blockers: string[];
 }
 
-export function compatibility(m: SkillMetadata): string[] {
-  const platform = process.platform === "darwin"
+const frontmatterSchema = z.object({
+  name: skillId,
+  description: descriptionSchema,
+  license: z.string().trim().min(1).max(128).optional(),
+  compatibility: z.string().trim().min(1).max(500).optional(),
+  metadata: z
+    .record(z.union([z.string(), z.number(), z.boolean()]).transform(String))
+    .optional(),
+  "allowed-tools": z.string().max(2048).optional(),
+});
+
+function splitUnique(raw: string | undefined, pattern: RegExp): string[] {
+  if (!raw?.trim()) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw.split(pattern)) {
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= 100) break;
+  }
+  return out;
+}
+
+export function compatibility(
+  m: SkillMetadata,
+  options?: { isBuiltin?: boolean },
+): string[] {
+  const platform: Platform = process.platform === "darwin"
     ? "macos"
     : process.platform === "win32"
     ? "windows"
     : "linux";
-  const reasons = m.tools.filter((t) => !toolRegistry.getTool(t)).map((t) => "缺少工具 " + t);
+  const reasons: string[] = [];
+  for (const t of m.tools) {
+    if (!toolRegistry.getTool(t)) {
+      reasons.push("缺少工具 " + t);
+    } else if (!options?.isBuiltin && managementTools.has(t)) {
+      reasons.push("仅内置自管理技能可使用 " + t);
+    }
+  }
   if (!m.platforms.includes(platform)) reasons.push("不支持当前平台");
-  if (m.mcp_dependencies?.length) reasons.push("需要适配 MCP 依赖");
   if (m.permissions.some((p) => p.risk === "critical")) reasons.push("暂不支持 critical 权限");
   return reasons;
 }
@@ -83,28 +123,91 @@ function read(file: string, limit: number) {
   }
 }
 
-function parseManifest(bytes: Buffer) {
-  const parsed = manifest.safeParse(JSON.parse(bytes.toString("utf8")));
-  check(parsed.success, "skill.json 字段无效：" + (parsed.error?.issues[0]?.path.join(".") ?? ""));
-  return parsed.data;
+export function parseSkillMarkdown(
+  rawText: string,
+  folder: string,
+  fallbackVersion: string,
+): { metadata: SkillMetadata; instructions: string; blockers: string[] } {
+  const text = rawText.trim();
+  const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+  check(header && header[1]!.length <= 16384, "SKILL.md 缺少有效的 YAML 头");
+
+  let parsedYaml: unknown;
+  try {
+    parsedYaml = Bun.YAML.parse(header[1]!);
+  } catch {
+    throw new SkillError("INVALID_PACK", "SKILL.md YAML 头解析失败");
+  }
+  const info = frontmatterSchema.safeParse(parsedYaml);
+  check(
+    info.success && info.data.name === folder,
+    "请检查 SKILL.md 中的 name（须与目录名一致）和 description",
+  );
+  const data = info.data;
+  const instructions = text.slice(header[0].length).trim();
+  check(instructions, "技能正文不能为空");
+
+  const blockers: string[] = [];
+  let platforms: Platform[] = ["macos", "windows", "linux"];
+  if (data.compatibility?.trim()) {
+    const parts = splitUnique(data.compatibility, /[,，、/\s]+/).map((p) => p.toLowerCase());
+    if (parts.length > 0 && parts.every((p) => platformSet.has(p))) {
+      platforms = parts as Platform[];
+    } else {
+      blockers.push("需要确认环境依赖 " + data.compatibility);
+    }
+  }
+
+  const tools = splitUnique(data["allowed-tools"], /\s+/);
+  const triggers = splitUnique(data.metadata?.["triggers"], /[,，\n]/);
+  const displayName = data.metadata?.["display-name"]?.trim();
+  const ver = semverSchema.safeParse(data.metadata?.["version"]).data ?? fallbackVersion;
+
+  const metadata: SkillMetadata = {
+    id: folder,
+    name: displayName || folder,
+    description: data.description,
+    version: ver,
+    ...(data.license ? { license: data.license } : {}),
+    ...(data.compatibility ? { compatibility: data.compatibility } : {}),
+    triggers,
+    capabilities: [...tools],
+    tools,
+    permissions: [],
+    platforms,
+    entry: "SKILL.md",
+  };
+  return { metadata, instructions, blockers };
 }
 
-// Scanning a native directory never opens the instruction file.
-export function checkEntry(root: string, name: string) {
+export function checkEntry(root: string, name = "SKILL.md") {
   check(fs.lstatSync(root).isDirectory(), "版本目录丢失");
-  check(manifest.shape.entry.safeParse(name).success, "入口无效");
+  check(name === "SKILL.md", "入口无效");
   const entry = path.join(root, name);
   check(fs.realpathSync(entry) === path.join(fs.realpathSync(root), name), "入口路径不安全");
   check(regular(entry, 128 * 1024).size > 0, "技能入口为空");
 }
-export function indexNative(root: string) {
-  check(fs.lstatSync(root).isDirectory(), "请选择普通目录");
-  const metadata = parseManifest(read(path.join(root, "skill.json"), 64 * 1024));
-  checkEntry(root, metadata.entry);
-  return metadata;
+
+function hashSingleFile(name: string, bytes: Buffer): string {
+  const hash = createHash("sha256");
+  hash.update(JSON.stringify([name, bytes.length])).update(bytes);
+  return hash.digest("hex");
 }
 
-export function snapshot(root: string, folder = path.basename(root)): Snapshot {
+// Scanning a directory only opens SKILL.md and never stores instructions in the index.
+export function indexSkill(root: string, folder = path.basename(root)): SkillMetadata {
+  check(fs.lstatSync(root).isDirectory(), "请选择普通目录");
+  checkEntry(root, "SKILL.md");
+  const bytes = read(path.join(root, "SKILL.md"), 128 * 1024);
+  const raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  return parseSkillMarkdown(raw, folder, hashSingleFile("SKILL.md", bytes).slice(0, 12)).metadata;
+}
+
+export function snapshot(
+  root: string,
+  folder = path.basename(root),
+  options?: { isBuiltin?: boolean },
+): Snapshot {
   check(path.isAbsolute(root) && fs.lstatSync(root).isDirectory(), "请选择本机技能目录");
   const files = new Map<string, Buffer>();
   const seen = new Set<string>();
@@ -133,46 +236,18 @@ export function snapshot(root: string, folder = path.basename(root)): Snapshot {
   const hash = createHash("sha256");
   for (const [name, bytes] of files) hash.update(JSON.stringify([name, bytes.length])).update(bytes);
   const digest = hash.digest("hex");
-  const json = files.get("skill.json");
-  check(json || !seen.has("skill.json"), "skill.json 必须为普通文件且名称大小写正确");
-  check(!json || json.length <= 65536, "清单过大");
-  let metadata = json ? parseManifest(json) : undefined;
-  const entry = files.get(metadata?.entry ?? "SKILL.md");
-  check(entry && entry.length <= 128 * 1024, "缺少入口文件或正文过大");
-  let instructions = new TextDecoder("utf-8", { fatal: true }).decode(entry).trim();
-  const blockers: string[] = [];
-  if (!metadata) {
-    const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(instructions);
-    check(header && header[1]!.length <= 16384, "SKILL.md 缺少有效的 YAML 头");
-    const info = z.object({
-      name: skillId,
-      description,
-      metadata: z.record(z.string()).optional(),
-      "allowed-tools": z.string().optional(),
-      compatibility: z.string().optional(),
-    }).safeParse(Bun.YAML.parse(header[1]!));
-    check(info.success && info.data.name === folder, "请检查 name、目录名和 description");
-    const data = info.data;
-    if (data["allowed-tools"]?.trim()) blockers.push("需要映射工具 " + data["allowed-tools"]);
-    if (data.compatibility?.trim()) blockers.push("需要确认环境依赖 " + data.compatibility);
-    metadata = {
-      schema_version: "zora.skill.v1",
-      id: folder,
-      name: folder,
-      description: data.description,
-      version: version.safeParse(data.metadata?.["version"]).data ?? digest.slice(0, 12),
-      tools: [],
-      capabilities: [],
-      triggers: [],
-      permissions: [],
-      entry: "SKILL.md",
-      platforms: ["windows", "macos", "linux"],
-    };
-    instructions = instructions.slice(header[0].length).trim();
-  }
-  check(instructions, "技能正文不能为空");
+  const entry = files.get("SKILL.md");
+  check(entry && entry.length <= 128 * 1024, "缺少 SKILL.md 或正文过大");
+  const raw = new TextDecoder("utf-8", { fatal: true }).decode(entry);
+  const { metadata, instructions, blockers } = parseSkillMarkdown(raw, folder, digest.slice(0, 12));
   if (/\b(?:scripts|references|assets)\/[\w.-]+/.test(instructions)) {
     blockers.push("正文依赖包内资源，需要适配");
   }
-  return { metadata, instructions, files, digest, blockers: [...blockers, ...compatibility(metadata)] };
+  return {
+    metadata,
+    instructions,
+    files,
+    digest,
+    blockers: [...blockers, ...compatibility(metadata, options)],
+  };
 }

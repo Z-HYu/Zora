@@ -1,3 +1,16 @@
+---
+name: zora-self-management
+description: 查看 Zora 运行状态，按最后更新时间统计和清理本机历史对话。清理前须审批，不影响长期记忆和用户文件。
+license: MIT
+compatibility: macos, windows, linux
+allowed-tools: zora.status zora.history.preview zora.history.delete
+metadata:
+  display-name: Zora 自管理
+  version: "1.0.0"
+  author: zora
+  triggers: "历史对话, 历史会话, 聊天记录, 对话记录, 历史聊天, 聊天历史, 会话记录, 对话历史, 会话历史, Zora 状态, Zora状态, 运行状态, 自检, 对话, 会话"
+---
+
 # Zora 自管理
 
 - “查看 Zora 状态”显示本机对话、待审批任务和技能数量。

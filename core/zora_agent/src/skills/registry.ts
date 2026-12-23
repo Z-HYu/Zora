@@ -8,7 +8,7 @@ import {
   check,
   checkEntry,
   compatibility,
-  indexNative,
+  indexSkill,
   SkillError,
   type SkillMetadata,
   type Snapshot,
@@ -60,7 +60,7 @@ function verifyRelease() {
   const manifest = JSON.parse(fs.readFileSync(path.join(import.meta.dir, "skills.json"), "utf8"));
   const ids = new Set<string>();
   for (const [name, digest] of Object.entries(manifest)) {
-    check(/^[a-z0-9-]+\/(skill\.json|SKILL\.md)$/.test(name), "内置技能清单无效");
+    check(/^[a-z0-9-]+\/SKILL\.md$/.test(name), "内置技能清单无效");
     check(
       createHash("sha256").update(fs.readFileSync(path.join(builtins, name))).digest("hex") === digest,
       "内置技能校验失败",
@@ -69,7 +69,7 @@ function verifyRelease() {
   }
   check(ids.has("file-organizer") && ids.has("zora-self-management"), "缺少内置技能");
   for (const id of ids) {
-    check(manifest[id + "/skill.json"] && manifest[id + "/SKILL.md"], "内置技能清单不完整");
+    check(manifest[id + "/SKILL.md"], "内置技能清单不完整");
   }
   return ids;
 }
@@ -95,7 +95,6 @@ function item(row: Row) {
       name: row.id,
       description: "技能信息损坏",
       version: "—",
-      schema_version: "zora.skill.v1",
       triggers: [],
       tools: [],
       permissions: [],
@@ -112,7 +111,7 @@ function item(row: Row) {
     digest: row.digest,
     enabled: !!row.enabled,
     auto: !!row.auto,
-    issue: row.issue || compatibility(metadata).join("，"),
+    issue: row.issue || compatibility(metadata, { isBuiltin: row.source === "builtin" }).join("，"),
   };
 }
 
@@ -143,7 +142,7 @@ export class SkillRegistry {
           continue;
         }
         try {
-          const metadata = indexNative(folder);
+          const metadata = indexSkill(folder, entry.name);
           if (seen.has(metadata.id)) {
             conflicts.add(metadata.id);
             continue;
@@ -256,7 +255,7 @@ export class SkillRegistry {
   load(id: string, active = true, checkDependencies = active): Activation {
     const row = this.require(id);
     if (active) check(row.enabled && !item(row).issue, "技能不可用或已停用", "UNAVAILABLE");
-    const pack = snapshot(row.path, id);
+    const pack = snapshot(row.path, id, { isBuiltin: row.source === "builtin" });
     check(
       pack.metadata.id === id && (!row.digest || pack.digest === row.digest) &&
         JSON.stringify(pack.metadata) === row.metadata_json,
@@ -284,7 +283,7 @@ export class SkillRegistry {
     const current = this.getSkill(pack.metadata.id);
     if (!current?.enabled || current.issue) return false;
     try {
-      return snapshot(pack.path, pack.metadata.id).digest === pack.digest;
+      return snapshot(pack.path, pack.metadata.id, { isBuiltin: current.source === "builtin" }).digest === pack.digest;
     } catch {
       return false;
     }
@@ -311,7 +310,7 @@ export class SkillRegistry {
     check(path.isAbsolute(origin), "请选择绝对路径");
     origin = path.resolve(origin);
     check(!path.resolve(origin).startsWith(root + path.sep), "请选择原始技能目录");
-    const pack = snapshot(origin);
+    const pack = snapshot(origin, path.basename(origin), { isBuiltin: false });
     const { metadata, digest, blockers, instructions } = pack;
     const old = readRow(metadata.id);
     check(
@@ -365,7 +364,7 @@ export class SkillRegistry {
     if (fs.existsSync(target)) {
       let healthy = false;
       try {
-        healthy = snapshot(target, m.id).digest === digest;
+        healthy = snapshot(target, m.id, { isBuiltin: false }).digest === digest;
       } catch { /* Preserve the damaged copy for inspection. */ }
       if (!healthy) fs.renameSync(target, path.join(root, "damaged-" + randomUUID()));
     }
@@ -382,7 +381,7 @@ export class SkillRegistry {
         fs.rmSync(stage, { recursive: true, force: true });
       }
     }
-    check(snapshot(target, m.id).digest === digest, "托管副本校验失败");
+    check(snapshot(target, m.id, { isBuiltin: false }).digest === digest, "托管副本校验失败");
     sqlite.transaction(() => {
       const json = JSON.stringify(m);
       skillRepository.upsertSkill(m.id, m.name, m.version, m.description, target, json);
@@ -415,7 +414,7 @@ export class SkillRegistry {
     const row = this.require(id, revision);
     const v = versions(id).find((v) => v.digest === digest);
     check(row.source === "managed" && v && !row.issue?.includes("冲突"), "目标版本不可用");
-    const pack = snapshot(v.path, id);
+    const pack = snapshot(v.path, id, { isBuiltin: false });
     check(pack.digest === digest && !pack.blockers.length, "版本损坏或缺少依赖");
     const m = pack.metadata;
     sqlite.run(

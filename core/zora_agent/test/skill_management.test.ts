@@ -33,23 +33,19 @@ function markdown(dir: string, text: string, extra = "") {
 }
 function native(id: string, tools: string[] = [], trigger = "运行专用任务") {
   const dir = folder(id);
-  fs.writeFileSync(
-    path.join(dir, "skill.json"),
-    JSON.stringify({
-      schema_version: "zora.skill.v1",
-      id,
-      name: id,
-      description: "Test",
-      version: "1.0.0",
-      triggers: [trigger],
-      tools,
-      platforms: ["macos", "linux", "windows"],
-      capabilities: [],
-      permissions: [],
-      entry: "SKILL.md",
-    }),
-  );
-  fs.writeFileSync(path.join(dir, "SKILL.md"), "Use the test workflow.");
+  const lines = [
+    "---",
+    "name: " + id,
+    "description: Test",
+    "compatibility: macos, linux, windows",
+    ...(tools.length ? ["allowed-tools: " + tools.join(" ")] : []),
+    "metadata:",
+    '  version: "1.0.0"',
+    "  triggers: " + JSON.stringify(trigger),
+    "---",
+    "Use the test workflow.",
+  ];
+  fs.writeFileSync(path.join(dir, "SKILL.md"), lines.join("\n"));
   return dir;
 }
 function install(dir: string) {
@@ -119,27 +115,42 @@ test("preview pins bytes and owner, default off, duplicate commit, restart, roll
 
 test("reject unsafe, invalid, conflicting, incompatible and remote imports", () => {
   const dir = folder("qa-untrusted");
-  markdown(dir, "one", "allowed-tools: shell.run\n");
+  markdown(dir, "one", "allowed-tools: Bash(git:*)\n");
   const preview = registry.preview(dir, owner);
   expect(preview.blockers.length).toBeGreaterThan(0);
   expect(() => registry.commit(preview.token, owner, true)).toThrow();
-  fs.writeFileSync(path.join(dir, "skill.json"), "{}");
-  expect(() => registry.preview(dir, owner)).toThrow();
-  fs.unlinkSync(path.join(dir, "skill.json"));
+
+  const selfMgmtAttempt = folder("qa-self-spoof");
+  markdown(selfMgmtAttempt, "spoof", "allowed-tools: zora.history.delete\n");
+  const spoofPreview = registry.preview(selfMgmtAttempt, owner);
+  expect(spoofPreview.blockers.some((b) => b.includes("仅内置自管理技能可使用"))).toBe(true);
+  expect(() => registry.commit(spoofPreview.token, owner, true)).toThrow();
+
+  const noHeader = folder("qa-no-header");
+  fs.writeFileSync(path.join(noHeader, "SKILL.md"), "# No frontmatter");
+  expect(() => registry.preview(noHeader, owner)).toThrow();
+
+  const legacyOnly = folder("qa-legacy-json");
+  fs.writeFileSync(path.join(legacyOnly, "skill.json"), "{}");
+  fs.writeFileSync(path.join(legacyOnly, "SKILL.md"), "no yaml header");
+  expect(() => registry.preview(legacyOnly, owner)).toThrow();
+
+  const mismatch = folder("qa-mismatch");
+  fs.writeFileSync(
+    path.join(mismatch, "SKILL.md"),
+    "---\nname: other-id\ndescription: mismatch\n---\nbody",
+  );
+  expect(() => registry.preview(mismatch, owner)).toThrow();
+
+  markdown(dir, "one");
   fs.symlinkSync(path.join(dir, "SKILL.md"), path.join(dir, "alias"));
   expect(() => registry.preview(dir, owner)).toThrow();
+
   const conflict = native("file-organizer");
   expect(() => registry.preview(conflict, owner)).toThrow();
   expect(skillCommand({}, "skill.import.preview", { path: dir }, "remote", () => {}).type).toBe(
     "skill.error",
   );
-  const bad = native("qa-invalid");
-  const file = path.join(bad, "skill.json");
-  const meta = JSON.parse(fs.readFileSync(file, "utf8"));
-  fs.writeFileSync(file, JSON.stringify({ ...meta, entry: "../SKILL.md" }));
-  expect(() => registry.preview(bad, owner)).toThrow();
-  fs.writeFileSync(file, JSON.stringify({ ...meta, entry: "missing.md" }));
-  expect(() => registry.preview(bad, owner)).toThrow();
 });
 test("manual only, matching ties and hidden execution requests", () => {
   expect(skillMatcher.match("整理")).toBeNull();
@@ -239,7 +250,7 @@ test("an update pins the previous version during approval and disabling cancels 
         await runner.startRun(state.id);
         expect(state.status).toBe("waiting_for_approval");
         const approval = state.pendingApprovalId!;
-        fs.writeFileSync(path.join(dir, "SKILL.md"), "updated");
+        markdown(dir, "updated", "allowed-tools: shell.run\n");
         install(dir);
         expect(state.skill?.digest).toBe(pack.digest);
         expect(registry.valid(state.skill!)).toBe(true);
@@ -292,7 +303,7 @@ test("stale preview cannot overwrite a changed record and a failed version switc
   const id = "qa-update";
   const dir = native(id);
   const original = install(dir);
-  fs.writeFileSync(path.join(dir, "SKILL.md"), "new instructions");
+  markdown(dir, "new instructions");
   const preview = registry.preview(dir, owner);
   registry.toggleSkill(id, false);
   expect(() => registry.commit(preview.token, owner, true)).toThrow();
