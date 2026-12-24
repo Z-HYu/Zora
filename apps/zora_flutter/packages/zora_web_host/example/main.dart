@@ -2,6 +2,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:zora_web_host/zora_web_host.dart';
 
+// This standalone WebView example has no Riverpod dependency or state.
+// Root repository analysis can still load the application's Riverpod plugin.
+// ignore: missing_provider_scope
 void main() => runApp(const MaterialApp(home: HostExample()));
 
 class HostExample extends StatefulWidget {
