@@ -1,12 +1,12 @@
 # Zora 状态管理重构与 Riverpod 迁移设计（RFC）
 
-- **版本**：v2.0 / Riverpod 目标架构 / 待评审
+- **版本**：v2.1 / Riverpod 注解与 lint / 待评审
 - **日期**：2026-12-24
 - **源码基线**：[c4e68f140c86f64f2907998ff858ff482af13691](https://github.com/Z-HYu/Zora/commit/c4e68f140c86f64f2907998ff858ff482af13691)（main）
 - **建议落盘路径**：`docs/state-management-refactor.md`
 - **范围**：Flutter 客户端应用级状态（Runs / Timeline / Models / Settings / Devices / Skills / Theme / Workspace）及 Bun Runtime 事件同步契约。
 - **来源**：用户提供的《Zora 当前状态管理方案分析》（基于 761a514），v1.0 已在云端更新到 c4e68f1，v2.0 在同一固定源码基线重新核对迁移路径。两提交之间的改动为 Skill 格式标准化，未改变本 RFC 所分析的状态管理路径。
-- **验证口径**：当前为源码静态分析与方案设计。未修改业务源码，未运行 Flutter 测试或采集性能数据；下文新增接口、测试与指标均为拟实施内容。
+- **验证口径**：v2.1 落地 R0 根容器、DI、注解生成、lint 和旧 ViewModel 单写者桥接；其余 R1–R6 仍为方案设计，性能指标尚未实测。
 
 ## 1. 结论与决策
 
@@ -46,7 +46,7 @@ Zora 已经拥有适合 Agent 产品的 Feature-first MVVM、Repository、EventR
 | P1 | 模型目录重复 | Runs、Settings 分别维护 models，并订阅 model.list_response | 冷启动、更新和筛选逻辑不一致 |
 | P2 | 缓存、类型与分层 | 879 行 RunViewModel 直接 import widgets/timeline_builder.dart；Run/Approval 使用 dynamic，_timelines 无淘汰 | 大会话内存风险、协议字段漂移 |
 
-迁移补充核对（同一 c4e68f1，工作区干净）：`main.dart` 现在持有五个全局主题 ValueNotifier，并在 runApp 前恢复配对和连接；`app_shell.dart` 实例化、启动、释放 RunViewModel；Settings、Devices、Skills 页面拥有各自 ChangeNotifier，Composer 还会按需创建 summaryOnly SkillsViewModel。AgentClient 当前为 factory 单例，SkillsRepository/SettingsRepository 多处直接取该单例，不能仅替换 Widget 订阅而不收敛 DI。`pubspec.yaml` Dart `^3.12.0`，lockfile Flutter `>=3.44.0`，目前无 flutter_riverpod 依赖。
+迁移前源码核对（固定至 c4e68f1，非 R0 完成后的现状）：`main.dart` 现在持有五个全局主题 ValueNotifier，并在 runApp 前恢复配对和连接；`app_shell.dart` 实例化、启动、释放 RunViewModel；Settings、Devices、Skills 页面拥有各自 ChangeNotifier，Composer 还会按需创建 summaryOnly SkillsViewModel。AgentClient 当前为 factory 单例，SkillsRepository/SettingsRepository 多处直接取该单例，不能仅替换 Widget 订阅而不收敛 DI。`pubspec.yaml` Dart `^3.12.0`，lockfile Flutter `>=3.44.0`，目前无 flutter_riverpod 依赖。
 
 源码锚点（固定到本次基线）：
 
@@ -99,7 +99,7 @@ flowchart TD
 
 ### 3.2 Riverpod 版本、依赖与规范
 
-截至本次方案核对，pub.dev 的 [flutter_riverpod 版本表](https://pub.dev/packages/flutter_riverpod/versions) 列出 3.5.0（最低 Dart 3.12）；Zora 当前 SDK 声明满足其 Dart 最低要求。**首选 3.5.0 作为候选锁定版本**，先执行 `flutter pub get` 并检查 Flutter SDK、transitive dependency、现有插件/lockfile 和 CI，再确定版本；不能仅凭 SDK 下限声称依赖已解析。若出现真实约束冲突，在稳定 3.x 中选择兼容版本，并按该版 API 验证。首批只加入 flutter_riverpod，不同时引入 hooks、Freezed 或 codegen；后续根据样板量可选择 riverpod_annotation / generator / build_runner，独立 PR，不形成两套状态架构。
+截至本次方案核对，pub.dev 的 [flutter_riverpod 版本表](https://pub.dev/packages/flutter_riverpod/versions) 列出 3.5.0（最低 Dart 3.12）；Zora 当前 SDK 声明满足其 Dart 最低要求。**首选 3.5.0 作为候选锁定版本**，先执行 `flutter pub get` 并检查 Flutter SDK、transitive dependency、现有插件/lockfile 和 CI，再确定版本；不能仅凭 SDK 下限声称依赖已解析。若出现真实约束冲突，在稳定 3.x 中选择兼容版本，并按该版 API 验证。按后续用户决策，R0 采用 riverpod_annotation、riverpod_generator、build_runner、riverpod_lint，新 Provider 统一使用 `@riverpod`；应用级依赖使用 `@Riverpod(keepAlive: true)`。Flutter 3.50.4 内置 Dart 3.14.4，独立 Dart 3.14.5 不替换内置 SDK。配置 analyzer `plugins: riverpod_lint: 3.2.0`，用 `dart run build_runner build` 生成代码并提交锁文件。不要引入 hooks 或 Freezed。
 
 | Provider 类型 | Zora 用法 |
 |---|---|
@@ -127,38 +127,31 @@ flowchart TD
 以下为**拟实现的 API 示意**（类型和方法待实现/编译，不是现有代码）。先将 RunRepository 的 client 参数改为 AgentTransport 接口，AgentClient 实现该接口；接口只暴露当前 feature 必须的方法/事件。
 
 ```dart
-final agentClientProvider = Provider<AgentTransport>((ref) {
-  // 实现期由根组合层注入真实 transport；测试 override fake。
-  throw UnimplementedError('override at bootstrap');
-});
+@Riverpod(keepAlive: true)
+AgentTransport agentTransport(Ref ref) =>
+    throw StateError('AgentTransport must be injected at bootstrap');
 
-final runRepositoryProvider = Provider<RunRepository>((ref) {
-  return RunRepository(client: ref.watch(agentClientProvider));
-});
+@Riverpod(keepAlive: true)
+RunRepository runRepository(Ref ref) =>
+    RunRepository(client: ref.watch(agentTransportProvider));
 
-final runProjectionProvider =
-    NotifierProvider<RunProjectionNotifier, RunsSnapshot>(
-  RunProjectionNotifier.new,
-  retry: (_, __) => null,
-);
+@Riverpod(keepAlive: true)
+class RunProjection extends _$RunProjection {
+  @override
+  RunsSnapshot build() => RunsSnapshot.empty();
+}
 
-// RunsSnapshot 本身不可变；同一未变化 slice 保持引用/相等。
-// 外部只有声明式读取，不能从 family 修改 confirmed state。
-final runTimelineProvider =
-    Provider.autoDispose.family<TimelineSnapshot?, RunKey>((ref, key) {
-  return ref.watch(runProjectionProvider.select(
-    (s) => s.byKey[key]?.timeline,
-  ));
-});
-final runSummaryProvider =
-    Provider.autoDispose.family<RunSummary?, RunKey>((ref, key) {
-  return ref.watch(runProjectionProvider.select(
-    (s) => s.byKey[key]?.effectiveSummary,
-  ));
-});
-final pendingApprovalCountProvider = Provider<int>((ref) {
-  return ref.watch(runProjectionProvider.select((s) => s.approvalCount));
-});
+@riverpod
+TimelineSnapshot? runTimeline(Ref ref, RunKey key) =>
+    ref.watch(runProjectionProvider.select((s) => s.byKey[key]?.timeline));
+
+@riverpod
+RunSummary? runSummary(Ref ref, RunKey key) =>
+    ref.watch(runProjectionProvider.select((s) => s.byKey[key]?.effectiveSummary));
+
+@riverpod
+int pendingApprovalCount(Ref ref) =>
+    ref.watch(runProjectionProvider.select((s) => s.approvalCount));
 ```
 
 RunProjectionNotifier 的 build 返回初始空快照、构造/注册唯一 Coordinator 和清理；由 bootstrap 显式调用 start，Coordinator 接收/归约事务并投递可见 patch，Notifier 同一发布点合并 state。命令方法（submit/retry/pause/resume/resolveApproval/delete）进入统一 tracker，再由 Repository 发出。接收事件从来不自动执行用户命令。根生命周期独立于页面，不因每次 select run 重新创建 run store。
@@ -496,6 +489,12 @@ class RunTimelineHost extends ConsumerWidget {
 
 **首批可实施 PR：R0**（依赖锁定 + ProviderScope/DI + fake transport test + 事件 fixture）；第二批以主题为迁移试点（不改变业务协议），并独立增加 Replay V2 的最小纵向切片。先保证框架落地和 P0 正确性，再按运行链路迁移；禁止一个 PR 改所有 ViewModel。
 
+
+### R0 验证记录（2026-12-24）
+
+- 根容器通过独立 transport、Repository、LegacyRunBinding 单写者接入；在 connect 前预启动 Runs 订阅，退出时先释放容器再关闭 transport。原 EventReducer、业务行为和 Runtime 协议未改变。英文接口契约、Provider 生命周期及项目 Skill 位于 `.agents/skills/zora-code-style/SKILL.md`。
+- Flutter 3.50.4 / Dart 3.14.4：依赖解析和 Riverpod 代码生成通过，锁定 flutter_riverpod 3.5.0、riverpod_annotation 4.0.8、riverpod_generator 4.0.10、build_runner 2.17.2；启用 riverpod_lint 3.2.0。
+- 云端 Linux 全量 Flutter 单元与 Widget 测试：182 通过、1 平台相关用例跳过、0 失败。新增首事件、容器隔离、启动失败清理、根生命周期及命令参数转发测试。尚未验证 macOS/Windows/移动端 Native 集成和 profile 性能。
 
 ## 10. 测试与验收
 

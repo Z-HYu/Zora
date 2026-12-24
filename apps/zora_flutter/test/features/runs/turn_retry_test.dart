@@ -10,6 +10,8 @@ import 'package:zora_flutter/features/runs/widgets/run_timeline.dart';
 import 'package:zora_flutter/theme.dart';
 
 class _Repository extends RunRepository {
+  _Repository() : super(client: AgentClient());
+
   final stream = StreamController<ZoraEvent>.broadcast(sync: true);
   final sent = <List<Map<String, dynamic>>>[];
   Map<String, dynamic>? skill;

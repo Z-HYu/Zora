@@ -1,33 +1,46 @@
-/// Zora Agent Runtime 协议模型（Flutter 侧）。
-///
-/// # 本文件包含
-/// - [ZoraEvent]：WebSocket 下行事件 envelope（与 `docs/event-protocol.md` 对齐）
-///
-/// # 不包含
-/// - 连接逻辑（见 [AgentClient]）
-/// - 状态聚合（见 [EventReducer]）
-///
-/// # 未来扩展
-/// - 新增字段时：同步改 `fromJson`、后端 Zod schema、文档 event-protocol
-/// - 建议陆续补：`ZoraCommand`、强类型 payload（按 event.type 分 sealed class）
-/// - 不要在此文件写业务 reduce 或 UI 逻辑
+/// Flutter-side wire event envelopes. Transport, reduction, and presentation
+/// belong to their separate layers.
 library;
 
-/// 从 Agent Runtime 收到的统一事件。
+/// Decoded Runtime event envelope.
 ///
-/// 所有 timeline / 列表刷新都应基于本模型，而不是原始 JSON Map。
+/// Wire contract: docs/event-protocol.md and Runtime event schema. Parsing does
+/// not prove sequence completeness or validate the entire type-specific payload.
 class ZoraEvent {
+  /// Protocol identity used for deduplication; not an ordering key.
   final String eventId;
+
+  /// Type discriminator determining the payload schema.
   final String type;
+
+  /// Owning run identifier; absent for workspace-level responses.
   final String? runId;
+
+  /// Conversation thread identifier, when supplied.
   final String? threadId;
+
+  /// Sequence within a run; zero is used for management responses.
   final int seq;
+
+  /// Unix epoch timestamp in milliseconds, not seconds.
   final int createdAt;
+
+  /// Origin: user, agent, tool, model, system, or remote.
   final String source;
+
+  /// Delivery scope: local, remote, or relay; not authorization.
   final String scope;
+
+  /// Optional cross-component trace identifier.
   final String? traceId;
+
+  /// Optional parent event identifier for causal correlation.
   final String? parentEventId;
+
+  /// Type-specific data; may contain sensitive content.
   final dynamic payload;
+
+  /// Historical replay flag, not an indication that replay is complete.
   final bool isReplay;
 
   ZoraEvent({
@@ -45,6 +58,7 @@ class ZoraEvent {
     this.isReplay = false,
   });
 
+  /// Decodes wire keys; invalid required types may throw.
   factory ZoraEvent.fromJson(Map<String, dynamic> json) {
     return ZoraEvent(
       eventId: json['event_id'] as String,
@@ -62,19 +76,19 @@ class ZoraEvent {
     );
   }
 
-  /// Wire-format map for debug / copy JSON.
+  /// Wire-format map for explicit serialization; includes sensitive payload.
   Map<String, dynamic> toJson() => {
-        'event_id': eventId,
-        'type': type,
-        if (runId != null) 'run_id': runId,
-        if (threadId != null) 'thread_id': threadId,
-        'seq': seq,
-        'created_at': createdAt,
-        'source': source,
-        'scope': scope,
-        if (traceId != null) 'trace_id': traceId,
-        if (parentEventId != null) 'parent_event_id': parentEventId,
-        'payload': payload,
-        'is_replay': isReplay,
-      };
+    'event_id': eventId,
+    'type': type,
+    if (runId != null) 'run_id': runId,
+    if (threadId != null) 'thread_id': threadId,
+    'seq': seq,
+    'created_at': createdAt,
+    'source': source,
+    'scope': scope,
+    if (traceId != null) 'trace_id': traceId,
+    if (parentEventId != null) 'parent_event_id': parentEventId,
+    'payload': payload,
+    'is_replay': isReplay,
+  };
 }

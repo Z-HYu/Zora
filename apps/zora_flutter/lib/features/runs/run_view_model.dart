@@ -28,14 +28,17 @@ import '../../agent_client/agent_client.dart';
 import 'run_repository.dart';
 import 'widgets/timeline_builder.dart';
 
-/// Owns runs list, approvals list, selection, and per-run timeline state.
+/// R0 single writer for the Runs workspace and timeline state.
 ///
-/// All [ZoraEvent] reduction happens here via [EventReducer] — widgets only render.
+/// Owned by the root container through LegacyRunBinding, started before
+/// connection, and disposed with the application. Widgets borrow it and
+/// subscribe to Listenable notifications. A non-empty timeline does not prove
+/// complete Replay, and optimistic events are not confirmed Runtime state.
 class RunViewModel extends ChangeNotifier {
   RunViewModel({
-    RunRepository? repository,
+    required RunRepository repository,
     EventReducer reducer = const EventReducer(),
-  }) : _repository = repository ?? RunRepository(),
+  }) : _repository = repository,
        _reducer = reducer;
 
   final RunRepository _repository;
@@ -84,6 +87,10 @@ class RunViewModel extends ChangeNotifier {
     });
   }
 
+  /// Installs the event and connection subscriptions once.
+  ///
+  /// Repeated start calls are ignored. Fetch run summaries, pending approvals,
+  /// and models on connection; this is not a proof of complete history.
   void start() {
     if (_started) return;
     _started = true;
@@ -667,8 +674,8 @@ class RunViewModel extends ChangeNotifier {
       'captured_at': DateTime.now().toIso8601String(),
       'connection': {
         'is_connected': _repository.isConnected,
-        // AgentClient is a singleton; surface live flag for debug.
-        'agent_client_connected': AgentClient().isConnected,
+        // Preserve the debug schema, but respect the injected transport.
+        'agent_client_connected': _repository.isConnected,
       },
       'workspace': {
         'selected_run_id': _selectedRunId,
@@ -869,6 +876,10 @@ class RunViewModel extends ChangeNotifier {
     return value.toString();
   }
 
+  /// Cancels subscriptions and suppresses queued notifications.
+  ///
+  /// The application binding calls this once. The borrowed transport is not
+  /// disposed by the ViewModel.
   @override
   void dispose() {
     _disposed = true;

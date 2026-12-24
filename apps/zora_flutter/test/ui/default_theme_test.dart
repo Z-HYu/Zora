@@ -1,3 +1,6 @@
+import 'package:zora_flutter/agent_client/agent_client.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zora_flutter/app/app_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -50,7 +53,12 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     final dynamic = ColorScheme.fromSeed(seedColor: Colors.deepPurple);
     app.userLightSchemeNotifier.value = dynamic;
-    await tester.pumpWidget(const app.MyApp());
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [agentTransportProvider.overrideWithValue(AgentClient())],
+        child: const app.MyApp(),
+      ),
+    );
     await tester.pumpAndSettle();
 
     void checkPalette(Type page, Color primary, Brightness brightness) {

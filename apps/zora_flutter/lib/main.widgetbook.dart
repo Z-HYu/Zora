@@ -1,13 +1,22 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:widgetbook/widgetbook.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+
+import 'agent_client/agent_client.dart';
+import 'app/app_providers.dart';
 import 'ui/widgets/voice_input.dart';
 import 'ui/app_shell.dart';
 import 'theme.dart';
 import 'ui/components/gallery.dart';
 
 void main() {
-  runApp(const WidgetbookApp());
+  runApp(
+    ProviderScope(
+      overrides: [agentTransportProvider.overrideWithValue(AgentClient())],
+      child: const WidgetbookApp(),
+    ),
+  );
 }
 
 class WidgetbookApp extends StatelessWidget {

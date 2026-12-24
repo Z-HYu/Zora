@@ -311,22 +311,13 @@ ApprovalCard 直接监听 socket
 
 ## 7. 状态管理规则
 
-MVP 可以使用轻量状态管理：
+采用 Riverpod 3.x 作为应用级共享状态与依赖注入的目标框架（见 [状态管理重构 RFC](state-management-refactor.md)）。新 Provider 统一采用 `@riverpod` 注解及生成代码；应用级连接、Repository 和长期状态使用 `@Riverpod(keepAlive: true)`，短期派生 family 默认 autoDispose。遵循 feature-first 分层：View → Provider/Notifier → Repository → Transport；保留纯 Dart EventReducer。
 
-```text
-ChangeNotifier
-ValueNotifier
-StreamController
-```
-
-如果 feature 状态变复杂，可以引入 Riverpod 或 Bloc，但必须统一选择，不要混用多个大型状态管理方案。
-
-规则：
-
-- ephemeral UI state 可以留在 widget 内，例如 hover、tab、text field draft。
-- app state 必须进入 ViewModel 或全局 AppState。
-- agent event state 必须来自 EventReducer。
-- 不要在 `build()` 里发起网络请求或 agent command。
+- R0 过渡允许旧 ChangeNotifier 作为单写者，由根容器唯一持有；禁止新增全局 ChangeNotifier 或双份状态。
+- ephemeral UI state 可留在 widget 内，例如 hover、tab、text field draft。
+- `ref.watch/select` 读取渲染状态，`ref.read(...notifier)` 显式触发用户动作，禁止在 Widget build 中发起 agent command。
+- 应用生命周期负责唯一 transport 和事件订阅，不随页面切换或 family dispose 释放。
+- 提交生成的 `*.g.dart`，开启兼容版本 `riverpod_lint` 并执行 codegen、分析与测试。英文注释规范见项目 Skill。
 
 ## 8. UI 组件规则
 

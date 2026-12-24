@@ -2,23 +2,27 @@
 ///
 /// # 本文件包含
 /// - 全局主题相关 [ValueNotifier]（mode / Material You / 取色图）
-/// - `main()`：SharedPreferences 恢复主题、桌面 sidecar、[AgentClient.connect]、[runApp]
+/// - `main()`：SharedPreferences 恢复主题、桌面 sidecar、[AppBootstrap.initialize]、[runApp]
 /// - [MyApp]：组装 [ShadApp] + [ZoraAppShell]
 ///
 /// # 未来扩展
 /// - 主题 notifier 迁到 `app/theme_controller.dart`，本文件只 bootstrap
-/// - 依赖注入（Provider/Riverpod）在此挂 root，向 shell 注入 ViewModel
+/// - AppBootstrap owns the root Riverpod container; Shell borrows its ViewModel.
 /// - 多窗口 / 深度链接：在此初始化 router
 ///
 /// 目录说明见 `lib/README.md`。
 library;
 
 import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import 'agent_client/agent_client.dart';
+import 'app/app_bootstrap.dart';
 import 'features/devices/devices_repository.dart';
 import 'sidecar/agent_sidecar.dart';
 import 'theme.dart';
@@ -114,10 +118,19 @@ Future<void> main() async {
       preferredUrl: storedAgentUrl,
     );
   }
-  await DevicesRepository().restore();
-  AgentClient().connect(url: AgentEndpoint.normalize(agentUrl));
-
-  runApp(const MyApp());
+  final client = AgentClient();
+  await DevicesRepository(client: client).restore();
+  final bootstrap = AppBootstrap.initialize(
+    prefs: prefs,
+    transport: client,
+    agentUrl: AgentEndpoint.normalize(agentUrl),
+  );
+  runApp(
+    UncontrolledProviderScope(
+      container: bootstrap.container,
+      child: AppRoot(bootstrap: bootstrap, child: const MyApp()),
+    ),
+  );
 }
 
 class MyApp extends StatelessWidget {

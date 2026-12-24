@@ -1,3 +1,4 @@
+import 'package:zora_flutter/agent_client/agent_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -9,6 +10,8 @@ import 'package:zora_flutter/theme.dart';
 import 'package:zora_flutter/ui/components/fields.dart';
 
 class _Repository extends RunRepository {
+  _Repository() : super(client: AgentClient());
+
   String? sentModel;
   String? sentRun;
 

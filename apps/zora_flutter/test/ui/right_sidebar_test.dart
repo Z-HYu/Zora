@@ -1,3 +1,6 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zora_flutter/app/app_providers.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -223,7 +226,13 @@ void main() {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1310, 800);
       await tester.pumpWidget(
-        ShadApp(theme: ZoraTheme.lightTheme, home: const ZoraAppShell()),
+        ProviderScope(
+          overrides: [agentTransportProvider.overrideWithValue(AgentClient())],
+          child: ShadApp(
+            theme: ZoraTheme.lightTheme,
+            home: const ZoraAppShell(),
+          ),
+        ),
       );
       await tester.pump();
       expect(find.byType(RunTraceInspector), findsOneWidget);

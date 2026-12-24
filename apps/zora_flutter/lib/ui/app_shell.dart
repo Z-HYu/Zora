@@ -5,7 +5,7 @@
 /// - 窄屏：[CompactChrome] 底栏五个 Control tab
 /// - 中栏槽位：Skills / [RunPage]
 /// - 右侧 helper 栏（窄窗按 [ShellLayout] 自动收起）；审批弹层入口
-/// - 持有并启动 [RunViewModel]（工作区唯一事件订阅源）
+/// - Borrows the root container’s [RunViewModel] (single Runs event consumer).
 ///
 /// # 状态更新
 /// - 本地 UI 标志（settings/skills）用 [setState]，右栏由 [RightSidebarController] 管理
@@ -16,10 +16,12 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../features/approvals/approvals_sheet.dart';
 import '../features/runs/run_page.dart';
+import '../features/runs/run_providers.dart';
 import '../features/runs/run_view_model.dart';
 import '../features/runs/widgets/run_composer.dart';
 import '../features/runs/widgets/run_list_sidebar.dart';
@@ -36,16 +38,16 @@ import 'widgets/right_sidebar.dart';
 import 'widgets/top_header.dart';
 
 /// Application chrome: layout + navigation only.
-class ZoraAppShell extends StatefulWidget {
+class ZoraAppShell extends ConsumerStatefulWidget {
   const ZoraAppShell({super.key, this.sidebarPanels = const {}});
 
   final Map<SidebarPanel, WidgetBuilder> sidebarPanels;
 
   @override
-  State<ZoraAppShell> createState() => _ZoraAppShellState();
+  ConsumerState<ZoraAppShell> createState() => _ZoraAppShellState();
 }
 
-class _ZoraAppShellState extends State<ZoraAppShell> {
+class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
   late final RunViewModel _runVm;
   final _composerKey = GlobalKey<RunComposerState>();
   String? _lastKnownSelectedRunId;
@@ -61,7 +63,7 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
   @override
   void initState() {
     super.initState();
-    _runVm = RunViewModel()..start();
+    _runVm = ref.read(legacyRunBindingProvider).viewModel;
     _runVm.addListener(_onRunChanged);
   }
 
@@ -98,7 +100,6 @@ class _ZoraAppShellState extends State<ZoraAppShell> {
   void dispose() {
     _runVm.removeListener(_onRunChanged);
     _sidebar.dispose();
-    _runVm.dispose();
     super.dispose();
   }
 

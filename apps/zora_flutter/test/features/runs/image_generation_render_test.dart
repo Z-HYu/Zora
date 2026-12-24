@@ -81,7 +81,7 @@ void main() {
   });
 
   test('RunViewModel.models exposes only chat models while imageModels tracks image endpoints', () async {
-    final vm = RunViewModel(repository: RunRepository());
+    final vm = RunViewModel(repository: RunRepository(client: AgentClient()));
     vm.start();
     AgentClient().eventController.add(
       ZoraEvent(

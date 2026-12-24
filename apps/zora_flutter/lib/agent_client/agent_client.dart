@@ -24,9 +24,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+
 import 'package:flutter/foundation.dart';
 
 import 'agent_endpoint.dart';
+import 'agent_transport.dart';
 import 'command_envelope.dart';
 import 'models.dart';
 
@@ -34,10 +36,14 @@ export 'agent_endpoint.dart';
 export 'models.dart';
 export 'event_reducer.dart';
 
-/// 与本地 Bun Agent Runtime 通信的唯一 Client。
+/// Production WebSocket implementation of [AgentTransport].
 ///
-/// Widget 不应直接依赖本类的事件流做 reduce；请经 ViewModel。
-class AgentClient {
+/// The factory retains the legacy process-wide instance during R0. The
+/// application composition root acquires and disposes it. Repositories borrow
+/// it through DI. Connection generations invalidate stale handshakes and
+/// callbacks after replacement or disposal. A socket write is not a confirmed
+/// Runtime result.
+class AgentClient implements AgentTransport {
   static final AgentClient _instance = AgentClient._internal();
   factory AgentClient() => _instance;
   AgentClient._internal();
@@ -46,15 +52,19 @@ class AgentClient {
   final _eventController = StreamController<ZoraEvent>.broadcast();
   final _connectionController = StreamController<bool>.broadcast();
 
+  @override
   Stream<ZoraEvent> get events => _eventController.stream;
+  @override
   Stream<bool> get connectionStatus => _connectionController.stream;
 
   @visibleForTesting
   StreamController<ZoraEvent> get eventController => _eventController;
 
+  @override
   bool get isConnected =>
       _socket != null && _socket!.readyState == WebSocket.open;
 
+  bool _disposed = false;
   Timer? _reconnectTimer;
   int _generation = 0;
   String _serverUrl = AgentEndpoint.defaultUrl();
@@ -69,6 +79,7 @@ class AgentClient {
   @visibleForTesting
   static bool autoReconnect = true;
 
+  @override
   String get serverUrl => _serverUrl;
 
   @visibleForTesting
@@ -89,6 +100,7 @@ class AgentClient {
 
   String get actorId => _actorId;
   String get targetDeviceId => _targetDeviceId;
+  @override
   bool get supportsSkillManagement =>
       !isPaired && (Platform.isMacOS || Platform.isLinux || Platform.isWindows);
   bool get isPaired => _pairingToken != null && _pairingToken!.isNotEmpty;
@@ -122,7 +134,9 @@ class AgentClient {
     if (clientId != null) _actorId = clientId;
   }
 
+  @override
   void connect({String? url}) {
+    if (_disposed) throw StateError('AgentClient is disposed');
     if (url != null) {
       _serverUrl = AgentEndpoint.normalize(url);
     }
@@ -146,9 +160,8 @@ class AgentClient {
       if (kDebugMode) {
         print('Connecting to Zora Agent Runtime at $url...');
       }
-      final socket = await WebSocket.connect(
-        url,
-      ).timeout(const Duration(seconds: 5));
+      final socket = await WebSocket.connect(url)
+          .timeout(const Duration(seconds: 5));
       if (generation != _generation) {
         try {
           await socket.close();
@@ -228,7 +241,13 @@ class AgentClient {
     });
   }
 
-  /// Returns false if the command could not be sent (e.g. disconnected).
+  /// Serializes and attempts to write a command envelope.
+  ///
+  /// An omitted [commandId] generates a local identifier; [actorId] and
+  /// [targetDeviceId] route the request, and [type] determines the payload
+  /// schema. Returns false while disconnected and true on local dispatch.
+  /// Serialization or a socket write can throw. No Runtime acknowledgment,
+  /// execution confirmation, or automatic retransmission is implied.
   bool sendCommand({
     String? commandId,
     required String type,
@@ -260,6 +279,7 @@ class AgentClient {
     return true;
   }
 
+  @override
   void fetchRuns() {
     sendCommand(
       type: 'run.list',
@@ -269,6 +289,7 @@ class AgentClient {
     );
   }
 
+  @override
   void deleteRun(String runId) {
     sendCommand(
       type: 'run.delete',
@@ -278,6 +299,7 @@ class AgentClient {
     );
   }
 
+  @override
   void fetchPendingApprovals() {
     sendCommand(
       type: 'approval.list',
@@ -287,6 +309,7 @@ class AgentClient {
     );
   }
 
+  @override
   void fetchModels() {
     sendCommand(
       type: 'model.list',
@@ -388,6 +411,7 @@ class AgentClient {
     );
   }
 
+  @override
   void revealArtifact(String path) {
     sendCommand(
       type: 'artifact.reveal',
@@ -415,6 +439,7 @@ class AgentClient {
     );
   }
 
+  @override
   void replayRun(String runId) {
     sendCommand(
       type: 'events.replay',
@@ -424,6 +449,7 @@ class AgentClient {
     );
   }
 
+  @override
   void pauseRun(String runId) {
     sendCommand(
       type: 'run.pause',
@@ -433,6 +459,7 @@ class AgentClient {
     );
   }
 
+  @override
   void resumeRun(String runId) {
     sendCommand(
       type: 'run.resume',
@@ -442,6 +469,7 @@ class AgentClient {
     );
   }
 
+  @override
   void setRunModel(String runId, String modelId) {
     sendCommand(
       type: 'run.model.set',
@@ -451,7 +479,11 @@ class AgentClient {
     );
   }
 
-  /// Returns false if not connected (command not sent).
+  /// See [AgentTransport.createRun] for dispatch and completion semantics.
+  ///
+  /// Local dispatch forwards Skill metadata. The paired-device path signs or
+  /// seals a remote command without forwarding that metadata.
+  @override
   Future<bool> createRun(
     String prompt, {
     String? runId,
@@ -649,6 +681,7 @@ class AgentClient {
     );
   }
 
+  @override
   void resolveApproval(String approvalId, String decision) {
     sendCommand(
       type: 'approval.resolve',
@@ -689,9 +722,16 @@ class AgentClient {
     );
   }
 
+  @override
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    ++_generation;
     _reconnectTimer?.cancel();
-    _socket?.close();
+    _reconnectTimer = null;
+    final socket = _socket;
+    _socket = null;
+    socket?.close();
     _eventController.close();
     _connectionController.close();
   }

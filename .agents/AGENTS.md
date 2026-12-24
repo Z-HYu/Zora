@@ -2,6 +2,8 @@
 
 This rule set defines the architectural boundaries and coding constraints for the Zora Flutter client, acting as a project-scoped guidance file loaded automatically by Antigravity agents.
 
+For implementation, refactoring, API documentation, and review, use [zora-code-style](skills/zora-code-style/SKILL.md). New or updated source documentation uses English.
+
 ---
 
 ## 1. One-Sentence Principle
@@ -16,7 +18,7 @@ All feature extensions must strictly adhere to the following uni-directional dep
 View -> ViewModel -> Repository -> AgentClient / Service
 ```
 - **View**: Renders UI and forwards user actions to the ViewModel.
-- **ViewModel**: Extends `ChangeNotifier`/`ValueNotifier`, exposes clean UI states, listens to Repository streams, and processes actions. Contains zero Flutter widgets.
+- **ViewModel / Provider**: New application state uses generated Riverpod `@riverpod` providers and Notifiers. Long-lived application dependencies use `@Riverpod(keepAlive: true)`; during R0 existing ChangeNotifier remains the single writer behind the root container. No Flutter widgets in business state. Run code generation and riverpod_lint before merging.
 - **Repository**: Isolates `AgentClient` (WebSocket) commands, mapping WebSocket payloads into domain/feature-specific models and streams.
 - **AgentClient**: Manages the low-level connection handshake, WebSocket frame streaming, and event parsing.
 
