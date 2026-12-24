@@ -29,6 +29,7 @@ lib/
 ├── app/
 │   ├── app_bootstrap.dart    # 根容器与连接生命周期
 │   ├── app_providers.dart    # 偏好存储和传输层依赖
+│   ├── connection_provider.dart  # 两种顶栏和设置页共享的连接地址与状态
 │   └── theme_provider.dart   # ThemeSettingsNotifier 管理主题偏好与异步图片取色
 ├── theme.dart                # 默认色板与 Material / Shad 主题构建
 ├── main.widgetbook.dart      # 组件目录（Widgetbook）
@@ -120,7 +121,7 @@ features/<name>/
 
 ## 6. 已知后续工作（扩展优先级）
 
-1. Composer 假 terminal 状态 → 绑定 `AgentClient.connectionStatus`  
+1. Composer 假 terminal 状态 → 绑定 `connectionProvider`
 2. 将 `theme.dart` 中的色板与主题构建逻辑整理到 `ui/theme/`
 3. Approvals 乐观更新（resolve 后本地先摘掉，再等 list 刷新）  
 4. 强类型 model 替换 `Map<String, dynamic>` runs/approvals  

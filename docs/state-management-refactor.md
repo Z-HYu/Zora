@@ -6,7 +6,7 @@
 - **建议落盘路径**：`docs/state-management-refactor.md`
 - **范围**：Flutter 客户端应用级状态（Runs / Timeline / Models / Settings / Devices / Skills / Theme / Workspace）及 Bun Runtime 事件同步契约。
 - **来源**：用户提供的《Zora 当前状态管理方案分析》（基于 761a514），v1.0 已在云端更新到 c4e68f1，v2.0 在同一固定源码基线重新核对迁移路径。两提交之间的改动为 Skill 格式标准化，未改变本 RFC 所分析的状态管理路径。
-- **验证口径**：R0 已落地根容器、DI、注解生成、lint 和旧 ViewModel 单写者桥接。R1 已迁移主题，连接读状态和 Runtime 契约仍待实施。R2–R6 仍为方案设计，性能指标尚未实测。
+- **验证口径**：R0 已落地根容器、DI、注解生成、lint 和旧 ViewModel 单写者桥接。R1.1 已迁移主题，R1.2 已统一连接状态展示。Runtime 契约仍待实施。R2–R6 仍为方案设计，性能指标尚未实测。
 
 ## 1. 结论与决策
 
@@ -495,6 +495,12 @@ class RunTimelineHost extends ConsumerWidget {
 - 根容器通过独立 transport、Repository、LegacyRunBinding 单写者接入；在 connect 前预启动 Runs 订阅，退出时先释放容器再关闭 transport。原 EventReducer、业务行为和 Runtime 协议未改变。英文接口契约、Provider 生命周期及项目 Skill 位于 `.agents/skills/zora-code-style/SKILL.md`。
 - Flutter 3.50.4 / Dart 3.14.4：依赖解析和 Riverpod 代码生成通过，锁定 flutter_riverpod 3.5.0、riverpod_annotation 4.0.8、riverpod_generator 4.0.10、build_runner 2.17.2；启用 riverpod_lint 3.2.0。
 - 云端 Linux 全量 Flutter 单元与 Widget 测试：182 通过、1 平台相关用例跳过、0 失败。新增首事件、容器隔离、启动失败清理、根生命周期及命令参数转发测试。尚未验证 macOS/Windows/移动端 Native 集成和 profile 性能。
+
+### R1.2 连接状态
+
+桌面顶栏、紧凑顶栏和设置页共享 [connectionProvider](../apps/zora_flutter/lib/app/connection_provider.dart)。它从应用注入的传输层读取当前地址与连接阶段，首次读取时订阅状态变化，随容器释放。它不创建 WebSocket，也不订阅业务事件。切换地址时立即显示连接中，握手成功后显示已连接，失败时根据是否安排自动重试显示重连中或未连接。已连接仅表示 WebSocket 已打开，不代表配对授权或历史同步已完成。
+
+设置页保留未提交的地址草稿。应用地址后，保存成功只会触发连接尝试。重连后的模型列表由现有 RunViewModel 请求一次，安全页打开时额外刷新安全状态。旧布尔流继续服务 Runs、Skills 和插件，事件归约和 Runtime 协议保持不变。
 
 ## 10. 测试与验收
 

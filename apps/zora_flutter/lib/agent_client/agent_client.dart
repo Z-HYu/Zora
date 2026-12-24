@@ -50,12 +50,29 @@ class AgentClient implements AgentTransport {
 
   WebSocket? _socket;
   final _eventController = StreamController<ZoraEvent>.broadcast();
-  final _connectionController = StreamController<bool>.broadcast();
+  // A pending handshake has no legacy boolean event unless it replaced a socket.
+  final _connectionController =
+      StreamController<({AgentConnection snapshot, bool? status})>.broadcast();
+  ConnectionPhase _phase = ConnectionPhase.disconnected;
 
   @override
   Stream<ZoraEvent> get events => _eventController.stream;
   @override
-  Stream<bool> get connectionStatus => _connectionController.stream;
+  Stream<bool> get connectionStatus => _connectionController.stream
+      .where((change) => change.status != null)
+      .map((change) => change.status!);
+
+  @override
+  AgentConnection get connection => (url: _serverUrl, phase: _phase);
+
+  @override
+  Stream<AgentConnection> get connectionChanges =>
+      _connectionController.stream.map((change) => change.snapshot);
+
+  void _publishConnection(ConnectionPhase phase, {bool? status}) {
+    _phase = phase;
+    _connectionController.add((snapshot: connection, status: status));
+  }
 
   @visibleForTesting
   StreamController<ZoraEvent> get eventController => _eventController;
@@ -90,6 +107,7 @@ class AgentClient implements AgentTransport {
     _socket?.close();
     _socket = null;
     _serverUrl = AgentEndpoint.defaultUrl();
+    _phase = ConnectionPhase.disconnected;
     _actorId = 'user_local';
     _targetDeviceId = 'device_local';
     _pairingToken = null;
@@ -144,9 +162,10 @@ class AgentClient implements AgentTransport {
     _reconnectTimer?.cancel();
     final previous = _socket;
     _socket = null;
-    if (previous != null && !_connectionController.isClosed) {
-      _connectionController.add(false);
-    }
+    _publishConnection(
+      ConnectionPhase.connecting,
+      status: previous == null ? null : false,
+    );
     previous?.close();
     _connect(_generation);
   }
@@ -169,7 +188,7 @@ class AgentClient implements AgentTransport {
         return;
       }
       _socket = socket;
-      _connectionController.add(true);
+      _publishConnection(ConnectionPhase.connected, status: true);
       if (kDebugMode) {
         print('Connected to Zora Agent Runtime.');
       }
@@ -225,9 +244,12 @@ class AgentClient implements AgentTransport {
   void _handleDisconnect([int? generation]) {
     if (generation != null && generation != _generation) return;
     _socket = null;
-    if (!_connectionController.isClosed) {
-      _connectionController.add(false);
-    }
+    _publishConnection(
+      autoReconnect
+          ? ConnectionPhase.reconnecting
+          : ConnectionPhase.disconnected,
+      status: false,
+    );
 
     _reconnectTimer?.cancel();
     if (!autoReconnect) return;
@@ -691,6 +713,7 @@ class AgentClient implements AgentTransport {
     );
   }
 
+  @override
   void fetchSecurityStatus() {
     sendCommand(
       type: 'security.status',
@@ -732,6 +755,7 @@ class AgentClient implements AgentTransport {
     final socket = _socket;
     _socket = null;
     socket?.close();
+    _phase = ConnectionPhase.disconnected;
     _eventController.close();
     _connectionController.close();
   }

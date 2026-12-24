@@ -4,6 +4,8 @@ import 'package:zora_flutter/agent_client/agent_client.dart';
 import 'package:zora_flutter/features/settings/settings_repository.dart';
 import 'package:zora_flutter/features/settings/settings_view_model.dart';
 
+import '../../support/fake_agent_transport.dart';
+
 void main() {
   group('SettingsViewModel Test', () {
     late SettingsRepository repository;
@@ -144,19 +146,31 @@ void main() {
 
         expect(viewModel.isLoadingModels, isFalse);
         expect(viewModel.models, hasLength(2));
-        expect(viewModel.chatModels.map((m) => m['id']), equals(['model_openai']));
-        expect(viewModel.imageModels.map((m) => m['id']), equals(['model_img']));
+        expect(
+          viewModel.chatModels.map((m) => m['id']),
+          equals(['model_openai']),
+        );
+        expect(
+          viewModel.imageModels.map((m) => m['id']),
+          equals(['model_img']),
+        );
         expect(notified, isTrue);
       },
     );
 
-    test(
-      'applyAgentUrl normalizes, persists, and updates AgentClient',
-      () async {
-        await viewModel.applyAgentUrl('10.0.2.2:9000');
-        expect(viewModel.agentUrl, 'ws://10.0.2.2:9000');
-        expect(AgentClient().serverUrl, 'ws://10.0.2.2:9000');
-      },
-    );
+    test('applying an endpoint connects only the injected transport', () async {
+      final fake = FakeAgentTransport()..deferHandshake = true;
+      addTearDown(fake.dispose);
+      final settings = SettingsRepository(transport: fake);
+      final vm = SettingsViewModel(repository: settings);
+      addTearDown(vm.dispose);
+      final url = await vm.applyAgentUrl('10.0.2.2:9000');
+      expect(url, 'ws://10.0.2.2:9000');
+      expect(await settings.loadAgentUrl(), url);
+      expect(fake.serverUrl, url);
+      expect(fake.connectCalls, 1);
+      expect(fake.isConnected, isFalse);
+      expect(AgentClient().serverUrl, AgentEndpoint.defaultUrl());
+    });
   });
 }

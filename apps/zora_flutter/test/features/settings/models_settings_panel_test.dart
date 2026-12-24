@@ -13,6 +13,8 @@ import 'package:zora_flutter/features/settings/settings_view_model.dart';
 import 'package:zora_flutter/features/settings/widgets/models_settings_panel.dart';
 import 'package:zora_flutter/theme.dart';
 
+import '../../support/fake_agent_transport.dart';
+
 class _FakeSettingsRepository extends SettingsRepository {
   final _modelsController = StreamController<List<dynamic>>.broadcast();
   final _modelTestController = StreamController<ZoraEvent>.broadcast();
@@ -608,9 +610,12 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
+      final transport = FakeAgentTransport();
+      addTearDown(transport.dispose);
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            agentTransportProvider.overrideWithValue(transport),
             sharedPreferencesProvider.overrideWithValue(
               await SharedPreferences.getInstance(),
             ),

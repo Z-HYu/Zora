@@ -3,6 +3,25 @@ library;
 
 import 'models.dart';
 
+/// WebSocket lifecycle only. An open socket does not imply authorization
+/// or replay completion.
+enum ConnectionPhase {
+  /// No socket is open and no retry is scheduled.
+  disconnected,
+
+  /// A new endpoint or explicit connection attempt is awaiting a handshake.
+  connecting,
+
+  /// The current endpoint completed the WebSocket handshake.
+  connected,
+
+  /// The connection failed or closed and the transport is retrying.
+  reconnecting,
+}
+
+/// Atomic snapshot of the selected Runtime URL and its WebSocket phase.
+typedef AgentConnection = ({String url, ConnectionPhase phase});
+
 /// Communication contract between Flutter and the Agent Runtime.
 ///
 /// The production implementation uses WebSocket; tests may supply an
@@ -16,7 +35,8 @@ import 'models.dart';
 /// approval enforcement, and authorization remain Runtime responsibilities.
 /// The composition root restores identity, establishes one event consumer
 /// before [connect], and calls [dispose] on application teardown. Widgets and
-/// repositories borrow this transport and must not connect or dispose it.
+/// repositories borrow this transport and never dispose it. Explicit endpoint
+/// changes replace the connection through the same transport.
 ///
 /// ## Command semantics
 ///
@@ -36,6 +56,14 @@ abstract interface class AgentTransport {
   /// closes on disposal. Generic error envelopes are currently logged rather
   /// than forwarded by the production client; silence is not success.
   Stream<ZoraEvent> get events;
+
+  /// Current endpoint and phase, also available before the first handshake.
+  AgentConnection get connection;
+
+  /// Broadcast snapshots for endpoint changes, attempts, failures and opens.
+  /// Subscribe once and read [connection] for initial state. The stream spans
+  /// reconnects, closes on disposal and never initiates a connection.
+  Stream<AgentConnection> get connectionChanges;
 
   /// Broadcast connection transitions: true when opened and false on failure,
   /// disconnect, or replacement. A new listener is not guaranteed an initial
@@ -101,6 +129,10 @@ abstract interface class AgentTransport {
   /// `model.list_response`. Does not activate or select a model. Missing
   /// response does not invalidate the last confirmed catalogue.
   void fetchModels();
+
+  /// Refreshes security state after reconnect when its panel is visible.
+  /// Await a `security.status_response` event before displaying a new policy.
+  void fetchSecurityStatus();
 
   /// Requests a pause for [runId]. Current Runtime accepts a running run only.
   /// On success it emits `run.status_changed` with status `paused`. Void return

@@ -22,26 +22,30 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 
 import '../../agent_client/agent_endpoint.dart';
+import '../../agent_client/agent_transport.dart';
+import '../../app/connection_provider.dart';
 import '../../app/theme_provider.dart';
 import '../../ui/shell_layout.dart';
 import '../../ui/widgets/app_toast.dart';
+import '../../ui/widgets/connection_status_label.dart';
 import '../devices/widgets/devices_panel.dart';
 import '../security/security_panel.dart';
+import 'settings_providers.dart';
 import 'settings_view_model.dart';
 import 'widgets/models_settings_panel.dart';
 import 'widgets/settings_surfaces.dart';
 
-class SettingsPage extends StatefulWidget {
+class SettingsPage extends ConsumerStatefulWidget {
   final VoidCallback? onClose;
   final SettingsViewModel? viewModel;
 
   const SettingsPage({super.key, this.onClose, this.viewModel});
 
   @override
-  State<SettingsPage> createState() => _SettingsPageState();
+  ConsumerState<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _SettingsPageState extends State<SettingsPage> {
+class _SettingsPageState extends ConsumerState<SettingsPage> {
   late final SettingsViewModel _viewModel;
   final _scrollController = ScrollController();
   String? _hoveredTab;
@@ -51,13 +55,23 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
-    _viewModel = widget.viewModel ?? SettingsViewModel();
-    _agentUrlController = TextEditingController(text: _viewModel.agentUrl);
+    _viewModel =
+        widget.viewModel ??
+        SettingsViewModel(repository: ref.read(settingsRepositoryProvider));
+    _agentUrlController = TextEditingController(
+      text: ref.read(connectionProvider).url,
+    );
     _viewModel.addListener(_onViewModelChanged);
-    _viewModel.loadLocalSettings().then((_) {
-      if (!mounted) return;
-      _agentUrlController.text = _viewModel.agentUrl;
-    });
+    ref.listenManual(connectionProvider, (previous, current) {
+      // Keep an unsaved draft intact if another feature switches endpoints.
+      if (previous?.url != current.url &&
+          _agentUrlController.text == previous?.url) {
+        _agentUrlController.text = current.url;
+      }
+      if (current.phase == ConnectionPhase.connected) {
+        _viewModel.onConnected(initial: previous == null);
+      }
+    }, fireImmediately: true);
   }
 
   @override
@@ -103,10 +117,15 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _applyAgentUrl() async {
-    await _viewModel.applyAgentUrl(_agentUrlController.text);
-    if (!mounted) return;
-    _agentUrlController.text = _viewModel.agentUrl;
-    AppToast.success(context, '已连接到 ${_viewModel.agentUrl}');
+    final draft = _agentUrlController.text;
+    try {
+      final url = await _viewModel.applyAgentUrl(draft);
+      if (mounted && _agentUrlController.text == draft) {
+        _agentUrlController.text = url;
+      }
+    } catch (_) {
+      if (mounted) AppToast.error(context, '无法应用连接地址，请重试');
+    }
   }
 
   bool get _compact => ShellLayout.isCompact(MediaQuery.sizeOf(context).width);
@@ -463,13 +482,16 @@ class _SettingsPageState extends State<SettingsPage> {
           hint: AgentEndpoint.defaultUrl(),
         ),
         const SizedBox(height: 12),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: ZoraButton(
-            small: true,
-            onPressed: _applyAgentUrl,
-            child: const Text('应用并重连'),
-          ),
+        Row(
+          children: [
+            ZoraButton(
+              small: true,
+              onPressed: _applyAgentUrl,
+              child: const Text('应用并重连'),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(child: ConnectionStatusLabel()),
+          ],
         ),
         const SizedBox(height: 24),
         Row(

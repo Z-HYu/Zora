@@ -5,6 +5,7 @@ import 'package:zora_flutter/agent_client/models.dart';
 
 class FakeAgentTransport implements AgentTransport {
   final _events = StreamController<ZoraEvent>.broadcast(sync: true);
+  final _snapshots = StreamController<AgentConnection>.broadcast(sync: true);
   final _connections = StreamController<bool>.broadcast(sync: true);
 
   late final Stream<ZoraEvent> _eventStream = Stream.multi((controller) {
@@ -24,6 +25,33 @@ class FakeAgentTransport implements AgentTransport {
     };
   }, isBroadcast: true);
 
+  int snapshotListens = 0;
+  int snapshotCancels = 0;
+  bool deferHandshake = false;
+  ConnectionPhase _phase = ConnectionPhase.disconnected;
+
+  @override
+  AgentConnection get connection => (url: serverUrl, phase: _phase);
+
+  @override
+  Stream<AgentConnection> get connectionChanges => Stream.multi((controller) {
+    snapshotListens++;
+    final sub = _snapshots.stream.listen(controller.addSync);
+    controller.onCancel = () {
+      snapshotCancels++;
+      return sub.cancel();
+    };
+  }, isBroadcast: true);
+
+  void transition(ConnectionPhase phase) {
+    final wasOpen = isConnected;
+    _phase = phase;
+    _snapshots.add(connection);
+    if (phase != ConnectionPhase.connecting || wasOpen) {
+      _connections.add(isConnected);
+    }
+  }
+
   int eventListens = 0;
   int eventCancels = 0;
   int connectionListens = 0;
@@ -40,7 +68,7 @@ class FakeAgentTransport implements AgentTransport {
   @override
   Stream<bool> get connectionStatus => _connectionStream;
   @override
-  bool isConnected = false;
+  bool get isConnected => _phase == ConnectionPhase.connected;
   @override
   bool get supportsSkillManagement => true;
   @override
@@ -50,8 +78,9 @@ class FakeAgentTransport implements AgentTransport {
     connectCalls++;
     if (failConnect) throw StateError('fake connect failure');
     serverUrl = url ?? serverUrl;
-    isConnected = true;
-    _connections.add(true);
+    transition(ConnectionPhase.connecting);
+    if (deferHandshake) return;
+    transition(ConnectionPhase.connected);
     if (firstEvent case final event?) emit(event);
   }
 
@@ -60,7 +89,8 @@ class FakeAgentTransport implements AgentTransport {
   @override
   void dispose() {
     if (disposeCalls++ != 0) return;
-    isConnected = false;
+    _phase = ConnectionPhase.disconnected;
+    unawaited(_snapshots.close());
     unawaited(_events.close());
     unawaited(_connections.close());
   }
@@ -75,6 +105,8 @@ class FakeAgentTransport implements AgentTransport {
   void replayRun(String runId) => commands.add('replay:$runId');
   @override
   void fetchModels() => commands.add('models');
+  @override
+  void fetchSecurityStatus() => commands.add('security');
   @override
   void pauseRun(String runId) => commands.add('pause:$runId');
   @override

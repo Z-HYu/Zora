@@ -7,9 +7,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
-import '../../agent_client/agent_client.dart';
 import '../../app/theme_provider.dart';
 import '../../features/approvals/widgets/approvals_badge.dart';
+import 'connection_status_label.dart';
 import 'zora_icon_button.dart';
 
 class TopHeader extends StatelessWidget {
@@ -39,27 +39,7 @@ class TopHeader extends StatelessWidget {
       color: theme.colorScheme.muted,
       child: Row(
         children: [
-          // Left: compact node title & connection indicator
-          Expanded(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _buildPulsingDot(const Color(0xFF10B981)),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    'Zora Desktop · 正常运行 (${AgentEndpoint.displayHost(AgentClient().serverUrl)})',
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: textColor,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          const Expanded(child: ConnectionStatusLabel(desktop: true)),
 
           // Right actions — pill badge + circular ZoraIconButton
           Row(
@@ -114,14 +94,6 @@ class TopHeader extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-
-  Widget _buildPulsingDot(Color color) {
-    return Container(
-      width: 7,
-      height: 7,
-      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
     );
   }
 }
