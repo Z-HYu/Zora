@@ -227,7 +227,12 @@ void main() {
       tester.view.physicalSize = const Size(1310, 800);
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [agentTransportProvider.overrideWithValue(AgentClient())],
+          overrides: [
+            agentTransportProvider.overrideWithValue(AgentClient()),
+            sharedPreferencesProvider.overrideWithValue(
+              await SharedPreferences.getInstance(),
+            ),
+          ],
           child: ShadApp(
             theme: ZoraTheme.lightTheme,
             home: const ZoraAppShell(),

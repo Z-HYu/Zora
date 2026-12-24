@@ -23,7 +23,12 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [agentTransportProvider.overrideWithValue(AgentClient())],
+          overrides: [
+            agentTransportProvider.overrideWithValue(AgentClient()),
+            sharedPreferencesProvider.overrideWithValue(
+              await SharedPreferences.getInstance(),
+            ),
+          ],
           child: ShadApp(
             theme: ZoraTheme.lightTheme,
             home: const ZoraAppShell(),
@@ -88,7 +93,12 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [agentTransportProvider.overrideWithValue(AgentClient())],
+          overrides: [
+            agentTransportProvider.overrideWithValue(AgentClient()),
+            sharedPreferencesProvider.overrideWithValue(
+              await SharedPreferences.getInstance(),
+            ),
+          ],
           child: ShadApp(
             theme: ZoraTheme.lightTheme,
             home: const ZoraAppShell(),

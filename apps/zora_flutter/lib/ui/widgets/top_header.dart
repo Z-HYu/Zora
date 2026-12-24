@@ -4,11 +4,12 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../agent_client/agent_client.dart';
+import '../../app/theme_provider.dart';
 import '../../features/approvals/widgets/approvals_badge.dart';
-import '../../main.dart';
 import 'zora_icon_button.dart';
 
 class TopHeader extends StatelessWidget {
@@ -79,9 +80,11 @@ class TopHeader extends StatelessWidget {
                 ),
                 const SizedBox(width: 2),
               ],
-              ValueListenableBuilder<ThemeMode>(
-                valueListenable: themeModeNotifier,
-                builder: (context, mode, child) {
+              Consumer(
+                builder: (context, ref, child) {
+                  final mode = ref.watch(
+                    themeSettingsProvider.select((theme) => theme.mode),
+                  );
                   return ZoraIconButton(
                     tooltip: '切换主题',
                     icon: mode == ThemeMode.dark
@@ -91,9 +94,7 @@ class TopHeader extends StatelessWidget {
                     size: 28,
                     iconSize: 15,
                     onPressed: () {
-                      themeModeNotifier.value = mode == ThemeMode.dark
-                          ? ThemeMode.light
-                          : ThemeMode.dark;
+                      ref.read(themeSettingsProvider.notifier).toggleMode();
                     },
                   );
                 },

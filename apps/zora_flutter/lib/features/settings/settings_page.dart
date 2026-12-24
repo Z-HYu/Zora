@@ -17,11 +17,12 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:zora_flutter/ui/components/components.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 
 import '../../agent_client/agent_endpoint.dart';
-import '../../main.dart';
+import '../../app/theme_provider.dart';
 import '../../ui/shell_layout.dart';
 import '../../ui/widgets/app_toast.dart';
 import '../devices/widgets/devices_panel.dart';
@@ -494,13 +495,17 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
               ),
             ),
-            ValueListenableBuilder<bool>(
-              valueListenable: useMaterialYouNotifier,
-              builder: (context, enabled, child) {
+            Consumer(
+              builder: (context, ref, child) {
+                final enabled = ref.watch(
+                  themeSettingsProvider.select((theme) => theme.useMaterialYou),
+                );
                 return ZoraSwitch(
                   label: 'Material You 动态主题取色',
                   value: enabled,
-                  onChanged: (val) => useMaterialYouNotifier.value = val,
+                  onChanged: (value) => ref
+                      .read(themeSettingsProvider.notifier)
+                      .setMaterialYou(value),
                 );
               },
             ),
@@ -521,9 +526,11 @@ class _SettingsPageState extends State<SettingsPage> {
           style: TextStyle(fontSize: 11, color: mutedTextColor),
         ),
         const SizedBox(height: 12),
-        ValueListenableBuilder<String?>(
-          valueListenable: userSelectedImagePathNotifier,
-          builder: (context, imagePath, child) {
+        Consumer(
+          builder: (context, ref, child) {
+            final imagePath = ref.watch(
+              themeSettingsProvider.select((theme) => theme.image?.path),
+            );
             final hasImage = imagePath != null && imagePath.isNotEmpty;
             return Container(
               padding: const EdgeInsets.all(12),
@@ -552,7 +559,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       small: true,
                       variant: ZoraButtonVariant.outline,
                       onPressed: () {
-                        clearMaterialYouImage();
+                        ref.read(themeSettingsProvider.notifier).clearImage();
                       },
                       child: const Text('清除'),
                     ),
@@ -566,14 +573,16 @@ class _SettingsPageState extends State<SettingsPage> {
                           type: FileType.image,
                         );
                         final path = result?.files.single.path;
-                        if (path == null) return;
+                        if (path == null || !context.mounted) return;
 
-                        final ok = await applyMaterialYouFromImagePath(path);
-                        if (!context.mounted) return;
-                        if (ok) {
-                          if (!useMaterialYouNotifier.value) {
-                            useMaterialYouNotifier.value = true;
-                          }
+                        final outcome = await ref
+                            .read(themeSettingsProvider.notifier)
+                            .selectImage(path);
+                        if (!context.mounted ||
+                            outcome == ThemeImageResult.superseded) {
+                          return;
+                        }
+                        if (outcome == ThemeImageResult.applied) {
                           AppToast.success(context, '已根据图片更新主题配色');
                         } else {
                           AppToast.error(context, '无法从该图片提取配色，请换一张试试');

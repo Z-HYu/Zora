@@ -32,7 +32,12 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [agentTransportProvider.overrideWithValue(AgentClient())],
+        overrides: [
+          agentTransportProvider.overrideWithValue(AgentClient()),
+          sharedPreferencesProvider.overrideWithValue(
+            await SharedPreferences.getInstance(),
+          ),
+        ],
         child: ShadApp(
           theme: ZoraTheme.lightTheme,
           darkTheme: ZoraTheme.darkTheme,

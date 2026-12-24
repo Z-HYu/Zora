@@ -6,7 +6,7 @@
 - **建议落盘路径**：`docs/state-management-refactor.md`
 - **范围**：Flutter 客户端应用级状态（Runs / Timeline / Models / Settings / Devices / Skills / Theme / Workspace）及 Bun Runtime 事件同步契约。
 - **来源**：用户提供的《Zora 当前状态管理方案分析》（基于 761a514），v1.0 已在云端更新到 c4e68f1，v2.0 在同一固定源码基线重新核对迁移路径。两提交之间的改动为 Skill 格式标准化，未改变本 RFC 所分析的状态管理路径。
-- **验证口径**：v2.1 落地 R0 根容器、DI、注解生成、lint 和旧 ViewModel 单写者桥接；其余 R1–R6 仍为方案设计，性能指标尚未实测。
+- **验证口径**：R0 已落地根容器、DI、注解生成、lint 和旧 ViewModel 单写者桥接。R1 已迁移主题，连接读状态和 Runtime 契约仍待实施。R2–R6 仍为方案设计，性能指标尚未实测。
 
 ## 1. 结论与决策
 
@@ -347,7 +347,7 @@ idle -> submitting -> awaitingAck -> accepted -> confirmedByEvent
 
 ModelCatalogNotifier 唯一维护 ModelConfig 列表、加载/错误状态，通过 chatModelsProvider / imageModelsProvider / activeModelProvider 派生；支持 active flag 和选中模型失效后的明确回退。Settings 的模型增删、测试分别落到 ModelCatalogNotifier 的命令入口与 ModelProbeNotifier / Repository，安全设置独立 SecurityNotifier；成功后通过统一 Catalog 同步，失败/拒绝保留最后确认值。API key 不进入 UI 通用调试导出或共享目录。
 
-主题合并为 ThemeSettings + ThemeSettingsNotifier，一次发布 light/dark scheme、useMaterialYou、选图路径等合法组合；保留现有 SharedPreferences 键及错误回退，异步取色用 generation 防止旧图片覆盖新选择。初期可作为低风险 Riverpod 试点；完成后删除 main.dart 五个全局 ValueNotifier 与 Settings / TopHeader 对它们的直接读写。
+主题状态由 [ThemeSettingsNotifier](../apps/zora_flutter/lib/app/theme_provider.dart) 统一发布。应用在首帧前恢复 `theme_mode`、`use_material_you` 和 `user_image_path`。图片路径与浅色、深色配色同时生效。图片失效时保留已有偏好并回退到系统或默认配色。新选择、清除图片、关闭动态配色或容器销毁都会使未完成的旧取色请求失效。设置页和顶栏分别订阅需要的字段。
 
 ## 7. P2：有界缓存与生命周期
 

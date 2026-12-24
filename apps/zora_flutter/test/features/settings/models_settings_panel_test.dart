@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
+import 'package:zora_flutter/app/app_providers.dart';
 import 'package:zora_flutter/features/settings/settings_page.dart';
 import 'package:zora_flutter/features/settings/settings_repository.dart';
 import 'package:zora_flutter/features/settings/settings_view_model.dart';
@@ -607,11 +609,18 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
 
       await tester.pumpWidget(
-        ShadApp(
-          theme: ZoraTheme.lightTheme,
-          darkTheme: ZoraTheme.darkTheme,
-          themeMode: ThemeMode.dark,
-          home: Scaffold(body: SettingsPage(viewModel: viewModel)),
+        ProviderScope(
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(
+              await SharedPreferences.getInstance(),
+            ),
+          ],
+          child: ShadApp(
+            theme: ZoraTheme.lightTheme,
+            darkTheme: ZoraTheme.darkTheme,
+            themeMode: ThemeMode.dark,
+            home: Scaffold(body: SettingsPage(viewModel: viewModel)),
+          ),
         ),
       );
       await tester.pump();

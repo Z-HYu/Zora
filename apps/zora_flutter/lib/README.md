@@ -25,8 +25,12 @@ Widget (View)
 
 ```text
 lib/
-├── main.dart                 # 进程入口：主题缓存、sidecar、连接 Agent、runApp
-├── theme.dart                # 全局主题 / Material You
+├── main.dart                 # 进程入口，首帧前恢复主题并挂载应用
+├── app/
+│   ├── app_bootstrap.dart    # 根容器与连接生命周期
+│   ├── app_providers.dart    # 偏好存储和传输层依赖
+│   └── theme_provider.dart   # ThemeSettingsNotifier 管理主题偏好与异步图片取色
+├── theme.dart                # 默认色板与 Material / Shad 主题构建
 ├── main.widgetbook.dart      # 组件目录（Widgetbook）
 │
 ├── sidecar/                  # 桌面 Bun Agent 拉起 / 复用 lock（手机不走）
@@ -117,7 +121,7 @@ features/<name>/
 ## 6. 已知后续工作（扩展优先级）
 
 1. Composer 假 terminal 状态 → 绑定 `AgentClient.connectionStatus`  
-2. `theme.dart` → `ui/theme/`；全局 notifier → `app/theme_controller.dart`  
+2. 将 `theme.dart` 中的色板与主题构建逻辑整理到 `ui/theme/`
 3. Approvals 乐观更新（resolve 后本地先摘掉，再等 list 刷新）  
 4. 强类型 model 替换 `Map<String, dynamic>` runs/approvals  
 5. `app/router.dart` 替代 bool 导航标志  

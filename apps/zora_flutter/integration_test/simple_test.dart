@@ -1,20 +1,37 @@
-import 'package:zora_flutter/agent_client/agent_client.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:zora_flutter/app/app_providers.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zora_flutter/main.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:zora_flutter/agent_client/agent_client.dart';
+import 'package:zora_flutter/app/app_providers.dart';
+import 'package:zora_flutter/main.dart';
+import 'package:zora_flutter/ui/app_shell.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('Can render app shell', (WidgetTester tester) async {
+  testWidgets('App shell restores dark mode on the first frame', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({'theme_mode': 'dark'});
+    final client = AgentClient();
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [agentTransportProvider.overrideWithValue(AgentClient())],
+        overrides: [
+          agentTransportProvider.overrideWithValue(client),
+          sharedPreferencesProvider.overrideWithValue(
+            await SharedPreferences.getInstance(),
+          ),
+        ],
         child: const MyApp(),
       ),
     );
-    expect(find.text('本地节点状态: 正常运行 (127.0.0.1)'), findsOneWidget);
+    final shell = tester.element(find.byType(ZoraAppShell));
+    expect(Theme.of(shell).brightness, Brightness.dark);
+    expect(
+      find.textContaining(AgentEndpoint.displayHost(client.serverUrl)),
+      findsWidgets,
+    );
   });
 }
