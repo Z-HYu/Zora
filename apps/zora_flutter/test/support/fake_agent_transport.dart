@@ -78,12 +78,26 @@ class FakeAgentTransport implements AgentTransport {
   bool get supportsSkillManagement => true;
   @override
   String serverUrl = 'ws://fake';
+
+  Object _identity = Object();
+  @override
+  Object get runScope => _identity;
+
+  void changeRunScope() {
+    _identity = Object();
+    _connections.add(isConnected);
+  }
+
   @override
   void connect({String? url}) {
     connectCalls++;
     if (failConnect) throw StateError('fake connect failure');
+    final changed = url != null && url != serverUrl;
+    if (changed) _identity = Object();
     serverUrl = url ?? serverUrl;
+    final notifyScope = changed && !isConnected;
     transition(ConnectionPhase.connecting);
+    if (notifyScope) _connections.add(false);
     if (deferHandshake) return;
     transition(ConnectionPhase.connected);
     if (firstEvent case final event?) emit(event);
@@ -110,9 +124,20 @@ class FakeAgentTransport implements AgentTransport {
       commands.add('thread.rename:$threadId:$title');
   @override
   void deleteThread(String threadId) => commands.add('delete:$threadId');
+  String? lastMessagesCommandId;
+  final messageCommandIds = <String, String?>{};
+
   @override
-  void fetchThreadMessages(String threadId, {String? beforeId}) =>
-      commands.add('messages:$threadId:$beforeId');
+  void fetchThreadMessages(
+    String threadId, {
+    String? beforeId,
+    String? commandId,
+  }) {
+    lastMessagesCommandId = commandId;
+    messageCommandIds[threadId] = commandId;
+    commands.add('messages:$threadId:$beforeId');
+  }
+
   @override
   void fetchRuns(String threadId) => commands.add('runs:$threadId');
   @override

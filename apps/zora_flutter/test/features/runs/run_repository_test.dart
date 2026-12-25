@@ -5,6 +5,25 @@ import 'package:zora_flutter/features/runs/run_repository.dart';
 import '../../support/fake_agent_transport.dart';
 
 void main() {
+  test('history requests preserve the caller ID within a transport scope', () {
+    final transport = FakeAgentTransport()..connect();
+    addTearDown(transport.dispose);
+    final repository = RunRepository(client: transport);
+    final scope = repository.runScope;
+    repository.fetchThreadMessages('t', beforeId: 'm', commandId: 'page');
+    expect(transport.commands, ['messages:t:m']);
+    expect(transport.messageCommandIds['t'], 'page');
+    transport.connect();
+    expect(repository.runScope, scope);
+    transport.changeRunScope();
+    expect(repository.runScope, isNot(scope));
+    final changed = repository.runScope;
+    transport.connect(url: 'ws://other');
+    expect(repository.runScope, isNot(changed));
+    transport.connect(url: 'ws://fake');
+    expect(repository.runScope, isNot(changed));
+  });
+
   test('run events carry the same thread position through replay and serialization', () async {
     final transport = FakeAgentTransport();
     addTearDown(transport.dispose);

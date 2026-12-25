@@ -107,7 +107,7 @@ void main() {
     client.fetchThreads();
     client.createThread('t', title: 'chat');
     client.renameThread('t', 'topic');
-    client.fetchThreadMessages('t', beforeId: 'm');
+    client.fetchThreadMessages('t', beforeId: 'm', commandId: 'messages-page');
     client.fetchRuns('t');
     await client.createRun('hello', threadId: 't', runId: 'r');
     client.replayRun('r', commandId: 'page', fromSeq: 1, throughSeq: 15);
@@ -131,6 +131,7 @@ void main() {
     ]);
     expect(commands[1]['payload'], {'thread_id': 't', 'title': 'chat'});
     expect(commands[2]['payload'], {'thread_id': 't', 'title': 'topic'});
+    expect(commands[3]['command_id'], 'messages-page');
     expect(commands[3]['payload'], {'thread_id': 't', 'before_id': 'm'});
     expect(commands[4]['payload'], {'thread_id': 't'});
     expect(commands[5]['payload'], {
@@ -208,6 +209,110 @@ void main() {
       expect(attempts, 2);
     },
   );
+
+  test(
+    'the run scope survives reconnects but not a different identity',
+    () async {
+      final client = AgentClient();
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final peers = <WebSocket>[];
+      server.listen((request) async {
+        final peer = await WebSocketTransformer.upgrade(request);
+        peers.add(peer);
+        peer.listen((_) {});
+      });
+      final url = 'ws://127.0.0.1:${server.port}';
+      final initial = client.runScope;
+      client.connect(url: url);
+      await waitUntil(() => client.isConnected);
+      final local = client.runScope;
+      expect(local, isNot(initial));
+      client.connect(url: '$url/');
+      await waitUntil(() => client.isConnected && peers.length == 2);
+      expect(client.runScope, local);
+
+      final status = client.connectionStatus.first;
+      client.setPairing(
+        clientId: 'phone',
+        token: 'private-token',
+        deviceId: 'node',
+      );
+      expect(await status, isTrue);
+      final paired = client.runScope;
+      expect(paired, isNot(local));
+      expect(paired.toString(), isNot(contains('private-token')));
+      client.setPairing(
+        clientId: 'phone',
+        token: 'private-token',
+        deviceId: 'node',
+      );
+      expect(client.runScope, paired);
+      final disconnected = client.connectionStatus.first;
+      client.clearPairing(clientId: 'phone');
+      expect(await disconnected, isFalse);
+      expect(client.isConnected, isFalse);
+      expect(client.runScope, isNot(paired));
+      expect(client.runScope, isNot(local));
+      final unpaired = client.runScope;
+      client.setActor('different');
+      expect(client.runScope, isNot(unpaired));
+    },
+  );
+
+  test('a paused listener drops queued frames from an old socket', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    var count = 0;
+    server.listen((request) async {
+      final peer = await WebSocketTransformer.upgrade(request);
+      peer.listen((_) {});
+      peer.add(
+        jsonEncode({
+          'event_id': 'event-${++count}',
+          'type': 'thread.list_response',
+          'seq': 0,
+          'created_at': 1,
+          'scope': 'local',
+          'source': 'system',
+          'payload': {'threads': []},
+        }),
+      );
+    });
+    final client = AgentClient();
+    final received = <String>[];
+    final subscription = client.events.listen(
+      (event) => received.add(event.eventId),
+    );
+    addTearDown(subscription.cancel);
+    subscription.pause();
+    final statuses = <bool>[];
+    final connections = client.connectionStatus.listen(statuses.add)..pause();
+    addTearDown(connections.cancel);
+    final first = client.events.first;
+    client.connect(url: 'ws://127.0.0.1:${server.port}');
+    expect((await first).eventId, 'event-1');
+    final second = client.events.first;
+    client.connect();
+    expect((await second).eventId, 'event-2');
+    subscription.resume();
+    connections.resume();
+    await waitUntil(() => received.isNotEmpty && statuses.contains(true));
+    expect(received, ['event-2']);
+    expect(statuses, [false, true]);
+  });
+
+  test('changing the local actor retires the previous pairing', () {
+    final client = AgentClient();
+    client.setPairing(clientId: 'a', token: 'old', deviceId: 'remote');
+    final previous = client.runScope;
+    client.setPairing(clientId: 'a', token: 'renewed', deviceId: 'remote');
+    expect(client.runScope, isNot(previous));
+    client.setActor('b');
+    expect(client.isPaired, isFalse);
+    expect(client.actorId, 'b');
+    expect(client.targetDeviceId, 'device_local');
+  });
 
   test('createRun returns false when the socket is down', () async {
     final nodePub = await CommandEnvelope.publicEcdhKeyHexFromSeed(
