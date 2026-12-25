@@ -1,6 +1,9 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
+import 'package:zora_flutter/app/app_providers.dart';
+import 'package:zora_flutter/features/settings/settings_providers.dart';
 import 'package:zora_flutter/features/settings/settings_repository.dart';
 import 'package:zora_flutter/features/settings/settings_view_model.dart';
 
@@ -171,6 +174,120 @@ void main() {
       expect(fake.connectCalls, 1);
       expect(fake.isConnected, isFalse);
       expect(AgentClient().serverUrl, AgentEndpoint.defaultUrl());
+    });
+
+    test('routes model test, save, kill switch, and audit export through the overridden transport', () async {
+      final prefs = await SharedPreferences.getInstance();
+      final primary = FakeAgentTransport();
+      final other = FakeAgentTransport();
+      addTearDown(primary.dispose);
+      addTearDown(other.dispose);
+
+      final container = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          agentTransportProvider.overrideWithValue(primary),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final vm = SettingsViewModel(
+        repository: container.read(settingsRepositoryProvider),
+      );
+      addTearDown(vm.dispose);
+
+      vm.testModel(
+        name: 'Primary',
+        endpoint: 'https://primary.example/v1',
+        apiKey: 'sk-only-primary',
+        modelId: 'gpt-primary',
+      );
+      expect(vm.isTesting, isTrue);
+      expect(primary.lastModelTest?['apiKey'], 'sk-only-primary');
+      expect(other.commands, isEmpty);
+
+      other.emit(
+        ZoraEvent(
+          eventId: 'other-probe',
+          type: 'model.test_response',
+          seq: 0,
+          createdAt: 1,
+          source: 'system',
+          scope: 'local',
+          payload: const {'ok': true, 'probe_id': 'wrong_probe'},
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(vm.isTesting, isTrue);
+      expect(vm.probeId, isNull);
+
+      primary.emit(
+        ZoraEvent(
+          eventId: 'primary-probe',
+          type: 'model.test_response',
+          seq: 0,
+          createdAt: 2,
+          source: 'system',
+          scope: 'local',
+          payload: const {
+            'ok': true,
+            'probe_id': 'probe_1',
+            'latency_ms': 25,
+            'capability': {'chat': true},
+          },
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(vm.isTesting, isFalse);
+      expect(vm.testPassed, isTrue);
+      expect(vm.probeId, 'probe_1');
+
+      vm.addModel(
+        name: 'Primary',
+        endpoint: 'https://primary.example/v1',
+        apiKey: 'sk-only-primary',
+        modelId: 'gpt-primary',
+      );
+      expect(primary.lastModelAdd?['probeId'], 'probe_1');
+      expect(primary.lastModelAdd?['apiKey'], 'sk-only-primary');
+
+      vm.setKillSwitch(true);
+      expect(vm.securityLoading, isTrue);
+      primary.emit(
+        ZoraEvent(
+          eventId: 'primary-kill',
+          type: 'security.kill_changed',
+          seq: 0,
+          createdAt: 3,
+          source: 'system',
+          scope: 'local',
+          payload: const {
+            'kill': {'engaged': true},
+          },
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(vm.securityLoading, isFalse);
+      expect(vm.killEngaged, isTrue);
+
+      vm.requestAuditExport();
+      expect(vm.exporting, isTrue);
+      primary.emit(
+        ZoraEvent(
+          eventId: 'primary-audit',
+          type: 'audit.export_response',
+          seq: 0,
+          createdAt: 4,
+          source: 'system',
+          scope: 'local',
+          payload: const {'events': []},
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(vm.exporting, isFalse);
+      expect(vm.lastAuditExport, isNotNull);
+
+      expect(other.commands, isEmpty);
     });
   });
 }

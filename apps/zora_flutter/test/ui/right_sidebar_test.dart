@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zora_flutter/app/app_bootstrap.dart';
 import 'package:zora_flutter/app/app_providers.dart';
+import 'package:zora_flutter/features/runs/run_providers.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -17,6 +19,8 @@ import 'package:zora_flutter/agent_client/agent_client.dart';
 import 'package:zora_flutter/features/runs/widgets/run_trace_inspector.dart';
 import 'package:zora_flutter/theme.dart';
 import 'package:zora_flutter/ui/widgets/right_sidebar.dart';
+
+import '../support/fake_agent_transport.dart';
 
 Widget shell(
   RightSidebarController controller, {
@@ -287,6 +291,60 @@ void main() {
       expect(find.text('pubspec.yaml'), findsOneWidget);
       expect(find.byTooltip('移除附件'), findsOneWidget);
       expect(find.text('本会话媒体 (0)'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'seeds the sidebar baseline for a run started before the shell mounts',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final fake = FakeAgentTransport();
+      final boot = AppBootstrap.initialize(
+        prefs: prefs,
+        transport: fake,
+        agentUrl: 'ws://fake',
+      );
+      addTearDown(boot.dispose);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      fake.emit(event(1, 'run.started', {}));
+      await tester.pump();
+      expect(
+        boot.container.read(legacyRunBindingProvider).viewModel.selectedRunId,
+        'r',
+      );
+
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1310, 800);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: boot.container,
+          child: ShadApp(
+            theme: ZoraTheme.lightTheme,
+            home: const ZoraAppShell(),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(RunTraceInspector), findsOneWidget);
+
+      fake.emit(
+        event(2, 'tool.requested', {
+          'tool_name': 'image.generate',
+          'tool_call_id': 't',
+        }),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('媒体与附件面板'), findsOneWidget);
+
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 500));
       expect(tester.takeException(), isNull);

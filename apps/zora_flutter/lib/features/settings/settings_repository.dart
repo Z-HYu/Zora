@@ -55,11 +55,11 @@ class SettingsRepository {
   }
 
   void setKillSwitch(bool engaged) {
-    AgentClient().setKillSwitch(engaged);
+    _transport.setKillSwitch(engaged);
   }
 
   void exportAudit() {
-    AgentClient().exportAudit();
+    _transport.exportAudit();
   }
 
   Stream<List<dynamic>> get modelsStream => _transport.events
@@ -86,7 +86,7 @@ class SettingsRepository {
     bool generateSample = false,
     String? existingId,
   }) {
-    AgentClient().testModel(
+    _transport.testModel(
       name: name,
       endpoint: endpoint,
       apiKey: apiKey,
@@ -108,7 +108,7 @@ class SettingsRepository {
     String purpose = 'chat',
     Map<String, dynamic>? capability,
   }) {
-    AgentClient().addModel(
+    _transport.addModel(
       name: name,
       endpoint: endpoint,
       apiKey: apiKey,
@@ -131,7 +131,7 @@ class SettingsRepository {
     String purpose = 'chat',
     Map<String, dynamic>? capability,
   }) {
-    AgentClient().updateModel(
+    _transport.updateModel(
       id: id,
       name: name,
       endpoint: endpoint,
@@ -145,10 +145,10 @@ class SettingsRepository {
   }
 
   void activateModel(String id) {
-    AgentClient().activateModel(id);
+    _transport.activateModel(id);
   }
 
   void deleteModel(String id) {
-    AgentClient().deleteModel(id);
+    _transport.deleteModel(id);
   }
 }

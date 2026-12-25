@@ -350,6 +350,7 @@ class AgentClient implements AgentTransport {
     );
   }
 
+  @override
   void testModel({
     required String name,
     required String endpoint,
@@ -377,6 +378,7 @@ class AgentClient implements AgentTransport {
     );
   }
 
+  @override
   void addModel({
     required String name,
     required String endpoint,
@@ -404,6 +406,7 @@ class AgentClient implements AgentTransport {
     );
   }
 
+  @override
   void updateModel({
     required String id,
     required String name,
@@ -443,6 +446,7 @@ class AgentClient implements AgentTransport {
     );
   }
 
+  @override
   void activateModel(String id) {
     sendCommand(
       type: 'model.activate',
@@ -452,6 +456,7 @@ class AgentClient implements AgentTransport {
     );
   }
 
+  @override
   void deleteModel(String id) {
     sendCommand(
       type: 'model.delete',
@@ -723,6 +728,7 @@ class AgentClient implements AgentTransport {
     );
   }
 
+  @override
   void setKillSwitch(bool engaged, {String? reason}) {
     sendCommand(
       type: engaged ? 'security.kill' : 'security.resume',
@@ -732,6 +738,7 @@ class AgentClient implements AgentTransport {
     );
   }
 
+  @override
   void exportAudit({int? since, int? until, int? limit}) {
     sendCommand(
       type: 'audit.export',

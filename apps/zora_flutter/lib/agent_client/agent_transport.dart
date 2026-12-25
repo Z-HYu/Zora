@@ -187,4 +187,82 @@ abstract interface class AgentTransport {
   /// effect has no completion receipt; return does not prove a window opened.
   /// It is not a file read or transfer.
   void revealArtifact(String path);
+
+  /// Dispatches `security.kill` when [engaged] is true, or `security.resume`
+  /// when false. Optional [reason] is forwarded only when engaging the switch.
+  ///
+  /// The Runtime enforces local-admin authorization and emits
+  /// `security.kill_changed` or `security.error`. Void return does not confirm
+  /// enforcement; do not blindly retry an uncertain state change.
+  void setKillSwitch(bool engaged, {String? reason});
+
+  /// Dispatches `audit.export` with optional epoch-millisecond [since]/[until]
+  /// bounds and entry [limit].
+  ///
+  /// The Runtime enforces local-admin authorization and emits
+  /// `audit.export_response` or `security.error`. Void return does not confirm
+  /// delivery.
+  void exportAudit({int? since, int? until, int? limit});
+
+  /// Dispatches `model.test` to probe a candidate endpoint or re-probe
+  /// [existingId].
+  ///
+  /// Results arrive on `model.test_response` (`ok: true` with `probe_id` and
+  /// capability metadata, or `ok: false` with error details). Void return does
+  /// not confirm acceptance or completion; never log [apiKey].
+  void testModel({
+    required String name,
+    required String endpoint,
+    required String apiKey,
+    required String modelId,
+    String? provider,
+    String purpose = 'chat',
+    bool generateSample = false,
+    String? existingId,
+  });
+
+  /// Dispatches `model.add` gated by [probeId].
+  ///
+  /// On success the Runtime emits `model.list_response` with `added_id`; on
+  /// rejection it emits `model.add_response` with `ok: false`. Void return does
+  /// not confirm persistence; never log [apiKey].
+  void addModel({
+    required String name,
+    required String endpoint,
+    required String apiKey,
+    required String modelId,
+    required String probeId,
+    String? provider,
+    String purpose = 'chat',
+    Map<String, dynamic>? capability,
+  });
+
+  /// Dispatches `model.update` for endpoint [id] gated by [probeId].
+  ///
+  /// On success the Runtime emits `model.list_response` with `updated_id`; on
+  /// validation or probe failure it emits `model.add_response` with
+  /// `ok: false`. Void return does not confirm persistence; never log [apiKey].
+  void updateModel({
+    required String id,
+    required String name,
+    required String endpoint,
+    required String apiKey,
+    required String modelId,
+    required String probeId,
+    String? provider,
+    String purpose = 'chat',
+    Map<String, dynamic>? capability,
+  });
+
+  /// Dispatches `model.activate` for endpoint [id].
+  ///
+  /// Observe `model.list_response` for confirmed active flags. Void return does
+  /// not update confirmed state.
+  void activateModel(String id);
+
+  /// Dispatches `model.delete` for endpoint [id].
+  ///
+  /// Observe `model.list_response` for confirmed removal. Do not blindly repeat
+  /// an uncertain destructive request.
+  void deleteModel(String id);
 }

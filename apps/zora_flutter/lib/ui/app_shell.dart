@@ -65,6 +65,8 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
     super.initState();
     _runVm = ref.read(legacyRunBindingProvider).viewModel;
     _runVm.addListener(_onRunChanged);
+    // Seed the sidebar cursor and selection from events reduced before mount.
+    _onRunChanged();
   }
 
   @override

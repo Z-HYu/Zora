@@ -62,6 +62,11 @@ class FakeAgentTransport implements AgentTransport {
   final commands = <String>[];
   ZoraEvent? firstEvent;
   Map<String, Object?>? lastCreate;
+  Map<String, Object?>? lastKillSwitch;
+  Map<String, Object?>? lastAuditExport;
+  Map<String, Object?>? lastModelTest;
+  Map<String, Object?>? lastModelAdd;
+  Map<String, Object?>? lastModelUpdate;
 
   @override
   Stream<ZoraEvent> get events => _eventStream;
@@ -140,4 +145,96 @@ class FakeAgentTransport implements AgentTransport {
       commands.add('approval:$approvalId:$decision');
   @override
   void revealArtifact(String path) => commands.add('reveal:$path');
+
+  @override
+  void setKillSwitch(bool engaged, {String? reason}) {
+    commands.add('kill:$engaged');
+    lastKillSwitch = {'engaged': engaged, 'reason': reason};
+  }
+
+  @override
+  void exportAudit({int? since, int? until, int? limit}) {
+    commands.add('audit');
+    lastAuditExport = {'since': since, 'until': until, 'limit': limit};
+  }
+
+  @override
+  void testModel({
+    required String name,
+    required String endpoint,
+    required String apiKey,
+    required String modelId,
+    String? provider,
+    String purpose = 'chat',
+    bool generateSample = false,
+    String? existingId,
+  }) {
+    commands.add('model.test:$modelId');
+    lastModelTest = {
+      'name': name,
+      'endpoint': endpoint,
+      'apiKey': apiKey,
+      'modelId': modelId,
+      'provider': provider,
+      'purpose': purpose,
+      'generateSample': generateSample,
+      'existingId': existingId,
+    };
+  }
+
+  @override
+  void addModel({
+    required String name,
+    required String endpoint,
+    required String apiKey,
+    required String modelId,
+    required String probeId,
+    String? provider,
+    String purpose = 'chat',
+    Map<String, dynamic>? capability,
+  }) {
+    commands.add('model.add:$modelId');
+    lastModelAdd = {
+      'name': name,
+      'endpoint': endpoint,
+      'apiKey': apiKey,
+      'modelId': modelId,
+      'probeId': probeId,
+      'provider': provider,
+      'purpose': purpose,
+      'capability': capability,
+    };
+  }
+
+  @override
+  void updateModel({
+    required String id,
+    required String name,
+    required String endpoint,
+    required String apiKey,
+    required String modelId,
+    required String probeId,
+    String? provider,
+    String purpose = 'chat',
+    Map<String, dynamic>? capability,
+  }) {
+    commands.add('model.update:$id');
+    lastModelUpdate = {
+      'id': id,
+      'name': name,
+      'endpoint': endpoint,
+      'apiKey': apiKey,
+      'modelId': modelId,
+      'probeId': probeId,
+      'provider': provider,
+      'purpose': purpose,
+      'capability': capability,
+    };
+  }
+
+  @override
+  void activateModel(String id) => commands.add('model.activate:$id');
+
+  @override
+  void deleteModel(String id) => commands.add('model.delete:$id');
 }
