@@ -167,7 +167,8 @@ void main() {
       },
     );
     vm.selectThread('t');
-    vm.loadTimeline('t');
+    vm.selectThread(null);
+    vm.selectThread('t');
     expect(transport.commands.where((c) => c.startsWith('messages:')), [
       'messages:t:null',
     ]);
@@ -213,9 +214,16 @@ void main() {
       ['original', 'new'],
     );
     expect(vm.activeRunId, 'current');
-    transport.transition(ConnectionPhase.reconnecting);
-    transport.transition(ConnectionPhase.connected);
-    expect(transport.commands, contains('replay:current:3:null'));
+    transport.commands.clear();
+    transport.transition(ConnectionPhase.disconnected);
+    expect(transport.commands, isEmpty);
+    transport.connect();
+    expect(transport.commands, [
+      'threads',
+      'approvals',
+      'models',
+      'replay:current:3:null',
+    ]);
     final resume = transport.lastReplayCommandId;
     emit(
       'thread.list_response',
@@ -230,18 +238,7 @@ void main() {
         ],
       },
     );
-    emit(
-      'thread.messages_response',
-      payload: {
-        'thread_id': 't',
-        'messages': [
-          messageRow('m3', 'current', 2, 'new', role: 'user'),
-          messageRow('m4', 'current', 2, 'completed offline'),
-        ],
-        'has_more': true,
-        'next_before_id': 'm3',
-      },
-    );
+    expect(vm.canSend, isFalse);
     emit(
       'message.delta',
       thread: 't',
@@ -275,6 +272,7 @@ void main() {
       },
     );
     expect(vm.activeRunId, isNull);
+    expect(vm.canSend, isTrue);
     expect(vm.timelineFor('t').isTerminal, isTrue);
     expect(vm.hasOlderMessages('t'), isFalse);
     expect(vm.timelineFor('t').messages.values, [
@@ -298,6 +296,101 @@ void main() {
     expect(vm.debugSnapshot()['selected_thread']['runs'], [
       {'id': 'current'},
     ]);
+  });
+
+  test('interrupted pagination keeps its cursor until a manual retry', () {
+    vm.selectThread('t');
+    emit(
+      'thread.messages_response',
+      payload: {
+        'thread_id': 't',
+        'messages': [messageRow('m2', 'r', 1, 'second')],
+        'has_more': true,
+        'next_before_id': 'm2',
+      },
+    );
+    vm.loadOlderMessages('t');
+    transport.transition(ConnectionPhase.disconnected);
+    transport.commands.clear();
+    transport.connect();
+    vm.selectThread(null);
+    vm.selectThread('t');
+    expect(transport.commands, ['threads', 'approvals', 'models']);
+    expect(vm.timelineFor('t').messages.values, ['second']);
+    expect(vm.canRetrySync('t'), isTrue);
+    transport.commands.clear();
+    vm.retrySync('t');
+    vm.retrySync('t');
+    expect(transport.commands, ['messages:t:m2']);
+    emit(
+      'thread.messages_response',
+      payload: {
+        'thread_id': 't',
+        'messages': [messageRow('m1', 'r', 1, 'first', role: 'user')],
+      },
+    );
+    expect(vm.timelineFor('t').messages.values, ['first', 'second']);
+    expect(vm.canRetrySync('t'), isFalse);
+    expect(vm.hasOlderMessages('t'), isFalse);
+  });
+
+  test('a failed replay ignores later gaps until a manual retry', () {
+    vm.selectThread('t');
+    emit('run.started', thread: 't', run: 'r', seq: 1);
+    emit('message.delta', thread: 't', run: 'r', seq: 3);
+    expect(transport.commands.last, 'replay:r:2:null');
+    emit(
+      'events.replay_response',
+      payload: {
+        'command_id': transport.lastReplayCommandId,
+        'run_id': 'r',
+        'ok': false,
+        'error': {'code': 'INTERNAL_ERROR'},
+      },
+    );
+    transport.commands.clear();
+    emit('run.completed', thread: 't', run: 'r', seq: 4);
+    expect(transport.commands, isEmpty);
+    expect(vm.canRetrySync('t'), isTrue);
+    vm.retrySync('t');
+    vm.retrySync('t');
+    expect(transport.commands, ['replay:r:2:null']);
+    expect(vm.canRetrySync('t'), isFalse);
+  });
+
+  test('a lost create acknowledgement never resubmits the prompt', () {
+    vm.createRun('hello');
+    final thread = vm.selectedThreadId!;
+    final run = vm.activeRunId!;
+    transport.transition(ConnectionPhase.disconnected);
+    transport.commands.clear();
+    transport.connect();
+    expect(transport.commands, [
+      'threads',
+      'approvals',
+      'models',
+      'replay:$run:1:null',
+    ]);
+    emit('thread.list_response', payload: {'threads': []});
+    emit(
+      'events.replay_response',
+      payload: {
+        'command_id': transport.lastReplayCommandId,
+        'run_id': run,
+        'ok': false,
+        'error': {'code': 'RUN_NOT_FOUND'},
+      },
+    );
+    expect(vm.activeRunId, isNull);
+    expect(vm.canRetrySync(thread), isFalse);
+    expect(transport.commands.where((c) => c.startsWith('create:')), isEmpty);
+    final message = buildTimelineItems(vm.timelineFor(thread))
+        .whereType<TimelineUserMessage>()
+        .single;
+    vm.retryTurn(thread, message);
+    expect(transport.commands.last, 'create:hello');
+    expect(vm.activeRunId, isNot(run));
+    expect(vm.selectedThreadId, thread);
   });
 
   test('late turns and buffered events cannot displace the active run', () {
@@ -492,41 +585,47 @@ void main() {
     },
   );
 
-  test('a persisted user row replaces the echo before message.started', () {
+  test('the first history page gates new turns and retries', () {
     vm.selectThread('t');
-    vm.createRun('question');
-    final run = vm.activeRunId!;
-    expect(vm.timelineFor('t').events.single.runSeq, isNull);
-    emit('run.started', thread: 't', run: run, runSeq: 2, seq: 1);
+    expect(vm.canSend, isFalse);
+    vm.createRun('too early');
+    expect(vm.activeRunId, isNull);
+    expect(vm.timelineFor('t').events, isEmpty);
+    emit(
+      'error',
+      payload: {'thread_id': 't', 'command_type': 'thread.messages'},
+    );
+    vm.createSkillRun('still blocked');
+    expect(vm.canSend, isFalse);
+    vm.retrySync('t');
+    expect(vm.canSend, isFalse);
     emit(
       'thread.messages_response',
       payload: {
         'thread_id': 't',
-        'messages': [
-          messageRow('answer', 'old', 1, 'past'),
-          messageRow('user', run, 2, 'question', role: 'user'),
-        ],
+        'messages': [messageRow('user', 'old', 1, 'past', role: 'user')],
       },
     );
-    expect(vm.timelineFor('t').messages, {
-      'answer': 'past',
-      'user': 'question',
-    });
-    emit(
-      'message.started',
-      thread: 't',
-      run: run,
-      runSeq: 2,
-      seq: 2,
-      payload: {'message_id': 'user', 'role': 'user'},
-    );
-    expect(
-      buildTimelineItems(vm.timelineFor('t'))
-          .whereType<TimelineUserMessage>()
-          .single
-          .messageId,
-      'user',
-    );
+    expect(vm.canSend, isTrue);
+    final message = buildTimelineItems(vm.timelineFor('t'))
+        .whereType<TimelineUserMessage>()
+        .single;
+    expect(vm.canRetryTurn('t', message), isTrue);
+    vm.selectThread('other');
+    vm.retryTurn('t', message);
+    expect(vm.selectedThreadId, 'other');
+    expect(vm.activeRunId, isNull);
+    vm.selectThread('t');
+    transport.transition(ConnectionPhase.disconnected);
+    expect(vm.canSend, isFalse);
+    vm.retryTurn('t', message);
+    vm.createRun('offline');
+    transport.connect();
+    expect(transport.commands.where((c) => c.startsWith('create:')), isEmpty);
+    expect(vm.canSend, isTrue);
+    vm.createRun('ready');
+    expect(transport.commands.last, 'create:ready');
+    expect(vm.canSend, isFalse);
   });
 
   test(
@@ -707,9 +806,14 @@ void main() {
       receipt(second, false);
       expect(vm.timelineFor('t').messages['m'], 'ABC');
       expect(vm.timelineFor('t').events.map((e) => e.seq), [1, 2, 3, 4]);
-      transport.transition(ConnectionPhase.reconnecting);
-      transport.transition(ConnectionPhase.connected);
+      transport.commands.clear();
+      transport.transition(ConnectionPhase.disconnected);
+      transport.connect();
       expect(transport.commands, contains('replay:r:5:null'));
+      expect(
+        transport.commands.where((c) => c.startsWith('messages:')),
+        isEmpty,
+      );
       expect(transport.commands.where((c) => c.startsWith('create:')), isEmpty);
     },
   );

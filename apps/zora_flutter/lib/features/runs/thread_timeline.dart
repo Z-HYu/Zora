@@ -5,6 +5,9 @@ import 'package:uuid/uuid.dart';
 import '../../agent_client/event_reducer.dart';
 import '../../agent_client/models.dart';
 
+/// State of the current history page. A failed request keeps its cursor.
+enum HistoryPageState { initial, loading, loaded, failed }
+
 /// One conversation's message pages and run streams, owned by RunViewModel.
 ///
 /// Only contiguous server events advance replay cursors. History and local
@@ -19,17 +22,9 @@ class ThreadTimeline {
   final _waiting = <String, Map<int, ZoraEvent>>{};
   RunTimelineState? _local;
   RunTimelineState? _combined;
-  bool requested = false;
-  bool loading = false;
-  bool loadingOlder = false;
+  HistoryPageState pageState = HistoryPageState.initial;
   String? beforeId;
-
-  /// Reload the latest page after reconnect. Keep visible history until its reply.
-  void resetPageRequest() {
-    requested = false;
-    loading = false;
-    loadingOlder = false;
-  }
+  final failedReplays = <String>{};
 
   /// First unobserved sequence. A new run always starts at one.
   int nextSeq(String runId) => _next[runId] ?? 1;
@@ -87,8 +82,6 @@ class ThreadTimeline {
           jsonDecode(row['content_json'] as String) as Map<String, dynamic>;
       final role = row['role'] as String;
       final isTool = role == 'tool';
-      // The user row commits with run.started, before message.started.
-      if (role == 'user' && _local?.displayRunId == runId) _local = null;
       page.add(
         ZoraEvent(
           eventId: const Uuid().v4(),
@@ -113,24 +106,12 @@ class ThreadTimeline {
         ),
       );
     }
-    // An overlapping refresh replaces the newest range and retains the cursor
-    // for earlier pages. A disjoint refresh starts a new paginated range.
-    final overlaps =
-        !loadingOlder &&
-        _history.any((row) => ids.contains(row.payload['message_id']));
-    if (loadingOlder || overlaps) {
-      _history.removeWhere((row) => ids.contains(row.payload['message_id']));
-    } else {
-      _history.clear();
-    }
-    _history.insertAll(loadingOlder ? 0 : _history.length, page);
-    if (!overlaps) {
-      beforeId = payload['has_more'] == true
-          ? payload['next_before_id'] as String?
-          : null;
-    }
-    loading = false;
-    loadingOlder = false;
+    _history.removeWhere((row) => ids.contains(row.payload['message_id']));
+    _history.insertAll(0, page);
+    beforeId = payload['has_more'] == true
+        ? payload['next_before_id'] as String?
+        : null;
+    pageState = HistoryPageState.loaded;
     _combined = null;
   }
 

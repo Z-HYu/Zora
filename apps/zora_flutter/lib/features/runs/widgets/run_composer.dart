@@ -161,7 +161,7 @@ class RunComposerState extends State<RunComposer>
   }
 
   bool get _canSend =>
-      widget.viewModel.activeRunId == null &&
+      widget.viewModel.canSend &&
       !_sending &&
       !_pasting &&
       _selectedFiles.every((item) => item.status == AttachmentStatus.ready);
@@ -175,6 +175,7 @@ class RunComposerState extends State<RunComposer>
   }
 
   Future<void> _submit() async {
+    if (!_canSend) return;
     final original = _controller.text;
     final attachments = List.of(_selectedFiles);
     if (_imageMode &&
@@ -194,8 +195,6 @@ class RunComposerState extends State<RunComposer>
     }
     var prompt = _imageMode ? original : original.trim();
     if (prompt.isEmpty && _selectedFiles.isEmpty) return;
-    if (!_canSend) return;
-
     if (prompt.isEmpty) {
       final allImages = _selectedFiles.every((f) => f.isImage);
       prompt = allImages ? '请查看我上传的图片。' : '我上传了文件，请帮我处理。';
@@ -222,7 +221,7 @@ class RunComposerState extends State<RunComposer>
         final available = await _skills!.available(choice.id!);
         if (!mounted) return;
         if (!available ||
-            widget.viewModel.activeRunId != null ||
+            !widget.viewModel.canSend ||
             threadId != widget.viewModel.selectedThreadId ||
             choice != _choice ||
             original != _controller.text ||
@@ -416,7 +415,9 @@ class RunComposerState extends State<RunComposer>
                           ),
                         ]).animate(_sendPulse),
                         child: Tooltip(
-                          message: _canSend || _sending
+                          message: !widget.viewModel.canSend
+                              ? '会话尚未就绪'
+                              : _canSend || _sending
                               ? '发送'
                               : '请等待读取完成，或重试、移除失败的附件',
                           child: ZoraButton(

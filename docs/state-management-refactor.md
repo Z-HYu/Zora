@@ -117,7 +117,7 @@ flowchart TD
 1. 在 `main.dart` 保留 Flutter binding、SharedPreferences、sidecar URL 恢复、配对身份恢复顺序。建议使用应用拥有的单一 ProviderContainer + UncontrolledProviderScope，或等价的 ProviderScope + app bootstrap；二者只选一种。容器通过 overrides 注入 prefs、transport factory、clock / frame scheduler 等。生产过渡期可将现有 AgentClient() 单例只从 DI provider 暴露；最终改为显式实例/接口注入，禁止 Repository/Widget 内重新获取单例。
 2. 推荐由 bootstrap 持有容器及长期订阅：先初始化依赖和 RunProjectionNotifier，再显式 start coordinator、绑定 connection/event handler，恢复配对后发起 connect（订阅先于可能的首次事件）；统一关闭时取消订阅、定时器、socket，再释放容器；预防热重载/多次 start 重复监听。现有单例 dispose 会关闭 stream controller，桥接期不得由多个 Provider 各自 dispose。
 3. Riverpod 3 的 [迁移说明](https://riverpod.dev/docs/3.0_migration) 涉及未显示消费者可能被暂停、Provider 自动重试、ref 生命周期和相等性。应用主连接和 Coordinator 使用显式应用级 service subscription，不依赖页面可见性、`StreamProvider.autoDispose` 或 `ref.watch` 是否被暂停；应用容器持有必要长期订阅。页面销毁只释放该页面读取层和临时任务；后台仍接收运行结果和待审批，回前台后校准。作用域切换显式 bump generation，清空旧身份投影，不能重建另一个仍活跃的连接。
-4. 迁移期建议根容器关闭通用 provider 自动重试（`retry: (_, __) => null`），只对幂等读/同步请求实现有界重试。副作用操作绝不能置于 build 或通用 retry；命令状态由 §5 tracker 管理。`ref.onDispose` 只做资源清理；异步完成前检查 `ref.mounted`、scope 与 operation generation，服务回调不得向已释放 Notifier 发布。
+4. 根容器关闭通用 provider 自动重试（`retry: (_, __) => null`）。读取或同步失败后，由用户点击重试。副作用操作绝不能置于 build 或通用 retry；命令状态由 §5 tracker 管理。`ref.onDispose` 只做资源清理；异步完成前检查 `ref.mounted`、scope 与 operation generation，服务回调不得向已释放 Notifier 发布。
 5. [Family 与 autoDispose](https://riverpod.dev/docs/concepts2/family) 负责派生订阅隔离；[自动释放](https://riverpod.dev/docs/concepts2/auto_dispose) 不是业务缓存策略，更不保证依赖重算时保留状态。RunKey 必须包含授权数据集 scope + runId，值相等稳定。active/waiting/current 的业务缓存由 coordinator pin，非活跃投影进入 LRU；family dispose 不丢 cursor 或 pending。重新计算 Provider 不能重新创建 socket 或重发命令。
 
 ### 3.4 数据流与 Riverpod 接口契约
@@ -251,10 +251,10 @@ onReplayResponse(response):
   if hasMore: request next page using fixed watermark
   else if cursor >= watermark and no unresolved gap through watermark:
       historyLoaded = true; drain live; Ready
-  else: request missing range with bounded backoff; Error if irrecoverable
+  else: preserve the cursor and wait for an explicit retry
 ```
 
-重连时无论是否收到后续 live 都应补拉选中、运行中、等待审批的 run；历史非活跃 run 按需补拉。每 run 同一时间至多一条 replay 链，指数退避、超时、缓冲上限均配置化；超过上限触发有界重新同步，不无限堆积。
+用户点击「重新连接」并成功建连后，已知活跃 Run 从最后连续接收的 `seq + 1` 开始回放。每个 Run 同时只发起一次回放，按回执继续分页。重连保留历史消息和分页游标，不重新请求 `thread.messages`。历史加载或回放失败后，用户点击「重试同步」才会再次请求。
 
 ### 4.4 示例：重连时补齐且不重复
 
@@ -309,7 +309,7 @@ idle -> submitting -> awaitingAck -> accepted -> confirmedByEvent
 
 为 create/retry/pause/resume/delete/model change 等操作生成稳定 operationId / commandId，上传与本地 pending 关联。Runtime 返回 ack 或 error，真实 user message / run event 带可关联的 commandId 或 client_turn_id；远程已签名 envelope 内保留同一标识，不绕开签名。
 
-目前 sendCommand 返回 bool，并且远程发送会生成内部 commandId。既有的 false 意味本地未送达；true 不意味着 Runtime 已接收。将 run 命令的返回值改成明确 transport outcome；`AgentClient._handleMessage` 将结构化 error 路由至 command tracker（不进入 Timeline reducer）。类型未支持、断开、超时、拒绝分别处理；不能自动重试可能已执行的命令。只有确认 Runtime 支持幂等（相同 actor/scope + client_turn_id 返回原结果，不重复副作用）后，才能让策略自动重发。用户主动发起新一轮是新操作。
+目前 sendCommand 返回 bool，并且远程发送会生成内部 commandId。既有的 false 意味本地未送达；true 不意味着 Runtime 已接收。将 run 命令的返回值改成明确 transport outcome；`AgentClient._handleMessage` 将结构化 error 路由至 command tracker（不进入 Timeline reducer）。类型未支持、断开、超时、拒绝分别处理；不能自动重试可能已执行的命令。用户点击消息的「重试」后才创建新一轮执行。
 
 乐观消息作为独立 overlay，而不是伪 seq=0 Runtime 事件插入真历史；匹配确认后原子替换本地占位并保留稳定 UI key。历史 user replay 不能清除独立 pending；操作失败仅更新该操作，晚到/重复 ack 不能影响后续 turn。删除可先保留 tombstone/pendingDelete，确认后释放，明确拒绝则恢复；超时先校准。
 
@@ -498,7 +498,7 @@ class RunTimelineHost extends ConsumerWidget {
 
 ### R1.2 连接状态
 
-桌面顶栏、紧凑顶栏和设置页共享 [connectionProvider](../apps/zora_flutter/lib/app/connection_provider.dart)。它从应用注入的传输层读取当前地址与连接阶段，首次读取时订阅状态变化，随容器释放。它不创建 WebSocket，也不订阅业务事件。切换地址时立即显示连接中，握手成功后显示已连接，失败时根据是否安排自动重试显示重连中或未连接。已连接仅表示 WebSocket 已打开，不代表配对授权或历史同步已完成。
+桌面顶栏、紧凑顶栏和设置页共享 [connectionProvider](../apps/zora_flutter/lib/app/connection_provider.dart)。它从应用注入的传输层读取当前地址与连接阶段，首次读取时订阅状态变化，随容器释放。它不创建 WebSocket，也不订阅业务事件。启动或应用新地址时尝试连接一次。握手失败或连接断开后显示「未连接」，等待用户点击「重新连接」。新对话在连接成功后可发送首条消息。已有会话须等历史页面加载和事件回放完成，且没有活跃 Run，才能发送或重试消息。
 
 设置页保留未提交的地址草稿。应用地址后，保存成功只会触发连接尝试。重连后的模型列表由现有 RunViewModel 请求一次，安全页打开时额外刷新安全状态。旧布尔流继续服务 Runs、Skills 和插件，事件归约和 Runtime 协议保持不变。
 

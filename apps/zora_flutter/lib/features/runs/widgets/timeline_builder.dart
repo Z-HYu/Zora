@@ -118,14 +118,12 @@ class TimelineMetaFailed extends TimelineItem {
   final String error;
   final String? code;
   final bool recoverable;
-  final int? retryCount;
   const TimelineMetaFailed({
     this.retryMessage,
     required this.createdAt,
     required this.error,
     this.code,
     this.recoverable = false,
-    this.retryCount,
   });
 }
 
@@ -571,7 +569,6 @@ List<TimelineItem> _buildTurn(
   String? failError;
   String? failCode;
   bool failRecoverable = false;
-  int? failRetryCount;
   var hasTerminal = false;
   var directImage = false;
   var privacyMode = 'allow_cloud';
@@ -671,8 +668,6 @@ List<TimelineItem> _buildTurn(
               'Execution failed';
           failCode = p['code']?.toString();
           failRecoverable = p['recoverable'] == true;
-          final rc = p['retry_count'];
-          if (rc is num) failRetryCount = rc.toInt();
         } else {
           failError = 'Execution failed';
         }
@@ -685,14 +680,12 @@ List<TimelineItem> _buildTurn(
               'Runtime error';
           final code = p['code']?.toString();
           final rec = p['recoverable'] != false;
-          final rc = p['retry_count'];
           recoverableErrors.add(
             TimelineMetaFailed(
               createdAt: e.createdAt,
               error: msg,
               code: code,
               recoverable: rec,
-              retryCount: rc is num ? rc.toInt() : null,
             ),
           );
         }
@@ -1391,7 +1384,6 @@ List<TimelineItem> _buildTurn(
         error: failError,
         code: failCode,
         recoverable: failRecoverable,
-        retryCount: failRetryCount,
       ),
     );
   } else if (hasTerminal && completedAt != null && failError == null) {

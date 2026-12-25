@@ -30,12 +30,10 @@ void main() {
 
   setUp(() {
     tmpDir = Directory.systemTemp.createTempSync('zora_flutter_img_');
-    AgentClient.autoReconnect = false;
   });
 
   tearDown(() {
     AgentClient().debugReset();
-    AgentClient.autoReconnect = true;
     if (tmpDir.existsSync()) {
       tmpDir.deleteSync(recursive: true);
     }

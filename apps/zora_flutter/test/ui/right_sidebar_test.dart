@@ -224,11 +224,9 @@ void main() {
     'the desktop shell follows generation and reopens the same panel',
     (tester) async {
       SharedPreferences.setMockInitialValues({});
-      AgentClient.autoReconnect = false;
       AgentClient().debugReset();
       addTearDown(() {
         AgentClient().debugReset();
-        AgentClient.autoReconnect = true;
         tester.view.resetPhysicalSize();
         tester.view.resetDevicePixelRatio();
       });

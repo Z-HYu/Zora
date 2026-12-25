@@ -66,6 +66,20 @@ class RunViewModel extends ChangeNotifier {
   /// Only this run can receive execution controls for the selected thread.
   String? get activeRunId => _activeFor(selectedThreadId);
 
+  /// A new chat needs a connection. An existing thread also needs its history
+  /// and any outstanding replay to finish before another turn can start.
+  bool get canSend {
+    if (!_repository.isConnected) return false;
+    final threadId = selectedThreadId;
+    if (threadId == null) return true;
+    final timeline = _timelines[threadId];
+    return timeline != null &&
+        timeline.pageState == HistoryPageState.loaded &&
+        timeline.failedReplays.isEmpty &&
+        _activeFor(threadId) == null &&
+        !_replays.values.any((request) => request.threadId == threadId);
+  }
+
   ThreadTimeline _timeline(String id) =>
       _timelines.putIfAbsent(id, () => ThreadTimeline(_reducer));
 
@@ -99,25 +113,36 @@ class RunViewModel extends ChangeNotifier {
     _started = true;
     _eventSub = _repository.events.listen(_onEvent);
     _connSub = _repository.connectionStatus.listen((connected) {
-      if (connected) _sync();
+      if (connected) {
+        _sync();
+        return;
+      }
+      for (final timeline in _timelines.values) {
+        if (timeline.pageState == HistoryPageState.loading) {
+          timeline.pageState = HistoryPageState.failed;
+        }
+      }
+      for (final entry in _replays.entries) {
+        final threadId = entry.value.threadId;
+        if (_activeFor(threadId) != entry.key) {
+          _timeline(threadId).failedReplays.add(entry.key);
+        }
+      }
+      _replays.clear();
+      _notifyLater();
     });
     if (_repository.isConnected) _sync();
   }
 
   void _sync() {
-    _replays.clear();
     _repository.fetchThreads();
     _repository.fetchPendingApprovals();
     _repository.fetchModels();
-    for (final entry in _timelines.entries) {
-      final threadId = entry.key;
-      final timeline = entry.value;
-      timeline.resetPageRequest();
+    for (final threadId in _timelines.keys) {
       final runId = _activeFor(threadId);
       if (runId != null) _replay(threadId, runId);
     }
-    final selected = selectedThreadId;
-    if (selected != null) loadTimeline(selected);
+    _notifyLater();
   }
 
   void _onEvent(ZoraEvent event) {
@@ -157,7 +182,10 @@ class RunViewModel extends ChangeNotifier {
         );
         if (removed.contains(selectedThreadId)) selectThread(null);
       case 'thread.messages_response':
-        if (threadId == null || _timelines[threadId]?.loading != true) return;
+        if (threadId == null ||
+            _timelines[threadId]?.pageState != HistoryPageState.loading) {
+          return;
+        }
         _timeline(threadId).addPage(threadId, payload);
       case 'run.list_response':
         final runs = payload['runs'];
@@ -167,16 +195,17 @@ class RunViewModel extends ChangeNotifier {
             .map(Map<String, dynamic>.from)
             .toList();
       case 'thread.list_response':
-        final selected = selectedThreadId;
-        final active = activeRunId;
-        if (selected != null &&
-            active != null &&
-            !_creating.containsKey(selected) &&
-            _timeline(selected).nextSeq(active) == 1) {
-          _replay(selected, active);
-        }
+        _replayUnseenRun();
       case 'device.command_rejected':
       case 'error':
+        if (payload['command_type'] == 'thread.messages') {
+          final timeline = _timelines[threadId];
+          if (timeline?.pageState == HistoryPageState.loading) {
+            timeline!.pageState = HistoryPageState.failed;
+            _notifyLater();
+          }
+          return;
+        }
         if (threadId == null ||
             runId == null ||
             _creating[threadId] != runId ||
@@ -211,7 +240,7 @@ class RunViewModel extends ChangeNotifier {
       if (accepted.type == 'run.started') {
         if (_creating[threadId] == runId) _creating.remove(threadId);
         if (!accepted.isReplay) {
-          _selectedThreadId ??= threadId;
+          if (_selectedThreadId == null) selectThread(threadId);
           _repository.fetchThreads();
         }
       }
@@ -254,26 +283,46 @@ class RunViewModel extends ChangeNotifier {
   }
 
   void _replay(String threadId, String runId, {int? fromSeq, int? throughSeq}) {
-    if (_replays.containsKey(runId)) return;
+    if (!_repository.isConnected) return;
+    final timeline = _timeline(threadId);
+    if (_replays.containsKey(runId) || timeline.failedReplays.contains(runId)) {
+      return;
+    }
     final commandId = _uuid.v4();
     _replays[runId] = (threadId: threadId, commandId: commandId);
+    _notifyLater();
     _repository.replayRun(
       runId,
       commandId: commandId,
-      fromSeq: fromSeq ?? _timeline(threadId).nextSeq(runId),
+      fromSeq: fromSeq ?? timeline.nextSeq(runId),
       throughSeq: throughSeq,
     );
+  }
+
+  void _replayUnseenRun() {
+    final selected = selectedThreadId;
+    final active = activeRunId;
+    if (selected != null &&
+        active != null &&
+        !_creating.containsKey(selected) &&
+        _timeline(selected).nextSeq(active) == 1) {
+      _replay(selected, active);
+    }
   }
 
   void _nextPage(String runId, Map receipt) {
     final request = _replays[runId];
     if (request == null || receipt['command_id'] != request.commandId) return;
     _replays.remove(runId);
+    _notifyLater();
     final threadId = request.threadId;
+    final timeline = _timeline(threadId);
     if (receipt['ok'] != true) {
       if (receipt['error']?['code'] == 'RUN_NOT_FOUND' &&
           _creating[threadId] == runId) {
         _reject(threadId, runId, '运行未创建，请重新发送。');
+      } else {
+        timeline.failedReplays.add(runId);
       }
       return;
     }
@@ -284,8 +333,8 @@ class RunViewModel extends ChangeNotifier {
         fromSeq: receipt['next_from_seq'] as int,
         throughSeq: receipt['through_seq'] as int,
       );
-    } else if (_timeline(threadId).hasGap(runId)) {
-      _replay(threadId, runId);
+    } else if (timeline.hasGap(runId)) {
+      timeline.failedReplays.add(runId);
     }
   }
 
@@ -295,21 +344,46 @@ class RunViewModel extends ChangeNotifier {
     _selectedThreadId = threadId;
     _runRows = const [];
     _draftModelId = null;
-    if (threadId != null) loadTimeline(threadId);
+    if (threadId != null) {
+      final timeline = _timeline(threadId);
+      if (timeline.pageState == HistoryPageState.initial) {
+        _loadPage(threadId, timeline);
+      }
+      _replayUnseenRun();
+    }
     _notifyLater();
   }
 
-  /// Fetch one page on selection. Rendering a cached widget does not refetch.
-  void loadTimeline(String threadId) {
-    final timeline = _timeline(threadId);
-    if (timeline.requested) return;
-    timeline.requested = true;
-    timeline.loading = true;
-    _repository.fetchThreadMessages(threadId);
-    final active = _activeFor(threadId);
-    if (active != null && !_creating.containsKey(threadId)) {
-      _replay(threadId, active);
+  void _loadPage(String threadId, ThreadTimeline timeline) {
+    if (!_repository.isConnected) {
+      timeline.pageState = HistoryPageState.failed;
+      return;
     }
+    timeline.pageState = HistoryPageState.loading;
+    _repository.fetchThreadMessages(threadId, beforeId: timeline.beforeId);
+  }
+
+  /// Failed reads stay idle across renders and unrelated live events.
+  bool canRetrySync(String threadId) {
+    final timeline = _timelines[threadId];
+    return _repository.isConnected &&
+        timeline != null &&
+        (timeline.pageState == HistoryPageState.failed ||
+            timeline.failedReplays.isNotEmpty);
+  }
+
+  /// Retry only failed reads, without resubmitting any user input.
+  void retrySync(String threadId) {
+    if (!canRetrySync(threadId)) return;
+    final timeline = _timeline(threadId);
+    if (timeline.pageState == HistoryPageState.failed) {
+      _loadPage(threadId, timeline);
+    }
+    for (final runId in timeline.failedReplays.toList()) {
+      timeline.failedReplays.remove(runId);
+      _replay(threadId, runId);
+    }
+    _notifyLater();
   }
 
   bool hasOlderMessages(String threadId) =>
@@ -317,12 +391,13 @@ class RunViewModel extends ChangeNotifier {
 
   void loadOlderMessages(String threadId) {
     final timeline = _timelines[threadId];
-    if (timeline == null || timeline.loading || timeline.beforeId == null) {
+    if (timeline == null ||
+        timeline.pageState != HistoryPageState.loaded ||
+        timeline.beforeId == null) {
       return;
     }
-    timeline.loading = true;
-    timeline.loadingOlder = true;
-    _repository.fetchThreadMessages(threadId, beforeId: timeline.beforeId);
+    _loadPage(threadId, timeline);
+    _notifyLater();
   }
 
   /// Retain the local timeline until the Runtime confirms deletion.
@@ -408,6 +483,7 @@ class RunViewModel extends ChangeNotifier {
   }
 
   bool canRetryTurn(String threadId, TimelineUserMessage message) {
+    if (threadId != selectedThreadId || !canSend) return false;
     final timeline = timelineFor(threadId);
     return timeline.isTerminal &&
         timeline.pendingApprovals.isEmpty &&
@@ -458,8 +534,9 @@ class RunViewModel extends ChangeNotifier {
     Map<String, dynamic>? skillSelection,
     String privacyMode = 'allow_cloud',
   }) {
-    final id = threadId ?? selectedThreadId ?? _uuid.v4();
-    if (_activeFor(id) != null) return;
+    if (!canSend || (threadId != null && threadId != selectedThreadId)) return;
+    final isNew = selectedThreadId == null;
+    final id = selectedThreadId ?? _uuid.v4();
     final runId = _uuid.v4();
     final now = DateTime.now().millisecondsSinceEpoch;
     final text = prompt.trim().isEmpty ? '（空消息）' : prompt;
@@ -470,7 +547,7 @@ class RunViewModel extends ChangeNotifier {
     _creating[id] = runId;
     final timeline = _timeline(id);
     final existing = _thread(id);
-    if (existing == null) timeline.requested = true;
+    if (isNew) timeline.pageState = HistoryPageState.loaded;
     _patchThread(id, {
       if (existing == null) ...{'title': text, 'created_at': now},
       'active_run_id': runId,

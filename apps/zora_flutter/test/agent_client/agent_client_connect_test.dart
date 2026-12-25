@@ -10,15 +10,8 @@ import 'package:zora_flutter/agent_client/command_envelope.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUp(() {
-    AgentClient.autoReconnect = false;
-    AgentClient().debugReset();
-  });
-
-  tearDown(() {
-    AgentClient().debugReset();
-    AgentClient.autoReconnect = true;
-  });
+  setUp(AgentClient().debugReset);
+  tearDown(AgentClient().debugReset);
 
   Future<void> waitUntil(
     bool Function() ok, {
@@ -60,9 +53,9 @@ void main() {
     final snapshots = <AgentConnection>[];
     final statuses = <bool>[];
     final changes = AgentClient().connectionChanges.listen(snapshots.add);
-    final legacy = AgentClient().connectionStatus.listen(statuses.add);
+    final statusChanges = AgentClient().connectionStatus.listen(statuses.add);
     addTearDown(changes.cancel);
-    addTearDown(legacy.cancel);
+    addTearDown(statusChanges.cancel);
 
     AgentClient().connect(url: 'ws://127.0.0.1:${slow.port}');
     final held = await slowReady.future.timeout(const Duration(seconds: 2));
@@ -166,28 +159,55 @@ void main() {
     expect(commands[10]['payload'], {'thread_id': 't'});
   });
 
-  test('failed handshakes report whether a retry is scheduled', () async {
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    server.listen((request) {
-      request.response.statusCode = HttpStatus.forbidden;
-      request.response.close();
-    });
-    addTearDown(() => server.close(force: true));
-    final client = AgentClient();
-    final url = 'ws://127.0.0.1:${server.port}';
-    for (final retry in [false, true]) {
-      AgentClient.autoReconnect = retry;
-      final failed = client.connectionStatus.first;
+  test(
+    'a failed handshake and a closed socket both wait for manual retry',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final accepted = Completer<WebSocket>();
+      var attempts = 0;
+      server.listen((request) async {
+        if (++attempts == 1) {
+          request.response.statusCode = HttpStatus.forbidden;
+          await request.response.close();
+          return;
+        }
+        final peer = await WebSocketTransformer.upgrade(request);
+        peer.listen((_) {});
+        if (!accepted.isCompleted) accepted.complete(peer);
+      });
+
+      final client = AgentClient();
+      final url = 'ws://127.0.0.1:${server.port}';
+      final statuses = <bool>[];
+      final subscription = client.connectionStatus.listen(statuses.add);
+      addTearDown(subscription.cancel);
       client.connect(url: url);
       expect(client.connection, (url: url, phase: ConnectionPhase.connecting));
-      expect(await failed.timeout(const Duration(seconds: 3)), isFalse);
-      expect(
-        client.connection.phase,
-        retry ? ConnectionPhase.reconnecting : ConnectionPhase.disconnected,
-      );
+      await waitUntil(() => statuses.isNotEmpty);
+      expect(statuses, [false]);
+      expect(client.connection, (
+        url: url,
+        phase: ConnectionPhase.disconnected,
+      ));
+
+      client.connect();
+      final peer = await accepted.future.timeout(const Duration(seconds: 3));
+      await waitUntil(() => client.isConnected);
+      expect(client.connection, (url: url, phase: ConnectionPhase.connected));
+      await peer.close();
+      await waitUntil(() => statuses.length >= 3);
+      expect(client.connection, (
+        url: url,
+        phase: ConnectionPhase.disconnected,
+      ));
+      // Observe past the previous three-second automatic retry interval.
+      await Future<void>.delayed(const Duration(milliseconds: 3200));
       expect(client.isConnected, isFalse);
-    }
-  });
+      expect(statuses, [false, true, false]);
+      expect(attempts, 2);
+    },
+  );
 
   test('createRun returns false when the socket is down', () async {
     final nodePub = await CommandEnvelope.publicEcdhKeyHexFromSeed(

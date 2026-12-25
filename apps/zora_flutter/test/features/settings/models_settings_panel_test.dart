@@ -234,7 +234,6 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
-    AgentClient.autoReconnect = false;
     AgentClient().debugReset();
     repo = _FakeSettingsRepository()..seededModels = _sampleModels();
     viewModel = SettingsViewModel(repository: repo);
@@ -244,7 +243,6 @@ void main() {
     viewModel.dispose();
     await repo.dispose();
     AgentClient().debugReset();
-    AgentClient.autoReconnect = true;
   });
 
   Future<void> pumpWidgetWithApp(

@@ -1,30 +1,23 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
-import 'package:zora_flutter/agent_client/agent_client.dart';
+import 'package:zora_flutter/agent_client/models.dart';
 import 'package:zora_flutter/features/runs/run_repository.dart';
 import 'package:zora_flutter/features/runs/run_view_model.dart';
 import 'package:zora_flutter/features/runs/widgets/run_timeline.dart';
 import 'package:zora_flutter/theme.dart';
 
-class _Repository extends RunRepository {
-  _Repository() : super(client: AgentClient());
+import '../../support/fake_agent_transport.dart';
 
-  final stream = StreamController<ZoraEvent>.broadcast(sync: true);
+class _Repository extends RunRepository {
+  _Repository(this.transport) : super(client: transport);
+
+  final FakeAgentTransport transport;
   final sent = <List<Map<String, dynamic>>>[];
   Map<String, dynamic>? skill;
   String? sentPrivacyMode;
   int turnIndex = 0;
   int seq = 0;
-
-  @override
-  Stream<ZoraEvent> get events => stream.stream;
-  @override
-  Stream<bool> get connectionStatus => const Stream.empty();
-  @override
-  bool get isConnected => false;
 
   @override
   Future<bool> createRun(
@@ -51,7 +44,7 @@ class _Repository extends RunRepository {
       seq = 0;
     }
     seq++;
-    stream.add(
+    transport.emit(
       ZoraEvent(
         eventId: 'e${turnIndex}_$seq',
         runId: 'r$turnIndex',
@@ -83,13 +76,31 @@ void main() {
   final retry = find.byTooltip('重试');
 
   setUp(() {
-    repo = _Repository();
+    repo = _Repository(FakeAgentTransport()..connect());
     vm = RunViewModel(repository: repo);
   });
-  tearDown(() async {
+  tearDown(() {
     vm.dispose();
-    await repo.stream.close();
+    repo.transport.dispose();
   });
+
+  void openThread({bool loaded = true}) {
+    vm
+      ..start()
+      ..selectThread('t');
+    if (!loaded) return;
+    repo.transport.emit(
+      ZoraEvent(
+        eventId: 'history',
+        type: 'thread.messages_response',
+        seq: 0,
+        createdAt: 1,
+        source: 'system',
+        scope: 'local',
+        payload: {'thread_id': 't', 'messages': []},
+      ),
+    );
+  }
 
   Future<void> mount(WidgetTester tester) async {
     await tester.pumpWidget(
@@ -108,10 +119,38 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
   }
 
+  testWidgets('a failed history page waits for a click, even on remount', (
+    tester,
+  ) async {
+    openThread(loaded: false);
+    repo.transport.emit(
+      ZoraEvent(
+        eventId: 'error',
+        type: 'error',
+        seq: 0,
+        createdAt: 1,
+        source: 'system',
+        scope: 'local',
+        payload: {'command_type': 'thread.messages', 'thread_id': 't'},
+      ),
+    );
+    repo.transport.commands.clear();
+    await mount(tester);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await mount(tester);
+    await tester.pump(const Duration(seconds: 10));
+    expect(repo.transport.commands, isEmpty);
+    final sync = find.text('重试同步');
+    await tester.tap(sync);
+    await tester.tap(sync);
+    expect(repo.transport.commands, ['messages:t:null']);
+    expect(repo.sent, isEmpty);
+  });
+
   testWidgets('retry uses its own user message and resists rapid double taps', (
     tester,
   ) async {
-    vm.start();
+    openThread();
     repo.turn('first\n  question');
     repo.emit('message.delta', {
       'message_id': 'a',
@@ -141,7 +180,7 @@ void main() {
   testWidgets(
     'failed direct image turn retains intent and ordered attachments',
     (tester) async {
-      vm.start();
+      openThread();
       repo.turn(
         'sky',
         metadata: {
@@ -161,8 +200,11 @@ void main() {
         'step_name': 'task_route',
         'reason': 'image_direct',
       });
-      repo.emit('run.failed', {'error': 'failed'});
+      repo.emit('run.failed', {'error': 'failed', 'retry_count': 2});
       await mount(tester);
+      await tester.pump(const Duration(seconds: 10));
+      expect(find.textContaining('自动重试'), findsNothing);
+      expect(repo.sent, isEmpty);
       await tester.tap(retry);
       expect(repo.sent.single, [
         {'type': 'text', 'text': 'sky', 'intent': 'image.generate'},
@@ -181,7 +223,7 @@ void main() {
   testWidgets('cancelled task retries its chosen skill but no tool decision', (
     tester,
   ) async {
-    vm.start();
+    openThread();
     const choice = {'mode': 'explicit', 'id': 'file-organizer'};
     repo.turn(
       'organize',
@@ -196,7 +238,7 @@ void main() {
   });
 
   testWidgets('retry waits for pending approvals to resolve', (tester) async {
-    vm.start();
+    openThread();
     repo.turn('question');
     repo.emit('approval.requested', {'approval_id': 'p'});
     repo.emit('run.completed');
@@ -210,7 +252,7 @@ void main() {
   testWidgets(
     'partial history and remote messages cannot retry a previous request',
     (tester) async {
-      vm.start();
+      openThread();
       repo.turn('remote', metadata: {'remote': true});
       repo.emit('run.completed');
       repo.turn(

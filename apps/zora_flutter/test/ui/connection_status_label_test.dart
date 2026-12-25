@@ -15,7 +15,7 @@ import 'package:zora_flutter/ui/widgets/top_header.dart';
 import '../support/fake_agent_transport.dart';
 
 void main() {
-  testWidgets('headers and settings track the same handshake and reconnect', (
+  testWidgets('headers and settings share manual retry and endpoint changes', (
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({});
@@ -58,7 +58,9 @@ void main() {
       expect(find.text('$phase · $host'), findsNWidgets(2));
     }
 
+    final retry = find.byTooltip('重新连接');
     expectStatus('已连接', 'first');
+    expect(retry, findsNothing);
     expect(fake.snapshotListens, 1);
     expect(fake.connectCalls, 1);
     fake.commands.clear();
@@ -75,12 +77,26 @@ void main() {
     expectStatus('连接中', 'second');
     expect(find.textContaining('已连接'), findsNothing);
     expect(fake.commands, isEmpty);
-    fake.transition(ConnectionPhase.reconnecting);
-    await tester.pump();
-    expectStatus('重连中', 'second');
+    expect(retry, findsNothing);
+    for (var i = 0; i < 3; i++) {
+      fake.transition(ConnectionPhase.disconnected);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 10));
+      expectStatus('未连接', 'second');
+      expect(retry, findsNWidgets(3));
+      expect(fake.connectCalls, 2 + i);
+      await tester.tap(retry.at(i));
+      await tester.tap(retry.at(i));
+      await tester.pump();
+      expect(fake.connectCalls, 3 + i);
+      expectStatus('连接中', 'second');
+      expect(retry, findsNothing);
+      expect(fake.commands, isEmpty);
+    }
     fake.transition(ConnectionPhase.connected);
     await tester.pump();
     expectStatus('已连接', 'second');
+    expect(retry, findsNothing);
     expect(fake.commands, ['threads', 'approvals', 'models']);
     fake.transition(ConnectionPhase.disconnected);
     await tester.pump();

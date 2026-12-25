@@ -14,9 +14,6 @@ class _TimelineModel extends RunViewModel {
   RunTimelineState state = const RunTimelineState();
 
   @override
-  void loadTimeline(String threadId) {}
-
-  @override
   RunTimelineState timelineFor(String runId) => state;
 
   void emit(String type, Map<String, dynamic> payload, {bool replay = false}) {

@@ -6,7 +6,7 @@ import 'models.dart';
 /// WebSocket lifecycle only. An open socket does not imply authorization
 /// or replay completion.
 enum ConnectionPhase {
-  /// No socket is open and no retry is scheduled.
+  /// No socket is open. The next connection requires an explicit request.
   disconnected,
 
   /// A new endpoint or explicit connection attempt is awaiting a handshake.
@@ -14,9 +14,6 @@ enum ConnectionPhase {
 
   /// The current endpoint completed the WebSocket handshake.
   connected,
-
-  /// The connection failed or closed and the transport is retrying.
-  reconnecting,
 }
 
 /// Atomic snapshot of the selected Runtime URL and its WebSocket phase.
@@ -85,16 +82,18 @@ abstract interface class AgentTransport {
   /// whether a connection to that endpoint succeeded.
   String get serverUrl;
 
-  /// Starts/replaces the connection, optionally normalizing [url]; omission
-  /// reuses [serverUrl]. Cancels prior reconnect work and invalidates callbacks
-  /// from replaced connections. Connection establishment is asynchronous;
-  /// observe [connectionStatus]. Failures can trigger reconnect, not automatic
-  /// command retransmission. Repeated calls replace the attempt. Calling after
-  /// [dispose] is invalid and the production client throws [StateError].
+  /// Starts one connection attempt. Supplying [url] selects a normalized
+  /// endpoint. Omitting it reuses [serverUrl]. An explicit call replaces any
+  /// existing socket or pending handshake and invalidates its callbacks.
+  ///
+  /// Observe [connectionChanges] for the asynchronous outcome. A failed
+  /// handshake or closed socket leaves the transport disconnected until the
+  /// next call. No commands are resent. Calling after [dispose] throws
+  /// [StateError] in the production implementation.
   void connect({String? url});
 
-  /// Permanently releases transport resources, cancels reconnect timers,
-  /// invalidates old callbacks, closes the socket and initiates stream closure.
+  /// Permanently invalidates callbacks, closes the socket and starts stream
+  /// closure.
   ///
   /// The root owner calls this after disposing consumers. Repeated production
   /// disposal is safe; use after disposal is invalid. This void method does

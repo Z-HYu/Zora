@@ -53,13 +53,6 @@ class _RunTimelineState extends State<RunTimeline> {
   void initState() {
     super.initState();
     widget.viewModel.addListener(_onVmChanged);
-    final threadId = widget.filterThreadId;
-    if (threadId != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        widget.viewModel.loadTimeline(threadId);
-      });
-    }
   }
 
   @override
@@ -75,10 +68,6 @@ class _RunTimelineState extends State<RunTimeline> {
       _wasTerminal = false;
       _processExpandedOverride = null;
       _animatedKeys.clear();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        widget.viewModel.loadTimeline(widget.filterThreadId!);
-      });
     }
   }
 
@@ -194,13 +183,16 @@ class _RunTimelineState extends State<RunTimeline> {
     final state = _state;
     final items = buildTimelineItems(state);
     final threadId = widget.filterThreadId;
+    final retry = threadId != null && widget.viewModel.canRetrySync(threadId);
     final older =
-        threadId != null && widget.viewModel.hasOlderMessages(threadId);
+        !retry &&
+        threadId != null &&
+        widget.viewModel.hasOlderMessages(threadId);
 
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 280),
       switchInCurve: Curves.easeOutCubic,
-      child: state.events.isEmpty
+      child: state.events.isEmpty && !retry
           ? _EmptyConnecting(key: const ValueKey('empty'))
           : KeyedSubtree(
               key: const ValueKey('list'),
@@ -223,8 +215,17 @@ class _RunTimelineState extends State<RunTimeline> {
                       parent: AlwaysScrollableScrollPhysics(),
                     ),
                     padding: const EdgeInsets.fromLTRB(24, 16, 24, 28),
-                    itemCount: items.length + (older ? 1 : 0),
+                    itemCount: items.length + (older || retry ? 1 : 0),
                     itemBuilder: (context, index) {
+                      if (retry && index == items.length) {
+                        return Center(
+                          child: TextButton(
+                            onPressed: () =>
+                                widget.viewModel.retrySync(threadId),
+                            child: const Text('重试同步'),
+                          ),
+                        );
+                      }
                       if (older && index == 0) {
                         return Center(
                           child: TextButton(

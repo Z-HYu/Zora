@@ -5,10 +5,10 @@ import 'app_providers.dart';
 
 part 'connection_provider.g.dart';
 
-/// Shares the latest endpoint and phase across routes without opening a socket.
+/// Shares the latest endpoint and connection phase across all routes.
 ///
-/// The transport owns retries and handshakes. This read-only projection owns
-/// only its listener and does not consume Runtime events or refresh models.
+/// Listening never starts an attempt. The application owns the transport
+/// and the initial connection. This notifier only disposes its listener.
 @Riverpod(keepAlive: true)
 class ConnectionNotifier extends _$ConnectionNotifier {
   @override
@@ -20,5 +20,13 @@ class ConnectionNotifier extends _$ConnectionNotifier {
     });
     ref.onDispose(subscription.cancel);
     return transport.connection;
+  }
+
+  /// Requests one user-initiated attempt at the selected endpoint. Check the
+  /// live phase because a second tap may precede the next stream notification.
+  void reconnect() {
+    final transport = ref.read(agentTransportProvider);
+    if (transport.connection.phase != ConnectionPhase.disconnected) return;
+    transport.connect();
   }
 }

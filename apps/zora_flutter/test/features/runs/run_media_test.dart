@@ -27,6 +27,9 @@ class _RunModel extends RunViewModel {
   String? currentRun;
 
   @override
+  bool get canSend => true;
+
+  @override
   String? get selectedThreadId => currentRun;
   RunTimelineState timeline = const RunTimelineState();
 
@@ -38,9 +41,6 @@ class _RunModel extends RunViewModel {
   }) {
     sent = input;
   }
-
-  @override
-  void loadTimeline(String threadId) {}
 
   @override
   RunTimelineState timelineFor(String runId) => timeline;

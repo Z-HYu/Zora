@@ -1,7 +1,7 @@
 /// Agent Runtime 传输层（Flutter ↔ Bun WebSocket）。
 ///
 /// # 本文件包含
-/// - [AgentClient] 单例：连接、重连、`sendCommand`、领域快捷方法
+/// - [AgentClient] handles explicit connections and command dispatch.
 /// - 解析下行 JSON → [ZoraEvent]，广播到 [events]
 /// - re-export：[models]、[event_reducer]（方便一处 import）
 ///
@@ -82,7 +82,6 @@ class AgentClient implements AgentTransport {
       _socket != null && _socket!.readyState == WebSocket.open;
 
   bool _disposed = false;
-  Timer? _reconnectTimer;
   int _generation = 0;
   String _serverUrl = AgentEndpoint.defaultUrl();
   String _actorId = 'user_local';
@@ -92,18 +91,12 @@ class AgentClient implements AgentTransport {
   List<int>? _ecdhSeed;
   List<int>? _nodeEcdhPublicKey;
 
-  /// Tests disable this so a failed handshake does not leak a pending Timer.
-  @visibleForTesting
-  static bool autoReconnect = true;
-
   @override
   String get serverUrl => _serverUrl;
 
   @visibleForTesting
   void debugReset() {
     _generation++;
-    _reconnectTimer?.cancel();
-    _reconnectTimer = null;
     _socket?.close();
     _socket = null;
     _serverUrl = AgentEndpoint.defaultUrl();
@@ -159,7 +152,6 @@ class AgentClient implements AgentTransport {
       _serverUrl = AgentEndpoint.normalize(url);
     }
     _generation++;
-    _reconnectTimer?.cancel();
     final previous = _socket;
     _socket = null;
     _publishConnection(
@@ -167,13 +159,10 @@ class AgentClient implements AgentTransport {
       status: previous == null ? null : false,
     );
     previous?.close();
-    _connect(_generation);
+    unawaited(_connect(_generation));
   }
 
   Future<void> _connect(int generation) async {
-    if (generation != _generation) return;
-    if (isConnected) return;
-
     final url = _serverUrl;
     try {
       if (kDebugMode) {
@@ -203,14 +192,14 @@ class AgentClient implements AgentTransport {
           if (kDebugMode) {
             print('WebSocket Error: $err');
           }
-          _handleDisconnect(generation);
+          _handleDisconnect();
         },
         onDone: () {
           if (generation != _generation) return;
           if (kDebugMode) {
             print('WebSocket connection closed.');
           }
-          _handleDisconnect(generation);
+          _handleDisconnect();
         },
       );
       helloDevice();
@@ -219,7 +208,7 @@ class AgentClient implements AgentTransport {
       if (kDebugMode) {
         print('Failed to connect to agent: $e');
       }
-      _handleDisconnect(generation);
+      _handleDisconnect();
     }
   }
 
@@ -235,26 +224,11 @@ class AgentClient implements AgentTransport {
     }
   }
 
-  void _handleDisconnect([int? generation]) {
-    if (generation != null && generation != _generation) return;
+  void _handleDisconnect() {
+    // Ignore a trailing onDone after onError for the same socket.
+    _generation++;
     _socket = null;
-    _publishConnection(
-      autoReconnect
-          ? ConnectionPhase.reconnecting
-          : ConnectionPhase.disconnected,
-      status: false,
-    );
-
-    _reconnectTimer?.cancel();
-    if (!autoReconnect) return;
-    final gen = generation ?? _generation;
-    _reconnectTimer = Timer(const Duration(seconds: 3), () {
-      if (gen != _generation) return;
-      if (kDebugMode) {
-        print('Attempting to reconnect...');
-      }
-      _connect(gen);
-    });
+    _publishConnection(ConnectionPhase.disconnected, status: false);
   }
 
   /// Serializes and attempts to write a command envelope.
@@ -764,8 +738,6 @@ class AgentClient implements AgentTransport {
     if (_disposed) return;
     _disposed = true;
     ++_generation;
-    _reconnectTimer?.cancel();
-    _reconnectTimer = null;
     final socket = _socket;
     _socket = null;
     socket?.close();

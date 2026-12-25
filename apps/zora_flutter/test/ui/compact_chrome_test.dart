@@ -17,13 +17,11 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
-    AgentClient.autoReconnect = false;
     AgentClient().debugReset();
   });
 
   tearDown(() {
     AgentClient().debugReset();
-    AgentClient.autoReconnect = true;
   });
 
   Future<void> pumpShell(
@@ -126,6 +124,7 @@ void main() {
       final transport = FakeAgentTransport();
       addTearDown(transport.dispose);
       await pumpShell(tester, const Size(390, 844), transport: transport);
+      transport.connect();
       transport.emit(
         ZoraEvent(
           eventId: 'list',
