@@ -246,11 +246,10 @@ void main() {
       expect(s.vm.canRetrySync('t'), isFalse);
       expect(s.thread.runs, isEmpty);
       expect(s.snapshot, same(failed));
-      expect(s.thread.timeline.messages.values, ['hello']);
-      expect(s.thread.timeline.events.map((e) => e.type), [
-        'message.completed',
-        'run.failed',
-      ]);
+      expect(s.thread.timeline.messages, isEmpty);
+      expect(s.thread.timeline.events, isEmpty);
+      expect(s.thread.timeline.pendingTurn?.turn?.text, 'hello');
+      expect(s.thread.timeline.pendingTurn?.failed, isTrue);
       expect(s.transport.commands.where((c) => c.startsWith('create:')), [
         'create:hello',
       ]);

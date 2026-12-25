@@ -61,7 +61,22 @@ class FakeAgentTransport implements AgentTransport {
   int disposeCalls = 0;
   final commands = <String>[];
   ZoraEvent? firstEvent;
-  FutureOr<bool> createRunResult = true;
+  final commandIds = <String, String?>{};
+  FutureOr<bool> dispatchResult = true;
+  FutureOr<bool>? createRunResult;
+
+  Future<bool> _dispatch(
+    String type,
+    String? commandId,
+    String description,
+  ) async {
+    commandIds[type] = commandId;
+    commands.add(description);
+    return type == 'run.create'
+        ? createRunResult ?? dispatchResult
+        : dispatchResult;
+  }
+
   Map<String, Object?>? lastCreate;
   Map<String, Object?>? lastKillSwitch;
   Map<String, Object?>? lastAuditExport;
@@ -124,13 +139,20 @@ class FakeAgentTransport implements AgentTransport {
   }
 
   @override
-  void createThread(String threadId, {String? title}) =>
-      commands.add('thread.create:$threadId:$title');
+  Future<bool> createThread(
+    String threadId, {
+    String? title,
+    String? commandId,
+  }) => _dispatch('thread.create', commandId, 'thread.create:$threadId:$title');
   @override
-  void renameThread(String threadId, String title) =>
-      commands.add('thread.rename:$threadId:$title');
+  Future<bool> renameThread(
+    String threadId,
+    String title, {
+    String? commandId,
+  }) => _dispatch('thread.rename', commandId, 'thread.rename:$threadId:$title');
   @override
-  void deleteThread(String threadId) => commands.add('delete:$threadId');
+  Future<bool> deleteThread(String threadId, {String? commandId}) =>
+      _dispatch('thread.delete', commandId, 'delete:$threadId');
   String? lastMessagesCommandId;
   final messageCommandIds = <String, String?>{};
 
@@ -147,8 +169,14 @@ class FakeAgentTransport implements AgentTransport {
 
   @override
   void fetchRuns(String threadId) => commands.add('runs:$threadId');
+  String? get lastApprovalsCommandId => commandIds['approval.list'];
+
   @override
-  void fetchPendingApprovals() => commands.add('approvals');
+  void fetchPendingApprovals({String? commandId}) {
+    commandIds['approval.list'] = commandId;
+    commands.add('approvals');
+  }
+
   String? lastReplayCommandId;
   @override
   void replayRun(
@@ -162,29 +190,32 @@ class FakeAgentTransport implements AgentTransport {
   }
 
   @override
-  void cancelRun(String runId) => commands.add('cancel:$runId');
+  Future<bool> cancelRun(String runId, {String? commandId}) =>
+      _dispatch('run.cancel', commandId, 'cancel:$runId');
   @override
   void fetchModels() => commands.add('models');
   @override
   void fetchSecurityStatus() => commands.add('security');
   @override
-  void pauseRun(String runId) => commands.add('pause:$runId');
+  Future<bool> pauseRun(String runId, {String? commandId}) =>
+      _dispatch('run.pause', commandId, 'pause:$runId');
   @override
-  void resumeRun(String runId) => commands.add('resume:$runId');
+  Future<bool> resumeRun(String runId, {String? commandId}) =>
+      _dispatch('run.resume', commandId, 'resume:$runId');
   @override
-  void setRunModel(String runId, String modelId) =>
-      commands.add('model:$runId:$modelId');
+  Future<bool> setRunModel(String runId, String modelId, {String? commandId}) =>
+      _dispatch('run.model.set', commandId, 'model:$runId:$modelId');
   @override
   Future<bool> createRun(
     String prompt, {
     required String runId,
     required String threadId,
+    String? commandId,
     List<Map<String, dynamic>>? input,
     String? modelId,
     Map<String, dynamic>? skillSelection,
     String privacyMode = 'allow_cloud',
-  }) async {
-    commands.add('create:$prompt');
+  }) {
     lastCreate = {
       'prompt': prompt,
       'runId': runId,
@@ -194,16 +225,21 @@ class FakeAgentTransport implements AgentTransport {
       'skillSelection': skillSelection,
       'privacyMode': privacyMode,
     };
-    return createRunResult;
+    return _dispatch('run.create', commandId, 'create:$prompt');
   }
 
   @override
-  void resolveApproval(
+  Future<bool> resolveApproval(
     String approvalId,
     String decision, {
     required String runId,
     required String toolCallId,
-  }) => commands.add('approval:$runId:$toolCallId:$approvalId:$decision');
+    String? commandId,
+  }) => _dispatch(
+    'approval.resolve',
+    commandId,
+    'approval:$runId:$toolCallId:$approvalId:$decision',
+  );
   @override
   void revealArtifact(String path) => commands.add('reveal:$path');
 

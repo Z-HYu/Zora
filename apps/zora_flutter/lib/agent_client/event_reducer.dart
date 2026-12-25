@@ -4,6 +4,7 @@ library;
 import 'dart:collection';
 
 import 'models.dart';
+import 'run_operation.dart';
 
 /// Immutable presentation state for a run or an ordered thread timeline.
 class RunTimelineState {
@@ -25,7 +26,15 @@ class RunTimelineState {
 
   /// Latest known run status (`running`, `paused`, `waiting_for_approval`, `completed`, `failed`, `cancelled`).
   final String? runStatus;
-  final bool isTerminal;
+
+  /// The local echo is separate from Runtime messages and replay cursors.
+  final RunOperation? pendingTurn;
+
+  bool get isTerminal =>
+      pendingTurn?.busy != true &&
+      (runStatus == null
+          ? activeRunId == null && events.isNotEmpty
+          : RunStatus.parse(runStatus).isTerminal);
   final Set<String> seenEventIds;
 
   const RunTimelineState({
@@ -37,7 +46,7 @@ class RunTimelineState {
     this.toolArgs = const {},
     this.pendingApprovals = const {},
     this.runStatus,
-    this.isTerminal = false,
+    this.pendingTurn,
     this.seenEventIds = const {},
   });
 
@@ -48,7 +57,7 @@ class RunTimelineState {
     Map<String, String>? toolArgs,
     Map<String, ZoraEvent>? pendingApprovals,
     String? runStatus,
-    bool? isTerminal,
+    RunOperation? pendingTurn,
     Set<String>? seenEventIds,
   }) {
     return RunTimelineState(
@@ -60,7 +69,7 @@ class RunTimelineState {
       toolArgs: toolArgs ?? this.toolArgs,
       pendingApprovals: pendingApprovals ?? this.pendingApprovals,
       runStatus: runStatus ?? this.runStatus,
-      isTerminal: isTerminal ?? this.isTerminal,
+      pendingTurn: pendingTurn ?? this.pendingTurn,
       seenEventIds: seenEventIds ?? this.seenEventIds,
     );
   }
@@ -119,7 +128,6 @@ class EventReducer {
     final toolArgs = Map<String, String>.from(current.toolArgs);
     final pending = Map<String, ZoraEvent>.from(current.pendingApprovals);
     var runStatus = current.runStatus;
-    var isTerminal = current.isTerminal;
 
     // JSON payload is often Map (not always Map<String, dynamic>); use loose check.
     final rawPayload = event.payload;
@@ -172,36 +180,25 @@ class EventReducer {
         final status = payload['status']?.toString();
         if (status != null && status.isNotEmpty) {
           runStatus = status;
-          if (status == 'completed' ||
-              status == 'failed' ||
-              status == 'cancelled') {
-            isTerminal = true;
-          } else if (status == 'running') {
-            isTerminal = false;
-          }
         }
       }
     }
 
     // Each new run has its own sequence, starting at one.
     if (event.type == 'run.started' || event.type == 'run.resumed') {
-      isTerminal = false;
       runStatus = 'running';
     } else if (event.type == 'run.paused') {
       runStatus = 'paused';
     } else if (event.type == 'run.completed') {
-      isTerminal = true;
       runStatus = 'completed';
     } else if (event.type == 'run.failed') {
-      isTerminal = true;
       runStatus = 'failed';
     } else if (event.type == 'run.cancelled') {
-      isTerminal = true;
       runStatus = 'cancelled';
     }
 
     return RunTimelineState(
-      activeRunId: isTerminal ? null : event.runId,
+      activeRunId: RunStatus.parse(runStatus).isTerminal ? null : event.runId,
       displayRunId: event.runId,
       events: UnmodifiableListView(events),
       messages: UnmodifiableMapView(messages),
@@ -209,7 +206,6 @@ class EventReducer {
       toolArgs: UnmodifiableMapView(toolArgs),
       pendingApprovals: UnmodifiableMapView(pending),
       runStatus: runStatus,
-      isTerminal: isTerminal,
       seenEventIds: UnmodifiableSetView(seen),
     );
   }

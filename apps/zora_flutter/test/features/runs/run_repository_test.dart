@@ -24,6 +24,52 @@ void main() {
     expect(repository.runScope, isNot(changed));
   });
 
+  test(
+    'mutations preserve IDs and return the transport dispatch outcome',
+    () async {
+      final transport = FakeAgentTransport()..dispatchResult = false;
+      addTearDown(transport.dispose);
+      final repository = RunRepository(client: transport);
+      repository.fetchPendingApprovals(commandId: 'list');
+      final results = await Future.wait([
+        repository.createThread('t', commandId: 'new'),
+        repository.renameThread('t', 'topic', commandId: 'rename'),
+        repository.deleteThread('t', commandId: 'delete'),
+        repository.createRun(
+          'prompt',
+          threadId: 't',
+          runId: 'r',
+          commandId: 'start',
+        ),
+        repository.cancelRun('r', commandId: 'cancel'),
+        repository.pauseRun('r', commandId: 'pause'),
+        repository.resumeRun('r', commandId: 'resume'),
+        repository.setRunModel('r', 'm', commandId: 'change'),
+        repository.resolveApproval(
+          'a',
+          'denied',
+          runId: 'r',
+          toolCallId: 'tool',
+          commandId: 'deny',
+        ),
+      ]);
+      expect(results, everyElement(isFalse));
+      expect(transport.commandIds, {
+        'approval.list': 'list',
+        'thread.create': 'new',
+        'thread.rename': 'rename',
+        'thread.delete': 'delete',
+        'run.create': 'start',
+        'run.cancel': 'cancel',
+        'run.pause': 'pause',
+        'run.resume': 'resume',
+        'run.model.set': 'change',
+        'approval.resolve': 'deny',
+      });
+      expect(transport.commands, hasLength(10));
+    },
+  );
+
   test('run events carry the same thread position through replay and serialization', () async {
     final transport = FakeAgentTransport();
     addTearDown(transport.dispose);

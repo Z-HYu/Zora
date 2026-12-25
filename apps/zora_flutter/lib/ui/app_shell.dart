@@ -9,8 +9,7 @@
 ///
 /// # 状态更新
 /// - 本地 UI 标志（settings/skills）用 [setState]，右栏由 [RightSidebarController] 管理
-/// - RunViewModel 数据用 [ListenableBuilder] 订阅，**禁止**在 listener 里
-///   对整页 setState（会导致持续 rebuild，点不中 header 按钮）
+/// - Leaf consumers watch their own slices. The shell listens for effects only.
 ///
 /// 总览见 `lib/README.md`。
 library;
@@ -23,6 +22,7 @@ import '../features/approvals/approvals_sheet.dart';
 import '../features/runs/run_page.dart';
 import '../features/runs/run_providers.dart';
 import '../features/runs/run_view_model.dart';
+import '../features/runs/workspace_providers.dart';
 import '../features/runs/widgets/run_composer.dart';
 import '../features/runs/widgets/thread_list_sidebar.dart';
 import '../features/runs/widgets/session_debug_sheet.dart';
@@ -33,6 +33,7 @@ import '../features/skills/skills_page.dart';
 import '../features/translation/translation_page.dart';
 import 'compact_chrome.dart';
 import 'shell_layout.dart';
+import 'widgets/app_toast.dart';
 import 'widgets/left_navigation_rail.dart';
 import 'widgets/right_sidebar.dart';
 import 'widgets/top_header.dart';
@@ -50,7 +51,6 @@ class ZoraAppShell extends ConsumerStatefulWidget {
 class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
   late final RunViewModel _runVm;
   final _composerKey = GlobalKey<RunComposerState>();
-  String? _lastKnownSelectedThreadId;
 
   bool _isSettingsOpen = false;
   bool _isSkillsOpen = false;
@@ -64,9 +64,24 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
   void initState() {
     super.initState();
     _runVm = ref.read(runBindingProvider).viewModel;
-    _runVm.addListener(_onRunChanged);
-    // Seed the sidebar cursor and selection from events reduced before mount.
-    _onRunChanged();
+    // Establish the baseline even for events delivered before the shell mounted.
+    ref.listenManual(
+      runProjectionProvider.select((s) {
+        final id = s.selectedThreadId;
+        return (s.scope, id, id == null ? null : s.timelineFor(id));
+      }),
+      (previous, next) {
+        final (scope, id, timeline) = next;
+        if (previous?.$1 != scope) _sidebar.observeThread(null, null);
+        _sidebar.observeThread(id, timeline);
+        if (id != null &&
+            previous?.$2 != id &&
+            (_isSettingsOpen || _isSkillsOpen)) {
+          _goHome();
+        }
+      },
+      fireImmediately: true,
+    );
   }
 
   @override
@@ -77,30 +92,8 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
     }
   }
 
-  void _onRunChanged() {
-    final selected = _runVm.selectedThreadId;
-    _sidebar.observeThread(
-      selected,
-      selected == null ? null : _runVm.timelineFor(selected),
-    );
-    if (selected == null || selected == _lastKnownSelectedThreadId) return;
-    _lastKnownSelectedThreadId = selected;
-    if (!_isSettingsOpen && !_isSkillsOpen) return;
-    // Close settings/skills when a thread is selected.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (_isSettingsOpen || _isSkillsOpen) {
-        setState(() {
-          _isSettingsOpen = false;
-          _isSkillsOpen = false;
-        });
-      }
-    });
-  }
-
   @override
   void dispose() {
-    _runVm.removeListener(_onRunChanged);
     _sidebar.dispose();
     super.dispose();
   }
@@ -153,9 +146,12 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
   }
 
   void _useSkill(SkillChoice choice) {
+    final target = (_runVm.scope, _runVm.selectedThreadId);
     _goHome();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _composerKey.currentState?.useSkill(choice);
+      if (mounted && target == (_runVm.scope, _runVm.selectedThreadId)) {
+        _composerKey.currentState?.useSkill(choice);
+      }
     });
   }
 
@@ -170,11 +166,7 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
   void _showApprovalsSheet() {
     showApprovalsSheet(
       context: context,
-      listenable: _runVm,
-      approvalsOf: () => _runVm.approvals,
-      onResolve: (id, decision) {
-        _runVm.resolveApproval(id, decision);
-      },
+      onResolve: _runVm.resolveApproval,
       onOpenThread: (threadId) {
         setState(() {
           _isSettingsOpen = false;
@@ -205,10 +197,29 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
   }
 
   @override
-  Widget build(BuildContext context) => RightSidebar(
-    controller: _sidebar,
-    child: Builder(builder: _buildChrome),
-  );
+  Widget build(BuildContext context) {
+    ref.listen(runProjectionProvider.select((s) => s.operations), (
+      previous,
+      next,
+    ) {
+      for (final op in next.values) {
+        final message = op.message;
+        if (message != null &&
+            op.commandType != 'run.create' &&
+            previous?[op.commandId]?.message != message) {
+          if (op.failed) {
+            AppToast.error(context, message);
+          } else {
+            AppToast.info(context, message);
+          }
+        }
+      }
+    });
+    return RightSidebar(
+      controller: _sidebar,
+      child: Builder(builder: _buildChrome),
+    );
+  }
 
   Widget _buildChrome(BuildContext context) {
     final theme = ShadTheme.of(context);
@@ -234,12 +245,10 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
       backgroundColor: bgColor,
       body: Column(
         children: [
-          // Header listens to VM for approval count only — not shell setState.
-          ListenableBuilder(
-            listenable: _runVm,
-            builder: (context, _) {
+          Consumer(
+            builder: (context, ref, _) {
               return TopHeader(
-                approvalsCount: _runVm.approvals.length,
+                approvalsCount: ref.watch(approvalCountProvider),
                 isRightSidebarOpen: showInspector,
                 onToggleRightSidebar: _toggleInspector,
                 onApprovalsTap: _showApprovalsSheet,
@@ -263,44 +272,37 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
                   onSettingsTap: _showSettingsDialog,
                 ),
                 Expanded(
-                  // Body rebuilds when runs/selection change without touching header setState path.
-                  child: ListenableBuilder(
-                    listenable: _runVm,
-                    builder: (context, _) {
-                      return Row(
-                        children: [
-                          if (showRunList) const SizedBox(width: 8),
-                          if (showRunList) _buildLeftSidebarCard(theme),
-                          Expanded(
-                            child: Stack(
+                  child: Row(
+                    children: [
+                      if (showRunList) const SizedBox(width: 8),
+                      if (showRunList) _buildLeftSidebarCard(),
+                      Expanded(
+                        child: Stack(
+                          children: [
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Row(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    Expanded(
-                                      child: Padding(
-                                        padding: const EdgeInsets.fromLTRB(
-                                          8,
-                                          2,
-                                          8,
-                                          8,
-                                        ),
-                                        child: _buildCentralCard(theme),
-                                      ),
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      8,
+                                      2,
+                                      8,
+                                      8,
                                     ),
-                                    if (showInspector)
-                                      _buildRightSidebarCard(theme),
-                                  ],
+                                    child: _buildCentralCard(theme),
+                                  ),
                                 ),
-                                if (!showInspector)
-                                  _buildFloatingToggleHandle(theme),
+                                if (showInspector)
+                                  _buildRightSidebarCard(theme),
                               ],
                             ),
-                          ),
-                        ],
-                      );
-                    },
+                            if (!showInspector)
+                              _buildFloatingToggleHandle(theme),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -311,15 +313,11 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
     );
   }
 
-  Widget _buildLeftSidebarCard(ShadThemeData theme) {
-    final threadsList = _runVm.threads;
-
+  Widget _buildLeftSidebarCard() {
     // Seamlessly blends into the outer canvas background like the Stitch design.
     return SizedBox(
       width: 208,
       child: ThreadListSidebar(
-        threads: threadsList,
-        selectedThreadId: _runVm.selectedThreadId,
         isSettingsOpen: _isSettingsOpen,
         isSkillsOpen: _isSkillsOpen,
         onThreadSelected: (threadId) {
@@ -369,27 +367,41 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
   );
 
   Widget _buildRightSidebarCard(ShadThemeData theme) {
-    final selectedId = _runVm.selectedThreadId;
     return Padding(
       padding: const EdgeInsets.fromLTRB(0, 2, 8, 8),
       child: SizedBox(
         width: 256,
         child: _workspaceCard(
           theme,
-          RightSidebarHost(
-            preferredPanel: _isSkillsOpen ? SidebarPanel.media : null,
-            selectedThreadId: selectedId,
-            timelineState: selectedId != null
-                ? _runVm.timelineFor(selectedId)
-                : null,
-            onReveal: _runVm.revealArtifact,
-            onAttach: _isSkillsOpen || _isSettingsOpen
-                ? null
-                : (files) {
-                    if (selectedId == _runVm.selectedThreadId) {
-                      _composerKey.currentState?.addFiles(files);
-                    }
-                  },
+          Consumer(
+            builder: (context, ref, _) {
+              final (scope, selectedId) = ref.watch(
+                runProjectionProvider.select(
+                  (s) => (s.scope, s.selectedThreadId),
+                ),
+              );
+              return RightSidebarHost(
+                preferredPanel: _isSkillsOpen ? SidebarPanel.media : null,
+                selectedThreadId: selectedId,
+                timelineState: selectedId != null
+                    ? ref.watch(
+                        threadTimelineProvider((
+                          scope: scope,
+                          threadId: selectedId,
+                        )),
+                      )
+                    : null,
+                onReveal: _runVm.revealArtifact,
+                onAttach: _isSkillsOpen || _isSettingsOpen
+                    ? null
+                    : (files) {
+                        if (scope == _runVm.scope &&
+                            selectedId == _runVm.selectedThreadId) {
+                          _composerKey.currentState?.addFiles(files);
+                        }
+                      },
+              );
+            },
           ),
         ),
       ),

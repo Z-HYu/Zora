@@ -6,7 +6,7 @@
 - **建议落盘路径**：`docs/state-management-refactor.md`
 - **范围**：Flutter 客户端应用级状态（Runs / Timeline / Models / Settings / Devices / Skills / Theme / Workspace）及 Bun Runtime 事件同步契约。
 - **来源**：用户提供的《Zora 当前状态管理方案分析》（基于 761a514），v1.0 已在云端更新到 c4e68f1，v2.0 在同一固定源码基线重新核对迁移路径。两提交之间的改动为 Skill 格式标准化，未改变本 RFC 所分析的状态管理路径。
-- **验证口径**：R0 已落地根容器、DI、注解生成、lint 和旧 ViewModel 单写者桥接。R1.1 已迁移主题，R1.2 已统一连接状态展示，R1.3 已落地 Runtime 持久化序号约束、能力协商与 Replay V2 契约。R2 已在 Flutter 接入单一 Runs 投影与同步协调器，见 §9。R3–R6 仍为方案设计，性能指标尚未实测。
+- **验证口径**：R0 已落地根容器、DI、注解生成、lint 和旧 ViewModel 单写者桥接。R1.1 已迁移主题，R1.2 已统一连接状态展示，R1.3 已落地 Runtime 持久化序号约束、能力协商与 Replay V2 契约。R2 已在 Flutter 接入单一 Runs 投影与同步协调器。R3 已接入写命令回执、独立的发送状态和工作区组件订阅，见 §9。R4–R6 仍为方案设计，性能指标尚未实测。
 
 ## 1. 结论与决策
 
@@ -517,7 +517,16 @@ Flutter 用 `selectedThreadId` 选择会话并拉取历史。每次发送创建�
 - 同源重连从已知活跃 Run 的第一个缺失序号补齐，即使没有后续实时事件。每个 Run 同时最多一页回放。只有命令、范围、分页水位和本地连续前缀均通过校验才确认该页。历史页与回放页分别关联请求，单页超时 30 秒。单 Run 最多暂存 1,000 条乱序事件。发生冲突、溢出或读取失败后保留已归约前缀，等待用户重试同步，禁止重发输入。
 - [协调器测试](../apps/zora_flutter/test/features/runs/run_event_coordinator_test.dart)、[投影测试](../apps/zora_flutter/test/features/runs/run_projection_provider_test.dart) 和 [本地 WebSocket 断线测试](../apps/zora_flutter/test/features/runs/run_reconnect_test.dart) 覆盖乱序、空回放、离线终态、迟到回执、切换作用域、读者释放与请求超时。WebSocket 测试使用模拟服务端。
 - 本次 Flutter 全量回归通过 257 项，代码生成成功。`dart analyze` 无错误或警告，保留 105 条 info。尚未验证真实 Bun 双端联调、各平台原生构建和 profile 性能。
-- 后续按 R3 迁移命令回执、乐观状态及页面订阅。R4 仍需解决历史复制、帧级发布和完成会话缓存预算。本阶段的乱序上限仅约束缺口等待队列。
+- 本阶段的乱序上限仅约束缺口等待队列。历史复制、帧级发布和完成会话缓存预算留给 R4。
+
+### R3 命令确认与工作区订阅（2026-12-25）
+
+- [RunCommands](../apps/zora_flutter/lib/features/runs/state/run_commands.dart) 在发出写命令前分配唯一 ID。[RunOperationTracker](../apps/zora_flutter/lib/features/runs/state/run_operation_tracker.dart) 跟踪本地派发、等待回执、受理、确认、拒绝和结果未知。配对创建保留签名内外一致的 ID。[命令回执协议](event-protocol.md#71-命令回执与状态确认) 允许业务事件先到。超过 30 秒未确认、断线或收到 `COMMAND_OUTCOME_UNKNOWN` 时只做读取校准。只有用户再次操作才会创建新的写请求。
+- 发送中的用户消息独立于 Runtime 事件和历史正文。确认前后按本轮 `run_id` 保持气泡标识稳定。发送失败保留上一轮的真实状态，用户可在失败提示旁重试。启动后立即停止导致用户正文事件缺失时，客户端重新读取已保存的消息。重连发现其他设备已完成新一轮时也会读取最新历史。
+- 会话摘要按 `latest_run_seq` 和 `latest_event_seq` 比较版本。暂停、恢复、切换模型等命令记录发出时已知的事件序号，旧回放不能确认新请求。审批面板和时间线按同一个审批 ID 禁止重复提交，已解决或过期的审批不会被旧列表恢复。
+- [工作区选择器](../apps/zora_flutter/lib/features/runs/workspace_providers.dart) 和按会话读取的时间线驱动桌面与紧凑布局。Shell 借用根容器的命令适配器。会话选择、草稿模型和数据源代次在同一投影中，选择文件、粘贴或校验技能的异步结果须匹配原会话与代次。
+- [命令测试](../apps/zora_flutter/test/features/runs/pending_run_operations_test.dart) 和 [布局测试](../apps/zora_flutter/test/ui/workspace_rebuild_test.dart) 覆盖命令乱序、连续相同输入、双击重试、审批、断线和后台输出。安装 Bun 及 Runtime 依赖后，在 `apps/zora_flutter` 运行 `flutter test --no-pub tool/run_commands_smoke_test.dart`，可用独立的本地 Runtime 和模拟模型验证两轮发送、拒绝与删除。该测试使用临时用户目录和回环端口，独立于 Flutter 常规套件。
+- R3 保留 `RunViewModel` 兼容接口和现有传输层的布尔派发结果。客户端在命令层区分派发和执行。运行中消息的增量计算、缓存回收、实机性能测试与其他领域迁移仍按 R4–R6 计划推进。
 
 ## 10. 测试与验收
 

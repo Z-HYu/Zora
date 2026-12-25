@@ -10,6 +10,7 @@ import '../../agent_client/event_reducer.dart';
 import 'run_repository.dart';
 import 'state/run_projection.dart';
 import 'state/runs_snapshot.dart';
+import 'state/workspace_models.dart';
 import 'widgets/timeline_builder.dart';
 
 /// Reads the same immutable projection as Riverpod consumers and forwards
@@ -32,16 +33,20 @@ class RunViewModel extends ChangeNotifier {
 
   List<Map<String, dynamic>> get threads => _workspace.threads;
   List<Map<String, dynamic>> get approvals => _workspace.approvals;
-  List<Map<String, dynamic>> get models => List.unmodifiable(
-    _models.where((m) => (m['purpose']?.toString() ?? 'chat') == 'chat'),
-  );
+  List<Map<String, dynamic>> get models =>
+      List.unmodifiable(_models.where((m) => ModelConfig(m).purpose == 'chat'));
   List<Map<String, dynamic>> get imageModels => List.unmodifiable(
-    _models.where((m) => m['purpose']?.toString() == 'image_generation'),
+    _models.where((m) => ModelConfig(m).purpose == 'image_generation'),
   );
   bool get hasActiveImageModel =>
-      imageModels.any((m) => m['isActive'] == 1 || m['isActive'] == true);
+      imageModels.any((m) => ModelConfig(m).isActive);
   bool get supportsSkillSelection => _repository.supportsSkillSelection;
   String? get selectedThreadId => _snapshot.selectedThreadId;
+  int get scope => _snapshot.scope;
+
+  /// Only a confirmed execution may receive pause, model or stop commands.
+  String? get confirmedActiveRunId =>
+      RunSummary(_thread(selectedThreadId)).activeRunId;
 
   Map<String, dynamic>? _thread(String? id) =>
       threads.where((row) => row['id'] == id).firstOrNull;
@@ -49,8 +54,8 @@ class RunViewModel extends ChangeNotifier {
   String? get activeRunId {
     final id = selectedThreadId;
     if (id == null) return null;
-    return timelineFor(id).activeRunId ??
-        _thread(id)?['active_run_id'] as String?;
+    final turn = timelineFor(id).pendingTurn;
+    return turn != null && turn.busy ? turn.runId : confirmedActiveRunId;
   }
 
   bool get canSend => _snapshot.canSend && _repository.isConnected;
@@ -86,26 +91,26 @@ class RunViewModel extends ChangeNotifier {
       _projection.loadOlderMessages(threadId);
 
   /// Retain the local timeline until the Runtime confirms deletion.
-  void deleteThread(String threadId) => _repository.deleteThread(threadId);
+  void deleteThread(String threadId) => _projection.deleteThread(threadId);
 
   void renameThread(String threadId, String title) {
     if (title.trim().isNotEmpty) {
-      _repository.renameThread(threadId, title.trim());
+      _projection.renameThread(threadId, title.trim());
     }
   }
 
-  void cancelRun(String runId) => _repository.cancelRun(runId);
+  void cancelRun(String runId) => _projection.controlRun('run.cancel', runId);
 
   void pauseRun(String runId) {
-    _repository.pauseRun(runId);
+    _projection.controlRun('run.pause', runId);
   }
 
   void resumeRun(String runId) {
-    _repository.resumeRun(runId);
+    _projection.controlRun('run.resume', runId);
   }
 
   void setRunModel(String runId, String modelId) {
-    _repository.setRunModel(runId, modelId);
+    _projection.controlRun('run.model.set', runId, modelId: modelId);
   }
 
   void revealArtifact(String path) {
@@ -117,18 +122,16 @@ class RunViewModel extends ChangeNotifier {
         models.any((model) => model['id'] == _draftModelId)) {
       return _draftModelId;
     }
-    final pinned = _thread(selectedThreadId)?['model_id'] as String?;
+    final pinned = RunSummary(_thread(selectedThreadId)).modelId;
     if (pinned != null && pinned.isNotEmpty) return pinned;
-    for (final model in models) {
-      if (model['isActive'] == 1 || model['isActive'] == true) {
-        return model['id'] as String?;
-      }
+    for (final model in models.map(ModelConfig.new)) {
+      if (model.isActive) return model.id;
     }
     return null;
   }
 
   void selectComposerModel(String modelId) {
-    final active = activeRunId;
+    final active = confirmedActiveRunId;
     if (active != null) {
       setRunModel(active, modelId);
     } else {
@@ -169,7 +172,11 @@ class RunViewModel extends ChangeNotifier {
   bool canRetryTurn(String threadId, TimelineUserMessage message) {
     if (threadId != selectedThreadId || !canSend) return false;
     final timeline = timelineFor(threadId);
-    return timeline.isTerminal &&
+    final op = message.delivery;
+    final eligible = op == null
+        ? timeline.isTerminal
+        : op.failed && timeline.pendingTurn?.commandId == op.commandId;
+    return eligible &&
         timeline.pendingApprovals.isEmpty &&
         !message.isRemote &&
         message.attachments.every((file) => file.path?.isNotEmpty == true);
@@ -234,23 +241,8 @@ class RunViewModel extends ChangeNotifier {
   }
 
   /// Bind approvals to the original execution even when another thread is open.
-  void resolveApproval(String approvalId, String decision) {
-    final row = approvals.where((item) => item['id'] == approvalId).firstOrNull;
-    final threadId = selectedThreadId;
-    final event = threadId == null
-        ? null
-        : timelineFor(threadId).pendingApprovals[approvalId];
-    final runId = event?.runId ?? row?['run_id'];
-    final toolId = event?.payload['tool_call_id'] ?? row?['tool_call_id'];
-    if (runId is String && toolId is String) {
-      _repository.resolveApproval(
-        approvalId,
-        decision,
-        runId: runId,
-        toolCallId: toolId,
-      );
-    }
-  }
+  void resolveApproval(String approvalId, String decision) =>
+      _projection.resolveApproval(approvalId, decision);
 
   String formatTimeLabel(int? timestamp) {
     if (timestamp == null) return '';
@@ -291,7 +283,9 @@ class RunViewModel extends ChangeNotifier {
       },
       'workspace': {
         'selected_thread_id': selectedThreadId,
-        'active_run_id': activeRunId,
+        'active_run_id': confirmedActiveRunId,
+        'pending_command_id': ?timeline.pendingTurn?.commandId,
+        'delivery_phase': ?timeline.pendingTurn?.phase.label,
         'threads_count': _workspace.threads.length,
         'approvals_count': _workspace.approvals.length,
         'threads': _workspace.threads,

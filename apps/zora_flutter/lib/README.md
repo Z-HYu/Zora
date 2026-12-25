@@ -101,11 +101,13 @@ lib/
 Bun 发布 ZoraEvent
   → AgentClient.events
   → RunEventCoordinator（应用级唯一 Runs 订阅）
-  → ThreadTimeline / EventReducer
+  → ThreadTimeline / EventReducer（执行事件）或 RunOperationTracker（命令回执）
   → RunProjection 发布 RunsSnapshot
-  → threadTimelineProvider 或 RunViewModel 兼容层
+  → threadTimelineProvider / selectedThreadSummaryProvider / approvalCountProvider
   → RunTimeline / ThreadListSidebar / ApprovalsPanel 只读 state 渲染
 ```
+
+写命令由 `RunCommands` 统一跟踪。派发成功后等待 Runtime 确认，断线和超时只触发状态校准。待发送消息和失败提示通过 `pendingTurn` 展示，不写入真实事件历史。
 
 **禁止**：`RunTimeline`、Sidebar、多个 Page 各自 `AgentClient().events.listen`。
 

@@ -318,6 +318,8 @@ ApprovalCard 直接监听 socket
 采用 Riverpod 3.x 作为应用级共享状态与依赖注入的目标框架（见 [状态管理重构 RFC](state-management-refactor.md)）。新 Provider 统一采用 `@riverpod` 注解及生成代码；应用级连接、Repository 和长期状态使用 `@Riverpod(keepAlive: true)`，短期派生 family 默认 autoDispose。遵循 feature-first 分层：View → Provider/Notifier → Repository → Transport；保留纯 Dart EventReducer。
 
 - R2 起，Runs 的唯一快照发布者是根容器持有的 `runProjectionProvider`。旧 `RunViewModel` 只桥接同一快照和命令，禁止重新订阅或重复归约。
+- R3 起，写命令由同一投影下的 `RunCommands` 发起，使用 `command_id` 关联回执。用户输入的回显和派发错误单独保存在 `pendingTurn`，不能伪造执行事件。断线或超时后只读取状态，不自动重发。
+- 工作区使用 `selectedThreadSummaryProvider`、`threadTimelineProvider` 和 `approvalCountProvider` 等精确订阅。异步操作返回后须检查当前数据源和目标会话。
 - ephemeral UI state 可留在 widget 内，例如 hover、tab、text field draft。
 - `ref.watch/select` 读取渲染状态，`ref.read(...notifier)` 显式触发用户动作，禁止在 Widget build 中发起 agent command。
 - 应用生命周期负责唯一 transport 和事件订阅，不随页面切换或 family dispose 释放。

@@ -245,7 +245,8 @@ void main() {
           .map((e) => e.runId),
       [first, next],
     );
-    expect(vm.timelineFor(thread).messages.values, ['hello', 'again']);
+    expect(vm.timelineFor(thread).messages.values, ['hello']);
+    expect(vm.timelineFor(thread).pendingTurn?.turn?.text, 'again');
     vm.cancelRun(next);
     expect(transport.commands.last, 'cancel:$next');
     expect(vm.activeRunId, next);
@@ -272,7 +273,7 @@ void main() {
       payload: {'command_type': 'run.create', 'message': 'rejected'},
     );
     expect(vm.activeRunId, isNull);
-    expect(vm.timelineFor(thread).events.last.payload['error'], 'rejected');
+    expect(vm.timelineFor(thread).pendingTurn?.message, 'rejected');
     vm.createRun('retry');
     expect(vm.activeRunId, isNot(run));
   });
@@ -883,7 +884,7 @@ void main() {
       },
     );
     expect(vm.activeRunId, isNull);
-    expect(vm.timelineFor(thread).events.last.payload['error'], 'not_paired');
+    expect(vm.timelineFor(thread).pendingTurn?.message, 'not_paired');
   });
 
   test(

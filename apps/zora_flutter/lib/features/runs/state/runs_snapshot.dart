@@ -1,4 +1,5 @@
 import '../../../agent_client/event_reducer.dart';
+import '../../../agent_client/run_operation.dart';
 import '../thread_timeline.dart';
 
 /// A contiguous live stream need not have a confirmed replay boundary.
@@ -40,6 +41,7 @@ final class ThreadSnapshot {
       listCheck == ThreadListCheck.idle &&
       history == HistoryPageState.loaded &&
       timeline.activeRunId == null &&
+      timeline.pendingTurn?.busy != true &&
       runs.values.every(
         (run) =>
             run.phase == RunSyncPhase.live || run.phase == RunSyncPhase.ready,
@@ -57,6 +59,7 @@ final class RunsSnapshot {
     this.connected = false,
     this.workspace = const WorkspaceEventState(),
     this.byThread = const {},
+    this.operations = const {},
     this.selectedThreadId,
     this.draftModelId,
     this.models = const [],
@@ -67,6 +70,12 @@ final class RunsSnapshot {
   final bool connected;
   final WorkspaceEventState workspace;
   final Map<String, ThreadSnapshot> byThread;
+  final Map<String, RunOperation> operations;
+
+  /// Check the exact command target, independent of workspace selection.
+  bool isBusy(String commandType, String targetId) => operations.values.any(
+    (op) => op.commandType == commandType && op.targetId == targetId && op.busy,
+  );
   final String? selectedThreadId;
   final String? draftModelId;
   final List<Map<String, dynamic>> models;
@@ -77,5 +86,7 @@ final class RunsSnapshot {
 
   bool get canSend =>
       connected &&
-      (selectedThreadId == null || byThread[selectedThreadId]?.canSend == true);
+      (selectedThreadId == null ||
+          (byThread[selectedThreadId]?.canSend == true &&
+              !isBusy('thread.delete', selectedThreadId!)));
 }

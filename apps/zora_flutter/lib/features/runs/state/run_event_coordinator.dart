@@ -6,9 +6,11 @@ import 'package:uuid/uuid.dart';
 import '../../../agent_client/event_reducer.dart';
 import '../../../agent_client/models.dart';
 import '../../../agent_client/replay_protocol.dart';
+import '../../../agent_client/run_operation.dart';
 import '../run_repository.dart';
 import '../thread_timeline.dart';
 import 'runs_snapshot.dart';
+import 'workspace_models.dart';
 
 /// The application-owned consumer of Runs events and read receipts.
 ///
@@ -25,6 +27,10 @@ final class RunEventCoordinator {
     required this.onControl,
     required this.onMissingRun,
     required this.onScopeChanged,
+    required this.onDisconnected,
+    required this.onReconciled,
+    required this.pendingFor,
+    required this.onSavedInput,
     required this.publish,
     this.timeout = const Duration(seconds: 30),
   }) : _scope = repository.runScope;
@@ -36,6 +42,10 @@ final class RunEventCoordinator {
   final bool Function(ZoraEvent event) onControl;
   final bool Function(String threadId, String runId) onMissingRun;
   final void Function() onScopeChanged;
+  final void Function() onDisconnected;
+  final void Function(String runId) onReconciled;
+  final RunOperation? Function(String id) pendingFor;
+  final void Function(RunOperation op) onSavedInput;
   final void Function() publish;
   final Duration timeout;
 
@@ -48,6 +58,7 @@ final class RunEventCoordinator {
   final _removed = <String>{};
   final _checking = <String>{};
   String? _listRequest;
+  String? _approvalRequest;
   Timer? _listTimer;
   Object _scope;
   StreamSubscription<ZoraEvent>? _events;
@@ -79,13 +90,15 @@ final class RunEventCoordinator {
         ..addAll(_threads.keys)
         ..removeWhere((id) => _threads[id]?.localOnly == true);
       fetchThreads();
-      repository.fetchPendingApprovals();
+      fetchApprovals();
       repository.fetchModels();
       for (final id in _threads.keys.toList()) {
         final active = activeFor(id);
         if (active != null) _replay(id, active);
       }
     } else {
+      onDisconnected();
+      _approvalRequest = null;
       _cancelList();
       _checking.clear();
       for (final entry in _threads.entries) {
@@ -157,6 +170,11 @@ final class RunEventCoordinator {
       final payload = event.payload as Map;
       final rejected =
           event.type == 'error' || event.type == 'device.command_rejected';
+      if (event.type == 'approval.list_response') {
+        final command = payload['command_id'];
+        if (command != null && command != _approvalRequest) return;
+        _approvalRequest = null;
+      }
       if (event.type == 'thread.list_response' ||
           (rejected && payload['command_type'] == 'thread.list')) {
         final command = payload['command_id'];
@@ -231,6 +249,25 @@ final class RunEventCoordinator {
     return true;
   }
 
+  /// Only the latest pending-approval snapshot can complete this refresh.
+  void fetchApprovals() {
+    if (!isCurrent || !repository.isConnected) return;
+    _approvalRequest = _uuid.v4();
+    repository.fetchPendingApprovals(commandId: _approvalRequest);
+  }
+
+  /// Reconcile the effect of a write with reads only. Missing threads are
+  /// meaningful only when checking a previously confirmed deletion target.
+  void reconcile(RunOperation op) {
+    if (!isCurrent || !repository.isConnected) return;
+    if (op.commandType == 'thread.delete') _checking.add(op.threadId);
+    if (op.approvalId != null) fetchApprovals();
+    if (op.runId case final String run) {
+      _replay(op.threadId, run);
+    }
+    fetchThreads();
+  }
+
   /// Requests a complete sidebar snapshot. A reconnect keeps old threads
   /// read-only until the matching response confirms which ones still exist.
   void fetchThreads() {
@@ -259,11 +296,25 @@ final class RunEventCoordinator {
 
   /// Confirms listed conversations and returns those deleted while offline.
   /// The Runtime's thread.list query is complete and unpaginated.
-  Set<String> reconcileThreads(List<Map<String, dynamic>> rows) {
+  Set<String> reconcileThreads(
+    List<Map<String, dynamic>> rows,
+    Map<String, dynamic>? Function(String) previous,
+  ) {
     for (final row in rows) {
       final id = row['id'] as String;
-      _threads[id]?.localOnly = false;
-      _checking.remove(id);
+      final thread = _threads[id];
+      thread?.localOnly = false;
+      final latest = row['latest_run_id'];
+      // Another device may have started and finished one or more turns while
+      // this cached conversation was idle. There is no active run to replay.
+      if (_checking.remove(id) &&
+          thread?.timeline.pageState == HistoryPageState.loaded &&
+          latest is String &&
+          latest != previous(id)?['latest_run_id'] &&
+          latest != pendingFor(id)?.runId &&
+          row['active_run_id'] == null) {
+        refreshHistory(id);
+      }
     }
     final missing = _checking.toSet();
     _checking.clear();
@@ -285,15 +336,25 @@ final class RunEventCoordinator {
     _dirty.add(id);
   }
 
-  void addLocal(ZoraEvent event, {bool newThread = false}) {
-    final id = event.threadId!;
+  /// Invalidate a presentation slice without injecting an event or sequence.
+  void refreshTurn(String id, {bool newThread = false}) {
     final thread = _thread(id);
     if (newThread) {
       thread.localOnly = true;
       thread.timeline.pageState = HistoryPageState.loaded;
     }
-    thread.timeline.addLocal(event);
     _dirty.add(id);
+  }
+
+  /// Read the newest page, retaining the older-page cursor on overlap.
+  /// A late response for a superseded request cannot advance either cursor.
+  void refreshHistory(String id) {
+    final thread = _threads[id];
+    if (thread == null || thread.refreshing) return;
+    thread.history?.timer.cancel();
+    thread.history = null;
+    thread.refreshing = true;
+    _load(id, thread);
   }
 
   void loadOlder(String id) {
@@ -343,7 +404,7 @@ final class RunEventCoordinator {
     );
     repository.fetchThreadMessages(
       id,
-      beforeId: timeline.beforeId,
+      beforeId: thread.refreshing ? null : timeline.beforeId,
       commandId: commandId,
     );
   }
@@ -369,8 +430,11 @@ final class RunEventCoordinator {
             (more == true &&
                 before is String &&
                 before.isNotEmpty &&
-                before != timeline.beforeId)) {
-          timeline.addPage(id, payload);
+                (thread.refreshing || before != timeline.beforeId))) {
+          timeline.addPage(id, payload, refresh: thread.refreshing);
+          thread.refreshing = false;
+          final op = pendingFor(id);
+          if (op != null && timeline.hasSavedInput(op.runId!)) onSavedInput(op);
         }
       } on FormatException {
         // A corrupt message remains retryable at the original cursor.
@@ -459,6 +523,7 @@ final class RunEventCoordinator {
       }
     } else {
       sync.through = receipt.throughSeq;
+      onReconciled(runId);
     }
     return true;
   }
@@ -476,13 +541,14 @@ final class RunEventCoordinator {
         next.remove(id);
         continue;
       }
-      final row = summary(id);
+      final row = RunSummary(summary(id));
       final timeline = thread.timeline;
       next[id] = ThreadSnapshot(
         timeline: timeline.stateFor(
-          activeRunId: activeFor(id),
-          latestRunId: row?['latest_run_id'] as String?,
-          status: row?['status'] as String?,
+          activeRunId: row.activeRunId,
+          pendingTurn: pendingFor(id),
+          latestRunId: row.latestRunId,
+          status: row.label,
         ),
         history: timeline.pageState,
         listCheck: !_checking.contains(id)
@@ -508,6 +574,7 @@ final class RunEventCoordinator {
     _threads.clear();
     _owners.clear();
     _removed.clear();
+    _approvalRequest = null;
     _cancelList();
     _checking.clear();
     _dirty.clear();
@@ -525,6 +592,7 @@ final class RunEventCoordinator {
 final class _ThreadSync {
   final timeline = ThreadTimeline(const EventReducer());
   bool localOnly = false;
+  bool refreshing = false;
   final runs = <String, _RunSync>{};
   ({String id, Timer timer})? history;
 

@@ -28,6 +28,9 @@ class _RunModel extends TestRunViewModel {
   String? currentRun;
 
   @override
+  int scope = 1;
+
+  @override
   bool get canSend => true;
 
   @override
@@ -320,6 +323,30 @@ void main() {
       expect(find.byType(ComposerAttachments), findsNothing);
       expect(vm.sent, isNull);
     });
+
+    testWidgets(
+      'a reused thread ID cannot inherit a draft from another agent',
+      (tester) async {
+        final pending = Completer<List<String>>();
+        messenger.setMockMethodCallHandler(
+          pasteboard,
+          (call) => pending.future,
+        );
+        vm.currentRun = 'same-id';
+        final key = GlobalKey<RunComposerState>();
+        Widget composer() => _wrap(RunComposer(key: key, viewModel: vm));
+        await tester.pumpWidget(composer());
+        await tester.enterText(find.byType(TextField), 'private draft');
+        await shortcut(tester);
+        vm.scope++;
+        await tester.pumpWidget(composer());
+        pending.complete([photo.path!]);
+        await tester.pump();
+        expect(find.text('private draft'), findsNothing);
+        expect(find.byType(ComposerAttachments), findsNothing);
+        expect(vm.sent, isNull);
+      },
+    );
 
     test('an unreadable image can be prepared again once available', () async {
       final restored = File('${dir.path}/restored.png');

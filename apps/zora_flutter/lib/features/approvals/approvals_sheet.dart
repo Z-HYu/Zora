@@ -1,12 +1,4 @@
-/// 审批弹层宿主。
-///
-/// # 本文件包含
-/// - [showApprovalsSheet]：Dialog + [ListenableBuilder] + [ApprovalsPanel]
-/// - 列表随 [listenable]（通常是 [RunViewModel]）刷新
-///
-/// # 未来扩展
-/// - 改为侧滑 Drawer / 右栏 Inspector 时，复用 [ApprovalsPanel] 即可
-/// - 桌面快捷键打开：在 shell 绑定 Intent 后调用本函数
+/// Modal host for the shared workspace approval list.
 library;
 
 import 'package:flutter/material.dart';
@@ -15,33 +7,22 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 import '../../ui/shell_layout.dart';
 import 'widgets/approvals_panel.dart';
 
-/// Modal host for [ApprovalsPanel], rebuilds when [listenable] notifies.
+/// Opens a live approval sheet without taking ownership of the projection.
 Future<void> showApprovalsSheet({
   required BuildContext context,
-  required Listenable listenable,
-  required List<Map<String, dynamic>> Function() approvalsOf,
   required void Function(String approvalId, String decision) onResolve,
   void Function(String threadId)? onOpenThread,
 }) {
-  Widget panel(BuildContext ctx) {
-    return ListenableBuilder(
-      listenable: listenable,
-      builder: (context, _) {
-        final approvals = approvalsOf();
-        return ApprovalsPanel(
-          approvals: approvals,
-          onResolve: onResolve,
-          onOpenThread: onOpenThread == null
-              ? null
-              : (threadId) {
-                  Navigator.of(ctx).pop();
-                  onOpenThread(threadId);
-                },
-          onClose: () => Navigator.of(ctx).pop(),
-        );
-      },
-    );
-  }
+  Widget panel(BuildContext ctx) => WorkspaceApprovals(
+    onResolve: onResolve,
+    onOpenThread: onOpenThread == null
+        ? null
+        : (threadId) {
+            Navigator.of(ctx).pop();
+            onOpenThread(threadId);
+          },
+    onClose: () => Navigator.of(ctx).pop(),
+  );
 
   final compact = ShellLayout.isCompact(MediaQuery.sizeOf(context).width);
   if (compact) {

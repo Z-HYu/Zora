@@ -108,17 +108,43 @@ void main() {
     client.connect(url: 'ws://127.0.0.1:${server.port}');
     await waitUntil(() => client.isConnected);
     client.fetchThreads(commandId: 'sidebar');
-    client.createThread('t', title: 'chat');
-    client.renameThread('t', 'topic');
+    expect(
+      await client.createThread('t', title: 'chat', commandId: 'new'),
+      isTrue,
+    );
+    expect(
+      await client.renameThread('t', 'topic', commandId: 'rename'),
+      isTrue,
+    );
     client.fetchThreadMessages('t', beforeId: 'm', commandId: 'messages-page');
     client.fetchRuns('t');
-    await client.createRun('hello', threadId: 't', runId: 'r');
+    expect(
+      await client.createRun(
+        'hello',
+        threadId: 't',
+        runId: 'r',
+        commandId: 'start',
+      ),
+      isTrue,
+    );
     client.replayRun('r', commandId: 'page', fromSeq: 1, throughSeq: 15);
-    client.resolveApproval('a', 'approved', runId: 'r', toolCallId: 'tool');
-    client.cancelRun('r');
-    client.resumeRun('r');
-    client.deleteThread('t');
-    await waitUntil(() => commands.length == 11);
+    expect(
+      await client.resolveApproval(
+        'a',
+        'approved',
+        runId: 'r',
+        toolCallId: 'tool',
+        commandId: 'approve',
+      ),
+      isTrue,
+    );
+    expect(await client.cancelRun('r', commandId: 'cancel'), isTrue);
+    expect(await client.resumeRun('r', commandId: 'resume'), isTrue);
+    expect(await client.deleteThread('t', commandId: 'delete'), isTrue);
+    expect(await client.pauseRun('r', commandId: 'pause'), isTrue);
+    expect(await client.setRunModel('r', 'model', commandId: 'change'), isTrue);
+    client.fetchPendingApprovals(commandId: 'approvals');
+    await waitUntil(() => commands.length == 14);
     expect(commands.map((cmd) => cmd['type']), [
       'thread.list',
       'thread.create',
@@ -131,11 +157,28 @@ void main() {
       'run.cancel',
       'run.resume',
       'thread.delete',
+      'run.pause',
+      'run.model.set',
+      'approval.list',
     ]);
-    expect(commands[0]['command_id'], 'sidebar');
+    expect(commands.map((cmd) => cmd['command_id']), [
+      'sidebar',
+      'new',
+      'rename',
+      'messages-page',
+      isNotEmpty,
+      'start',
+      'page',
+      'approve',
+      'cancel',
+      'resume',
+      'delete',
+      'pause',
+      'change',
+      'approvals',
+    ]);
     expect(commands[1]['payload'], {'thread_id': 't', 'title': 'chat'});
     expect(commands[2]['payload'], {'thread_id': 't', 'title': 'topic'});
-    expect(commands[3]['command_id'], 'messages-page');
     expect(commands[3]['payload'], {'thread_id': 't', 'before_id': 'm'});
     expect(commands[4]['payload'], {'thread_id': 't'});
     expect(commands[5]['payload'], {
@@ -146,7 +189,6 @@ void main() {
         {'type': 'text', 'text': 'hello'},
       ],
     });
-    expect(commands[6]['command_id'], 'page');
     expect(commands[6]['payload'], {
       'replay_version': 2,
       'run_id': 'r',
@@ -162,7 +204,207 @@ void main() {
     expect(commands[8]['payload'], {'run_id': 'r'});
     expect(commands[9]['payload'], {'run_id': 'r'});
     expect(commands[10]['payload'], {'thread_id': 't'});
+    expect(commands[11]['payload'], {'run_id': 'r'});
+    expect(commands[12]['payload'], {'run_id': 'r', 'model_id': 'model'});
   });
+
+  test(
+    'offline mutation dispatch returns false without a synthetic receipt',
+    () async {
+      final client = AgentClient();
+      final replies = <ZoraEvent>[];
+      final subscription = client.events.listen(replies.add);
+      addTearDown(subscription.cancel);
+      final sent = await Future.wait([
+        client.createThread('t'),
+        client.renameThread('t', 'new title'),
+        client.deleteThread('t'),
+        client.createRun('prompt', runId: 'r', threadId: 't'),
+        client.cancelRun('r'),
+        client.pauseRun('r'),
+        client.resumeRun('r'),
+        client.setRunModel('r', 'model'),
+        client.resolveApproval('a', 'denied', runId: 'r', toolCallId: 'tool'),
+      ]);
+      expect(sent, everyElement(isFalse));
+      expect(replies, isEmpty);
+    },
+  );
+
+  test(
+    'paired controls use authenticated socket commands and retain IDs',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final requests = <Map<String, dynamic>>[];
+      server.listen((request) async {
+        final socket = await WebSocketTransformer.upgrade(request);
+        socket.listen((frame) {
+          final command = jsonDecode(frame as String) as Map<String, dynamic>;
+          requests.add(command);
+          if (command['type'] == 'device.hello') {
+            socket.add(
+              jsonEncode({
+                'event_id': 'identified',
+                'type': 'device.hello_ok',
+                'seq': 0,
+                'created_at': 1,
+                'scope': 'remote',
+                'source': 'system',
+                'payload': {
+                  'ok': true,
+                  'client_id': 'phone',
+                  'device_id': 'node',
+                },
+              }),
+            );
+          }
+        });
+      });
+      final client = AgentClient()
+        ..setPairing(clientId: 'phone', token: 'test-token', deviceId: 'node');
+      final hello = client.events.first;
+      client.connect(url: 'ws://127.0.0.1:${server.port}');
+      expect(
+        (await hello.timeout(const Duration(seconds: 5))).type,
+        'device.hello_ok',
+      );
+      await client.createThread('t', commandId: 'new');
+      await client.renameThread('t', 'topic', commandId: 'rename');
+      await client.pauseRun('r', commandId: 'pause');
+      await client.setRunModel('r', 'm', commandId: 'model');
+      await client.resumeRun('r', commandId: 'resume');
+      client.fetchPendingApprovals(commandId: 'list');
+      await client.resolveApproval(
+        'a',
+        'approved',
+        runId: 'r',
+        toolCallId: 'tool',
+        commandId: 'resolve',
+      );
+      await client.cancelRun('r', commandId: 'cancel');
+      await client.deleteThread('t', commandId: 'delete');
+      await waitUntil(() => requests.length >= 10);
+      expect(requests.first['type'], 'device.hello');
+      expect(
+        requests
+            .skip(1)
+            .map((request) => (request['type'], request['command_id'])),
+        [
+          ('thread.create', 'new'),
+          ('thread.rename', 'rename'),
+          ('run.pause', 'pause'),
+          ('run.model.set', 'model'),
+          ('run.resume', 'resume'),
+          ('approval.list', 'list'),
+          ('approval.resolve', 'resolve'),
+          ('run.cancel', 'cancel'),
+          ('thread.delete', 'delete'),
+        ],
+      );
+      for (final command in requests.skip(1)) {
+        expect(command['actor_id'], 'phone');
+        expect(command['target_device_id'], 'node');
+      }
+    },
+  );
+
+  for (final version in [1, 2]) {
+    test(
+      'paired V$version preserves the operation ID through dispatch and receipts',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        final commands = <Map<String, dynamic>>[];
+        server.listen((request) async {
+          final peer = await WebSocketTransformer.upgrade(request);
+          peer.listen((frame) {
+            final command = jsonDecode(frame as String) as Map<String, dynamic>;
+            if (command['type'] != 'device.command') return;
+            commands.add(command);
+            final type = [
+              'command.ack',
+              'error',
+              'device.command_rejected',
+            ][commands.length - 1];
+            peer.add(
+              jsonEncode({
+                'event_id': type,
+                'type': type,
+                'seq': 0,
+                'created_at': 42,
+                'scope': 'remote',
+                'source': 'system',
+                'payload': {
+                  'command_id': command['command_id'],
+                  'command_type': type == 'device.command_rejected'
+                      ? 'device.command'
+                      : 'run.create',
+                  'run_id': command['payload']['runId'],
+                  'thread_id': 't',
+                  if (type == 'error') 'code': 'COMMAND_OUTCOME_UNKNOWN',
+                  if (type == 'device.command_rejected') 'error': 'not_paired',
+                },
+              }),
+            );
+          });
+        });
+        final client = AgentClient();
+        client.setPairing(
+          clientId: 'phone',
+          token: 'test-token',
+          deviceId: 'node',
+          signingSeed: version == 2 ? List.filled(32, 1) : null,
+          ecdhSeed: version == 2 ? List.filled(32, 2) : null,
+          nodeEcdhPublicKey: version == 2
+              ? hexToBytes(
+                  await CommandEnvelope.publicEcdhKeyHexFromSeed(
+                    List.filled(32, 3),
+                  ),
+                )
+              : null,
+        );
+        client.connect(url: 'ws://127.0.0.1:${server.port}');
+        await waitUntil(() => client.isConnected);
+        final events = client.events
+            .take(3)
+            .toList()
+            .timeout(const Duration(seconds: 5));
+        for (final id in ['submit', 'unknown', null]) {
+          expect(
+            await client.createRun(
+              'hello',
+              runId: 'r-$id',
+              threadId: 't',
+              commandId: id,
+            ),
+            isTrue,
+          );
+        }
+        final replies = await events;
+        expect(replies.map((e) => e.type), [
+          'command.ack',
+          'error',
+          'device.command_rejected',
+        ]);
+        expect(replies[1].payload['code'], 'COMMAND_OUTCOME_UNKNOWN');
+        expect(replies[2].payload['command_type'], 'device.command');
+        expect(replies[2].payload['error'], 'not_paired');
+        expect(commands.map((c) => c['command_id']), [
+          'submit',
+          'unknown',
+          isNotEmpty,
+        ]);
+        for (final (index, command) in commands.indexed) {
+          final payload = command['payload'] as Map;
+          expect(payload['version'] ?? 1, version);
+          expect(payload['commandId'], command['command_id']);
+          expect(replies[index].payload['command_id'], payload['commandId']);
+          expect(replies[index].seq, 0);
+        }
+      },
+    );
+  }
 
   test(
     'a failed handshake and a closed socket both wait for manual retry',

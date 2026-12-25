@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import '../../../agent_client/event_reducer.dart';
 import '../../../agent_client/models.dart';
+import '../../../agent_client/run_operation.dart';
 import '../tool_presentation.dart';
 
 /// 时间线渲染单元。
@@ -42,6 +43,11 @@ class TimelineUserMessage extends TimelineItem {
   final bool directImage;
   final String privacyMode;
   final Map<String, dynamic>? skillSelection;
+  final RunOperation? delivery;
+  final String? runId;
+
+  /// User input is unique per execution even before its message ID arrives.
+  String get stableId => runId ?? messageId;
 
   const TimelineUserMessage({
     required this.messageId,
@@ -52,6 +58,8 @@ class TimelineUserMessage extends TimelineItem {
     this.directImage = false,
     this.privacyMode = 'allow_cloud',
     this.skillSelection,
+    this.delivery,
+    this.runId,
   });
 
   bool get isRemote => scope == 'remote' || scope == 'relay';
@@ -72,6 +80,7 @@ class TimelineAssistantMessage extends TimelineItem {
 
 class TimelineMetaStarted extends TimelineItem {
   final int createdAt;
+
   /// True while this turn is still running — UI pulses the play icon (text stays「已开始」).
   final bool live;
   const TimelineMetaStarted({required this.createdAt, this.live = false});
@@ -208,7 +217,15 @@ class TimelineGenUiCard extends TimelineItem {
 
 enum ProcessStepKind { skill, tool, approval }
 
-enum ProcessStepStatus { pending, running, done, failed, denied, waiting, expired }
+enum ProcessStepStatus {
+  pending,
+  running,
+  done,
+  failed,
+  denied,
+  waiting,
+  expired,
+}
 
 class ToolImageItem {
   final String path;
@@ -236,7 +253,9 @@ class ToolImageItem {
     if (width != null && height != null && width! > 0 && height! > 0) {
       parts.add('${width}x$height');
     }
-    final shortMime = mime.contains('/') ? mime.split('/').last.toUpperCase() : mime;
+    final shortMime = mime.contains('/')
+        ? mime.split('/').last.toUpperCase()
+        : mime;
     if (shortMime.isNotEmpty) parts.add(shortMime);
     if (bytes != null && bytes! > 0) {
       if (bytes! < 1024) {
@@ -255,10 +274,12 @@ class ProcessStep {
   ToolPresentation get presentation => kind == ProcessStepKind.tool
       ? ToolPresentation.forName(toolName)
       : ToolPresentation.standard;
-  bool get isImageGeneration => presentation == ToolPresentation.imageGeneration;
+  bool get isImageGeneration =>
+      presentation == ToolPresentation.imageGeneration;
   bool get isCapture => presentation == ToolPresentation.screenCapture;
   bool get isInFlight =>
-      status == ProcessStepStatus.pending || status == ProcessStepStatus.running;
+      status == ProcessStepStatus.pending ||
+      status == ProcessStepStatus.running;
   final ImageGenerationLayout? plannedImageLayout;
   ImageGenerationLayout get imageLayout =>
       plannedImageLayout ?? ImageGenerationLayout.parse(argsJson);
@@ -275,17 +296,23 @@ class ProcessStep {
   final String? approvalCommand;
   final String? riskLevel;
   final bool isRemote;
+
   /// Structured tool arguments JSON (from tool.requested preview or tool.args_delta).
   final String? argsJson;
+
   /// Separate collapsible result preview for completed/failed tools.
   final String? resultPreview;
+
   /// Tool execution duration in milliseconds.
   final int? durationMs;
+
   /// Optional tool progress [0.0..1.0] and status message (from tool.progress).
   final double? progress;
   final String? progressMessage;
+
   /// Local PNG path from `screen.capture` or primary generated image.
   final String? imagePath;
+
   /// All images returned by `image.generate` or `screen.capture`.
   final List<ToolImageItem> images;
 
@@ -383,6 +410,7 @@ class TimelineProcess extends TimelineItem {
   final List<ProcessStep> steps;
   final bool isRunning;
   final bool forceExpand;
+
   /// Stable per-turn id (usually `run.started` createdAt) for enter animation keys.
   final String turnKey;
   const TimelineProcess({
@@ -413,15 +441,39 @@ class TimelineReasoning extends TimelineItem {
 
 /// 从 reducer 状态构建渲染列表。
 List<TimelineItem> buildTimelineItems(RunTimelineState state) {
-  final events = state.events;
-  if (events.isEmpty) return const [];
-
-  final segments = _splitTurns(events);
   final items = <TimelineItem>[];
-
-  for (final segment in segments) {
-    items.addAll(_buildTurn(segment, state));
+  final pending = state.pendingTurn;
+  final turn = pending?.turn;
+  TimelineUserMessage? echo;
+  if (pending != null && turn != null) {
+    echo = TimelineUserMessage(
+      messageId: pending.commandId,
+      runId: pending.runId,
+      text: turn.text,
+      createdAt: turn.createdAt,
+      privacyMode: turn.privacyMode,
+      skillSelection: turn.skillSelection,
+      directImage: turn.echo['direct_image'] == true,
+      attachments: _parseMessageAttachments(turn.echo['attachments']),
+      delivery: pending,
+    );
   }
+  for (final segment in _splitTurns(state.events)) {
+    final projected = _buildTurn(segment, state);
+    if (echo != null && segment.first.runId == echo.runId) {
+      // An attachment-only message.started can arrive before the text delta.
+      // Preserve the full draft until the matching user input is readable.
+      final user = projected.whereType<TimelineUserMessage>().firstOrNull;
+      if (user == null) {
+        items.add(echo);
+      } else if (user.text.isEmpty) {
+        projected[projected.indexOf(user)] = echo;
+      }
+      echo = null;
+    }
+    items.addAll(projected);
+  }
+  if (echo != null) items.add(echo);
   return items;
 }
 
@@ -503,19 +555,19 @@ List<MessageAttachment> _parseMessageAttachments(dynamic raw) {
     final kind = item['kind']?.toString() ?? item['type']?.toString();
     final rawPath = item['path']?.toString();
     final rawUri = item['uri']?.toString();
-    final effectivePath =
-        (rawPath != null && rawPath.trim().isNotEmpty)
-            ? rawPath.trim()
-            : (rawUri != null && rawUri.trim().isNotEmpty ? rawUri.trim() : null);
+    final effectivePath = (rawPath != null && rawPath.trim().isNotEmpty)
+        ? rawPath.trim()
+        : (rawUri != null && rawUri.trim().isNotEmpty ? rawUri.trim() : null);
     final rawName = item['name']?.toString();
     final name = (rawName != null && rawName.trim().isNotEmpty)
         ? rawName.trim()
         : (effectivePath != null
-            ? effectivePath.split('/').last
-            : (kind == 'image' ? 'image' : 'file'));
+              ? effectivePath.split('/').last
+              : (kind == 'image' ? 'image' : 'file'));
     final mime = item['mime']?.toString();
     final lower = name.toLowerCase();
-    final isImage = kind == 'image' ||
+    final isImage =
+        kind == 'image' ||
         (mime != null && mime.startsWith('image/')) ||
         lower.endsWith('.png') ||
         lower.endsWith('.jpg') ||
@@ -663,7 +715,8 @@ List<TimelineItem> _buildTurn(
         completedAt = e.createdAt;
         if (e.payload is Map) {
           final p = e.payload as Map;
-          failError = p['error']?.toString() ??
+          failError =
+              p['error']?.toString() ??
               p['message']?.toString() ??
               'Execution failed';
           failCode = p['code']?.toString();
@@ -675,7 +728,8 @@ List<TimelineItem> _buildTurn(
       case 'error':
         if (e.payload is Map) {
           final p = e.payload as Map;
-          final msg = p['message']?.toString() ??
+          final msg =
+              p['message']?.toString() ??
               p['error']?.toString() ??
               'Runtime error';
           final code = p['code']?.toString();
@@ -712,19 +766,25 @@ List<TimelineItem> _buildTurn(
           final complexity = p['complexity']?.toString();
           final thinking = p['thinking']?.toString();
           final reason = p['reason']?.toString();
-          if (name == 'task_route' && reason == 'image_direct') directImage = true;
+          if (name == 'task_route' && reason == 'image_direct') {
+            directImage = true;
+          }
           final parts = <String>[
             ?complexity,
             if (thinking != null)
               switch (thinking) {
-                'off' when turnEvents.any((e) => e.type == 'reasoning.message.delta') =>
+                'off'
+                    when turnEvents.any(
+                      (e) => e.type == 'reasoning.message.delta',
+                    ) =>
                   '请求关闭思考，仍收到推理',
                 'off' => '请求关闭思考',
                 'on' => '请求开启思考',
                 'auto' => '思考模式自动',
                 _ => 'thinking: $thinking',
               },
-            if (reason != null && reason.isNotEmpty && reason != 'model_route') reason,
+            if (reason != null && reason.isNotEmpty && reason != 'model_route')
+              reason,
           ];
           final summary = name != 'task_route'
               ? parts.join(' · ')
@@ -801,8 +861,7 @@ List<TimelineItem> _buildTurn(
               kind: SecurityAlertKind.policyViolation,
               title: '隐私边界拦截 ($mode)',
               detail:
-                  p['message']?.toString() ??
-                  '当前隐私模式禁止向云端模型 $backend 外传上下文。',
+                  p['message']?.toString() ?? '当前隐私模式禁止向云端模型 $backend 外传上下文。',
               ruleTag: 'policy.violation',
               createdAt: e.createdAt,
             ),
@@ -931,8 +990,11 @@ List<TimelineItem> _buildTurn(
       case 'reasoning.completed':
       case 'reasoning.encrypted':
         if (e.payload is! Map) break;
-        final rid = (e.payload as Map)['message_id']?.toString() ??
-            (reasoningIds.isNotEmpty ? reasoningIds.last : 'reason_${e.eventId}');
+        final rid =
+            (e.payload as Map)['message_id']?.toString() ??
+            (reasoningIds.isNotEmpty
+                ? reasoningIds.last
+                : 'reason_${e.eventId}');
         if (rid.isEmpty) break;
         if (!reasoningIds.contains(rid)) {
           reasoningIds.add(rid);
@@ -950,9 +1012,16 @@ List<TimelineItem> _buildTurn(
         break;
       case 'skill.matched':
         if (e.payload is Map && e.payload['candidates'] is List) {
-          skillSteps.add(ProcessStep(id:'skill_${e.eventId}',kind:ProcessStepKind.skill,
-            status:ProcessStepStatus.done,title:'多个技能匹配，请手动选择',
-            detail:(e.payload['candidates'] as List).join(' · '),createdAt:e.createdAt));
+          skillSteps.add(
+            ProcessStep(
+              id: 'skill_${e.eventId}',
+              kind: ProcessStepKind.skill,
+              status: ProcessStepStatus.done,
+              title: '多个技能匹配，请手动选择',
+              detail: (e.payload['candidates'] as List).join(' · '),
+              createdAt: e.createdAt,
+            ),
+          );
         }
         break;
       case 'skill.activated':
@@ -970,7 +1039,9 @@ List<TimelineItem> _buildTurn(
             kind: ProcessStepKind.skill,
             status: ProcessStepStatus.done,
             title: '已激活技能 · $name${ver.isNotEmpty ? ' v$ver' : ''}',
-            detail: p['reason']?.toString() ?? (score != null ? '匹配评分 $score%' : null),
+            detail:
+                p['reason']?.toString() ??
+                (score != null ? '匹配评分 $score%' : null),
             createdAt: e.createdAt,
           ),
         );
@@ -1013,7 +1084,8 @@ List<TimelineItem> _buildTurn(
         break;
       case 'tool.started':
         if (e.payload is! Map) break;
-        final tid = (e.payload as Map)['tool_call_id']?.toString() ??
+        final tid =
+            (e.payload as Map)['tool_call_id']?.toString() ??
             (toolOrder.isEmpty ? null : toolOrder.last);
         if (tid != null) {
           toolStatus[tid] = ProcessStepStatus.running;
@@ -1023,7 +1095,8 @@ List<TimelineItem> _buildTurn(
       case 'tool.progress':
         if (e.payload is! Map) break;
         final p = e.payload as Map;
-        final tid = p['tool_call_id']?.toString() ??
+        final tid =
+            p['tool_call_id']?.toString() ??
             (toolOrder.isEmpty ? null : toolOrder.last);
         if (tid == null) break;
         toolStatus[tid] = ProcessStepStatus.running;
@@ -1039,7 +1112,8 @@ List<TimelineItem> _buildTurn(
       case 'tool.completed':
         if (e.payload is! Map) break;
         final p = e.payload as Map;
-        final tid = p['tool_call_id']?.toString() ??
+        final tid =
+            p['tool_call_id']?.toString() ??
             (toolOrder.isEmpty ? null : toolOrder.last);
         if (tid == null) break;
         toolStatus[tid] = ProcessStepStatus.done;
@@ -1087,7 +1161,8 @@ List<TimelineItem> _buildTurn(
       case 'tool.failed':
         if (e.payload is! Map) break;
         final p = e.payload as Map;
-        final tid = p['tool_call_id']?.toString() ??
+        final tid =
+            p['tool_call_id']?.toString() ??
             (toolOrder.isEmpty ? null : toolOrder.last);
         if (tid == null) break;
         toolStatus[tid] = ProcessStepStatus.failed;
@@ -1101,7 +1176,8 @@ List<TimelineItem> _buildTurn(
       case 'tool.denied':
         if (e.payload is! Map) break;
         final p = e.payload as Map;
-        final tid = p['tool_call_id']?.toString() ??
+        final tid =
+            p['tool_call_id']?.toString() ??
             (toolOrder.isEmpty ? null : toolOrder.last);
         if (tid == null) break;
         toolStatus[tid] = ProcessStepStatus.denied;
@@ -1123,8 +1199,9 @@ List<TimelineItem> _buildTurn(
           ProcessStep(
             id: 'appr_$approvalId',
             kind: ProcessStepKind.approval,
-            status:
-                pending ? ProcessStepStatus.waiting : ProcessStepStatus.done,
+            status: pending
+                ? ProcessStepStatus.waiting
+                : ProcessStepStatus.done,
             title: pending ? '等待审批' : '审批已处理',
             detail: p['summary']?.toString(),
             createdAt: e.createdAt,
@@ -1215,9 +1292,12 @@ List<TimelineItem> _buildTurn(
     }
   }
 
-  final isPausedNow = isActive &&
+  final isPausedNow =
+      isActive &&
       !hasTerminal &&
-      (pausedAt != null || state.runStatus == 'paused');
+      (state.runStatus == null
+          ? pausedAt != null
+          : state.runStatus == 'paused');
   final isRunning =
       isActive && !hasTerminal && !state.isTerminal && !isPausedNow;
   final hasPendingApproval = isActive && state.pendingApprovals.isNotEmpty;
@@ -1277,6 +1357,7 @@ List<TimelineItem> _buildTurn(
     if (rawText.trim().isEmpty && m.attachments.isEmpty) continue;
     final message = TimelineUserMessage(
       messageId: m.id,
+      runId: m == users.first ? turnEvents.first.runId : null,
       text: rawText,
       createdAt: m.firstAt,
       scope: m.scope,
@@ -1375,7 +1456,9 @@ List<TimelineItem> _buildTurn(
   if (isPausedNow) {
     items.add(TimelineRunPaused(createdAt: pausedAt ?? startedAt ?? 0));
   } else if (isCancelled && cancelledAt != null) {
-    items.add(TimelineMetaCancelled(createdAt: cancelledAt, retryMessage: retryMessage));
+    items.add(
+      TimelineMetaCancelled(createdAt: cancelledAt, retryMessage: retryMessage),
+    );
   } else if (failError != null && completedAt != null) {
     items.add(
       TimelineMetaFailed(

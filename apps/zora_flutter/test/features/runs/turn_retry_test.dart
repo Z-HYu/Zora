@@ -25,6 +25,7 @@ class _Repository extends RunRepository {
     String prompt, {
     required String runId,
     required String threadId,
+    String? commandId,
     List<Map<String, dynamic>>? input,
     String? modelId,
     Map<String, dynamic>? skillSelection,
@@ -187,6 +188,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(retry, findsNothing);
     expect(find.text('second'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    vm.dispose();
   });
 
   testWidgets(
@@ -229,6 +232,8 @@ void main() {
             'mime': 'image/png',
           },
       ]);
+      await tester.pumpWidget(const SizedBox.shrink());
+      vm.dispose();
     },
   );
 
@@ -247,6 +252,8 @@ void main() {
     expect(repo.skill, choice);
     expect(repo.sentPrivacyMode, 'local_only');
     expect(repo.sent.single.single, {'type': 'text', 'text': 'organize'});
+    await tester.pumpWidget(const SizedBox.shrink());
+    vm.dispose();
   });
 
   testWidgets('retry waits for pending approvals to resolve', (tester) async {

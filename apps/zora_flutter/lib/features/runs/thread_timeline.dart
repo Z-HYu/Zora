@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../agent_client/event_reducer.dart';
 import '../../agent_client/models.dart';
+import '../../agent_client/run_operation.dart';
 import 'immutable_json.dart';
 
 /// State of the current history page. A failed request keeps its cursor.
@@ -23,7 +24,6 @@ class ThreadTimeline {
   final EventReducer _reducer;
   final _history = <ZoraEvent>[];
   final _runs = <String, _RunStream>{};
-  RunTimelineState? _local;
   RunTimelineState? _combined;
   HistoryPageState pageState = HistoryPageState.initial;
   String? beforeId;
@@ -52,15 +52,6 @@ class ThreadTimeline {
     stream.waitingIds.clear();
   }
 
-  /// The single pending submission has no server position until confirmed.
-  void addLocal(ZoraEvent event) {
-    final state = _local?.displayRunId == event.runId
-        ? _local!
-        : const RunTimelineState();
-    _local = _reducer.reduceTimeline(state, _snapshot(event)) ?? state;
-    _combined = null;
-  }
-
   /// Yields only newly contiguous events, including buffered live events that
   /// a replay page unblocks. Side effects are dispatched by the owner.
   Iterable<ZoraEvent> accept(ZoraEvent event) sync* {
@@ -68,18 +59,13 @@ class ThreadTimeline {
     if (runId == null || event.seq < 1) return;
     final stream = _runs.putIfAbsent(runId, _RunStream.new);
     for (final accepted in stream.accept(event, _reducer, maxBufferedEvents)) {
-      if (_local?.displayRunId == runId &&
-          accepted.type == 'message.started' &&
-          accepted.payload['role'] == 'user') {
-        _local = null;
-      }
       _combined = null;
       yield accepted;
     }
   }
 
   /// Keep the server's within-run page order, including across page boundaries.
-  void addPage(String threadId, Map payload) {
+  void addPage(String threadId, Map payload, {bool refresh = false}) {
     final page = <ZoraEvent>[];
     final ids = <String>{};
     final rows = payload['messages'] as List;
@@ -127,45 +113,63 @@ class ThreadTimeline {
         ),
       );
     }
+    final oldLength = _history.length;
     _history.removeWhere((row) => ids.contains(row.payload['message_id']));
-    _history.insertAll(0, page);
-    beforeId = payload['has_more'] == true
-        ? payload['next_before_id'] as String?
-        : null;
+    final overlap = _history.length < oldLength;
+    _history.insertAll(refresh ? _history.length : 0, page);
+    if (!refresh || !overlap || payload['has_more'] != true) {
+      beforeId = payload['has_more'] == true
+          ? payload['next_before_id'] as String?
+          : null;
+    }
     pageState = HistoryPageState.loaded;
     _combined = null;
   }
+
+  /// Saved input also confirms a turn whose live message was interrupted.
+  bool hasSavedInput(String runId) => _history.any(
+    (row) => row.runId == runId && row.payload['role'] == 'user',
+  );
 
   /// A thread-list refresh can change the active run without adding events.
   RunTimelineState stateFor({
     required String? activeRunId,
     required String? latestRunId,
     required String? status,
+    RunOperation? pendingTurn,
   }) {
     final displayRunId = activeRunId ?? latestRunId;
     final active = _runs[activeRunId]?.state;
     if (active != null &&
         _runs.length == 1 &&
         _history.isEmpty &&
-        _local == null &&
-        active.runStatus != null) {
+        pendingTurn == null &&
+        active.runStatus != null &&
+        (status == null || status == active.runStatus)) {
       return active;
     }
-    final runStatus = active?.runStatus ?? status;
+    final runStatus = status ?? active?.runStatus;
     final cached = _combined;
     if (cached != null &&
         cached.activeRunId == activeRunId &&
         cached.displayRunId == displayRunId &&
+        cached.pendingTurn == pendingTurn &&
         cached.runStatus == runStatus) {
       return cached;
     }
-    return _combined = _combine(activeRunId, displayRunId, runStatus);
+    return _combined = _combine(
+      activeRunId,
+      displayRunId,
+      runStatus,
+      pendingTurn,
+    );
   }
 
   RunTimelineState _combine(
     String? activeRunId,
     String? displayRunId,
     String? status,
+    RunOperation? pendingTurn,
   ) {
     final grouped = <String, List<ZoraEvent>>{};
     final runOrder = <String, int>{};
@@ -185,14 +189,9 @@ class ThreadTimeline {
     final reasoning = <String, String>{};
     final toolArgs = <String, String>{};
     final seen = <String>{};
-    final local = _local;
     for (final runId in runIds) {
       final stream = _runs[runId]?.state;
       final rows = grouped[runId] ?? const <ZoraEvent>[];
-      if (local?.displayRunId == runId) {
-        events.addAll(local!.events);
-        messages.addAll(local.messages);
-      }
       for (final row in rows) {
         if (row.type == 'message.completed') {
           messages[row.payload['message_id'] as String] =
@@ -211,11 +210,6 @@ class ThreadTimeline {
       toolArgs.addAll(stream.toolArgs);
       seen.addAll(stream.seenEventIds);
     }
-    // Unacknowledged input and local dispatch errors are UI-only.
-    if (local != null && !runOrder.containsKey(local.displayRunId)) {
-      events.addAll(local.events);
-      messages.addAll(local.messages);
-    }
     return RunTimelineState(
       activeRunId: activeRunId,
       displayRunId: displayRunId,
@@ -227,7 +221,7 @@ class ThreadTimeline {
           _runs[displayRunId]?.state?.pendingApprovals ?? const {},
       seenEventIds: UnmodifiableSetView(seen),
       runStatus: status,
-      isTerminal: activeRunId == null && events.isNotEmpty,
+      pendingTurn: pendingTurn,
     );
   }
 

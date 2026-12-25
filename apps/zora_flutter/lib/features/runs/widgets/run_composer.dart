@@ -26,6 +26,7 @@ import '../../skills/skill_picker.dart';
 import '../../skills/skills_view_model.dart';
 import '../media_input.dart';
 import '../run_view_model.dart';
+import '../state/workspace_models.dart';
 import 'composer_add_menu.dart';
 import 'composer_attachments.dart';
 import 'composer_text_field.dart';
@@ -34,8 +35,16 @@ import 'composer_text_field.dart';
 class RunComposer extends StatefulWidget {
   final RunViewModel viewModel;
   final TextEditingController? controller;
+  final bool cancelling;
+  final bool changingModel;
 
-  const RunComposer({super.key, required this.viewModel, this.controller});
+  const RunComposer({
+    super.key,
+    required this.viewModel,
+    this.controller,
+    this.cancelling = false,
+    this.changingModel = false,
+  });
 
   @override
   State<RunComposer> createState() => RunComposerState();
@@ -54,14 +63,40 @@ class RunComposerState extends State<RunComposer>
   SkillsViewModel? _skills;
   SkillChoice? _choice;
 
+  // Scope prevents two agents with the same thread ID from sharing a draft.
+  late (int, String?) _owner;
+  int _revision = 0;
+  (int, String?) get _target =>
+      (widget.viewModel.scope, widget.viewModel.selectedThreadId);
+
+  bool _current(int revision) => revision == _revision && _target == _owner;
+
+  @override
+  void didUpdateWidget(RunComposer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = _target;
+    if (next == _owner) return;
+    _revision++;
+    if (next.$1 != _owner.$1) _controller.clear();
+    _owner = next;
+    _choice = null;
+    _skills?.dispose();
+    _skills = null;
+    _selectedFiles.clear();
+    _imageMode = false;
+    _sending = false;
+    _pasting = false;
+  }
+
   Future<void> _pickSkill() async {
+    final revision = _revision;
     final vm = _skills ??= SkillsViewModel(summaryOnly: true);
     vm.refresh();
     final choice = await showDialog<SkillChoice>(
       context: context,
       builder: (_) => SkillPicker(vm),
     );
-    if (!mounted || choice == null) return;
+    if (!mounted || !_current(revision) || choice == null) return;
     useSkill(choice);
   }
 
@@ -77,6 +112,7 @@ class RunComposerState extends State<RunComposer>
   @override
   void initState() {
     super.initState();
+    _owner = _target;
     _focus.addListener(_onFocusChanged);
     _ownsController = widget.controller == null;
     _controller = widget.controller ?? TextEditingController();
@@ -107,6 +143,7 @@ class RunComposerState extends State<RunComposer>
   }
 
   Future<void> _pickFiles({bool imagesOnly = false}) async {
+    final revision = _revision;
     try {
       final result = await FilePicker.pickFiles(
         allowMultiple: true,
@@ -115,13 +152,18 @@ class RunComposerState extends State<RunComposer>
             ? const ['jpg', 'jpeg', 'png', 'webp', 'gif']
             : null,
       );
-      if (result != null && mounted) await addFiles(result.files);
+      if (mounted && result != null && _current(revision)) {
+        await addFiles(result.files);
+      }
     } catch (_) {
-      if (mounted) AppToast.error(context, '无法选择文件，请检查访问权限');
+      if (mounted && _current(revision)) {
+        AppToast.error(context, '无法选择文件，请检查访问权限');
+      }
     }
   }
 
   Future<void> addFiles(List<PlatformFile> files) async {
+    if (_target != _owner) return;
     final added = files.map(ComposerAttachment.new).toList();
     setState(() => _selectedFiles.addAll(added));
     await Future.wait(added.map(_prepare));
@@ -129,11 +171,11 @@ class RunComposerState extends State<RunComposer>
 
   Future<void> _paste(VoidCallback pasteText) async {
     if (_pasting) return;
-    final threadId = widget.viewModel.selectedThreadId;
+    final revision = _revision;
     setState(() => _pasting = true);
     try {
       final files = await MediaInput.paste();
-      if (!mounted || threadId != widget.viewModel.selectedThreadId) return;
+      if (!mounted || !_current(revision)) return;
       final images = files.where((f) => ComposerAttachment(f).isImage).toList();
       if (images.isEmpty) {
         pasteText();
@@ -141,14 +183,14 @@ class RunComposerState extends State<RunComposer>
         await addFiles(images);
       }
     } catch (error) {
-      if (!mounted || threadId != widget.viewModel.selectedThreadId) return;
+      if (!mounted || !_current(revision)) return;
       if (error is MissingPluginException || error is PlatformException) {
         pasteText();
       } else {
         AppToast.error(context, '无法粘贴图片，请重试');
       }
     } finally {
-      if (mounted) setState(() => _pasting = false);
+      if (mounted && revision == _revision) setState(() => _pasting = false);
     }
   }
 
@@ -175,7 +217,8 @@ class RunComposerState extends State<RunComposer>
   }
 
   Future<void> _submit() async {
-    if (!_canSend) return;
+    if (!_canSend || _target != _owner) return;
+    final revision = _revision;
     final original = _controller.text;
     final attachments = List.of(_selectedFiles);
     if (_imageMode &&
@@ -219,10 +262,9 @@ class RunComposerState extends State<RunComposer>
     } else {
       if (choice.id != null) {
         final available = await _skills!.available(choice.id!);
-        if (!mounted) return;
+        if (!mounted || !_current(revision)) return;
         if (!available ||
             !widget.viewModel.canSend ||
-            threadId != widget.viewModel.selectedThreadId ||
             choice != _choice ||
             original != _controller.text ||
             !listEquals(attachments, _selectedFiles)) {
@@ -248,20 +290,20 @@ class RunComposerState extends State<RunComposer>
 
     // Brief send feedback so the user feels the action registered.
     await Future<void>.delayed(const Duration(milliseconds: 280));
-    if (mounted) setState(() => _sending = false);
+    if (mounted && revision == _revision) setState(() => _sending = false);
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = ShadTheme.of(context).colorScheme;
     final hasFiles = _selectedFiles.isNotEmpty;
-    final active = widget.viewModel.activeRunId;
+    final active = widget.viewModel.confirmedActiveRunId;
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 460;
         final models = {
-          for (final model in widget.viewModel.models)
-            if (model['id'] != null) model['id'].toString(): model,
+          for (final model in widget.viewModel.models.map(ModelConfig.new))
+            if (model.id case final String id) id: model,
         };
         final stackTools = models.isNotEmpty && constraints.maxWidth < 350;
         final showShortcuts =
@@ -271,6 +313,7 @@ class RunComposerState extends State<RunComposer>
           child: _ComposerModelPicker(
             viewModel: widget.viewModel,
             models: models,
+            changingModel: widget.changingModel,
           ),
         );
         final tools = Row(
@@ -392,7 +435,9 @@ class RunComposerState extends State<RunComposer>
                     const SizedBox(width: 8),
                     if (active != null)
                       ZoraButton(
-                        onPressed: () => widget.viewModel.cancelRun(active),
+                        onPressed: widget.cancelling
+                            ? null
+                            : () => widget.viewModel.cancelRun(active),
                         child: const Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -450,41 +495,44 @@ class RunComposerState extends State<RunComposer>
 }
 
 class _ComposerModelPicker extends StatelessWidget {
-  const _ComposerModelPicker({required this.viewModel, required this.models});
+  const _ComposerModelPicker({
+    required this.viewModel,
+    required this.models,
+    required this.changingModel,
+  });
+
+  final bool changingModel;
 
   final RunViewModel viewModel;
-  final Map<String, Map<String, dynamic>> models;
+  final Map<String, ModelConfig> models;
 
-  String _label(String id) {
-    final model = models[id]!;
-    for (final key in const ['modelId', 'model_id', 'name']) {
-      final label = model[key]?.toString().trim();
-      if (label != null && label.isNotEmpty) return label;
-    }
-    return '未命名模型';
-  }
+  String _label(String id) => models[id]?.label ?? '未命名模型';
 
   @override
   Widget build(BuildContext context) {
     final current = viewModel.composerModelId;
+    final target = (viewModel.scope, viewModel.selectedThreadId);
     return Tooltip(
       message: current != null && models.containsKey(current)
           ? '切换此会话的模型 · ${_label(current)}'
           : '切换此会话的模型',
       child: ZoraSelect<String>(
-        key: ValueKey(viewModel.selectedThreadId),
+        key: ValueKey(target),
         small: true,
         options: models.keys.toList(),
         value: models.containsKey(current) ? current : null,
         placeholder: '选择模型',
         label: _label,
-        tag: (id) =>
-            models[id]?['isActive'] == 1 || models[id]?['isActive'] == true
-            ? '默认'
-            : null,
-        onChanged: (id) {
-          if (id != null && id != current) viewModel.selectComposerModel(id);
-        },
+        tag: (id) => models[id]?.isActive == true ? '默认' : null,
+        onChanged: changingModel
+            ? null
+            : (id) {
+                if (target == (viewModel.scope, viewModel.selectedThreadId) &&
+                    id != null &&
+                    id != current) {
+                  viewModel.selectComposerModel(id);
+                }
+              },
       ),
     );
   }

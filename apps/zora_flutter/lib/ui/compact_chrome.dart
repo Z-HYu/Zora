@@ -9,12 +9,14 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../features/approvals/widgets/approvals_panel.dart';
 import '../features/runs/run_page.dart';
 import '../features/runs/run_view_model.dart';
+import '../features/runs/workspace_providers.dart';
 import '../features/runs/widgets/run_composer.dart';
 import '../features/runs/widgets/thread_list_sidebar.dart';
 import '../features/settings/settings_page.dart';
@@ -62,26 +64,21 @@ class CompactChrome extends StatelessWidget {
           children: [
             _CompactStatusBar(onNewChat: _newChat),
             Expanded(
-              child: ListenableBuilder(
-                listenable: runVm,
-                builder: (context, _) {
-                  return IndexedStack(
-                    index: tab.index,
-                    sizing: StackFit.expand,
-                    children: [
-                      RunPage(viewModel: runVm, composerKey: composerKey),
-                      _buildRunsTab(theme),
-                      _buildApprovalsTab(),
-                      SkillsPage(
-                        onUseSkill: (choice) {
-                          onTabChanged(CompactTab.control);
-                          composerKey.currentState?.useSkill(choice);
-                        },
-                      ),
-                      const SettingsPage(),
-                    ],
-                  );
-                },
+              child: IndexedStack(
+                index: tab.index,
+                sizing: StackFit.expand,
+                children: [
+                  RunPage(viewModel: runVm, composerKey: composerKey),
+                  _buildRunsTab(theme),
+                  _buildApprovalsTab(),
+                  SkillsPage(
+                    onUseSkill: (choice) {
+                      onTabChanged(CompactTab.control);
+                      composerKey.currentState?.useSkill(choice);
+                    },
+                  ),
+                  const SettingsPage(),
+                ],
               ),
             ),
           ],
@@ -89,12 +86,11 @@ class CompactChrome extends StatelessWidget {
       ),
       bottomNavigationBar: keyboardOpen
           ? null
-          : ListenableBuilder(
-              listenable: runVm,
-              builder: (context, _) {
+          : Consumer(
+              builder: (context, ref, _) {
                 return CompactNavBar(
                   tab: tab,
-                  approvalsCount: runVm.approvals.length,
+                  approvalsCount: ref.watch(approvalCountProvider),
                   onChanged: onTabChanged,
                 );
               },
@@ -103,13 +99,9 @@ class CompactChrome extends StatelessWidget {
   }
 
   Widget _buildRunsTab(ShadThemeData theme) {
-    final threadsList = runVm.threads;
-
     return ColoredBox(
       color: theme.colorScheme.card,
       child: ThreadListSidebar(
-        threads: threadsList,
-        selectedThreadId: runVm.selectedThreadId,
         isSettingsOpen: false,
         isSkillsOpen: false,
         showChromeLinks: false,
@@ -125,8 +117,7 @@ class CompactChrome extends StatelessWidget {
   }
 
   Widget _buildApprovalsTab() {
-    return ApprovalsPanel(
-      approvals: runVm.approvals,
+    return WorkspaceApprovals(
       onResolve: runVm.resolveApproval,
       onOpenThread: _openThread,
     );

@@ -334,12 +334,12 @@ class AgentClient implements AgentTransport {
     return true;
   }
 
-  void _request(
+  bool _request(
     String type,
     Map<String, dynamic> payload, {
     String? commandId,
   }) {
-    sendCommand(
+    return sendCommand(
       commandId: commandId,
       type: type,
       actorId: _actorId,
@@ -353,16 +353,28 @@ class AgentClient implements AgentTransport {
       _request('thread.list', {}, commandId: commandId);
 
   @override
-  void createThread(String threadId, {String? title}) =>
-      _request('thread.create', {'thread_id': threadId, 'title': ?title});
+  Future<bool> createThread(
+    String threadId, {
+    String? title,
+    String? commandId,
+  }) async => _request('thread.create', {
+    'thread_id': threadId,
+    'title': ?title,
+  }, commandId: commandId);
 
   @override
-  void renameThread(String threadId, String title) =>
-      _request('thread.rename', {'thread_id': threadId, 'title': title});
+  Future<bool> renameThread(
+    String threadId,
+    String title, {
+    String? commandId,
+  }) async => _request('thread.rename', {
+    'thread_id': threadId,
+    'title': title,
+  }, commandId: commandId);
 
   @override
-  void deleteThread(String threadId) =>
-      _request('thread.delete', {'thread_id': threadId});
+  Future<bool> deleteThread(String threadId, {String? commandId}) async =>
+      _request('thread.delete', {'thread_id': threadId}, commandId: commandId);
 
   @override
   void fetchThreadMessages(
@@ -379,7 +391,8 @@ class AgentClient implements AgentTransport {
       _request('run.list', {'thread_id': threadId});
 
   @override
-  void fetchPendingApprovals() => _request('approval.list', {});
+  void fetchPendingApprovals({String? commandId}) =>
+      _request('approval.list', {}, commandId: commandId);
 
   @override
   void fetchModels() {
@@ -532,17 +545,26 @@ class AgentClient implements AgentTransport {
   }
 
   @override
-  void cancelRun(String runId) => _request('run.cancel', {'run_id': runId});
+  Future<bool> cancelRun(String runId, {String? commandId}) async =>
+      _request('run.cancel', {'run_id': runId}, commandId: commandId);
 
   @override
-  void pauseRun(String runId) => _request('run.pause', {'run_id': runId});
+  Future<bool> pauseRun(String runId, {String? commandId}) async =>
+      _request('run.pause', {'run_id': runId}, commandId: commandId);
 
   @override
-  void resumeRun(String runId) => _request('run.resume', {'run_id': runId});
+  Future<bool> resumeRun(String runId, {String? commandId}) async =>
+      _request('run.resume', {'run_id': runId}, commandId: commandId);
 
   @override
-  void setRunModel(String runId, String modelId) =>
-      _request('run.model.set', {'run_id': runId, 'model_id': modelId});
+  Future<bool> setRunModel(
+    String runId,
+    String modelId, {
+    String? commandId,
+  }) async => _request('run.model.set', {
+    'run_id': runId,
+    'model_id': modelId,
+  }, commandId: commandId);
 
   /// See [AgentTransport.createRun] for dispatch and completion semantics.
   ///
@@ -553,11 +575,12 @@ class AgentClient implements AgentTransport {
     String prompt, {
     required String runId,
     required String threadId,
+    String? commandId,
     Map<String, dynamic>? skillSelection,
     List<Map<String, dynamic>>? input,
     String? modelId,
     String privacyMode = 'allow_cloud',
-  }) {
+  }) async {
     final parts =
         input ??
         [
@@ -565,6 +588,7 @@ class AgentClient implements AgentTransport {
         ];
     if (isPaired) {
       return sendRemoteRun(
+        commandId: commandId,
         prompt: prompt,
         runId: runId,
         threadId: threadId,
@@ -573,24 +597,20 @@ class AgentClient implements AgentTransport {
         privacyMode: privacyMode,
       );
     }
-    return Future.value(
-      sendCommand(
-        type: 'run.create',
-        actorId: _actorId,
-        targetDeviceId: _targetDeviceId,
-        payload: {
-          'input': parts,
-          'skill_selection': ?skillSelection,
-          'privacy_mode': privacyMode,
-          'run_id': runId,
-          'thread_id': threadId,
-          'model_id': ?modelId,
-        },
-      ),
-    );
+    return _request('run.create', {
+      'input': parts,
+      'skill_selection': ?skillSelection,
+      'privacy_mode': privacyMode,
+      'run_id': runId,
+      'thread_id': threadId,
+      'model_id': ?modelId,
+    }, commandId: commandId);
   }
 
+  /// Signs or seals a single remote execution. Use the same [commandId] for
+  /// transport-level errors and replies about the authenticated payload.
   Future<bool> sendRemoteRun({
+    String? commandId,
     required String prompt,
     required String runId,
     required String threadId,
@@ -605,7 +625,7 @@ class AgentClient implements AgentTransport {
         [
           {'type': 'text', 'text': prompt},
         ];
-    final commandId =
+    commandId ??=
         'cmd_${DateTime.now().microsecondsSinceEpoch}_${Random().nextInt(1 << 32).toRadixString(16)}';
     final expiresAt = DateTime.now().millisecondsSinceEpoch + 60 * 1000;
     final seed = _signingSeed;
@@ -643,12 +663,7 @@ class AgentClient implements AgentTransport {
       runId: runId,
       threadId: threadId,
     );
-    return sendCommand(
-      type: 'device.command',
-      actorId: _actorId,
-      targetDeviceId: _targetDeviceId,
-      payload: env.toJson(),
-    );
+    return _request('device.command', env.toJson(), commandId: env.commandId);
   }
 
   Future<bool> _sendSealedRemoteRun({
@@ -681,12 +696,7 @@ class AgentClient implements AgentTransport {
         threadId: threadId,
       );
       if (origin != _origin) return false;
-      return sendCommand(
-        type: 'device.command',
-        actorId: _actorId,
-        targetDeviceId: _targetDeviceId,
-        payload: env.toJson(),
-      );
+      return _request('device.command', env.toJson(), commandId: env.commandId);
     } catch (err) {
       if (kDebugMode) {
         print('Failed to seal remote command: $err');
@@ -757,18 +767,19 @@ class AgentClient implements AgentTransport {
   }
 
   @override
-  void resolveApproval(
+  Future<bool> resolveApproval(
     String approvalId,
     String decision, {
     required String runId,
     required String toolCallId,
-  }) {
-    _request('approval.resolve', {
+    String? commandId,
+  }) async {
+    return _request('approval.resolve', {
       'run_id': runId,
       'tool_call_id': toolCallId,
       'approval_id': approvalId,
       'decision': decision,
-    });
+    }, commandId: commandId);
   }
 
   @override

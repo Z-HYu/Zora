@@ -115,7 +115,7 @@ void main() {
     final state = RunTimelineState(
       displayRunId: 'r',
       events: [event(1, 'run.started', {}), event(2, 'run.completed', {})],
-      isTerminal: true,
+      runStatus: 'completed',
     );
     await tester.pumpWidget(shell(controller, timeline: state));
     expect(find.byType(RunTraceInspector), findsOneWidget);

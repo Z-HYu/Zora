@@ -21,13 +21,17 @@ class _Repository extends RunRepository {
   String? cancelledRun;
 
   @override
-  void cancelRun(String runId) => cancelledRun = runId;
+  Future<bool> cancelRun(String runId, {String? commandId}) async {
+    cancelledRun = runId;
+    return true;
+  }
 
   @override
   Future<bool> createRun(
     String prompt, {
     required String runId,
     required String threadId,
+    String? commandId,
     List<Map<String, dynamic>>? input,
     String? modelId,
     Map<String, dynamic>? skillSelection,
@@ -190,7 +194,7 @@ void main() {
     'first send uses the draft model and leaves the next new chat on its default',
     (tester) async {
       final repo = _Repository(transport);
-      final vm = _ModelPickerViewModel(repository: repo);
+      final vm = _ModelPickerViewModel(repository: repo)..start();
       addTearDown(vm.dispose);
       await tester.pumpWidget(app(vm, width: 320));
       await tester.enterText(find.byType(TextField), '你好');
@@ -207,6 +211,22 @@ void main() {
       expect(repo.sentRun, isNotNull);
       expect(repo.sentRun, vm.activeRunId);
       expect(repo.sentRun, isNot(vm.selectedThreadId));
+      expect(find.text('停止'), findsNothing);
+      transport.emit(
+        ZoraEvent(
+          eventId: 'started',
+          type: 'run.started',
+          runId: repo.sentRun,
+          threadId: vm.selectedThreadId,
+          runSeq: 1,
+          seq: 1,
+          createdAt: 1,
+          source: 'agent',
+          scope: 'local',
+          payload: const {},
+        ),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('停止'));
       await tester.pump();
       expect(repo.cancelledRun, repo.sentRun);

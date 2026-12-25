@@ -13,10 +13,12 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../../agent_client/event_reducer.dart';
+import '../run_providers.dart';
 import '../run_view_model.dart';
 import 'agui_stream_widgets.dart';
 import 'timeline_builder.dart';
@@ -26,13 +28,23 @@ class RunTimeline extends StatefulWidget {
   final String? filterThreadId;
   final RunViewModel viewModel;
   final VoidCallback? onCompleted;
+  final bool _connected;
 
   const RunTimeline({
     super.key,
     required this.viewModel,
     this.filterThreadId,
     this.onCompleted,
-  });
+  }) : _connected = false;
+
+  /// Follow only this thread in the application container. Isolated previews
+  /// may still supply a standalone adapter with the default constructor.
+  const RunTimeline.connected({
+    super.key,
+    required this.viewModel,
+    this.filterThreadId,
+    this.onCompleted,
+  }) : _connected = true;
 
   @override
   State<RunTimeline> createState() => _RunTimelineState();
@@ -43,7 +55,7 @@ class _RunTimelineState extends State<RunTimeline> {
     onAttach: _showLatestOnAttach,
   );
   int _lastEventCount = 0;
-  bool _wasTerminal = false;
+  String? _completedRun;
   bool? _processExpandedOverride;
 
   /// Item keys that have already played enter animation.
@@ -52,20 +64,23 @@ class _RunTimelineState extends State<RunTimeline> {
   @override
   void initState() {
     super.initState();
-    widget.viewModel.addListener(_onVmChanged);
+    if (!widget._connected) widget.viewModel.addListener(_onVmChanged);
+    _initializeTimeline();
   }
 
   @override
   void didUpdateWidget(covariant RunTimeline oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.viewModel != widget.viewModel) {
-      oldWidget.viewModel.removeListener(_onVmChanged);
-      widget.viewModel.addListener(_onVmChanged);
+    if (oldWidget.viewModel != widget.viewModel ||
+        oldWidget._connected != widget._connected) {
+      if (!oldWidget._connected) {
+        oldWidget.viewModel.removeListener(_onVmChanged);
+      }
+      if (!widget._connected) widget.viewModel.addListener(_onVmChanged);
     }
-    if (oldWidget.filterThreadId != widget.filterThreadId &&
-        widget.filterThreadId != null) {
-      _lastEventCount = 0;
-      _wasTerminal = false;
+    if (oldWidget.filterThreadId != widget.filterThreadId ||
+        oldWidget.viewModel != widget.viewModel) {
+      _initializeTimeline();
       _processExpandedOverride = null;
       _animatedKeys.clear();
     }
@@ -73,20 +88,23 @@ class _RunTimelineState extends State<RunTimeline> {
 
   @override
   void dispose() {
-    widget.viewModel.removeListener(_onVmChanged);
+    if (!widget._connected) widget.viewModel.removeListener(_onVmChanged);
     _scrollController.dispose();
     super.dispose();
   }
 
+  void _initializeTimeline() {
+    _lastEventCount = _state.events.length;
+    _completedRun = _state.isTerminal ? _state.displayRunId : null;
+  }
+
   void _onVmChanged() {
     if (!mounted) return;
-    final threadId = widget.filterThreadId;
-    if (threadId == null) {
-      setState(() {});
-      return;
-    }
+    _observe(_state);
+    setState(() {});
+  }
 
-    final state = widget.viewModel.timelineFor(threadId);
+  void _observe(RunTimelineState state) {
     final count = state.events.length;
 
     final grew = count > _lastEventCount;
@@ -103,13 +121,11 @@ class _RunTimelineState extends State<RunTimeline> {
       }
     }
 
-    setState(() => _lastEventCount = count);
-
-    if (state.isTerminal && !_wasTerminal) {
-      _wasTerminal = true;
+    _lastEventCount = count;
+    final run = state.displayRunId;
+    if (state.isTerminal && run != null && run != _completedRun) {
+      _completedRun = run;
       widget.onCompleted?.call();
-    } else if (!state.isTerminal) {
-      _wasTerminal = false;
     }
   }
 
@@ -121,7 +137,7 @@ class _RunTimelineState extends State<RunTimeline> {
 
   String _stableItemKey(TimelineItem item) {
     return switch (item) {
-      TimelineUserMessage(:final messageId) => 'user_$messageId',
+      TimelineUserMessage(:final stableId) => 'user_$stableId',
       TimelineAssistantMessage(:final messageId) => 'asst_$messageId',
       TimelineMetaStarted(:final createdAt) => 'start_$createdAt',
       TimelineMetaCompleted(:final createdAt) => 'done_$createdAt',
@@ -179,8 +195,35 @@ class _RunTimelineState extends State<RunTimeline> {
 
   @override
   Widget build(BuildContext context) {
+    final id = widget.filterThreadId;
+    if (!widget._connected || id == null) {
+      return _buildTimeline(context, _state);
+    }
+    return Consumer(
+      builder: (context, ref, _) {
+        final timeline = threadTimelineProvider((
+          scope: widget.viewModel.scope,
+          threadId: id,
+        ));
+        ref.listen(timeline, (_, next) => _observe(next));
+        ref.watch(
+          runProjectionProvider.select(
+            (s) => (
+              s.models,
+              s.connected,
+              s.canSend,
+              s.byThread[id]?.canRetry,
+              s.byThread[id]?.hasOlder,
+            ),
+          ),
+        );
+        return _buildTimeline(context, ref.watch(timeline));
+      },
+    );
+  }
+
+  Widget _buildTimeline(BuildContext context, RunTimelineState state) {
     final theme = ShadTheme.of(context);
-    final state = _state;
     final items = buildTimelineItems(state);
     final threadId = widget.filterThreadId;
     final retry = threadId != null && widget.viewModel.canRetrySync(threadId);
@@ -192,7 +235,7 @@ class _RunTimelineState extends State<RunTimeline> {
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 280),
       switchInCurve: Curves.easeOutCubic,
-      child: state.events.isEmpty && !retry
+      child: state.events.isEmpty && state.pendingTurn == null && !retry
           ? _EmptyConnecting(key: const ValueKey('empty'))
           : KeyedSubtree(
               key: const ValueKey('list'),
@@ -277,6 +320,7 @@ class _RunTimelineState extends State<RunTimeline> {
             expanded: expanded,
             onToggleExpand: () =>
                 setState(() => _processExpandedOverride = !expanded),
+            connected: widget._connected,
             onResolveApproval: widget.viewModel.resolveApproval,
             onRevealArtifact: widget.viewModel.revealArtifact,
           ),
@@ -301,11 +345,39 @@ class _RunTimelineState extends State<RunTimeline> {
     return () => vm.retryTurn(threadId, message);
   }
 
+  Widget _userBubble(TimelineUserMessage item) {
+    final bubble = AgUiUserBubble(
+      text: item.text,
+      timeLabel: _formatClock(item.createdAt),
+      isRemote: item.isRemote,
+      attachments: item.attachments,
+    );
+    final op = item.delivery;
+    if (op == null || op.phase == OperationPhase.confirmedByEvent) {
+      return bubble;
+    }
+    final colors = ShadTheme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        bubble,
+        _MetaLine(
+          icon: op.failed ? Icons.error_outline : Icons.schedule,
+          color: op.failed ? colors.destructive : colors.mutedForeground,
+          text:
+              op.message ??
+              (op.phase == OperationPhase.accepted ? '已接收，等待执行' : '正在发送'),
+          onRetry: _retryAction(item),
+        ),
+      ],
+    );
+  }
+
   Widget _buildItem(List<TimelineItem> items, int index) {
     final item = items[index];
     final key = _stableItemKey(item);
     final animate = _shouldAnimate(key);
-    final runId = widget.viewModel.activeRunId;
+    final runId = widget.viewModel.confirmedActiveRunId;
 
     final Offset slideBegin = switch (item) {
       TimelineUserMessage() => const Offset(0.06, 0.1),
@@ -314,18 +386,7 @@ class _RunTimelineState extends State<RunTimeline> {
     };
 
     final child = switch (item) {
-      TimelineUserMessage(
-        :final text,
-        :final createdAt,
-        :final isRemote,
-        :final attachments,
-      ) =>
-        AgUiUserBubble(
-          text: text,
-          timeLabel: _formatClock(createdAt),
-          isRemote: isRemote,
-          attachments: attachments,
-        ),
+      TimelineUserMessage() => _userBubble(item),
       TimelineAssistantMessage(:final text, :final streaming) =>
         AgUiFlatAssistantStream(text: text, streaming: streaming),
       TimelineMetaStarted(:final createdAt, :final live) => _MetaLine(
@@ -720,6 +781,7 @@ class _ProcessCard extends StatelessWidget {
   final List<ProcessStep> steps;
   final bool isRunning;
   final bool expanded;
+  final bool connected;
   final VoidCallback onToggleExpand;
   final void Function(String approvalId, String decision) onResolveApproval;
   final void Function(String path)? onRevealArtifact;
@@ -730,6 +792,7 @@ class _ProcessCard extends StatelessWidget {
     required this.expanded,
     required this.onToggleExpand,
     required this.onResolveApproval,
+    required this.connected,
     this.onRevealArtifact,
   });
 
@@ -848,7 +911,22 @@ class _ProcessCard extends StatelessWidget {
       case ProcessStepKind.tool:
         return AgUiToolCallCard(step: step, onRevealArtifact: onRevealArtifact);
       case ProcessStepKind.approval:
-        return _ApprovalStepCard(step: step, onResolve: onResolveApproval);
+        if (!connected || step.approvalId == null) {
+          return _ApprovalStepCard(step: step, onResolve: onResolveApproval);
+        }
+        return Consumer(
+          builder: (context, ref, _) {
+            final busy = ref.watch(
+              runProjectionProvider.select(
+                (s) => s.isBusy('approval.resolve', step.approvalId!),
+              ),
+            );
+            return _ApprovalStepCard(
+              step: step,
+              onResolve: busy ? null : onResolveApproval,
+            );
+          },
+        );
     }
   }
 }
@@ -873,7 +951,7 @@ class _SkillActivationChip extends StatelessWidget {
 /// 4 态 HITL 人工审批门禁组件（waiting / approved / denied / expired）。
 class _ApprovalStepCard extends StatelessWidget {
   final ProcessStep step;
-  final void Function(String approvalId, String decision) onResolve;
+  final void Function(String approvalId, String decision)? onResolve;
 
   const _ApprovalStepCard({required this.step, required this.onResolve});
 
@@ -962,13 +1040,17 @@ class _ApprovalStepCard extends StatelessWidget {
                 ZoraButton(
                   variant: ZoraButtonVariant.danger,
                   small: true,
-                  onPressed: () => onResolve(step.approvalId!, 'denied'),
+                  onPressed: onResolve == null
+                      ? null
+                      : () => onResolve!(step.approvalId!, 'denied'),
                   child: const Text('拒绝'),
                 ),
                 const SizedBox(width: 8),
                 ZoraButton(
                   small: true,
-                  onPressed: () => onResolve(step.approvalId!, 'approved'),
+                  onPressed: onResolve == null
+                      ? null
+                      : () => onResolve!(step.approvalId!, 'approved'),
                   child: const Text('批准执行'),
                 ),
               ],

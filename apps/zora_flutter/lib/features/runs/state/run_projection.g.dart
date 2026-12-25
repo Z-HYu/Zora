@@ -105,7 +105,7 @@ final class RunProjectionProvider
   }
 }
 
-String _$runProjectionHash() => r'6cacbe22c35fd7373ce623883a4f01316ba9b8ec';
+String _$runProjectionHash() => r'708c93934fe73184caa1ae05210db795f8851b70';
 
 /// Sole publisher of the Runs workspace and timeline snapshots.
 ///

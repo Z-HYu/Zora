@@ -105,8 +105,6 @@ void main() {
   test('cursor snapshots include runs with gaps but exclude local events', () {
     receive(_event(0));
     expect(timeline.cursors, isEmpty);
-    timeline.addLocal(_event(0));
-    expect(timeline.cursors, isEmpty);
     receive(_event(40));
     receive(_event(1, run: 'b'));
     final cursors = timeline.cursors;
@@ -119,7 +117,7 @@ void main() {
     expect(timeline.run('a')!.events, hasLength(40));
   });
 
-  test('pending, local and saved events retain detached JSON snapshots', () {
+  test('buffered and saved events retain detached JSON snapshots', () {
     final delayed = _event(2);
     delayed.payload['parts'] = [
       {'text': 'original'},
@@ -135,7 +133,6 @@ void main() {
     );
     expect(() => live.payload['parts'].clear(), throwsUnsupportedError);
 
-    timeline.addLocal(_event(0, run: 'b'));
     timeline.addPage('thread', {
       'messages': [
         {
@@ -154,9 +151,7 @@ void main() {
       latestRunId: 'b',
       status: 'running',
     );
-    final local = merged.events.singleWhere((e) => e.runId == 'b');
     final saved = merged.events.singleWhere((e) => e.runId == 'history');
-    expect(() => local.payload['delta'] = 'x', throwsUnsupportedError);
     expect(() => saved.payload['parts'].clear(), throwsUnsupportedError);
   });
 

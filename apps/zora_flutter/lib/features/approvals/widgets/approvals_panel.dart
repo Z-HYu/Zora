@@ -7,16 +7,54 @@
 /// # 未来扩展
 /// - 卡片字段与 Runtime `approval.list` schema 对齐时改强类型 model
 /// - 与 timeline 内嵌审批卡共享视觉：抽 `ApprovalCard` 到本目录
-/// - 乐观更新：可在父级 resolve 后立即从 list 移除 id
+/// - Keep the row disabled until the Runtime confirms or rejects the decision.
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+
+import '../../runs/run_providers.dart';
+import '../../runs/state/workspace_models.dart';
+
+/// Shared projection reader for the compact tab and the desktop dialog.
+class WorkspaceApprovals extends ConsumerWidget {
+  const WorkspaceApprovals({
+    super.key,
+    required this.onResolve,
+    this.onOpenThread,
+    this.onClose,
+  });
+
+  final void Function(String approvalId, String decision) onResolve;
+  final ValueChanged<String>? onOpenThread;
+  final VoidCallback? onClose;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final (approvals, operations) = ref.watch(
+      runProjectionProvider.select(
+        (s) => (s.workspace.approvals, s.operations),
+      ),
+    );
+    return ApprovalsPanel(
+      approvals: approvals,
+      resolving: {
+        for (final op in operations.values)
+          if (op.commandType == 'approval.resolve' && op.busy) op.targetId,
+      },
+      onResolve: onResolve,
+      onOpenThread: onOpenThread,
+      onClose: onClose,
+    );
+  }
+}
 
 /// Renders pending approvals; data owned by workspace state (e.g. RunViewModel).
 class ApprovalsPanel extends StatelessWidget {
   final List<Map<String, dynamic>> approvals;
+  final Set<String> resolving;
   final void Function(String approvalId, String decision) onResolve;
   final void Function(String threadId)? onOpenThread;
   final VoidCallback? onClose;
@@ -24,6 +62,7 @@ class ApprovalsPanel extends StatelessWidget {
   const ApprovalsPanel({
     super.key,
     required this.approvals,
+    this.resolving = const {},
     required this.onResolve,
     this.onOpenThread,
     this.onClose,
@@ -86,6 +125,7 @@ class ApprovalsPanel extends StatelessWidget {
                   itemBuilder: (context, index) {
                     return _ApprovalCard(
                       approval: approvals[index],
+                      resolving: resolving.contains(approvals[index]['id']),
                       onResolve: onResolve,
                       onOpenThread: onOpenThread,
                     );
@@ -99,11 +139,13 @@ class ApprovalsPanel extends StatelessWidget {
 
 class _ApprovalCard extends StatelessWidget {
   final Map<String, dynamic> approval;
+  final bool resolving;
   final void Function(String approvalId, String decision) onResolve;
   final void Function(String threadId)? onOpenThread;
 
   const _ApprovalCard({
     required this.approval,
+    required this.resolving,
     required this.onResolve,
     this.onOpenThread,
   });
@@ -111,10 +153,11 @@ class _ApprovalCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
-    final id = approval['id']?.toString() ?? '';
-    final threadId = approval['thread_id']?.toString() ?? '';
-    final summary = approval['summary']?.toString() ?? '需要审批的操作';
-    final details = approval['details'];
+    final request = ApprovalSummary(approval);
+    final id = request.id ?? '';
+    final threadId = request.threadId ?? '';
+    final summary = request.summary ?? '需要审批的操作';
+    final details = request.details;
     String detailText = '';
     if (details is Map) {
       detailText =
@@ -187,13 +230,17 @@ class _ApprovalCard extends StatelessWidget {
               ZoraButton(
                 variant: ZoraButtonVariant.danger,
                 small: true,
-                onPressed: id.isEmpty ? null : () => onResolve(id, 'denied'),
+                onPressed: id.isEmpty || resolving
+                    ? null
+                    : () => onResolve(id, 'denied'),
                 child: const Text('拒绝'),
               ),
               const SizedBox(width: 10),
               ZoraButton(
                 small: true,
-                onPressed: id.isEmpty ? null : () => onResolve(id, 'approved'),
+                onPressed: id.isEmpty || resolving
+                    ? null
+                    : () => onResolve(id, 'approved'),
                 child: const Text('批准'),
               ),
             ],
