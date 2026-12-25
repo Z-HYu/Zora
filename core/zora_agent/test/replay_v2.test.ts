@@ -284,6 +284,60 @@ describe("migrateEventLog", () => {
     }
   });
 
+  test("failed and degraded restarts keep one verified backup until a real upgrade", () => {
+    const dbPath = makeTempDbPath("restart.db");
+    const backupPath = dbPath + ".pre-replay-v2.bak";
+    const db = createLegacyDb(dbPath);
+    try {
+      insertRawEvent(db, "e1", "legacy_run", 1);
+      insertRawEvent(db, "dup", "legacy_run", 1);
+      const strict = () => migrateEventLog(db, { dbPath, allowLegacyCorrupted: false });
+      expect(strict).toThrow(EventLogMigrationError);
+      const first = fs.statSync(backupPath);
+      expect(strict).toThrow(EventLogMigrationError);
+      expect(fs.statSync(backupPath).ino).toBe(first.ino);
+
+      const degraded = () => migrateEventLog(db, { dbPath, allowLegacyCorrupted: true });
+      expect(degraded().backupPath).toBe(backupPath);
+      const beforeRestart = fs.statSync(backupPath);
+      expect(degraded()).toMatchObject({ degradedLegacyMode: true, backupPath });
+      expect(fs.statSync(backupPath).ino).toBe(beforeRestart.ino);
+      expect(strict).toThrow(EventLogMigrationError);
+      expect(fs.statSync(backupPath).ino).toBe(beforeRestart.ino);
+
+      fs.writeFileSync(backupPath, "partial");
+      expect(degraded().backupPath).toBe(backupPath);
+      const restored = new Database(backupPath, { readonly: true });
+      try {
+        expect(inspectEventLog(restored).duplicates).toHaveLength(1);
+      } finally {
+        restored.close();
+      }
+
+      db.run("UPDATE event_log SET seq = 2 WHERE id = 'dup'");
+      insertRawEvent(db, "e3", "legacy_run", 3);
+      // A failed refresh must leave the last usable recovery point intact.
+      const previous = fs.readFileSync(backupPath);
+      db.transaction(() => {
+        expect(strict).toThrow();
+      })();
+      expect(fs.readFileSync(backupPath)).toEqual(previous);
+      expect(strict().backupPath).toBe(backupPath);
+      const latest = new Database(backupPath, { readonly: true });
+      try {
+        expect(inspectEventLog(latest).totalRows).toBe(3);
+        expect(inspectEventLog(latest).duplicates).toHaveLength(0);
+      } finally {
+        latest.close();
+      }
+      expect(fs.readdirSync(path.dirname(dbPath)).filter((name) =>
+        name.includes(".pre-replay-v2.bak")
+      )).toEqual([path.basename(backupPath)]);
+    } finally {
+      db.close();
+    }
+  });
+
   test("aborts on snapshot failure and rolls back columns on index failure", () => {
     const dbPath = makeTempDbPath("rollback.db");
     const db = createLegacyDb(dbPath);
@@ -298,6 +352,10 @@ describe("migrateEventLog", () => {
 
       db.run("CREATE TABLE uq_event_log_run_seq (id TEXT)");
       expect(() => migrateEventLog(db, { dbPath })).toThrow();
+      expect(() => migrateEventLog(db, { dbPath })).toThrow();
+      expect(fs.readdirSync(path.dirname(dbPath)).filter((name) =>
+        name.includes(".pre-replay-v2.bak")
+      )).toEqual(["rollback.db.pre-replay-v2.bak"]);
       expect(hasThreadId(db)).toBe(false);
       expect(db.query("PRAGMA index_list(event_log)").all()).toContainEqual(
         expect.objectContaining({ name: "idx_event_log_run_seq" })

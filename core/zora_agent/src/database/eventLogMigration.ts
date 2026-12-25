@@ -45,9 +45,8 @@ export interface EventLogMigrationResult {
  * Thrown when `event_log` contains duplicate `(run_id, seq)` rows or invalid
  * identities and degraded legacy mode is not explicitly enabled.
  *
- * The original database is never modified or truncated. When a file-backed
- * backup was written prior to inspection failure, {@link backupPath} points to
- * it.
+ * A rejected migration leaves the database unchanged. For non-empty file-backed
+ * logs, {@link backupPath} may refer to a verified snapshot from a prior attempt.
  */
 export class EventLogMigrationError extends Error {
   readonly code = "EVENT_LOG_MIGRATION_FAILED";
@@ -118,22 +117,34 @@ export function inspectEventLog(sqlite: Database): EventLogInspectionResult {
   };
 }
 
-function createBackup(sqlite: Database, dbPath: string): string {
-  const base = `${dbPath}.pre-replay-v2.bak`;
-  // Preserve prior recovery points without trusting their contents or freshness.
-  const backupPath = fs.existsSync(base) ? `${base}.${crypto.randomUUID()}` : base;
-  const tempDir = fs.mkdtempSync(`${base}.tmp-`);
+function isValidBackup(file: string): boolean {
+  try {
+    const backup = new Database(file, { readonly: true });
+    try {
+      // An empty SQLite file can pass integrity_check without containing event_log.
+      if (!backup.query("SELECT 1 FROM event_log LIMIT 1").get()) return false;
+      const checks = backup.query<{ integrity_check: string }, []>("PRAGMA integrity_check").all();
+      return checks.length === 1 && checks[0]?.integrity_check === "ok";
+    } finally {
+      backup.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
+function ensureBackup(sqlite: Database, dbPath: string, willChangeSchema: boolean): string {
+  const backupPath = `${dbPath}.pre-replay-v2.bak`;
+  // Only read-only retries can keep an earlier recovery point. Before DDL we
+  // always need a fresh snapshot including any commits made in degraded mode.
+  if (!willChangeSchema && isValidBackup(backupPath)) return backupPath;
+
+  const tempDir = fs.mkdtempSync(`${backupPath}.tmp-`);
   const snapshot = path.join(tempDir, "snapshot.db");
   try {
     sqlite.run("VACUUM INTO ?", [snapshot]);
-    const backup = new Database(snapshot, { readonly: true });
-    try {
-      const checks = backup.query<{ integrity_check: string }, []>("PRAGMA integrity_check").all();
-      if (checks.length !== 1 || checks[0]?.integrity_check !== "ok") {
-        throw new Error("SQLite integrity check failed for event_log backup");
-      }
-    } finally {
-      backup.close();
+    if (!isValidBackup(snapshot)) {
+      throw new Error("SQLite integrity check failed for event_log backup");
     }
     fs.renameSync(snapshot, backupPath);
     return backupPath;
@@ -145,8 +156,9 @@ function createBackup(sqlite: Database, dbPath: string): string {
 /**
  * Ensures the Replay V2 `event_log` columns and unique `(run_id, seq)` index.
  *
- * Non-empty file-backed databases are backed up non-destructively to
- * `<dbPath>.pre-replay-v2.bak` before migration, with a unique suffix if occupied.
+ * A non-empty file-backed event log has one recovery point at
+ * `<dbPath>.pre-replay-v2.bak`. Schema changes atomically refresh it after
+ * validation. Read-only retries may return the earlier verified snapshot.
  * Existing sequence gaps are logged and preserved untouched so Replay V2 surfaces `HISTORY_GAP` rather
  * than fabricating events. Duplicates or invalid rows (`seq <= 0` or empty
  * `run_id`) throw {@link EventLogMigrationError} unless degraded legacy mode is
@@ -166,8 +178,9 @@ export function migrateEventLog(
   const indexes = sqlite
     .query<{ name: string; unique: number }, []>("PRAGMA index_list('event_log')")
     .all();
+  const hasLegacyIndex = indexes.some((idx) => idx.name === "idx_event_log_run_seq");
   const hasUnique = indexes.some((idx) => idx.name === "uq_event_log_run_seq" && idx.unique === 1);
-  if (hasUnique && !missingColumns.length && !indexes.some((idx) => idx.name === "idx_event_log_run_seq")) {
+  if (hasUnique && !missingColumns.length && !hasLegacyIndex) {
     return {
       alreadyMigrated: true,
       degradedLegacyMode: false,
@@ -177,9 +190,14 @@ export function migrateEventLog(
   }
 
   const inspection = inspectEventLog(sqlite);
+  const degradedLegacyMode = inspection.duplicates.length > 0 || inspection.invalidRows.length > 0;
+  const allowLegacy = options?.allowLegacyCorrupted ??
+    process.env["ZORA_ALLOW_LEGACY_EVENT_LOG"] === "1";
+  const willChangeSchema = !degradedLegacyMode ||
+    (allowLegacy && (missingColumns.length > 0 || !hasLegacyIndex));
   const dbPath = options?.dbPath ?? sqlite.filename;
   const backupPath = inspection.totalRows > 0 && dbPath && dbPath !== ":memory:"
-    ? createBackup(sqlite, dbPath)
+    ? ensureBackup(sqlite, dbPath, willChangeSchema)
     : null;
 
   if (inspection.gaps.length > 0) {
@@ -190,42 +208,38 @@ export function migrateEventLog(
     });
   }
 
-  const degradedLegacyMode = inspection.duplicates.length > 0 || inspection.invalidRows.length > 0;
-  if (degradedLegacyMode) {
-    const allowLegacy =
-      options?.allowLegacyCorrupted ??
-      process.env["ZORA_ALLOW_LEGACY_EVENT_LOG"] === "1";
-    if (!allowLegacy) {
-      const message =
-        `Cannot enforce unique event_log(run_id, seq): found ` +
-        `${inspection.duplicates.length} duplicate key(s) and ${inspection.invalidRows.length} invalid row(s). ` +
-        `Backup: ${backupPath ?? "none (in-memory or empty)"}. ` +
-        `Set ZORA_ALLOW_LEGACY_EVENT_LOG=1 to boot in degraded legacy mode without the unique index.`;
-      logger.error("db", message, {
-        backupPath,
-        duplicateCount: inspection.duplicates.length,
-        invalidRowCount: inspection.invalidRows.length
-      });
-      throw new EventLogMigrationError(message, {
-        backupPath,
-        duplicates: inspection.duplicates,
-        invalidRows: inspection.invalidRows,
-        gaps: inspection.gaps
-      });
-    }
+  if (degradedLegacyMode && !allowLegacy) {
+    const message =
+      `Cannot enforce unique event_log(run_id, seq): found ` +
+      `${inspection.duplicates.length} duplicate key(s) and ${inspection.invalidRows.length} invalid row(s). ` +
+      `Backup: ${backupPath ?? "none (in-memory or empty)"}. ` +
+      `Set ZORA_ALLOW_LEGACY_EVENT_LOG=1 to boot in degraded legacy mode without the unique index.`;
+    logger.error("db", message, {
+      backupPath,
+      duplicateCount: inspection.duplicates.length,
+      invalidRowCount: inspection.invalidRows.length
+    });
+    throw new EventLogMigrationError(message, {
+      backupPath,
+      duplicates: inspection.duplicates,
+      invalidRows: inspection.invalidRows,
+      gaps: inspection.gaps
+    });
   }
 
-  sqlite.transaction(() => {
-    for (const column of missingColumns) {
-      sqlite.run(`ALTER TABLE event_log ADD COLUMN ${column} TEXT`);
-    }
-    if (degradedLegacyMode) {
-      sqlite.run("CREATE INDEX IF NOT EXISTS idx_event_log_run_seq ON event_log(run_id, seq)");
-    } else {
-      sqlite.run("CREATE UNIQUE INDEX IF NOT EXISTS uq_event_log_run_seq ON event_log(run_id, seq)");
-      sqlite.run("DROP INDEX IF EXISTS idx_event_log_run_seq");
-    }
-  })();
+  if (willChangeSchema) {
+    sqlite.transaction(() => {
+      for (const column of missingColumns) {
+        sqlite.run(`ALTER TABLE event_log ADD COLUMN ${column} TEXT`);
+      }
+      if (degradedLegacyMode) {
+        sqlite.run("CREATE INDEX IF NOT EXISTS idx_event_log_run_seq ON event_log(run_id, seq)");
+      } else {
+        sqlite.run("CREATE UNIQUE INDEX IF NOT EXISTS uq_event_log_run_seq ON event_log(run_id, seq)");
+        sqlite.run("DROP INDEX IF EXISTS idx_event_log_run_seq");
+      }
+    })();
+  }
 
   if (degradedLegacyMode) {
     logger.warn(

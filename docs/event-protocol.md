@@ -651,7 +651,7 @@ CREATE TABLE event_log (
 CREATE UNIQUE INDEX uq_event_log_run_seq ON event_log(run_id, seq);
 ```
 
-旧库升级前会先检测重复 `(run_id, seq)`、非法行（`seq <= 0` 或空 `run_id`）及历史缺口。事件表非空时，文件库通过 SQLite 的 `VACUUM INTO` 创建包含已提交 WAL 数据的一致快照。完整性检查通过后，快照原子重命名为 `<dbPath>.pre-replay-v2.bak`，同名文件已存在时新快照追加唯一后缀。备份失败则中止升级，新增列和索引变更在同一事务中执行。
+旧库升级前会先检测重复 `(run_id, seq)`、非法行（`seq <= 0` 或空 `run_id`）及历史缺口。事件表非空时，文件库通过 SQLite 的 `VACUUM INTO` 创建包含已提交 WAL 数据的一致快照。完整性检查通过后，快照原子重命名为 `<dbPath>.pre-replay-v2.bak`，仅保留这一份受管理的快照。预检拒绝升级或降级启动无需更改表结构时，可复用通过完整性检查且含事件记录的旧快照。修改表结构前始终刷新快照，以包含降级期间提交的数据。刷新失败时保留旧备份并中止升级。新增列和索引变更在同一事务中执行。
 
 存在历史缺口时保留原状并由 Replay V2 返回 `HISTORY_GAP`，存在重复或非法行时默认拒绝创建唯一索引并抛出 `EventLogMigrationError`（仅在显式设置 `ZORA_ALLOW_LEGACY_EVENT_LOG=1` 时以降级模式启动）。
 
