@@ -129,7 +129,7 @@ export class RunStore {
       const deviceId = input.deviceId ?? "device_local";
       const modelId = input.modelId ?? thread?.modelId ?? undefined;
       const privacyMode = input.privacyMode ?? "local_only";
-      runRepository.createRun(id, threadId, deviceId, input.input, modelId, privacyMode);
+      const runSeq = runRepository.createRun(id, threadId, deviceId, input.input, modelId, privacyMode);
       const history = threadStore.history(threadId);
       if (input.input.length) {
         history.messages.push({
@@ -145,6 +145,7 @@ export class RunStore {
       return {
         id,
         threadId,
+        runSeq,
         userId: input.userId ?? "user_local",
         deviceId,
         remote: input.remote === true,
@@ -277,6 +278,7 @@ export class RunStore {
     const state: RunState = {
       id: row.id,
       threadId: row.threadId,
+      runSeq: row.runSeq,
       rootEventId: root?.event_id,
       traceId: root?.trace_id ?? undefined,
       userId: "user_local",

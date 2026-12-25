@@ -97,6 +97,7 @@ flowchart TB
         "updatedAt": 1780000000000,
         "activeRunId": null,
         "latestRunId": "3d70d5a7-8fea-4c24-a645-9436eaff9bdd",
+        "latestRunSeq": 2,
         "status": "completed",
         "modelId": "mock-backend"
       }
@@ -202,9 +203,9 @@ Dart 与 TypeScript SDK 向业务层提供相同的异常字段。`rpcCode` 取�
 | `thread.list` | `page?`、`pageSize?` | `threads` 及分页字段 |
 | `thread.rename` | `threadId`、`title` | 更新后的 Thread |
 | `thread.delete` | `threadId` | `threadId`、`deleted` |
-| `thread.messages` | `threadId`、`page?`、`pageSize?` | `messages` 及分页字段。第一页取最新消息，页内按写入顺序展示 |
-| `run.create` | `threadId`、`runId`、`input`、`modelId?`、`privacyMode?`、`skillSelection?` | `threadId`、`runId`、`status`，表示已受理 |
-| `run.list` | `threadId`、`page?`、`pageSize?` | `runs` 及分页字段，最近启动的执行在前 |
+| `thread.messages` | `threadId`、`page?`、`pageSize?` | `messages` 及分页字段。每条消息包含 `runSeq`。第一页取最新消息，页内按轮次升序、同轮按写入顺序展示 |
+| `run.create` | `threadId`、`runId`、`input`、`modelId?`、`privacyMode?`、`skillSelection?` | `threadId`、`runId`、`runSeq`、`status`，表示已受理 |
+| `run.list` | `threadId`、`page?`、`pageSize?` | `runs` 及分页字段，每条记录包含 `runSeq`，按该值降序排列 |
 | `run.cancel`、`run.pause`、`run.resume` | `runId` | `runId`、`status` |
 | `run.model.set` | `runId`、`modelId` | `runId`、`modelId` |
 | `approval.list` | `page?`、`pageSize?` | `approvals` 及分页字段，仅包含待处理记录 |
@@ -230,7 +231,7 @@ sequenceDiagram
     UI->>SDK: run.create(threadId, runId, input)
     SDK->>GW: POST /api/rpc
     GW->>RT: 创建单轮执行并启动
-    RT-->>GW: 已受理，返回 threadId 和 runId
+    RT-->>GW: 已受理，返回 threadId、runId 和 runSeq
     par HTTP 结果
         GW-->>SDK: result
         SDK-->>UI: 此次提交已受理
@@ -278,6 +279,7 @@ sequenceDiagram
         "event_id": "2339585a-9fb5-4103-b3ce-842428a201c9",
         "thread_id": "550e8400-e29b-41d4-a716-446655440000",
         "run_id": "3d70d5a7-8fea-4c24-a645-9436eaff9bdd",
+        "run_seq": 2,
         "seq": 7,
         "type": "message.delta",
         "source": "agent",
@@ -303,7 +305,7 @@ sequenceDiagram
 
 1. 先恢复事件订阅，再从每个 Run 最后连续处理的 `seq + 1` 开始补拉。`fromSeq` 包含起点，默认 1。`limit` 默认 500，上限 1000。
 2. 第一页省略 `throughSeq`，服务端在同一读快照内以当前最大已提交序号确定上界。后续请求始终携带首次返回的 `throughSeq`，并使用 `nextFromSeq`。上例下一次请求的范围是 8 到 9。
-3. SDK 将回放页标记为历史来源，与实时流交给同一个 reducer。保留原 `event_id` 去重，按 `run_id + seq` 处理连续事件，按 `message_id` 拼接正文。历史事件不重复触发实时提醒。
+3. SDK 将回放页标记为历史来源，与实时流交给同一个 reducer。保留原 `event_id` 去重，按 `run_id + seq` 处理连续事件，按 `message_id` 拼接正文。合并历史消息时按 `run_seq` 排列轮次，已完成消息使用数据库正文，流式消息保留实时增量。当前执行由 `activeRunId` 确定。历史事件不重复触发实时提醒。
 4. 空历史或已追平时返回 `events: []`、`returnedCount: 0`、`hasMore: false`。遇到缺口时返回 `HISTORY_GAP`，`error.data` 提供 `expectedSeq`、`actualSeq` 和本页已验证的连续 `events`。只处理该前缀，停止自动翻页，禁止越过缺口。
 
 ## 6. Flutter 与 WebView 接入

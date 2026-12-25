@@ -303,6 +303,7 @@ test("endpoint privacy classifier, task router, and ContextBuilder tool director
   const ctx = contextBuilder.build({
     id: crypto.randomUUID(),
     threadId: crypto.randomUUID(),
+    runSeq: 1,
     userId: "user_local",
     deviceId: "device_local",
     remote: false,

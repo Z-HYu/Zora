@@ -1,7 +1,7 @@
 import type { AgentMessage, RunStatus } from "../agent/state";
 import type { SkillSelection } from "../skills/matcher";
 import db, { sqlite } from "./db";
-import { eq, and, gte, asc, desc, inArray, sql } from "drizzle-orm";
+import { eq, and, gte, asc, desc, getTableColumns, inArray, sql } from "drizzle-orm";
 import {
   activeRunCondition,
   threads,
@@ -33,6 +33,7 @@ function normalizePrivacyMode(value?: string | null): PrivacyMode {
 type ThreadRow = typeof threads.$inferSelect & {
   activeRunId: string | null;
   latestRunId: string | null;
+  latestRunSeq: number | null;
   status: string | null;
   modelId: string | null;
 };
@@ -40,10 +41,10 @@ type ThreadRow = typeof threads.$inferSelect & {
 const threadQuery = `
   SELECT t.id, t.title, t.created_at AS createdAt, t.updated_at AS updatedAt,
          (SELECT id FROM runs WHERE thread_id = t.id AND ${activeRunCondition}) AS activeRunId,
-         r.id AS latestRunId, r.status, r.model_id AS modelId
+         r.id AS latestRunId, r.run_seq AS latestRunSeq, r.status, r.model_id AS modelId
   FROM threads t
   LEFT JOIN runs r ON r.id = (
-    SELECT id FROM runs WHERE thread_id = t.id ORDER BY started_at DESC, rowid DESC LIMIT 1
+    SELECT id FROM runs WHERE thread_id = t.id ORDER BY run_seq DESC LIMIT 1
   )
 `;
 
@@ -89,6 +90,7 @@ function threadForRun(runId: string) {
 
 /** One insert per turn. SQLite rejects reused IDs and concurrent turns in a thread. */
 export const runRepository = {
+  /** Allocates and returns the one-based thread position in the insert itself. */
   createRun(
     id: string,
     threadId: string,
@@ -96,12 +98,13 @@ export const runRepository = {
     input: unknown,
     modelId?: string,
     privacyMode: PrivacyMode = "local_only"
-  ) {
+  ): number {
     const now = Date.now();
-    sqlite.transaction(() => {
-      db.insert(runs).values({
+    return sqlite.transaction(() => {
+      const { runSeq } = db.insert(runs).values({
         id,
         threadId,
+        runSeq: sql`(SELECT COALESCE(MAX(run_seq), 0) + 1 FROM runs WHERE thread_id = ${threadId})`,
         deviceId,
         status: "pending",
         inputJson: JSON.stringify(input),
@@ -109,9 +112,10 @@ export const runRepository = {
         privacyMode,
         startedAt: now,
         updatedAt: now
-      }).run();
+      }).returning({ runSeq: runs.runSeq }).get();
       db.update(threads).set({ updatedAt: now }).where(eq(threads.id, threadId)).run();
-    })();
+      return runSeq;
+    }).immediate();
   },
 
   /** Startup cancellation can preserve thread ordering by passing touchThread: false. */
@@ -138,7 +142,7 @@ export const runRepository = {
 
   getRuns(threadId: string) {
     return db.select().from(runs).where(eq(runs.threadId, threadId))
-      .orderBy(desc(runs.startedAt), desc(sql`rowid`)).all().map(decodeRun);
+      .orderBy(desc(runs.runSeq)).all().map(decodeRun);
   },
 
   getActiveRuns() {
@@ -183,7 +187,14 @@ function decodeMessage(row: typeof messages.$inferSelect): StoredMessage {
   };
 }
 
-/** Committed messages are append-only. Insertion order resolves millisecond ties. */
+const messageRowId = sql<number>`${messages}.rowid`;
+
+function threadMessages() {
+  return db.select({ ...getTableColumns(messages), runSeq: runs.runSeq })
+    .from(messages).innerJoin(runs, eq(messages.runId, runs.id));
+}
+
+/** Order committed messages by turn, then by append order within that turn. */
 export const messageRepository = {
   addMessage(
     id: string,
@@ -202,8 +213,8 @@ export const messageRepository = {
   },
 
   getMessagesForThread(threadId: string) {
-    return db.select().from(messages).where(eq(messages.threadId, threadId))
-      .orderBy(asc(sql`rowid`)).all().map(decodeMessage);
+    return threadMessages().where(eq(runs.threadId, threadId))
+      .orderBy(asc(runs.runSeq), asc(messageRowId)).all().map(decodeMessage);
   },
 
   getMessagesForRun(runId: string) {
@@ -213,13 +224,14 @@ export const messageRepository = {
 
   /** Returns the newest page before an exclusive, thread-local message ID in chronological order. */
   pageForThread(threadId: string, limit: number, beforeId?: string) {
-    const cursor = beforeId === undefined ? undefined : sqlite.query<{ rowid: number }, [string, string]>(
-      "SELECT rowid FROM messages WHERE thread_id = ? AND id = ?"
-    ).get(threadId, beforeId);
-    if (cursor === null) throw new Error("INVALID_MESSAGE_CURSOR");
-    const rows = db.select().from(messages)
-      .where(and(eq(messages.threadId, threadId), cursor && sql`rowid < ${cursor.rowid}`))
-      .orderBy(desc(sql`rowid`)).limit(limit + 1).all();
+    const cursor = beforeId === undefined ? undefined : db.select({ runSeq: runs.runSeq, rowId: messageRowId })
+      .from(messages).innerJoin(runs, eq(messages.runId, runs.id))
+      .where(and(eq(messages.threadId, threadId), eq(messages.id, beforeId))).get();
+    if (beforeId !== undefined && !cursor) throw new Error("INVALID_MESSAGE_CURSOR");
+    const rows = threadMessages()
+      .where(and(eq(runs.threadId, threadId),
+        cursor && sql`(${runs.runSeq}, ${messageRowId}) < (${cursor.runSeq}, ${cursor.rowId})`))
+      .orderBy(desc(runs.runSeq), desc(messageRowId)).limit(limit + 1).all();
     const hasMore = rows.length > limit;
     if (hasMore) rows.pop();
     rows.reverse();
@@ -267,17 +279,15 @@ export const eventRepository = {
     ).get(runId);
   },
 
-  /**
-   * Returns the next candidate sequence number for [runId] (`MAX(seq) + 1`, or
-   * `1` when no events are persisted yet).
-   */
-  getNextSeq(runId: string): number {
-    const row = sqlite
-      .query<{ next_seq: number }, [string]>(
-        "SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM event_log WHERE run_id = ?"
-      )
-      .get(runId);
-    return row?.next_seq ?? 1;
+  /** Read the run owner and next event position in the caller's write transaction. */
+  getNextPosition(runId: string) {
+    const row = sqlite.query<{ threadId: string; runSeq: number; seq: number }, [string]>(`
+      SELECT thread_id AS threadId, run_seq AS runSeq,
+             (SELECT COALESCE(MAX(seq), 0) + 1 FROM event_log WHERE run_id = runs.id) AS seq
+      FROM runs WHERE id = ?
+    `).get(runId);
+    if (!row) throw new Error("RUN_NOT_FOUND");
+    return row;
   },
 
   /**
@@ -310,8 +320,9 @@ export const eventRepository = {
 
   /** Reads persisted events for [runId] with `seq >= fromSeq`, ordered ascending. */
   getEventsForRun(runId: string, fromSeq: number = 1): ZoraEvent[] {
-    const rows = db.select()
+    const rows = db.select({ ...getTableColumns(eventLog), runSeq: runs.runSeq })
       .from(eventLog)
+      .innerJoin(runs, eq(eventLog.runId, runs.id))
       .where(
         and(
           eq(eventLog.runId, runId),
@@ -326,6 +337,7 @@ export const eventRepository = {
       event_id: r.id,
       type: ZoraEventTypeSchema.parse(r.type),
       run_id: r.runId,
+      run_seq: r.runSeq,
       thread_id: r.threadId,
       seq: r.seq,
       created_at: r.createdAt,

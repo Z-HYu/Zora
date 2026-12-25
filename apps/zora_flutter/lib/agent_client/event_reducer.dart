@@ -5,6 +5,12 @@ import 'models.dart';
 
 /// Immutable presentation state for a run or an ordered thread timeline.
 class RunTimelineState {
+  /// The run that owns live controls and pending approvals, if any.
+  final String? activeRunId;
+
+  /// The active run or the most recent execution when the thread is idle.
+  final String? displayRunId;
+
   final List<ZoraEvent> events;
   final Map<String, String> messages;
 
@@ -21,6 +27,8 @@ class RunTimelineState {
   final Set<String> seenEventIds;
 
   const RunTimelineState({
+    this.activeRunId,
+    this.displayRunId,
     this.events = const [],
     this.messages = const {},
     this.reasoning = const {},
@@ -42,6 +50,8 @@ class RunTimelineState {
     Set<String>? seenEventIds,
   }) {
     return RunTimelineState(
+      activeRunId: activeRunId,
+      displayRunId: displayRunId,
       events: events ?? this.events,
       messages: messages ?? this.messages,
       reasoning: reasoning ?? this.reasoning,
@@ -189,6 +199,8 @@ class EventReducer {
     }
 
     return RunTimelineState(
+      activeRunId: isTerminal ? null : event.runId,
+      displayRunId: event.runId,
       events: events,
       messages: messages,
       reasoning: reasoning,

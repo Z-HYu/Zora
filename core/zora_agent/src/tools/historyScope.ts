@@ -27,7 +27,7 @@ export function inspectHistory(threadId: string, cutoff: number) {
       EXISTS(SELECT 1 FROM event_log e WHERE e.run_id=latest.id AND e.type='run.cancelled'
         AND json_extract(e.payload_json,'$.reason')='interrupted') AS interrupted
     FROM threads t LEFT JOIN runs latest ON latest.id=(
-      SELECT id FROM runs WHERE thread_id=t.id ORDER BY started_at DESC, rowid DESC LIMIT 1
+      SELECT id FROM runs WHERE thread_id=t.id ORDER BY run_seq DESC LIMIT 1
     )
     WHERE t.id<>? AND t.updated_at<? ORDER BY t.updated_at,t.id`).all(threadId, cutoff);
 

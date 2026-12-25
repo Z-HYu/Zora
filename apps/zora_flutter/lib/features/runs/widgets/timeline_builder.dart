@@ -421,11 +421,8 @@ List<TimelineItem> buildTimelineItems(RunTimelineState state) {
   final segments = _splitTurns(events);
   final items = <TimelineItem>[];
 
-  for (var i = 0; i < segments.length; i++) {
-    final isLast = i == segments.length - 1;
-    items.addAll(
-      _buildTurn(segments[i], state, isLastSegment: isLast),
-    );
+  for (final segment in segments) {
+    items.addAll(_buildTurn(segment, state));
   }
   return items;
 }
@@ -563,9 +560,10 @@ String? _formatJsonPretty(dynamic value) {
 
 List<TimelineItem> _buildTurn(
   List<ZoraEvent> turnEvents,
-  RunTimelineState state, {
-  required bool isLastSegment,
-}) {
+  RunTimelineState state,
+) {
+  final isActive =
+      state.activeRunId != null && turnEvents.first.runId == state.activeRunId;
   int? startedAt;
   int? completedAt;
   int? cancelledAt;
@@ -1224,18 +1222,15 @@ List<TimelineItem> _buildTurn(
     }
   }
 
-  final isPausedNow = isLastSegment &&
+  final isPausedNow = isActive &&
       !hasTerminal &&
       (pausedAt != null || state.runStatus == 'paused');
   final isRunning =
-      isLastSegment && !hasTerminal && !state.isTerminal && !isPausedNow;
-  final hasPendingApproval = isLastSegment && state.pendingApprovals.isNotEmpty;
+      isActive && !hasTerminal && !state.isTerminal && !isPausedNow;
+  final hasPendingApproval = isActive && state.pendingApprovals.isNotEmpty;
 
-  // Messages in this turn, sorted by first appearance time
-  final turnMsgs = messageOrder
-      .map((id) => messages[id]!)
-      .toList()
-    ..sort((a, b) => a.firstAt.compareTo(b.firstAt));
+  // The timeline already orders messages by the server's page and event order.
+  final turnMsgs = messageOrder.map((id) => messages[id]!);
 
   final users = turnMsgs.where((m) => m.role == 'user').toList();
   final assistants = turnMsgs.where((m) => m.role == 'assistant').toList();
@@ -1267,7 +1262,7 @@ List<TimelineItem> _buildTurn(
   // Resolve message text: prefer reducer map, fall back to scanning this turn's events.
   String textFor(String id) {
     final fromState = state.messages[id];
-    if (fromState != null && fromState.trim().isNotEmpty) return fromState;
+    if (fromState != null) return fromState;
     final buf = StringBuffer();
     for (final e in turnEvents) {
       if (e.type != 'message.delta' && e.type != 'message.started') continue;
@@ -1312,10 +1307,7 @@ List<TimelineItem> _buildTurn(
 
   // 3) Process — only real skill / tool / approval steps from events
   if (processSteps.isNotEmpty) {
-    final turnKey = startedAt?.toString() ??
-        (processSteps.isNotEmpty
-            ? processSteps.first.createdAt.toString()
-            : 'unknown');
+    final turnKey = turnEvents.first.runId ?? turnEvents.first.eventId;
     items.add(
       TimelineProcess(
         steps: processSteps,

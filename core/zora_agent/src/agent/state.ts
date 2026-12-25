@@ -90,6 +90,8 @@ export interface RunState {
   id: string;
   /** UUID of the conversation that owns this execution. */
   threadId: string;
+  /** One-based position assigned by SQLite when the run is created. */
+  readonly runSeq: number;
   userId: string;
   deviceId: string;
   /** True when created from a paired Control CommandEnvelope. */

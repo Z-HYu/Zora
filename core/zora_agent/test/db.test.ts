@@ -48,12 +48,14 @@ describe("thread persistence", () => {
     expect(() => runRepository.createRun(first, threadId, "device_local", [])).toThrow();
     const second = createRun(threadId);
     const other = createRun(createThread());
+    sqlite.run("UPDATE runs SET started_at = 0 WHERE id = ?", [second]);
     threadRepository.renameThread(threadId, "Renamed");
     initDatabase();
     expect(threadRepository.getThreads().find(t => t.id === threadId)).toMatchObject({
-      title: "Renamed", modelId: "model", activeRunId: second, latestRunId: second
+      title: "Renamed", modelId: "model", activeRunId: second, latestRunId: second, latestRunSeq: 2
     });
-    expect(runRepository.getRuns(threadId).map(r => r.id)).toEqual([second, first]);
+    expect(runRepository.getRuns(threadId).map(r => [r.id, r.runSeq])).toEqual([[second, 2], [first, 1]]);
+    expect(runRepository.getRun(other)?.runSeq).toBe(1);
     expect(runRepository.getRun(first)).toMatchObject({
       status: "completed",
       completedAt: expect.any(Number),
@@ -63,6 +65,23 @@ describe("thread persistence", () => {
     expect(runRepository.getActiveRuns().map(r => r.id)).toEqual(expect.arrayContaining([second, other]));
   });
 
+  test("run positions are positive, unique per thread and allocated in the creation transaction", () => {
+    const threadId = createThread();
+    const first = createRun(threadId);
+    runRepository.updateRunStatus(first, "completed");
+    expect(() => sqlite.transaction(() => {
+      expect(runRepository.createRun(crypto.randomUUID(), threadId, "device_local", [])).toBe(2);
+      throw new Error("aborted");
+    }).immediate()).toThrow("aborted");
+    const second = createRun(threadId);
+    for (const invalid of [0, -1, 1, 2.5]) {
+      expect(() => sqlite.run("UPDATE runs SET run_seq = ? WHERE id = ?", [invalid, second])).toThrow();
+    }
+    expect(runRepository.getRun(second)?.runSeq).toBe(2);
+    runRepository.updateRunStatus(second, "failed");
+    expect(runRepository.getRun(createRun(threadId))?.runSeq).toBe(3);
+  });
+
   test("message pages use an exclusive thread-local cursor across turns", () => {
     const threadId = createThread();
     const first = createRun(threadId);
@@ -70,12 +89,16 @@ describe("thread persistence", () => {
     const ids = Array.from({ length: 4 }, () => crypto.randomUUID());
     messageRepository.addMessage(ids[0]!, first, "user", { text: "one" });
     messageRepository.addMessage(ids[1]!, other, "user", { text: "another thread" });
-    messageRepository.addMessage(ids[2]!, first, "assistant", { text: "two" });
     runRepository.updateRunStatus(first, "completed");
     const second = createRun(threadId);
     messageRepository.addMessage(ids[3]!, second, "user", { text: "three" });
+    // An out-of-order write still belongs to the first turn.
+    messageRepository.addMessage(ids[2]!, first, "assistant", { text: "two" });
     const newest = messageRepository.pageForThread(threadId, 2);
     expect(newest.messages.map(m => m.id)).toEqual(ids.slice(2));
+    expect(newest.messages.map(m => m.runSeq)).toEqual([1, 2]);
+    expect(messageRepository.pageForThread(threadId, 2, ids[3]).messages.map(m => m.id))
+      .toEqual([ids[0]!, ids[2]!]);
     expect(newest.hasMore).toBe(true);
     expect(newest.nextBeforeId).toBe(ids[2]!);
     const older = messageRepository.pageForThread(threadId, 2, newest.nextBeforeId!);
@@ -91,13 +114,14 @@ describe("thread persistence", () => {
     const threadId = createThread();
     for (let i = 0; i < 2; i++) {
       const runId = createRun(threadId);
-      const start = createZoraEvent("run.started", 1, {}, { runId, threadId, traceId: "trace" });
-      const end = createZoraEvent("run.completed", 2, {}, { runId, threadId });
-      expect(eventRepository.getNextSeq(runId)).toBe(1);
+      const runSeq = i + 1;
+      const start = createZoraEvent("run.started", 1, {}, { runId, threadId, runSeq, traceId: "trace" });
+      const end = createZoraEvent("run.completed", 2, {}, { runId, threadId, runSeq });
+      expect(eventRepository.getNextPosition(runId)).toEqual({ threadId, runSeq, seq: 1 });
       eventRepository.addEvent(start);
       eventRepository.addEvent(end);
       expect(() => eventRepository.addEvent({ ...end, event_id: crypto.randomUUID() })).toThrow();
-      expect(eventRepository.getNextSeq(runId)).toBe(3);
+      expect(eventRepository.getNextPosition(runId)).toEqual({ threadId, runSeq, seq: 3 });
       expect(eventRepository.getRunStart(runId)).toEqual({ event_id: start.event_id, trace_id: "trace" });
       expect(eventRepository.getEventsForRun(runId, 2)).toEqual([end]);
       runRepository.updateRunStatus(runId, "completed");

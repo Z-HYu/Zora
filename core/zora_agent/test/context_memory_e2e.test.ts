@@ -19,8 +19,8 @@ function seedHistory(db: Database, when: number, status = "completed") {
   const runId = crypto.randomUUID();
   const messageId = crypto.randomUUID();
   db.run("INSERT INTO threads(id,title,created_at,updated_at) VALUES (?,'History',?,?)", [threadId, when, when]);
-  db.run(`INSERT INTO runs(id,thread_id,device_id,status,input_json,started_at,updated_at)
-          VALUES (?,?,'local',?,'[]',?,?)`, [runId, threadId, status, when, when]);
+  db.run(`INSERT INTO runs(id,thread_id,run_seq,device_id,status,input_json,started_at,updated_at)
+          VALUES (?,?,1,'local',?,'[]',?,?)`, [runId, threadId, status, when, when]);
   db.run(`INSERT INTO messages(id,thread_id,run_id,role,content_json,created_at)
           VALUES (?,?,?,'user','{"text":"One"}',?)`, [messageId, threadId, runId, when]);
   db.run(`INSERT INTO event_log(id,thread_id,run_id,seq,type,source,scope,payload_json,created_at)

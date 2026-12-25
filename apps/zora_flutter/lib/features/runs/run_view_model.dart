@@ -69,8 +69,16 @@ class RunViewModel extends ChangeNotifier {
   ThreadTimeline _timeline(String id) =>
       _timelines.putIfAbsent(id, () => ThreadTimeline(_reducer));
 
-  RunTimelineState timelineFor(String threadId) =>
-      _timelines[threadId]?.state ?? const RunTimelineState();
+  RunTimelineState timelineFor(String threadId) {
+    final timeline = _timelines[threadId];
+    if (timeline == null) return const RunTimelineState();
+    final thread = _thread(threadId);
+    return timeline.stateFor(
+      activeRunId: _creating[threadId] ?? thread?['active_run_id'] as String?,
+      latestRunId: thread?['latest_run_id'] as String?,
+      status: thread?['status'] as String?,
+    );
+  }
 
   /// Defer [notifyListeners] so callers (e.g. [RunTimeline.initState]) never
   /// trigger parent [setState] during an active build.
@@ -209,10 +217,17 @@ class RunViewModel extends ChangeNotifier {
       }
       if (accepted.type.startsWith('run.')) {
         final run = timeline.run(runId)!;
-        if (!accepted.isReplay || _activeFor(threadId) == runId) {
+        // Replay may unblock old live events after a newer turn has started.
+        final latestSeq = _thread(threadId)?['latest_run_seq'] as int?;
+        final current = _activeFor(threadId);
+        if (current == runId ||
+            (!accepted.isReplay &&
+                !_creating.containsKey(threadId) &&
+                (latestSeq == null || accepted.runSeq! > latestSeq))) {
           _patchThread(threadId, {
             'active_run_id': run.isTerminal ? null : runId,
             'latest_run_id': runId,
+            'latest_run_seq': accepted.runSeq,
             'status': run.runStatus,
             'updated_at': accepted.createdAt,
             if (accepted.type == 'run.model_changed')
@@ -556,8 +571,10 @@ class RunViewModel extends ChangeNotifier {
   /// Bind approvals to the original execution even when another thread is open.
   void resolveApproval(String approvalId, String decision) {
     final row = approvals.where((item) => item['id'] == approvalId).firstOrNull;
-    final event =
-        _timelines[selectedThreadId]?.state.pendingApprovals[approvalId];
+    final threadId = selectedThreadId;
+    final event = threadId == null
+        ? null
+        : timelineFor(threadId).pendingApprovals[approvalId];
     final runId = event?.runId ?? row?['run_id'];
     final toolId = event?.payload['tool_call_id'] ?? row?['tool_call_id'];
     if (runId is String && toolId is String) {

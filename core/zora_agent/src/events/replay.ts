@@ -35,13 +35,14 @@ interface ReplayPage {
   error?: EventsReplayResponsePayload["error"];
 }
 
-function decodeRow(row: EventLogRow): ZoraEvent {
+function decodeRow(row: EventLogRow, runSeq: number): ZoraEvent {
   return {
     schema_version: "zora.event.v1",
     event_id: row.id,
     type: ZoraEventTypeSchema.parse(row.type),
     run_id: row.run_id,
     thread_id: row.thread_id,
+    run_seq: runSeq,
     seq: row.seq,
     created_at: row.created_at,
     source: EventSourceSchema.parse(row.source),
@@ -173,8 +174,9 @@ export function handleEventsReplay(
   }
 
   const result = sqlite.transaction((): ReplayPage => {
-    const run = sqlite.query<{ highWatermark: number }, [string]>(
-      `SELECT COALESCE((SELECT MAX(seq) FROM event_log WHERE run_id = runs.id), 0) AS highWatermark
+    const run = sqlite.query<{ runSeq: number; highWatermark: number }, [string]>(
+      `SELECT run_seq AS runSeq,
+              COALESCE((SELECT MAX(seq) FROM event_log WHERE run_id = runs.id), 0) AS highWatermark
        FROM runs WHERE id = ?`
     ).get(runId);
     if (!run) {
@@ -241,7 +243,7 @@ export function handleEventsReplay(
       // Check the next sequence at the page boundary without decoding it.
       if (events.length === limit) break;
       try {
-        events.push(decodeRow(row));
+        events.push(decodeRow(row, run.runSeq));
       } catch {
         return gap(expected, row.seq, `Cannot decode event_log sequence ${row.seq}`);
       }

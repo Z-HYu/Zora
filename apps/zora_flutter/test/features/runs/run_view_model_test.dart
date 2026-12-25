@@ -6,6 +6,7 @@ import 'package:zora_flutter/agent_client/models.dart';
 import 'package:zora_flutter/features/runs/run_repository.dart';
 import 'package:zora_flutter/features/runs/run_view_model.dart';
 import 'package:zora_flutter/features/runs/widgets/timeline_builder.dart';
+import 'package:zora_flutter/features/runs/widgets/trace_builder.dart';
 
 import '../../support/fake_agent_transport.dart';
 
@@ -29,7 +30,9 @@ void main() {
     String? id,
     String? thread,
     String? run,
+    int runSeq = 1,
     int seq = 0,
+    int? createdAt,
     bool replay = false,
     String? commandId,
   }) {
@@ -39,8 +42,9 @@ void main() {
         type: type,
         threadId: thread,
         runId: run,
+        runSeq: run == null || seq == 0 ? null : runSeq,
         seq: seq,
-        createdAt: seq,
+        createdAt: createdAt ?? seq,
         source: 'system',
         scope: 'local',
         payload: payload,
@@ -49,6 +53,23 @@ void main() {
       ),
     );
   }
+
+  Map<String, dynamic> messageRow(
+    String id,
+    String run,
+    int runSeq,
+    String text, {
+    String role = 'assistant',
+    int createdAt = 1,
+  }) => {
+    'id': id,
+    'thread_id': 't',
+    'run_id': run,
+    'run_seq': runSeq,
+    'role': role,
+    'content_json': jsonEncode({'text': text}),
+    'created_at': createdAt,
+  };
 
   test('one active run per thread, new UUID and new sequence for each send', () {
     final uuid = RegExp(
@@ -95,7 +116,7 @@ void main() {
     expect(next, isNot(first));
     expect(transport.lastCreate?['threadId'], thread);
     expect(transport.lastCreate?['runId'], next);
-    emit('run.started', thread: thread, run: next, seq: 1);
+    emit('run.started', thread: thread, run: next, runSeq: 2, seq: 1);
     expect(
       vm
           .timelineFor(thread)
@@ -108,7 +129,7 @@ void main() {
     vm.cancelRun(next);
     expect(transport.commands.last, 'cancel:$next');
     expect(vm.activeRunId, next);
-    emit('run.cancelled', thread: thread, run: next, seq: 2);
+    emit('run.cancelled', thread: thread, run: next, runSeq: 2, seq: 2);
     expect(vm.activeRunId, isNull);
     expect(vm.threads.single['id'], thread);
   });
@@ -137,15 +158,6 @@ void main() {
   });
 
   test('thread history loads ascending pages and preserves a live turn', () {
-    Map<String, dynamic> row(String id, String run, String role, String text) =>
-        {
-          'id': id,
-          'thread_id': 't',
-          'run_id': run,
-          'role': role,
-          'content_json': jsonEncode({'text': text}),
-          'created_at': 1,
-        };
     emit(
       'thread.list_response',
       payload: {
@@ -159,11 +171,12 @@ void main() {
     expect(transport.commands.where((c) => c.startsWith('messages:')), [
       'messages:t:null',
     ]);
-    emit('run.started', thread: 't', run: 'current', seq: 1);
+    emit('run.started', thread: 't', run: 'current', runSeq: 2, seq: 1);
     emit(
       'message.delta',
       thread: 't',
       run: 'current',
+      runSeq: 2,
       seq: 2,
       payload: {'message_id': 'm3', 'role': 'user', 'delta': 'new'},
     );
@@ -172,8 +185,8 @@ void main() {
       payload: {
         'thread_id': 't',
         'messages': [
-          row('m2', 'prior', 'assistant', 'reply'),
-          row('m3', 'current', 'user', 'new'),
+          messageRow('m2', 'prior', 1, 'reply'),
+          messageRow('m3', 'current', 2, 'new', role: 'user'),
         ],
         'has_more': true,
         'next_before_id': 'm2',
@@ -186,7 +199,7 @@ void main() {
       'thread.messages_response',
       payload: {
         'thread_id': 't',
-        'messages': [row('m1', 'prior', 'user', 'original')],
+        'messages': [messageRow('m1', 'prior', 1, 'original', role: 'user')],
         'has_more': false,
       },
     );
@@ -222,8 +235,8 @@ void main() {
       payload: {
         'thread_id': 't',
         'messages': [
-          row('m3', 'current', 'user', 'new'),
-          row('m4', 'current', 'assistant', 'completed offline'),
+          messageRow('m3', 'current', 2, 'new', role: 'user'),
+          messageRow('m4', 'current', 2, 'completed offline'),
         ],
         'has_more': true,
         'next_before_id': 'm3',
@@ -233,6 +246,7 @@ void main() {
       'message.delta',
       thread: 't',
       run: 'current',
+      runSeq: 2,
       seq: 3,
       replay: true,
       commandId: resume,
@@ -246,6 +260,7 @@ void main() {
       'run.completed',
       thread: 't',
       run: 'current',
+      runSeq: 2,
       seq: 4,
       replay: true,
       commandId: resume,
@@ -284,6 +299,302 @@ void main() {
       {'id': 'current'},
     ]);
   });
+
+  test('late turns and buffered events cannot displace the active run', () {
+    vm.selectThread('t');
+    emit('run.started', thread: 't', run: 'a', runSeq: 3, seq: 1);
+    emit(
+      'message.delta',
+      thread: 't',
+      run: 'a',
+      runSeq: 3,
+      seq: 2,
+      payload: {'message_id': 'live', 'delta': 'streaming'},
+    );
+    emit('run.completed', thread: 't', run: 'z', seq: 3);
+    final replay = transport.lastReplayCommandId;
+    emit(
+      'thread.messages_response',
+      payload: {
+        'thread_id': 't',
+        'messages': [messageRow('middle', 'm', 2, 'saved')],
+      },
+    );
+    emit(
+      'run.started',
+      thread: 't',
+      run: 'z',
+      seq: 1,
+      replay: true,
+      commandId: replay,
+      createdAt: 999,
+    );
+    emit(
+      'message.delta',
+      thread: 't',
+      run: 'z',
+      seq: 2,
+      replay: true,
+      commandId: replay,
+      payload: {'message_id': 'first', 'delta': 'old'},
+    );
+    final state = vm.timelineFor('t');
+    expect(state.events.map((e) => (e.runSeq, e.seq)), [
+      (1, 1),
+      (1, 2),
+      (1, 3),
+      (2, 0),
+      (3, 1),
+      (3, 2),
+    ]);
+    expect(vm.activeRunId, 'a');
+    expect(state.runStatus, 'running');
+    expect(state.isTerminal, isFalse);
+    expect(
+      buildTimelineItems(state)
+          .whereType<TimelineAssistantMessage>()
+          .map((m) => (m.text, m.streaming)),
+      [('old', false), ('saved', false), ('streaming', true)],
+    );
+  });
+
+  test('rendering and trace follow active_run_id even when its segment is not last', () {
+    vm.selectThread('t');
+    emit('run.started', thread: 't', run: 'r', seq: 1);
+    emit(
+      'message.delta',
+      thread: 't',
+      run: 'r',
+      seq: 2,
+      payload: {'message_id': 'live', 'delta': 'partial'},
+    );
+    emit(
+      'thread.messages_response',
+      payload: {
+        'thread_id': 't',
+        'messages': [messageRow('next', 'later', 2, 'saved')],
+      },
+    );
+    final state = vm.timelineFor('t');
+    expect(state.activeRunId, 'r');
+    expect(state.isTerminal, isFalse);
+    expect(buildRunTrace(state).eventCount, 2);
+    expect(
+      buildTimelineItems(state).whereType<TimelineMetaStarted>().single.live,
+      isTrue,
+    );
+    emit(
+      'thread.list_response',
+      payload: {
+        'threads': [
+          {
+            'id': 't',
+            'active_run_id': null,
+            'latest_run_id': 'later',
+            'latest_run_seq': 2,
+            'status': 'completed',
+          },
+        ],
+      },
+    );
+    final idle = vm.timelineFor('t');
+    expect(idle.activeRunId, isNull);
+    expect(idle.isTerminal, isTrue);
+    expect(idle.runStatus, 'completed');
+    expect(
+      buildTimelineItems(idle).whereType<TimelineMetaStarted>().single.live,
+      isFalse,
+    );
+  });
+
+  test(
+    'saved messages survive partial replay and uncommitted deltas keep growing',
+    () {
+      vm.selectThread('t');
+      emit('run.started', thread: 't', run: 'r', seq: 1);
+      emit(
+        'message.delta',
+        thread: 't',
+        run: 'r',
+        seq: 2,
+        payload: {'message_id': 'first', 'delta': 'partial'},
+      );
+      emit(
+        'thread.messages_response',
+        payload: {
+          'thread_id': 't',
+          'messages': [
+            messageRow('user', 'r', 1, 'question', role: 'user'),
+            messageRow('first', 'r', 1, 'full reply', createdAt: 100),
+            messageRow('first', 'r', 1, 'full reply', createdAt: 100),
+            messageRow('second', 'r', 1, 'next reply'),
+          ],
+        },
+      );
+      List<(String, bool)> rendered() =>
+          buildTimelineItems(vm.timelineFor('t'))
+              .whereType<TimelineAssistantMessage>()
+              .map((m) => (m.text, m.streaming))
+              .toList();
+      expect(rendered(), [('full reply', false), ('next reply', false)]);
+      emit(
+        'message.completed',
+        thread: 't',
+        run: 'r',
+        seq: 3,
+        payload: {'message_id': 'first', 'role': 'assistant'},
+      );
+      emit(
+        'message.delta',
+        thread: 't',
+        run: 'r',
+        seq: 4,
+        payload: {'message_id': 'third', 'delta': 'A'},
+      );
+      emit(
+        'message.delta',
+        thread: 't',
+        run: 'r',
+        seq: 4,
+        payload: {'message_id': 'third', 'delta': 'A'},
+      );
+      emit(
+        'message.delta',
+        thread: 't',
+        run: 'r',
+        seq: 5,
+        payload: {'message_id': 'third', 'delta': 'B'},
+      );
+      final state = vm.timelineFor('t');
+      expect(state.messages, {
+        'user': 'question',
+        'first': 'full reply',
+        'second': 'next reply',
+        'third': 'AB',
+      });
+      expect(rendered(), [
+        ('full reply', false),
+        ('next reply', false),
+        ('AB', true),
+      ]);
+      expect(state.events.where((e) => e.seq > 0).map((e) => e.seq), [
+        1,
+        2,
+        3,
+        4,
+        5,
+      ]);
+      expect(
+        state.events.where((e) => e.type == 'message.completed').length,
+        3,
+      );
+      expect(state.seenEventIds.length, 5);
+    },
+  );
+
+  test('a persisted user row replaces the echo before message.started', () {
+    vm.selectThread('t');
+    vm.createRun('question');
+    final run = vm.activeRunId!;
+    expect(vm.timelineFor('t').events.single.runSeq, isNull);
+    emit('run.started', thread: 't', run: run, runSeq: 2, seq: 1);
+    emit(
+      'thread.messages_response',
+      payload: {
+        'thread_id': 't',
+        'messages': [
+          messageRow('answer', 'old', 1, 'past'),
+          messageRow('user', run, 2, 'question', role: 'user'),
+        ],
+      },
+    );
+    expect(vm.timelineFor('t').messages, {
+      'answer': 'past',
+      'user': 'question',
+    });
+    emit(
+      'message.started',
+      thread: 't',
+      run: run,
+      runSeq: 2,
+      seq: 2,
+      payload: {'message_id': 'user', 'role': 'user'},
+    );
+    expect(
+      buildTimelineItems(vm.timelineFor('t'))
+          .whereType<TimelineUserMessage>()
+          .single
+          .messageId,
+      'user',
+    );
+  });
+
+  test(
+    'a recent page beyond the replay prefix preserves message and tool order',
+    () {
+      vm.selectThread('t');
+      emit('run.started', thread: 't', run: 'r', seq: 1);
+      emit(
+        'message.delta',
+        thread: 't',
+        run: 'r',
+        seq: 2,
+        payload: {'message_id': 'earlier', 'delta': 'before'},
+      );
+      emit(
+        'message.completed',
+        thread: 't',
+        run: 'r',
+        seq: 3,
+        payload: {'message_id': 'earlier'},
+      );
+      const tool = {'tool_name': 'file.read', 'tool_call_id': 'call'};
+      emit('tool.started', thread: 't', run: 'r', seq: 4, payload: tool);
+      emit(
+        'thread.messages_response',
+        payload: {
+          'thread_id': 't',
+          'has_more': true,
+          'next_before_id': 'result',
+          'messages': [
+            {
+              ...messageRow('result', 'r', 1, 'summary', role: 'tool'),
+              'content_json': jsonEncode({
+                ...tool,
+                'tool_status': 'completed',
+                'text': 'summary',
+              }),
+            },
+            messageRow('later', 'r', 1, 'after'),
+          ],
+        },
+      );
+      final items = buildTimelineItems(vm.timelineFor('t'));
+      expect(items.whereType<TimelineAssistantMessage>().map((m) => m.text), [
+        'before',
+        'after',
+      ]);
+      expect(
+        items.whereType<TimelineProcess>().single.steps.single.status,
+        ProcessStepStatus.done,
+      );
+      emit(
+        'tool.completed',
+        thread: 't',
+        run: 'r',
+        seq: 5,
+        payload: {...tool, 'message_id': 'result', 'result': 'full result'},
+      );
+      final events = vm.timelineFor('t').events;
+      expect(
+        events
+            .where((e) => e.type == 'tool.completed')
+            .single
+            .payload['result'],
+        'full result',
+      );
+    },
+  );
 
   test('late replay after thread deletion cannot reopen the timeline', () {
     emit(

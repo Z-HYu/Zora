@@ -134,7 +134,12 @@ The sidebar selects a thread. Its history comes from `thread.messages`, with
 creates a new run UUID in that thread. Only the active run accepts execution
 controls. Approval decisions identify the run, tool call and approval.
 
-`ThreadTimeline` keeps a contiguous sequence cursor for each run and feeds the
-shared reducer. Replay starts at the next missing sequence, initially 1. Each
-V2 receipt identifies its request and fixes the upper bound for the next page.
-Message snapshots never advance that cursor or append duplicate streamed text.
+`ThreadTimeline` orders runs by the server's one-based `run_seq`. It merges
+saved and streaming messages by `message_id`, preferring committed text while
+retaining live deltas for unsaved messages. The thread's `active_run_id`
+selects the live segment independently of which pages are visible.
+
+Within each run, the shared reducer deduplicates events by `event_id`. Replay
+starts at the next missing `seq`, initially 1. Each V2 receipt identifies its
+request and fixes the upper bound for the next page. Message snapshots and
+local echoes never advance this cursor.

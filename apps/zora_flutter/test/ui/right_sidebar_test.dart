@@ -56,6 +56,7 @@ ZoraEvent event(
   eventId: 'e$n',
   type: type,
   runId: 'r',
+  runSeq: 1,
   threadId: 't',
   createdAt: n,
   seq: n,
@@ -112,6 +113,7 @@ void main() {
     tester,
   ) async {
     final state = RunTimelineState(
+      displayRunId: 'r',
       events: [event(1, 'run.started', {}), event(2, 'run.completed', {})],
       isTerminal: true,
     );

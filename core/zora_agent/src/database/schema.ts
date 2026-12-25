@@ -15,6 +15,7 @@ export const threads = sqliteTable('threads', {
 export const runs = sqliteTable('runs', {
   id: text('id').primaryKey(),
   threadId: text('thread_id').notNull().references(() => threads.id, { onDelete: 'cascade' }),
+  runSeq: integer('run_seq').notNull(),
   deviceId: text('device_id').notNull(),
   status: text('status').notNull(),
   inputJson: text('input_json').notNull(),
@@ -25,8 +26,9 @@ export const runs = sqliteTable('runs', {
   updatedAt: integer('updated_at').notNull(),
 }, (table) => [
   uniqueIndex('uq_runs_thread_id').on(table.threadId, table.id),
+  check('positive_run_seq', sql`typeof(${table.runSeq}) = 'integer' AND ${table.runSeq} >= 1`),
+  uniqueIndex('uq_runs_thread_seq').on(table.threadId, table.runSeq),
   uniqueIndex('uq_runs_active_thread').on(table.threadId).where(sql.raw(activeRunCondition)),
-  index('idx_runs_thread_started').on(table.threadId, table.startedAt)
 ]);
 
 export const messages = sqliteTable('messages', {

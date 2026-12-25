@@ -12,6 +12,7 @@ import '../support/fake_agent_transport.dart';
 ZoraEvent event(String delta) => ZoraEvent(
   eventId: 'evt-$delta',
   runId: 'r',
+  runSeq: 1,
   threadId: 't',
   type: 'message.delta',
   seq: 1,

@@ -34,25 +34,24 @@ type Operation = { runId: string; traceId: string; callId: string; name: string;
 const operations = new WeakMap<object, Operation>();
 
 // The reviewed IDs only exist in memory. A new process must never reconstruct the batch from a cutoff.
-export function expireHistoryApprovals(nextSeq: (runId: string) => number) {
+export function expireHistoryApprovals() {
   sqlite.transaction(() => {
     const pending = sqlite.query<{
       id: string;
       run_id: string;
-      thread_id: string;
       tool_call_id: string;
       skill_activation_id: string;
       status: string;
     }, [string, string]>(`
-      SELECT a.id, a.run_id, r.thread_id, a.tool_call_id, t.skill_activation_id, r.status
+      SELECT a.id, a.run_id, a.tool_call_id, t.skill_activation_id, r.status
       FROM approvals a JOIN tool_calls t ON t.id=a.tool_call_id AND t.run_id=a.run_id
       JOIN runs r ON r.id=a.run_id
       WHERE a.status='pending' AND t.skill_id=? AND t.tool_name=?`).all(SELF_MANAGEMENT, DELETE);
     for (const row of pending) {
       const reason = "Agent 已重启，请重新预览并确认清理范围。";
       const details = { approval_id: row.id, tool_call_id: row.tool_call_id, reason };
-      const options = { runId: row.run_id, threadId: row.thread_id, source: "system" } as const;
-      const seq = nextSeq(row.run_id);
+      const { seq, threadId, runSeq } = eventRepository.getNextPosition(row.run_id);
+      const options = { runId: row.run_id, threadId, runSeq, source: "system" } as const;
       approvalRepository.resolveApproval(row.id, "cancelled");
       toolCallRepository.completeToolCall(row.tool_call_id, { reason }, "cancelled");
       skillRepository.completeSkillActivation(row.skill_activation_id, "cancelled");

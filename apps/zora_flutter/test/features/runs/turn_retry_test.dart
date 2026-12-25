@@ -55,6 +55,7 @@ class _Repository extends RunRepository {
       ZoraEvent(
         eventId: 'e${turnIndex}_$seq',
         runId: 'r$turnIndex',
+        runSeq: turnIndex,
         threadId: 't',
         type: type,
         seq: seq,

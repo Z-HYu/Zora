@@ -22,12 +22,12 @@ sqlite.exec("PRAGMA foreign_keys = ON");
 const db = drizzle(sqlite, { schema });
 
 /**
- * Installs the thread schema atomically. A database without threads has its
- * conversation tables rebuilt from scratch. Other user settings are independent.
+ * Installs the thread schema atomically. Databases predating run_seq have
+ * their conversation tables rebuilt from scratch, leaving settings intact.
  */
 export function initDatabase() {
   sqlite.transaction(() => {
-    if (sqlite.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'threads'").get()) {
+    if (sqlite.query("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'run_seq'").get()) {
       return;
     }
     sqlite.exec(`
@@ -36,8 +36,10 @@ export function initDatabase() {
       DROP TABLE IF EXISTS skill_activations;
       DROP TABLE IF EXISTS event_log;
       DROP TABLE IF EXISTS run_summaries;
+      DROP TABLE IF EXISTS thread_summaries;
       DROP TABLE IF EXISTS messages;
       DROP TABLE IF EXISTS runs;
+      DROP TABLE IF EXISTS threads;
 
       CREATE TABLE threads (
         id TEXT PRIMARY KEY NOT NULL,
@@ -49,6 +51,7 @@ export function initDatabase() {
       CREATE TABLE runs (
         id TEXT PRIMARY KEY NOT NULL,
         thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        run_seq INTEGER NOT NULL CHECK (typeof(run_seq) = 'integer' AND run_seq >= 1),
         device_id TEXT NOT NULL,
         status TEXT NOT NULL,
         input_json TEXT NOT NULL,
@@ -59,8 +62,8 @@ export function initDatabase() {
         updated_at INTEGER NOT NULL
       );
       CREATE UNIQUE INDEX uq_runs_thread_id ON runs(thread_id, id);
+      CREATE UNIQUE INDEX uq_runs_thread_seq ON runs(thread_id, run_seq);
       CREATE UNIQUE INDEX uq_runs_active_thread ON runs(thread_id) WHERE ${schema.activeRunCondition};
-      CREATE INDEX idx_runs_thread_started ON runs(thread_id, started_at);
 
       CREATE TABLE messages (
         id TEXT PRIMARY KEY NOT NULL,

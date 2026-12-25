@@ -5,6 +5,37 @@ import 'package:zora_flutter/features/runs/run_repository.dart';
 import '../../support/fake_agent_transport.dart';
 
 void main() {
+  test('run events carry the same thread position through replay and serialization', () async {
+    final transport = FakeAgentTransport();
+    addTearDown(transport.dispose);
+    final repository = RunRepository(client: transport);
+    final wire = {
+      'event_id': 'e',
+      'thread_id': 't',
+      'run_id': 'r',
+      'run_seq': 4,
+      'seq': 1,
+      'created_at': 10,
+      'source': 'system',
+      'scope': 'local',
+      'type': 'run.started',
+      'is_replay': true,
+      'payload': <String, dynamic>{},
+    };
+    final next = repository.events.first;
+    transport.emit(ZoraEvent.fromJson(wire));
+    final event = await next;
+    expect(event.runSeq, 4);
+    expect(event.seq, 1);
+    expect(event.toJson()['run_seq'], 4);
+    for (final invalid in [null, 0, -1]) {
+      expect(
+        () => ZoraEvent.fromJson({...wire, 'run_seq': invalid}),
+        throwsFormatException,
+      );
+    }
+  });
+
   test(
     'repository forwards explicit transport command and privacy options',
     () async {

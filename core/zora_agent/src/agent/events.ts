@@ -4,7 +4,7 @@ import {
   type ZoraEvent,
   type ZoraEventType
 } from "../events/protocol";
-import { auditRepository, eventRepository, runRepository } from "../database/repository";
+import { auditRepository, eventRepository } from "../database/repository";
 import { sqlite } from "../database/db";
 import { logger } from "../host/logger";
 import { redactValue } from "../security/redact";
@@ -56,12 +56,11 @@ export class EventBus {
     const { runId, transition } = options;
     const persist = options.persist !== false;
     const publishEvent = () => {
-      const threadId = options.threadId ?? (persist ? runRepository.getRun(runId)?.threadId : undefined);
-      if (persist && !threadId) throw new Error("RUN_NOT_FOUND");
-      const seq = persist ? eventRepository.getNextSeq(runId) : 0;
-      const event = createZoraEvent(type, seq, payload, {
+      const { threadId, runSeq, seq } = eventRepository.getNextPosition(runId);
+      const event = createZoraEvent(type, persist ? seq : 0, payload, {
         runId,
-        threadId,
+        threadId: options.threadId ?? threadId,
+        runSeq,
         source: options.source ?? this.defaultSource,
         traceId: options.traceId,
         parentEventId: options.parentEventId

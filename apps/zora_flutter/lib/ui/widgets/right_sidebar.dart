@@ -58,7 +58,7 @@ class RightSidebarHost extends StatelessWidget {
     return switch (panel) {
       SidebarPanel.trace => RunTraceInspector(
         key: key,
-        runId: timelineState?.events.lastOrNull?.runId,
+        runId: timelineState?.displayRunId,
         timelineState: timelineState,
         panelTitle: title,
         onClose: sidebar.close,

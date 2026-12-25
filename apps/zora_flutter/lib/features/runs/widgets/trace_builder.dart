@@ -155,7 +155,10 @@ Map<String, dynamic> _asMap(dynamic v) =>
     v is Map ? Map<String, dynamic>.from(v) : const <String, dynamic>{};
 
 RunTraceSummary buildRunTrace(RunTimelineState state) {
-  if (state.events.isEmpty) {
+  final ordered = state.events
+      .where((e) => e.runId == state.displayRunId)
+      .toList();
+  if (ordered.isEmpty) {
     return const RunTraceSummary(
       traceId: null,
       totalDurationMs: null,
@@ -168,11 +171,6 @@ RunTraceSummary buildRunTrace(RunTimelineState state) {
       spans: [],
     );
   }
-
-  // Sequence numbers restart at one. Only the latest run belongs in this trace.
-  final runId = state.events.last.runId;
-  final ordered = state.events.where((e) => e.runId == runId).toList()
-    ..sort((a, b) => a.seq.compareTo(b.seq));
 
   String? latestTraceId;
   int? contextTokens;

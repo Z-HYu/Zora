@@ -260,12 +260,14 @@ MCP-like Tool Schema
   Agent <-> Tools, not UI protocol
 ```
 
-所有事件都必须有：
+持久化的 Run 事件包含以下字段。
 
 ```text
 event_id
 type
+thread_id
 run_id
+run_seq
 seq
 created_at
 source
@@ -277,7 +279,7 @@ payload
 
 - 前端发 command，Agent 回 event。
 - 前端不能直接修改 run 内部状态。
-- 每个 run 内 `seq` 必须单调递增。
+- 会话内按 `run_seq` 排列执行轮次，每轮内按 `seq` 排列事件。两个序号分别从 1 开始。
 - UI 通过 reducer 消费事件。
 - 远程 command 必须签名和加密。
 - A2UI/GenUI payload 只能渲染已注册组件，不能执行代码。
@@ -751,7 +753,7 @@ Bottom tabs
 | 表 | 归属和用途 |
 |---|---|
 | `threads` | 会话标题、创建时间和最后活动时间 |
-| `runs` | 每次输入都分配新 ID，按 `thread_id` 关联。部分唯一索引保证一个会话同时最多有一轮活跃执行 |
+| `runs` | 每次输入都分配新 ID，在创建事务中分配 `run_seq`。`(thread_id, run_seq)` 唯一。部分唯一索引保证一个会话同时最多有一轮活跃执行 |
 | `messages` | 通过 `(thread_id, run_id)` 绑定执行，存储角色和消息内容。历史按会话分页 |
 | `event_log` | 每个事件有独立 UUID，`(run_id, seq)` 唯一。流式内容在 payload 中携带 `message_id` |
 | `tool_calls` | 通过 `(run_id, message_id)` 绑定发起调用的消息 |

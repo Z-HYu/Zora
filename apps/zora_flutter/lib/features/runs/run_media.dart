@@ -80,6 +80,7 @@ class RunMedia {
   /// Ignore streaming text and reasoning deltas. Rebuild after optimistic
   /// events are replaced or the current run is reloaded.
   static bool changed(RunTimelineState before, RunTimelineState after) {
+    if (before.activeRunId != after.activeRunId) return true;
     final old = before.events;
     final events = after.events;
     if (identical(old, events)) return false;

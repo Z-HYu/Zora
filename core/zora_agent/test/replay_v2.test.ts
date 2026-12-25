@@ -38,14 +38,14 @@ function createRunWithEvents(count: number) {
   const runId = crypto.randomUUID();
   const messageId = crypto.randomUUID();
   threadRepository.createThread(threadId, "Replay V2 test");
-  runRepository.createRun(runId, threadId, "device_local", []);
+  const runSeq = runRepository.createRun(runId, threadId, "device_local", []);
   const events: ZoraEvent[] = [];
   for (let seq = 1; seq <= count; seq += 1) {
     const evt = createZoraEvent(
       "message.delta",
       seq,
       { message_id: messageId, delta: `chunk-${seq}` },
-      { runId, threadId, source: "agent", scope: "local" }
+      { runId, threadId, runSeq, source: "agent", scope: "local" }
     );
     eventRepository.addEvent(evt);
     events.push(evt);
@@ -95,7 +95,7 @@ describe("EventBus atomic sequence guarantees", () => {
     sqlite.run("DROP TRIGGER reject_r13_event");
 
     expect(delivered).toHaveLength(1);
-    expect(eventRepository.getNextSeq(runId)).toBe(2);
+    expect(eventRepository.getNextPosition(runId).seq).toBe(2);
 
     sqlite.run(`CREATE TEMP TRIGGER reject_r13_audit BEFORE INSERT ON audit_events
       WHEN NEW.run_id = '${runId}' AND NEW.event_type = 'tool.completed'
@@ -124,7 +124,7 @@ describe("EventBus atomic sequence guarantees", () => {
       { name: "transient" },
       { runId, persist: false }
     );
-    expect(ephemeral.seq).toBe(0);
+    expect(ephemeral).toMatchObject({ run_seq: 1, seq: 0 });
 
     const second = await bus.publish("run.completed", { status: "completed" }, { runId });
     expect(second.seq).toBe(2);
@@ -134,17 +134,21 @@ describe("EventBus atomic sequence guarantees", () => {
   test("sequence follows committed history across restart and resets on a new turn", async () => {
     const { runId } = createRunWithEvents(0);
     const bus1 = new EventBus();
-    expect((await bus1.publish("run.started", {}, { runId })).seq).toBe(1);
+    const first = await bus1.publish("run.started", {}, { runId });
+    expect(first).toMatchObject({ run_seq: 1, seq: 1 });
+    for (const run_seq of [undefined, 0, -1, 1.5]) {
+      expect(ZoraEventSchema.safeParse({ ...first, run_seq }).success).toBe(false);
+    }
     expect((await bus1.publish("message.delta", { delta: "a" }, { runId })).seq).toBe(2);
 
     const bus2 = new EventBus();
-    expect((await bus2.publish("run.completed", {}, { runId })).seq).toBe(3);
+    expect(await bus2.publish("run.completed", {}, { runId })).toMatchObject({ run_seq: 1, seq: 3 });
 
     runRepository.updateRunStatus(runId, "completed");
     const secondRunId = crypto.randomUUID();
     runRepository.createRun(secondRunId, runRepository.getRun(runId)!.threadId, "device_local", []);
-    expect((await bus2.publish("run.started", {}, { runId: secondRunId })).seq).toBe(1);
-    expect(eventRepository.getNextSeq(runId)).toBe(4);
+    expect(await bus2.publish("run.started", {}, { runId: secondRunId })).toMatchObject({ run_seq: 2, seq: 1 });
+    expect(eventRepository.getNextPosition(runId).seq).toBe(4);
   });
 
   test("unique index rejects duplicate (run_id, seq) inserts and addEvent rejects seq <= 0", () => {
@@ -594,7 +598,9 @@ describe("Replay V2 WebSocket and /health E2E", () => {
       expect((await request("thread.list")).payload.threads).toEqual([]);
       expect(initialCaps.payload.capabilities.replay_versions).toEqual([2]);
       const thread_id = crypto.randomUUID();
-      expect((await request("thread.create", { thread_id, title: "First" })).type).toBe("thread.created");
+      expect(await request("thread.create", { thread_id, title: "First" })).toMatchObject({
+        type: "thread.created", payload: { thread: { latest_run_seq: null } }
+      });
       expect((await request("thread.rename", { thread_id, title: "Renamed" })).payload.title).toBe("Renamed");
       expect((await request("run.list", { thread_id })).payload.runs).toEqual([]);
       const runId = crypto.randomUUID();
@@ -627,15 +633,17 @@ describe("Replay V2 WebSocket and /health E2E", () => {
       }));
       await waitFor(evt => evt.type === "run.completed" && evt.run_id === second);
       const threads = (await request("thread.list")).payload.threads;
-      expect(threads).toMatchObject([{ id: thread_id, title: "Renamed", active_run_id: null, latest_run_id: second }]);
+      expect(threads).toMatchObject([{
+        id: thread_id, title: "Renamed", active_run_id: null, latest_run_id: second, latest_run_seq: 2
+      }]);
       const runs = (await request("run.list", { thread_id })).payload.runs;
-      expect(runs.map((r: {id: string}) => r.id)).toEqual([second, runId]);
+      expect(runs).toMatchObject([{ id: second, run_seq: 2 }, { id: runId, run_seq: 1 }]);
       const messageIds = new Set<string>();
-      for (const id of [runId, second]) {
+      for (const [index, id] of [runId, second].entries()) {
         const events = frames.filter(evt => evt.run_id === id && evt.seq > 0);
         expect(events[0]).toMatchObject({ type: "run.started", seq: 1 });
         expect(events.map(evt => evt.seq)).toEqual(events.map((_, index) => index + 1));
-        expect(events.every(evt => evt.thread_id === thread_id)).toBe(true);
+        expect(events.every(evt => evt.thread_id === thread_id && evt.run_seq === index + 1)).toBe(true);
         expect(new Set(events.map(evt => evt.event_id)).size).toBe(events.length);
         const starts = events.filter(evt => evt.type === "message.started");
         expect(starts).toHaveLength(2);
@@ -650,11 +658,11 @@ describe("Replay V2 WebSocket and /health E2E", () => {
       expect(messageIds.size).toBe(4);
       const newest = (await request("thread.messages", { thread_id, limit: 2 })).payload;
       expect(newest.has_more).toBe(true);
-      expect(newest.messages[0].run_id).toBe(second);
+      expect(newest.messages).toMatchObject([{ run_id: second, run_seq: 2 }, { run_id: second, run_seq: 2 }]);
       expect(JSON.parse(newest.messages[0].content_json).text).toBe("第二轮");
       const older = (await request("thread.messages", { thread_id, limit: 2, before_id: newest.next_before_id })).payload;
       expect(older.has_more).toBe(false);
-      expect(older.messages[0].run_id).toBe(runId);
+      expect(older.messages).toMatchObject([{ run_id: runId, run_seq: 1 }, { run_id: runId, run_seq: 1 }]);
       expect(new Set([...older.messages, ...newest.messages].map(row => row.id))).toEqual(messageIds);
 
       const collected: number[] = [];
@@ -688,6 +696,7 @@ describe("Replay V2 WebSocket and /health E2E", () => {
           .slice(start)
           .filter((evt) => evt.is_replay === true && evt.command_id === commandId);
         expect(pageEvents).toHaveLength(payload.returned_count);
+        expect(pageEvents.every(evt => evt.run_seq === 1)).toBe(true);
         for (const evt of pageEvents) collected.push(evt.seq);
         fixedThrough ??= payload.through_seq;
         expect(payload.through_seq).toBe(fixedThrough);
@@ -711,18 +720,19 @@ describe("Replay V2 WebSocket and /health E2E", () => {
       control("run.pause");
       await waitFor(evt => evt.run_id === third && evt.type === "run.paused");
       const paused = (await request("thread.list")).payload.threads[0];
-      expect(paused).toMatchObject({ active_run_id: third, status: "paused" });
+      expect(paused).toMatchObject({ active_run_id: third, latest_run_seq: 3, status: "paused" });
       expect((await request("run.create", { thread_id, input })).payload.code).toBe("THREAD_BUSY");
       control("run.resume");
       await waitFor(evt => evt.run_id === third && evt.type === "run.status_changed" && evt.payload.status === "running");
       control("run.cancel");
       await waitFor(evt => evt.run_id === third && evt.type === "run.cancelled");
       const stopped = (await request("run.list", { thread_id })).payload.runs[0];
-      expect(stopped).toMatchObject({ id: third, status: "cancelled" });
+      expect(stopped).toMatchObject({ id: third, run_seq: 3, status: "cancelled" });
       expect(stopped.completed_at).toBeNumber();
       const replay = await request("events.replay", { run_id: third, replay_version: 2 });
       const thirdEvents = frames.filter(evt => evt.is_replay && evt.run_id === third);
       expect(thirdEvents).toHaveLength(replay.payload.returned_count);
+      expect(thirdEvents.every(evt => evt.run_seq === 3)).toBe(true);
       expect(thirdEvents.filter(evt => evt.type === "run.started")).toHaveLength(1);
       expect(thirdEvents.filter(evt => evt.type === "run.paused")).toHaveLength(1);
       expect(thirdEvents.at(-1)?.type).toBe("run.cancelled");

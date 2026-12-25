@@ -138,6 +138,7 @@ Mobile/Web/Chat
   "type": "message.delta",
   "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
   "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
+  "run_seq": 2,
   "seq": 42,
   "created_at": 1780000000000,
   "source": "agent",
@@ -157,7 +158,8 @@ Mobile/Web/Chat
 | `type` | yes | 事件类型 |
 | `run_id` | no | 所属 agent run |
 | `thread_id` | no | 所属对话线程 |
-| `seq` | yes | run 内单调递增序号 |
+| `run_seq` | 持久化 Run 事件必填 | 会话内的执行轮次，从 1 开始。同一轮的实时和回放事件共享该值 |
+| `seq` | yes | Run 内事件序号，从 1 开始。管理响应使用 0 |
 | `created_at` | yes | Unix timestamp milliseconds |
 | `source` | yes | `user`、`agent`、`tool`、`system`、`remote` |
 | `scope` | yes | `local`、`remote`、`relay` |
@@ -165,7 +167,7 @@ Mobile/Web/Chat
 | `parent_event_id` | no | 父事件，用于 tool/result 关联 |
 | `payload` | yes | 事件数据 |
 
-`seq` 是断线重连、事件回放、审计对齐的关键字段。每个 `run_id` 内必须单调递增，不允许前端自行生成。
+UUID 只标识对象。服务端按会话分配 `run_seq`，按 Run 分配 `seq`。客户端按 `run_seq` 升序展示轮次，同一轮内按 `event_id` 去重并按 `seq` 连续处理。断线续传仍使用 `run_id` 和 `from_seq`。
 
 ## 6. Command Envelope
 
@@ -224,12 +226,12 @@ Thread 保存会话标题、历史消息和上下文摘要。每次输入在同�
 | Command | 用途 |
 |---|---|
 | `thread.create` | 接受可选的 `thread_id` 和 `title`，广播 `thread.created` |
-| `thread.list` | 返回 `thread.list_response`，按更新时间倒序排列，包含 `active_run_id` 和 `latest_run_id` |
+| `thread.list` | 返回 `thread.list_response`，按更新时间倒序排列，包含 `active_run_id`、`latest_run_id` 和 `latest_run_seq` |
 | `thread.rename` | 按 `thread_id` 设置 `title`，广播 `thread.renamed` |
 | `thread.delete` | 取消当前执行，级联删除会话记录并广播 `thread.deleted` |
 | `thread.messages` | 按 `thread_id` 分页读取消息，可传 `before_id` 和 `limit`，默认 50 条，上限 500 条 |
 | `run.create` | 传入 `thread_id` 和非空 `input` 数组。首次发送时可同时创建会话。省略 `run_id` 时由 Runtime 分配 |
-| `run.list` | 传入 `thread_id`，返回该会话按启动时间倒序排列的 `run.list_response` |
+| `run.list` | 传入 `thread_id`，返回该会话的 `run.list_response`，每条执行记录包含 `run_seq`，按该值降序排列 |
 | `run.cancel` | 按 `run_id` 取消执行 |
 | `run.pause` | 按 `run_id` 暂停执行。工具执行期间只允许取消，避免重复调用 |
 | `run.resume` | 按 `run_id` 恢复已暂停的执行，沿用原序列 |
@@ -240,7 +242,9 @@ Thread 保存会话标题、历史消息和上下文摘要。每次输入在同�
 
 同一会话只允许一个活跃 Run，暂停和等待审批也占用该位置。重复的执行 ID 返回 `RUN_ALREADY_EXISTS`，并发输入返回 `THREAD_BUSY`。拒绝命令时发送带 `command_id` 和 `command_type` 的 `error` 回执，序号为 0。已开始执行的 Run 通过事件流报告进度和结果。
 
-`thread.messages_response` 返回 `thread_id`、`messages`、`has_more` 和 `next_before_id`。每页按写入顺序排列，首屏取最新一页。向前翻页时把 `next_before_id` 传给 `before_id`，游标对应的消息不重复返回。每条消息含 `id`、`thread_id`、`run_id`、`role`、`content_json` 和 `created_at`。客户端按 `message_id` 合并历史与流式消息，按 `event_id` 去重。
+`thread.messages_response` 返回 `thread_id`、`messages`、`has_more` 和 `next_before_id`。首屏取最新一页，页内按 `run_seq` 升序排列，同轮消息按写入顺序排列。向前翻页时把 `next_before_id` 传给 `before_id`，游标对应的消息不重复返回。每条消息含 `id`、`thread_id`、`run_id`、`run_seq`、`role`、`content_json` 和 `created_at`。
+
+客户端按消息行的 `id` 匹配事件中的 `message_id`。已持久化的消息以数据库正文为准，即使回放尚未到达该消息的完成事件。未持久化的消息继续累积实时增量。历史快照和本地回显都不推进回放游标。当前执行由 `active_run_id` 确定，旧轮次的迟到事件只更新对应轮次。
 
 ## 8. Event 类型
 
@@ -265,6 +269,7 @@ Thread 保存会话标题、历史消息和上下文摘要。每次输入在同�
   "type": "run.status_changed",
   "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
   "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
+  "run_seq": 2,
   "seq": 3,
   "payload": {
     "status": "waiting_for_approval"
@@ -293,6 +298,7 @@ Thread 保存会话标题、历史消息和上下文摘要。每次输入在同�
   "type": "message.delta",
   "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
   "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
+  "run_seq": 2,
   "seq": 12,
   "payload": {
     "message_id": "3d70d5a7-8fea-4c24-a645-9436eaff9bdd",
@@ -324,6 +330,7 @@ AG-UI 将原 `THINKING_*` **废弃**，统一为 `REASONING_*`。Zora 用点分�
   "type": "reasoning.message.delta",
   "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
   "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
+  "run_seq": 2,
   "seq": 10,
   "payload": {
     "message_id": "d3e94b98-67c0-48fc-90e1-19c5b32a47db",
@@ -368,6 +375,7 @@ reasoning.started
   "type": "tool.requested",
   "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
   "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
+  "run_seq": 2,
   "seq": 18,
   "payload": {
     "tool_call_id": "d8268570-302f-4708-9bad-536f3d85d755",
@@ -398,6 +406,7 @@ reasoning.started
   "type": "approval.requested",
   "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
   "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
+  "run_seq": 2,
   "seq": 20,
   "payload": {
     "approval_id": "28c8a6b3-48f6-4976-a356-421f54d76c99",
@@ -459,6 +468,7 @@ reasoning.started
   "type": "ui.render_requested",
   "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
   "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
+  "run_seq": 2,
   "seq": 31,
   "payload": {
     "schema": "zora.ui.a2ui.v1",
@@ -599,6 +609,7 @@ provider SSE
 
 Event Store 规则：
 
+- 创建 Run 时，SQLite 在同一写事务内按 `thread_id` 取最大 `run_seq` 加一并插入记录。首轮为 1，唯一索引 `uq_runs_thread_seq` 约束 `(thread_id, run_seq)`。暂停与恢复沿用原轮次。
 - 每个 run 的持久化事件按 `(run_id, seq)` 唯一且连续递增（`seq >= 1`），`event_log` 通过唯一索引 `uq_event_log_run_seq` 强制约束。
 - 非持久化事件（`persist: false`）与管理响应（如 `system.capabilities`、`events.replay_response`）固定使用 `seq = 0`，不写入 `event_log`，不推进持久化序列。
 - `EventBus.publish` 在单个 SQLite `immediate` 事务内分配 `seq` 并原子提交 `transition.persist()`、`event_log` 与 `audit_events`；以该运行已提交的最大序号加一作为下一序号，提交成功后才通知订阅者。
@@ -669,7 +680,7 @@ CREATE TABLE event_log (
 CREATE UNIQUE INDEX uq_event_log_run_seq ON event_log(run_id, seq);
 ```
 
-开发阶段直接初始化当前 [SQLite 表结构](../core/zora_agent/src/database/db.ts)。首次打开没有 `threads` 表的旧库时会重建会话相关表，旧会话会丢失。没有备份、数据迁移或降级模式。
+开发阶段直接初始化当前 [SQLite 表结构](../core/zora_agent/src/database/db.ts)。首次打开缺少 `runs.run_seq` 的旧库时会重建会话相关表，旧会话会丢失。没有备份、数据迁移或降级模式。
 
 `event_log` 和 `audit_events` 的区别：
 
@@ -689,6 +700,7 @@ CREATE UNIQUE INDEX uq_event_log_run_seq ON event_log(run_id, seq);
   "type": "error",
   "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
   "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
+  "run_seq": 2,
   "seq": 99,
   "payload": {
     "code": "POLICY_DENIED",

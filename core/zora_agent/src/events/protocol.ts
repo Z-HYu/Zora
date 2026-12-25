@@ -146,6 +146,7 @@ export const ZoraEventSchema = z.object({
   type: ZoraEventTypeSchema,
   run_id: DomainIdSchema.optional(),
   thread_id: DomainIdSchema.optional(),
+  run_seq: z.number().int().positive().safe().optional(),
   seq: z.number().int().nonnegative(),
   created_at: z.number().int(),
   source: EventSourceSchema,
@@ -155,6 +156,9 @@ export const ZoraEventSchema = z.object({
   is_replay: z.boolean().optional(),
   command_id: z.string().optional(),
   payload: z.any(),
+}).refine(event => !event.run_id || event.seq === 0 || event.run_seq !== undefined, {
+  path: ["run_seq"],
+  message: "Persisted run events require a thread-local run_seq"
 });
 export type ZoraEvent = z.infer<typeof ZoraEventSchema>;
 
@@ -286,6 +290,7 @@ export function createZoraEvent(
   options?: {
     runId?: string;
     threadId?: string;
+    runSeq?: number;
     source?: EventSource;
     scope?: EventScope;
     traceId?: string;
@@ -298,6 +303,7 @@ export function createZoraEvent(
     type,
     run_id: options?.runId,
     thread_id: options?.threadId,
+    run_seq: options?.runSeq,
     seq,
     created_at: Date.now(),
     source: options?.source ?? "agent",

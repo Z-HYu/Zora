@@ -135,9 +135,10 @@ test("preview before approval, recheck recency, exclude active chats and keep in
   requestApproval(pending);
   const recent = history(1);
   const current = history(90);
-  runStore.hydrateFromDb(old.runId);
+  expect(runStore.hydrateFromDb(old.runId)?.runSeq).toBe(2);
   const state = await send(examples, { threadId: current.threadId });
   expect(state.id).not.toBe(current.runId);
+  expect(state.runSeq).toBe(2);
   expect(state.status).toBe("waiting_for_approval");
   expect(state.counters.modelCalls).toBe(0);
   expect(state.pendingToolCall?.toolName).toBe(DELETE);

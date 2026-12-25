@@ -25,7 +25,6 @@ import {
 } from "./events/replay";
 import {
   runRepository,
-  eventRepository,
   approvalRepository,
   toolCallRepository
 } from "./database/repository";
@@ -230,7 +229,7 @@ if (import.meta.main) {
     url: lockUrl(hostname, boundPort)
   };
   writeAgentLock(lock);
-  expireHistoryApprovals(eventRepository.getNextSeq);
+  expireHistoryApprovals();
   runner.recoverInterruptedRuns();
   logger.info("server", "Agent lock written", { url: lock.url, pid: lock.pid });
 
@@ -334,8 +333,8 @@ const messagePageSchema = z.object({
 function threadRow(row: ReturnType<typeof threadStore.list>[number]) {
   return {
     id: row.id, title: row.title, created_at: row.createdAt, updated_at: row.updatedAt,
-    active_run_id: row.activeRunId, latest_run_id: row.latestRunId, status: row.status,
-    model_id: row.modelId
+    active_run_id: row.activeRunId, latest_run_id: row.latestRunId, latest_run_seq: row.latestRunSeq,
+    status: row.status, model_id: row.modelId
   };
 }
 
@@ -479,13 +478,13 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
         sendJson(ws, response("thread.messages_response", {
           thread_id: id, has_more: hasMore, next_before_id: nextBeforeId,
           messages: messages.map(row => ({
-            id: row.id, thread_id: row.threadId, run_id: row.runId, role: row.role,
+            id: row.id, thread_id: row.threadId, run_id: row.runId, run_seq: row.runSeq, role: row.role,
             content_json: row.contentJson, created_at: row.createdAt
           }))
         }));
       } else {
         const runs = runRepository.getRuns(id).map(row => ({
-          id: row.id, thread_id: row.threadId, status: row.status, model_id: row.modelId,
+          id: row.id, thread_id: row.threadId, run_seq: row.runSeq, status: row.status, model_id: row.modelId,
           started_at: row.startedAt, completed_at: row.completedAt
         }));
         sendJson(ws, response("run.list_response", { thread_id: id, runs }));
