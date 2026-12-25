@@ -36,6 +36,8 @@ export 'agent_endpoint.dart';
 export 'models.dart';
 export 'event_reducer.dart';
 
+typedef _Origin = ({int generation, Object scope});
+
 /// Production WebSocket implementation of [AgentTransport].
 ///
 /// The factory retains the legacy process-wide instance during R0. The
@@ -50,16 +52,30 @@ class AgentClient implements AgentTransport {
 
   WebSocket? _socket;
   final _eventController = StreamController<ZoraEvent>.broadcast();
-  // A pending handshake has no legacy boolean event unless it replaced a socket.
+  // A paused broadcast listener may resume after a socket or identity switch.
+  // Keep transport metadata outside the serializable event envelope.
+  final _eventOrigins = Expando<_Origin>();
+  _Origin get _origin => (generation: _generation, scope: _runScope);
+
   final _connectionController =
-      StreamController<({AgentConnection snapshot, bool? status})>.broadcast();
+      StreamController<
+        ({AgentConnection snapshot, bool? status, _Origin origin})
+      >.broadcast();
   ConnectionPhase _phase = ConnectionPhase.disconnected;
 
   @override
-  Stream<ZoraEvent> get events => _eventController.stream;
+  Stream<ZoraEvent> get events => _eventController.stream.where((event) {
+    final origin = _eventOrigins[event];
+    return origin == null || origin == _origin;
+  });
   @override
   Stream<bool> get connectionStatus => _connectionController.stream
-      .where((change) => change.status != null)
+      .where(
+        (change) =>
+            change.status != null &&
+            change.origin.scope == _runScope &&
+            (change.status == false || change.origin.generation == _generation),
+      )
       .map((change) => change.status!);
 
   @override
@@ -71,7 +87,11 @@ class AgentClient implements AgentTransport {
 
   void _publishConnection(ConnectionPhase phase, {bool? status}) {
     _phase = phase;
-    _connectionController.add((snapshot: connection, status: status));
+    _connectionController.add((
+      snapshot: connection,
+      status: status,
+      origin: _origin,
+    ));
   }
 
   @visibleForTesting
@@ -83,6 +103,16 @@ class AgentClient implements AgentTransport {
 
   bool _disposed = false;
   int _generation = 0;
+  Object _runScope = Object();
+  bool _hasConnected = false;
+
+  @override
+  Object get runScope => _runScope;
+
+  /// Opaque identity of the current socket generation and pairing scope.
+  /// Capture it when handling `device.paired`, before awaiting local storage.
+  Object get connectionOrigin => _origin;
+
   String _serverUrl = AgentEndpoint.defaultUrl();
   String _actorId = 'user_local';
   String _targetDeviceId = 'device_local';
@@ -97,6 +127,8 @@ class AgentClient implements AgentTransport {
   @visibleForTesting
   void debugReset() {
     _generation++;
+    _runScope = Object();
+    _hasConnected = false;
     _socket?.close();
     _socket = null;
     _serverUrl = AgentEndpoint.defaultUrl();
@@ -116,47 +148,78 @@ class AgentClient implements AgentTransport {
       !isPaired && (Platform.isMacOS || Platform.isLinux || Platform.isWindows);
   bool get isPaired => _pairingToken != null && _pairingToken!.isNotEmpty;
 
+  /// Selects a local actor without inheriting another actor's credentials.
   void setActor(String clientId) {
-    _actorId = clientId;
+    if (_actorId != clientId) clearPairing(clientId: clientId);
   }
 
-  void setPairing({
+  void _changeIdentity({bool pairedOnSocket = false}) {
+    _runScope = Object();
+    if (_disposed) return;
+    // Runtime identifies the existing socket before returning device.paired.
+    // Leaving that identity must also retire the authenticated connection.
+    if (!pairedOnSocket &&
+        (_socket != null || _phase == ConnectionPhase.connecting)) {
+      _socket?.close();
+      _handleDisconnect();
+      return;
+    }
+    _publishConnection(_phase, status: isConnected);
+  }
+
+  /// Installs restored credentials or a pairing confirmed by [pairedOn].
+  /// A stale confirmation returns false without changing the current identity.
+  /// Only a confirmation from the current socket can keep that socket open.
+  bool setPairing({
     required String clientId,
     required String token,
     required String deviceId,
+    Object? pairedOn,
     List<int>? signingSeed,
     List<int>? ecdhSeed,
     List<int>? nodeEcdhPublicKey,
   }) {
+    if (_disposed || (pairedOn != null && pairedOn != _origin)) return false;
+    final changed =
+        _actorId != clientId ||
+        _pairingToken != token ||
+        _targetDeviceId != deviceId;
     _actorId = clientId;
     _pairingToken = token;
     _targetDeviceId = deviceId;
     if (signingSeed != null) _signingSeed = signingSeed;
     if (ecdhSeed != null) _ecdhSeed = ecdhSeed;
     if (nodeEcdhPublicKey != null) _nodeEcdhPublicKey = nodeEcdhPublicKey;
+    if (changed) _changeIdentity(pairedOnSocket: pairedOn != null);
+    return true;
   }
 
   void clearPairing({String? clientId}) {
+    final changed = isPaired || (clientId != null && clientId != _actorId);
     _pairingToken = null;
     _signingSeed = null;
     _ecdhSeed = null;
     _nodeEcdhPublicKey = null;
     _targetDeviceId = 'device_local';
     if (clientId != null) _actorId = clientId;
+    if (changed) _changeIdentity();
   }
 
   @override
   void connect({String? url}) {
     if (_disposed) throw StateError('AgentClient is disposed');
-    if (url != null) {
-      _serverUrl = AgentEndpoint.normalize(url);
+    final nextUrl = url == null ? _serverUrl : AgentEndpoint.normalize(url);
+    final changed = nextUrl != _serverUrl;
+    if (changed) {
+      _serverUrl = nextUrl;
+      _runScope = Object();
     }
     _generation++;
     final previous = _socket;
     _socket = null;
     _publishConnection(
       ConnectionPhase.connecting,
-      status: previous == null ? null : false,
+      status: previous != null || (changed && _hasConnected) ? false : null,
     );
     previous?.close();
     unawaited(_connect(_generation));
@@ -177,6 +240,7 @@ class AgentClient implements AgentTransport {
         return;
       }
       _socket = socket;
+      _hasConnected = true;
       _publishConnection(ConnectionPhase.connected, status: true);
       if (kDebugMode) {
         print('Connected to Zora Agent Runtime.');
@@ -216,6 +280,7 @@ class AgentClient implements AgentTransport {
     try {
       final decoded = jsonDecode(data as String) as Map<String, dynamic>;
       final event = ZoraEvent.fromJson(decoded);
+      _eventOrigins[event] = _origin;
       _eventController.add(event);
     } catch (e) {
       if (kDebugMode) {
@@ -284,7 +349,8 @@ class AgentClient implements AgentTransport {
   }
 
   @override
-  void fetchThreads() => _request('thread.list', {});
+  void fetchThreads({String? commandId}) =>
+      _request('thread.list', {}, commandId: commandId);
 
   @override
   void createThread(String threadId, {String? title}) =>
@@ -299,10 +365,14 @@ class AgentClient implements AgentTransport {
       _request('thread.delete', {'thread_id': threadId});
 
   @override
-  void fetchThreadMessages(String threadId, {String? beforeId}) => _request(
-    'thread.messages',
-    {'thread_id': threadId, 'before_id': ?beforeId},
-  );
+  void fetchThreadMessages(
+    String threadId, {
+    String? beforeId,
+    String? commandId,
+  }) => _request('thread.messages', {
+    'thread_id': threadId,
+    'before_id': ?beforeId,
+  }, commandId: commandId);
 
   @override
   void fetchRuns(String threadId) =>
@@ -594,6 +664,7 @@ class AgentClient implements AgentTransport {
     required String threadId,
   }) async {
     try {
+      final origin = _origin;
       final env = await CommandEnvelope.seal(
         commandId: commandId,
         actorId: _actorId,
@@ -609,6 +680,7 @@ class AgentClient implements AgentTransport {
         runId: runId,
         threadId: threadId,
       );
+      if (origin != _origin) return false;
       return sendCommand(
         type: 'device.command',
         actorId: _actorId,

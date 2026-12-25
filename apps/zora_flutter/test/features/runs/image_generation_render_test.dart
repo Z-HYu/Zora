@@ -7,10 +7,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
 import 'package:zora_flutter/features/runs/run_repository.dart';
-import 'package:zora_flutter/features/runs/run_view_model.dart';
 import 'package:zora_flutter/features/runs/widgets/agui_stream_widgets.dart';
 import 'package:zora_flutter/features/runs/widgets/run_image_view.dart';
 import 'package:zora_flutter/features/runs/widgets/timeline_builder.dart';
+
+import '../../support/test_run_view_model.dart';
 
 const _pngBase64 =
     'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -79,7 +80,7 @@ void main() {
   });
 
   test('RunViewModel.models exposes only chat models while imageModels tracks image endpoints', () async {
-    final vm = RunViewModel(repository: RunRepository(client: AgentClient()));
+    final vm = TestRunViewModel(repository: RunRepository(client: AgentClient()));
     vm.start();
     AgentClient().eventController.add(
       ZoraEvent(

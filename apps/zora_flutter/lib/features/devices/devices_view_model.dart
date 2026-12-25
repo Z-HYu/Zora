@@ -94,12 +94,10 @@ class DevicesViewModel extends ChangeNotifier {
       case 'device.paired':
         if (event.payload is! Map) return;
         final p = Map<String, dynamic>.from(event.payload as Map);
-        if (p['ok'] == true) {
-          final token = p['token']?.toString() ?? '';
-          final deviceId = p['device_id']?.toString() ?? '';
+        final token = p['token']?.toString() ?? '';
+        final deviceId = p['device_id']?.toString() ?? '';
+        if (p['ok'] == true && token.isNotEmpty && deviceId.isNotEmpty) {
           final url = p['url']?.toString();
-          _paired = true;
-          _error = null;
           unawaited(
             _repository
                 .savePairing(
@@ -107,18 +105,24 @@ class DevicesViewModel extends ChangeNotifier {
                   deviceId: deviceId,
                   nodeEcdhPublicKey: p['node_ecdh_public_key']?.toString(),
                 )
-                .then((_) {
-              final offered = (url != null && url.isNotEmpty)
-                  ? AgentEndpoint.normalize(url)
-                  : null;
-              if (offered != null && offered != AgentClient().serverUrl) {
-                AgentClient().connect(url: offered);
-              } else {
-                _repository.hello();
-              }
-              _repository.fetchDevices();
-            }),
+                .then((saved) {
+                  if (!saved) return;
+                  final offered = (url != null && url.isNotEmpty)
+                      ? AgentEndpoint.normalize(url)
+                      : null;
+                  if (offered != null && offered != AgentClient().serverUrl) {
+                    AgentClient().connect(url: offered);
+                  } else {
+                    _repository.hello();
+                  }
+                  _repository.fetchDevices();
+                  if (_sub == null) return;
+                  _paired = true;
+                  _error = null;
+                  notifyListeners();
+                }),
           );
+          return;
         } else {
           _error = p['error']?.toString() ?? '配对失败';
         }
@@ -146,6 +150,7 @@ class DevicesViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _sub?.cancel();
+    _sub = null;
     super.dispose();
   }
 }

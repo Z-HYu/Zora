@@ -1,6 +1,8 @@
 /// Pure event reduction shared by live streams, replay and thread history.
 library;
 
+import 'dart:collection';
+
 import 'models.dart';
 
 /// Immutable presentation state for a run or an ordered thread timeline.
@@ -201,14 +203,14 @@ class EventReducer {
     return RunTimelineState(
       activeRunId: isTerminal ? null : event.runId,
       displayRunId: event.runId,
-      events: events,
-      messages: messages,
-      reasoning: reasoning,
-      toolArgs: toolArgs,
-      pendingApprovals: pending,
+      events: UnmodifiableListView(events),
+      messages: UnmodifiableMapView(messages),
+      reasoning: UnmodifiableMapView(reasoning),
+      toolArgs: UnmodifiableMapView(toolArgs),
+      pendingApprovals: UnmodifiableMapView(pending),
       runStatus: runStatus,
       isTerminal: isTerminal,
-      seenEventIds: seen,
+      seenEventIds: UnmodifiableSetView(seen),
     );
   }
 

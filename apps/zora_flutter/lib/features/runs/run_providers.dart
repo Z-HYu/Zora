@@ -1,40 +1,42 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../app/app_providers.dart';
-import 'run_repository.dart';
+import '../../agent_client/event_reducer.dart';
 import 'run_view_model.dart';
+import 'state/run_projection.dart';
+
+export 'state/run_projection.dart';
+export 'state/runs_snapshot.dart';
 
 part 'run_providers.g.dart';
 
-/// Provides the Runs gateway backed by the current application transport.
-///
-/// Keep it alive because the application Runs binding depends on it.
-/// Constructing the repository does not create a socket or subscribe to events.
-@Riverpod(keepAlive: true)
-RunRepository runRepository(Ref ref) =>
-    RunRepository(client: ref.watch(agentTransportProvider));
-
-/// Application binding for the thread and run workspace.
-///
-/// The immutable handle exposes a borrowed ViewModel, not reactive state.
-/// Widgets observe Listenable notifications. Do not expose the
-/// mutable ChangeNotifier directly as a generated Provider value.
+/// Borrowed UI adapter. The notifier, not the adapter, owns event reduction.
 final class RunBinding {
   const RunBinding(this.viewModel);
-
-  /// The event-reducing ViewModel, borrowed by the shell.
   final RunViewModel viewModel;
 }
 
-/// Creates and starts the one application-scoped Runs binding.
-///
-/// The bootstrap eagerly reads it before connecting. Keeping it alive prevents
-/// route or widget changes from stopping event reduction. Container disposal
-/// cancels the ViewModel subscriptions.
+/// Bridges the single application projection to existing Listenable widgets.
+/// Disposing an adapter never stops the underlying projection.
 @Riverpod(keepAlive: true)
 RunBinding runBinding(Ref ref) {
-  final vm = RunViewModel(repository: ref.watch(runRepositoryProvider));
+  final vm = RunViewModel(
+    ref.watch(runProjectionProvider.notifier),
+    ref.watch(runRepositoryProvider),
+  );
   ref.onDispose(vm.dispose);
   vm.start();
   return RunBinding(vm);
 }
+
+/// Reads one immutable thread timeline without starting I/O. A reader retained
+/// across an endpoint switch cannot accidentally follow a reused thread ID.
+@riverpod
+RunTimelineState threadTimeline(Ref ref, ({int scope, String threadId}) key) =>
+    ref.watch(
+      runProjectionProvider.select(
+        (snapshot) => snapshot.scope == key.scope
+            ? snapshot.timelineFor(key.threadId)
+            : const RunTimelineState(),
+      ),
+    );

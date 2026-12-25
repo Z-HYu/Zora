@@ -8,6 +8,7 @@ import 'package:zora_flutter/features/runs/widgets/run_timeline.dart';
 import 'package:zora_flutter/theme.dart';
 
 import '../../support/fake_agent_transport.dart';
+import '../../support/test_run_view_model.dart';
 
 class _Repository extends RunRepository {
   _Repository(this.transport) : super(client: transport);
@@ -77,7 +78,7 @@ void main() {
 
   setUp(() {
     repo = _Repository(FakeAgentTransport()..connect());
-    vm = RunViewModel(repository: repo);
+    vm = TestRunViewModel(repository: repo);
   });
   tearDown(() {
     vm.dispose();
@@ -97,7 +98,12 @@ void main() {
         createdAt: 1,
         source: 'system',
         scope: 'local',
-        payload: {'thread_id': 't', 'messages': []},
+        payload: {
+          'command_id': repo.transport.messageCommandIds['t'],
+          'thread_id': 't',
+          'messages': [],
+          'has_more': false,
+        },
       ),
     );
   }
@@ -131,7 +137,11 @@ void main() {
         createdAt: 1,
         source: 'system',
         scope: 'local',
-        payload: {'command_type': 'thread.messages', 'thread_id': 't'},
+        payload: {
+          'command_id': repo.transport.messageCommandIds['t'],
+          'command_type': 'thread.messages',
+          'thread_id': 't',
+        },
       ),
     );
     repo.transport.commands.clear();
@@ -145,6 +155,8 @@ void main() {
     await tester.tap(sync);
     expect(repo.transport.commands, ['messages:t:null']);
     expect(repo.sent, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    vm.dispose();
   });
 
   testWidgets('retry uses its own user message and resists rapid double taps', (

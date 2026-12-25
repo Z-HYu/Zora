@@ -118,20 +118,21 @@ class DevicesRepository {
     }
   }
 
-  Future<void> savePairing({
+  /// Applies a successful `device.paired` response on its originating socket.
+  /// Returns false if the connection changed before activation or while
+  /// persisting the credentials. Skip follow-up commands in that case.
+  Future<bool> savePairing({
     required String token,
     required String deviceId,
     String? nodeEcdhPublicKey,
   }) async {
+    final origin = _client.connectionOrigin;
     final prefs = await SharedPreferences.getInstance();
     final clientId = await ensureClientId();
     final seed = await ensureSigningSeed();
     final ecdhSeed = await ensureEcdhSeed();
-    await prefs.setString(tokenKey, token);
-    await prefs.setString(nodeIdKey, deviceId);
     List<int>? nodeEcdh;
     if (nodeEcdhPublicKey != null && nodeEcdhPublicKey.isNotEmpty) {
-      await prefs.setString(nodeEcdhKey, nodeEcdhPublicKey);
       try {
         nodeEcdh = hexToBytes(nodeEcdhPublicKey);
       } catch (_) {
@@ -140,14 +141,24 @@ class DevicesRepository {
     } else {
       nodeEcdh = await loadNodeEcdhPublicKey();
     }
-    _client.setPairing(
+    final applied = _client.setPairing(
       clientId: clientId,
       token: token,
       deviceId: deviceId,
+      pairedOn: origin,
       signingSeed: seed,
       ecdhSeed: ecdhSeed,
       nodeEcdhPublicKey: nodeEcdh,
     );
+    if (!applied) return false;
+    final pairedOrigin = _client.connectionOrigin;
+    await Future.wait([
+      prefs.setString(tokenKey, token),
+      prefs.setString(nodeIdKey, deviceId),
+      if (nodeEcdhPublicKey != null && nodeEcdhPublicKey.isNotEmpty)
+        prefs.setString(nodeEcdhKey, nodeEcdhPublicKey),
+    ]);
+    return pairedOrigin == _client.connectionOrigin;
   }
 
   Future<void> clearPairing() async {

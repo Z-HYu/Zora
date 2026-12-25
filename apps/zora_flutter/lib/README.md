@@ -49,7 +49,9 @@ lib/
 │
 ├── features/                 # ★ 按业务域拆分（优先往这里加功能）
 │   ├── runs/                 # 运行 / 对话主工作区
-│   ├── approvals/            # 审批 UI（数据仍由 RunViewModel 工作区状态提供）
+│   │   ├── state/            # RunProjection、RunEventCoordinator 和 RunsSnapshot
+│   │   └── run_view_model.dart  # 旧页面的只读快照与命令适配器
+│   ├── approvals/            # 审批 UI（数据由 RunsSnapshot 提供）
 │   ├── devices/              # 本机 Node、6 位配对、已配对 Control
 │   ├── skills/               # 技能管理（Page + VM + Repo）
 │   └── settings/             # 设置（Page + VM + Repo；设备 tab 挂 DevicesPanel）
@@ -98,9 +100,10 @@ lib/
 ```text
 Bun 发布 ZoraEvent
   → AgentClient.events
-  → RunViewModel（订阅一次）
-  → EventReducer.reduceTimeline / reduceWorkspace
-  → notifyListeners
+  → RunEventCoordinator（应用级唯一 Runs 订阅）
+  → ThreadTimeline / EventReducer
+  → RunProjection 发布 RunsSnapshot
+  → threadTimelineProvider 或 RunViewModel 兼容层
   → RunTimeline / ThreadListSidebar / ApprovalsPanel 只读 state 渲染
 ```
 
@@ -111,7 +114,8 @@ Bun 发布 ZoraEvent
 ```text
 features/<name>/
   <name>_page.dart           # 布局组合
-  <name>_view_model.dart     # ChangeNotifier，无 Widget
+  state/                     # Riverpod Notifier、快照和协调逻辑
+  <name>_view_model.dart     # 迁移期间保留的兼容接口，无 Widget
   <name>_repository.dart     # 只谈 AgentClient / 本地存储
   widgets/                   # 本 feature 专用 UI
 ```

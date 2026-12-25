@@ -64,8 +64,18 @@ abstract interface class AgentTransport {
   /// Broadcast connection transitions: true when opened and false on failure,
   /// disconnect, or replacement. A new listener is not guaranteed an initial
   /// value; read [isConnected] for a snapshot. It survives reconnects and closes
-  /// on disposal. Connected does not mean authenticated or replay complete.
+  /// on disposal. A pairing change can repeat the current status so consumers
+  /// can re-read [runScope]. Connected does not mean authenticated or replay
+  /// complete.
   Stream<bool> get connectionStatus;
+
+  /// Opaque, process-local identity of the current conversation dataset.
+  ///
+  /// Equality survives reconnects to the same endpoint with the same pairing.
+  /// A change of endpoint, actor, or pairing invalidates cached run state.
+  /// Observe [connectionStatus] and re-read this value on transitions. Never
+  /// persist it or infer authorization from it.
+  Object get runScope;
 
   /// Snapshot of whether the underlying communication channel is open.
   ///
@@ -100,8 +110,9 @@ abstract interface class AgentTransport {
   /// not await asynchronous closure.
   void dispose();
 
-  /// Requests conversation summaries. Observe `thread.list_response`.
-  void fetchThreads();
+  /// Requests conversation summaries. The Runtime echoes [commandId] in
+  /// `thread.list_response` so callers can reject outdated snapshots.
+  void fetchThreads({String? commandId});
 
   /// Creates an empty conversation. Observe `thread.created`.
   void createThread(String threadId, {String? title});
@@ -113,7 +124,14 @@ abstract interface class AgentTransport {
   void deleteThread(String threadId);
 
   /// Requests the newest or preceding page in chronological order.
-  void fetchThreadMessages(String threadId, {String? beforeId});
+  /// [beforeId] is an exclusive cursor within [threadId]. Use a fresh
+  /// [commandId] per page to match the response or error payload, including
+  /// after a retry. Omit it to let the transport assign an identifier.
+  void fetchThreadMessages(
+    String threadId, {
+    String? beforeId,
+    String? commandId,
+  });
 
   /// Requests execution summaries for a single thread.
   void fetchRuns(String threadId);

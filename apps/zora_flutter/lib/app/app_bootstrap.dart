@@ -20,7 +20,7 @@ class AppBootstrap {
   final AgentTransport _transport;
   bool _disposed = false;
 
-  /// Injects [prefs] and [transport], eagerly starts the Runs binding, and
+  /// Injects [prefs] and [transport], eagerly starts the Runs projection, and
   /// initiates a connection to [agentUrl].
   ///
   /// Returns after dispatching the connection attempt, not after handshake
@@ -39,8 +39,8 @@ class AppBootstrap {
     );
     final bootstrap = AppBootstrap._(container, transport);
     try {
-      // Eagerly establish the only Run event subscription before connecting.
-      container.read(runBindingProvider);
+      // Eagerly establish the only Runs event subscription before connecting.
+      container.read(runProjectionProvider.notifier).start();
       transport.connect(url: agentUrl);
       return bootstrap;
     } catch (_) {

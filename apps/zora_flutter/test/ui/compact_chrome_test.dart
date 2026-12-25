@@ -172,6 +172,74 @@ void main() {
     },
   );
 
+  testWidgets('reconnect leaves a deleted chat without sending the draft', (
+    tester,
+  ) async {
+    final transport = FakeAgentTransport();
+    addTearDown(transport.dispose);
+    await pumpShell(tester, const Size(390, 844), transport: transport);
+    // The adapter defers notification to a microtask before the next frame.
+    Future<void> renderUpdate() async {
+      await tester.pump();
+      await tester.pump();
+    }
+
+    void reply(String type, Map<String, Object?> payload) {
+      transport.emit(
+        ZoraEvent(
+          eventId: type,
+          type: type,
+          seq: 0,
+          createdAt: 1,
+          scope: 'local',
+          source: 'system',
+          payload: payload,
+        ),
+      );
+    }
+
+    transport.connect();
+    reply('thread.list_response', {
+      'command_id': transport.lastThreadsCommandId,
+      'threads': [
+        {'id': 't', 'title': 'Old chat', 'status': 'completed'},
+      ],
+    });
+    await tester.tap(find.text('会话'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Old chat'));
+    await tester.pump();
+    reply('thread.messages_response', {
+      'command_id': transport.lastMessagesCommandId,
+      'thread_id': 't',
+      'messages': [],
+      'has_more': false,
+    });
+    await renderUpdate();
+    await tester.enterText(find.byType(EditableText), 'unsent draft');
+    await tester.pump();
+    expect(find.byTooltip('发送'), findsOneWidget);
+    transport.connect();
+    await renderUpdate();
+    expect(find.byTooltip('会话尚未就绪'), findsOneWidget);
+    expect(find.text('Old chat'), findsOneWidget);
+    reply('thread.list_response', {
+      'command_id': transport.lastThreadsCommandId,
+      'threads': [],
+    });
+    await renderUpdate();
+    expect(find.text('Old chat'), findsNothing);
+    expect(find.byTooltip('返回主控台'), findsNothing);
+    expect(find.text('unsent draft'), findsOneWidget);
+    expect(transport.lastCreate, isNull);
+    await tester.tap(find.byTooltip('发送'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(transport.lastCreate?['prompt'], 'unsent draft');
+    expect(transport.lastCreate?['threadId'], isNot(anyOf(isNull, 't')));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
   testWidgets('keyboard open hides the bottom nav', (tester) async {
     await pumpShell(tester, const Size(390, 844));
     expect(find.byType(NavigationBar), findsOneWidget);

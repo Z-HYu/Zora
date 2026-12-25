@@ -19,7 +19,10 @@ class RunRepository {
   /// Borrowed broadcast stream; see [AgentTransport.events] for replay and ordering.
   Stream<ZoraEvent> get events => _client.events;
 
-  /// Connection transitions without a guaranteed initial value.
+  /// Current dataset identity. Keep cursors only while this value is equal.
+  Object get runScope => _client.runScope;
+
+  /// Connection and identity transitions without a guaranteed initial value.
   Stream<bool> get connectionStatus => _client.connectionStatus;
 
   /// Local Skill presentation capability; not Runtime authorization.
@@ -31,8 +34,9 @@ class RunRepository {
   /// Configured endpoint; not proof of connection.
   String get agentUrl => _client.serverUrl;
 
-  /// Requests the sidebar list. The Runtime owns canonical titles and statuses.
-  void fetchThreads() => _client.fetchThreads();
+  /// Requests canonical sidebar summaries, optionally correlated by [commandId].
+  void fetchThreads({String? commandId}) =>
+      _client.fetchThreads(commandId: commandId);
 
   /// Creates an empty thread. The first message may also create it implicitly.
   void createThread(String threadId, {String? title}) =>
@@ -49,8 +53,16 @@ class RunRepository {
   void fetchRuns(String threadId) => _client.fetchRuns(threadId);
 
   /// Requests a page ending before [beforeId], or the newest page.
-  void fetchThreadMessages(String threadId, {String? beforeId}) =>
-      _client.fetchThreadMessages(threadId, beforeId: beforeId);
+  /// [commandId] correlates a single response or error across manual retries.
+  void fetchThreadMessages(
+    String threadId, {
+    String? beforeId,
+    String? commandId,
+  }) => _client.fetchThreadMessages(
+    threadId,
+    beforeId: beforeId,
+    commandId: commandId,
+  );
 
   /// Requests pending approvals; missing response is not an empty list.
   void fetchPendingApprovals() => _client.fetchPendingApprovals();

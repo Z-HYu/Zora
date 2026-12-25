@@ -5,7 +5,7 @@
 /// - 窄屏：[CompactChrome] 底栏五个 Control tab
 /// - 中栏槽位：Skills / [RunPage]
 /// - 右侧 helper 栏（窄窗按 [ShellLayout] 自动收起）；审批弹层入口
-/// - Borrows the root container’s [RunViewModel] (single Runs event consumer).
+/// - Borrows the root [RunViewModel] adapter for the shared Runs projection.
 ///
 /// # 状态更新
 /// - 本地 UI 标志（settings/skills）用 [setState]，右栏由 [RightSidebarController] 管理

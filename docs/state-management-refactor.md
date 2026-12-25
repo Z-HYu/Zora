@@ -6,7 +6,7 @@
 - **建议落盘路径**：`docs/state-management-refactor.md`
 - **范围**：Flutter 客户端应用级状态（Runs / Timeline / Models / Settings / Devices / Skills / Theme / Workspace）及 Bun Runtime 事件同步契约。
 - **来源**：用户提供的《Zora 当前状态管理方案分析》（基于 761a514），v1.0 已在云端更新到 c4e68f1，v2.0 在同一固定源码基线重新核对迁移路径。两提交之间的改动为 Skill 格式标准化，未改变本 RFC 所分析的状态管理路径。
-- **验证口径**：R0 已落地根容器、DI、注解生成、lint 和旧 ViewModel 单写者桥接。R1.1 已迁移主题，R1.2 已统一连接状态展示，R1.3 已落地 Runtime 持久化序号约束、能力协商与 Replay V2 契约。R2–R6 仍为方案设计，性能指标尚未实测。
+- **验证口径**：R0 已落地根容器、DI、注解生成、lint 和旧 ViewModel 单写者桥接。R1.1 已迁移主题，R1.2 已统一连接状态展示，R1.3 已落地 Runtime 持久化序号约束、能力协商与 Replay V2 契约。R2 已在 Flutter 接入单一 Runs 投影与同步协调器，见 §9。R3–R6 仍为方案设计，性能指标尚未实测。
 
 ## 1. 结论与决策
 
@@ -500,7 +500,7 @@ class RunTimelineHost extends ConsumerWidget {
 
 桌面顶栏、紧凑顶栏和设置页共享 [connectionProvider](../apps/zora_flutter/lib/app/connection_provider.dart)。它从应用注入的传输层读取当前地址与连接阶段，首次读取时订阅状态变化，随容器释放。它不创建 WebSocket，也不订阅业务事件。启动或应用新地址时尝试连接一次。握手失败或连接断开后显示「未连接」，等待用户点击「重新连接」。新对话在连接成功后可发送首条消息。已有会话须等历史页面加载和事件回放完成，且没有活跃 Run，才能发送或重试消息。
 
-设置页保留未提交的地址草稿。应用地址后，保存成功只会触发连接尝试。重连后的模型列表由现有 RunViewModel 请求一次，安全页打开时额外刷新安全状态。旧布尔流继续服务 Runs、Skills 和插件，事件归约和 Runtime 协议保持不变。
+设置页保留未提交的地址草稿。应用地址后，保存成功只会触发连接尝试。重连后的模型列表由 Runs 协调器请求一次，安全页打开时额外刷新安全状态。旧布尔流继续服务 Runs、Skills 和插件，事件归约和 Runtime 协议保持不变。
 
 ### R1.3 Thread、单轮执行与 Replay V2
 
@@ -509,6 +509,15 @@ Flutter 用 `selectedThreadId` 选择会话并拉取历史。每次发送创建�
 - [会话表](../core/zora_agent/src/database/db.ts) 使用外键级联删除。`uq_event_log_run_seq(run_id, seq)` 在每个 Run 内约束序号唯一。
 - `EventBus.publish` 在 SQLite 写事务中按 `MAX(seq) + 1` 分配序号，原子提交 `transition.persist()`、`event_log` 与 `audit_events`，提交后通知订阅者。`persist: false` 和 `run.create` 失败回执使用 `seq = 0`。
 - 新增能力协商（`system.capabilities` 建连推送与查询、`/health`、`device.paired`、`device.hello_ok`）与 Replay V2 分页回放（[replay.ts](../core/zora_agent/src/events/replay.ts)）：固定 `through_seq` 高水位快照、前缀连续性校验、`events.replay_response` 显式回执与 `INVALID_INPUT` / `UNSUPPORTED_REPLAY_VERSION` / `FORBIDDEN` / `RUN_NOT_FOUND` / `CURSOR_AHEAD` / `HISTORY_GAP` / `INTERNAL_ERROR` 错误码。
+
+### R2 Runs 事件协调与快照（2026-12-25）
+
+- [AppBootstrap](../apps/zora_flutter/lib/app/app_bootstrap.dart) 在连接前启动 [RunProjection](../apps/zora_flutter/lib/features/runs/state/run_projection.dart)。它在根容器中持有唯一的 [RunEventCoordinator](../apps/zora_flutter/lib/features/runs/state/run_event_coordinator.dart)，把每次连续归约后的工作区、会话时间线和同步状态合并为不可变的 `RunsSnapshot`。旧 `RunViewModel` 仅读取快照、转发命令和通知现有 Widget。
+- [threadTimelineProvider](../apps/zora_flutter/lib/features/runs/run_providers.dart) 按 `(scope, threadId)` 读取时间线。释放读者不影响后台事件、审批和游标。切换地址、身份或配对后清空原作用域，已认证的连接在解除配对时关闭，等待手动重连。
+- 同源重连从已知活跃 Run 的第一个缺失序号补齐，即使没有后续实时事件。每个 Run 同时最多一页回放。只有命令、范围、分页水位和本地连续前缀均通过校验才确认该页。历史页与回放页分别关联请求，单页超时 30 秒。单 Run 最多暂存 1,000 条乱序事件。发生冲突、溢出或读取失败后保留已归约前缀，等待用户重试同步，禁止重发输入。
+- [协调器测试](../apps/zora_flutter/test/features/runs/run_event_coordinator_test.dart)、[投影测试](../apps/zora_flutter/test/features/runs/run_projection_provider_test.dart) 和 [本地 WebSocket 断线测试](../apps/zora_flutter/test/features/runs/run_reconnect_test.dart) 覆盖乱序、空回放、离线终态、迟到回执、切换作用域、读者释放与请求超时。WebSocket 测试使用模拟服务端。
+- 本次 Flutter 全量回归通过 257 项，代码生成成功。`dart analyze` 无错误或警告，保留 105 条 info。尚未验证真实 Bun 双端联调、各平台原生构建和 profile 性能。
+- 后续按 R3 迁移命令回执、乐观状态及页面订阅。R4 仍需解决历史复制、帧级发布和完成会话缓存预算。本阶段的乱序上限仅约束缺口等待队列。
 
 ## 10. 测试与验收
 

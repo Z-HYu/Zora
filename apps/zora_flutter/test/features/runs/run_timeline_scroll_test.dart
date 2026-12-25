@@ -4,11 +4,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
 import 'package:zora_flutter/features/runs/run_repository.dart';
-import 'package:zora_flutter/features/runs/run_view_model.dart';
 import 'package:zora_flutter/features/runs/widgets/run_timeline.dart';
 import 'package:zora_flutter/theme.dart';
 
-class _TimelineModel extends RunViewModel {
+import '../../support/test_run_view_model.dart';
+
+class _TimelineModel extends TestRunViewModel {
   _TimelineModel() : super(repository: RunRepository(client: AgentClient()));
 
   RunTimelineState state = const RunTimelineState();

@@ -4,6 +4,8 @@ This rule set defines the architectural boundaries and coding constraints for th
 
 For implementation, refactoring, API documentation, and review, use [zora-code-style](skills/zora-code-style/SKILL.md). New or updated source documentation uses English.
 
+For bug fixes, regressions, and proposed fixes from review findings, use [zora-root-cause-fix](skills/zora-root-cause-fix/SKILL.md) to verify the real user path and evaluate the originating design before choosing where to change code.
+
 ---
 
 ## 1. One-Sentence Principle
