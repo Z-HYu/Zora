@@ -9,6 +9,7 @@ import 'package:zora_flutter/features/runs/widgets/timeline_builder.dart';
 import 'package:zora_flutter/features/runs/widgets/trace_builder.dart';
 
 import '../../support/fake_agent_transport.dart';
+import '../../support/test_run_view_model.dart';
 
 void main() {
   late FakeAgentTransport transport;
@@ -16,7 +17,8 @@ void main() {
 
   setUp(() {
     transport = FakeAgentTransport();
-    vm = RunViewModel(repository: RunRepository(client: transport))..start();
+    vm = TestRunViewModel(repository: RunRepository(client: transport))
+      ..start();
     transport.connect();
   });
   tearDown(() {
@@ -47,7 +49,13 @@ void main() {
         createdAt: createdAt ?? seq,
         source: 'system',
         scope: 'local',
-        payload: payload,
+        payload: {
+          if (type == 'thread.messages_response') 'has_more': false,
+          if (type == 'thread.messages_response' ||
+              payload['command_type'] == 'thread.messages')
+            'command_id': transport.messageCommandIds[payload['thread_id']],
+          ...payload,
+        },
         isReplay: replay,
         commandId: commandId,
       ),
@@ -70,6 +78,109 @@ void main() {
     'content_json': jsonEncode({'text': text}),
     'created_at': createdAt,
   };
+
+  test('a disconnected or deleted request cannot restore a stale page', () {
+    vm.selectThread('t');
+    final old = transport.lastMessagesCommandId;
+    transport.transition(ConnectionPhase.disconnected);
+    transport.connect();
+    vm.retrySync('t');
+    expect(transport.lastMessagesCommandId, isNot(old));
+    emit(
+      'thread.messages_response',
+      payload: {
+        'thread_id': 't',
+        'command_id': old,
+        'messages': [messageRow('bad', 'r', 1, 'late')],
+      },
+    );
+    expect(vm.timelineFor('t').events, isEmpty);
+    expect(vm.canSend, isFalse);
+    emit(
+      'thread.messages_response',
+      payload: {'thread_id': 't', 'messages': []},
+    );
+    expect(vm.canSend, isTrue);
+    emit('thread.deleted', payload: {'thread_id': 't'});
+    emit('run.started', thread: 't', run: 'r', seq: 1);
+    emit(
+      'thread.list_response',
+      payload: {
+        'threads': [
+          {'id': 't'},
+        ],
+      },
+    );
+    expect(vm.selectedThreadId, isNull);
+    expect(vm.timelineFor('t').events, isEmpty);
+    expect(vm.threads, isEmpty);
+  });
+
+  test('an incomplete final page cannot unlock a thread', () {
+    emit(
+      'thread.list_response',
+      payload: {
+        'threads': [
+          {'id': 't', 'active_run_id': 'r'},
+        ],
+      },
+    );
+    vm.selectThread('t');
+    final command = transport.lastReplayCommandId;
+    emit(
+      'thread.messages_response',
+      payload: {'thread_id': 't', 'messages': []},
+    );
+    emit(
+      'thread.list_response',
+      payload: {
+        'threads': [
+          {'id': 't', 'latest_run_id': 'r', 'status': 'completed'},
+        ],
+      },
+    );
+    emit(
+      'events.replay_response',
+      payload: {
+        'run_id': 'r',
+        'command_id': command,
+        'ok': true,
+        'from_seq': 1,
+        'through_seq': 2,
+        'high_watermark': 2,
+        'last_returned_seq': 2,
+        'returned_count': 2,
+        'next_from_seq': 3,
+        'has_more': false,
+      },
+    );
+    expect(vm.canSend, isFalse);
+    expect(vm.canRetrySync('t'), isTrue);
+    vm.retrySync('t');
+    expect(transport.commands.last, 'replay:r:1:null');
+    emit(
+      'run.started',
+      thread: 't',
+      run: 'r',
+      seq: 1,
+      replay: true,
+      commandId: command,
+    );
+    expect(vm.timelineFor('t').events, isEmpty);
+  });
+
+  test(
+    'switching endpoint drops selection, pending turns and old timelines',
+    () {
+      vm.createRun('private');
+      final old = vm.selectedThreadId!;
+      transport.connect(url: 'ws://different');
+      expect(vm.selectedThreadId, isNull);
+      expect(vm.threads, isEmpty);
+      expect(vm.timelineFor(old).events, isEmpty);
+      expect(transport.commands.where((c) => c.startsWith('replay:')), isEmpty);
+    },
+  );
 
   test('one active run per thread, new UUID and new sequence for each send', () {
     final uuid = RegExp(
@@ -267,6 +378,12 @@ void main() {
       payload: {
         'command_id': resume,
         'run_id': 'current',
+        'from_seq': 3,
+        'through_seq': 4,
+        'high_watermark': 4,
+        'last_returned_seq': 4,
+        'next_from_seq': 5,
+        'returned_count': 2,
         'ok': true,
         'has_more': false,
       },
@@ -792,6 +909,10 @@ void main() {
           'run_id': 'r',
           'ok': true,
           'has_more': more,
+          'from_seq': more ? 1 : 3,
+          'high_watermark': 4,
+          'last_returned_seq': more ? 2 : 4,
+          'returned_count': 2,
           'through_seq': 4,
           'next_from_seq': more ? 3 : 5,
         },

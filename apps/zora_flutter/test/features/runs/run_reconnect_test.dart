@@ -1,0 +1,181 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:zora_flutter/agent_client/agent_client.dart';
+import 'package:zora_flutter/app/app_providers.dart';
+import 'package:zora_flutter/features/runs/run_providers.dart';
+import 'package:zora_flutter/features/runs/thread_timeline.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'manual reconnect fills a terminal tail without another live event',
+    () async {
+      const timeout = Duration(seconds: 5);
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final sockets = StreamIterator(
+        server.asyncMap((request) => WebSocketTransformer.upgrade(request)),
+      );
+      final commands = StreamController<Map<String, dynamic>>.broadcast();
+      final sent = <String>[];
+      final client = AgentClient()..debugReset();
+      final container = ProviderContainer.test(
+        overrides: [agentTransportProvider.overrideWithValue(client)],
+      );
+      addTearDown(() async {
+        client.debugReset();
+        await sockets.cancel();
+        await server.close(force: true);
+        await commands.close();
+      });
+
+      Future<WebSocket> accept() async {
+        expect(await sockets.moveNext().timeout(timeout), isTrue);
+        final peer = sockets.current;
+        peer.listen((frame) {
+          final command = jsonDecode(frame as String) as Map<String, dynamic>;
+          sent.add(command['type'] as String);
+          commands.add(command);
+        });
+        return peer;
+      }
+
+      Future<Map<String, dynamic>> nextCommand(String type) => commands.stream
+          .firstWhere((cmd) => cmd['type'] == type)
+          .timeout(timeout);
+
+      Future<RunsSnapshot> until(bool Function(RunsSnapshot) matches) async {
+        final done = Completer<RunsSnapshot>();
+        final subscription = container.listen(runProjectionProvider, (_, next) {
+          if (!done.isCompleted && matches(next)) done.complete(next);
+        }, fireImmediately: true);
+        try {
+          return await done.future.timeout(timeout);
+        } finally {
+          subscription.close();
+        }
+      }
+
+      void send(
+        WebSocket peer,
+        int seq,
+        String type,
+        Map<String, Object?> payload, {
+        String? replayId,
+      }) {
+        peer.add(
+          jsonEncode({
+            'schema_version': 'zora.event.v1',
+            'event_id': seq == 0 ? type : 'event-$seq',
+            'type': type,
+            'seq': seq,
+            'created_at': seq + 1,
+            'source': seq == 0 ? 'system' : 'agent',
+            'scope': 'local',
+            if (seq > 0) ...{'thread_id': 't', 'run_id': 'r', 'run_seq': 1},
+            if (replayId != null) ...{
+              'is_replay': true,
+              'command_id': replayId,
+            },
+            'payload': payload,
+          }),
+        );
+      }
+
+      container.read(runProjectionProvider.notifier).start();
+      client.connect(url: 'ws://127.0.0.1:${server.port}');
+      final first = await accept();
+      await until((state) => state.connected);
+      final pageRequest = nextCommand('thread.messages');
+      send(first, 1, 'run.started', {});
+      send(first, 2, 'message.delta', {'message_id': 'm', 'delta': 'hello'});
+      final page = await pageRequest;
+      expect(page['payload'], {'thread_id': 't'});
+      send(first, 0, 'thread.messages_response', {
+        'command_id': page['command_id'] as String,
+        'thread_id': 't',
+        'messages': [],
+        'has_more': false,
+        'next_before_id': null,
+      });
+      final live = await until(
+        (state) =>
+            state.byThread['t']?.history == HistoryPageState.loaded &&
+            state.byThread['t']?.runs['r']?.cursor == 2,
+      );
+      expect(live.timelineFor('t').messages['m'], 'hello');
+      expect(live.canSend, isFalse);
+      await first.close().timeout(timeout);
+      await until(
+        (state) =>
+            !state.connected &&
+            state.byThread['t']?.runs['r']?.phase == RunSyncPhase.stale,
+      );
+
+      final replayRequest = nextCommand('events.replay');
+      client.connect();
+      final second = await accept();
+      final replay = await replayRequest;
+      expect(replay['payload'], {
+        'run_id': 'r',
+        'replay_version': 2,
+        'from_seq': 3,
+      });
+      final commandId = replay['command_id'] as String;
+      send(second, 3, 'message.delta', {
+        'message_id': 'm',
+        'delta': ' world',
+      }, replayId: commandId);
+      send(second, 4, 'run.completed', {
+        'status': 'completed',
+      }, replayId: commandId);
+      final pending = await until(
+        (state) => state.byThread['t']?.runs['r']?.cursor == 4,
+      );
+      expect(pending.canSend, isFalse);
+      send(second, 0, 'events.replay_response', {
+        'run_id': 'r',
+        'command_id': commandId,
+        'ok': true,
+        'from_seq': 3,
+        'through_seq': 4,
+        'high_watermark': 4,
+        'last_returned_seq': 4,
+        'next_from_seq': 5,
+        'returned_count': 2,
+        'has_more': false,
+      });
+      final restored = await until(
+        (state) => state.byThread['t']?.runs['r']?.phase == RunSyncPhase.ready,
+      );
+      expect(restored.scope, live.scope);
+      expect(restored.selectedThreadId, 't');
+      expect(restored.canSend, isTrue);
+      expect(restored.byThread['t']!.runs['r']!.cursor, 4);
+      expect(restored.timelineFor('t').events.map((event) => event.seq), [
+        1,
+        2,
+        3,
+        4,
+      ]);
+      expect(restored.timelineFor('t').messages['m'], 'hello world');
+      expect(restored.timelineFor('t').runStatus, 'completed');
+      expect(restored.workspace.threads.single['status'], 'completed');
+      expect(restored.workspace.threads.single['active_run_id'], isNull);
+
+      // Drain earlier outbound frames in wire order before counting requests.
+      final barrier = nextCommand('run.list');
+      client.fetchRuns('t');
+      await barrier;
+      expect(sent.where((type) => type == 'events.replay'), hasLength(1));
+      expect(sent.where((type) => type == 'thread.messages'), hasLength(1));
+      expect(sent, isNot(contains('run.create')));
+      expect(sent, isNot(contains('device.command')));
+      await second.close().timeout(timeout);
+    },
+  );
+}

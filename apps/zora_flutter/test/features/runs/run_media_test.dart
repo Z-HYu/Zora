@@ -11,7 +11,6 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
 import 'package:zora_flutter/features/runs/media_input.dart';
 import 'package:zora_flutter/features/runs/run_repository.dart';
-import 'package:zora_flutter/features/runs/run_view_model.dart';
 import 'package:zora_flutter/features/runs/widgets/agui_stream_widgets.dart';
 import 'package:zora_flutter/features/runs/widgets/composer_attachments.dart';
 import 'package:zora_flutter/features/runs/widgets/run_composer.dart';
@@ -20,7 +19,9 @@ import 'package:zora_flutter/features/runs/widgets/run_timeline.dart';
 import 'package:zora_flutter/features/runs/widgets/timeline_builder.dart';
 import 'package:zora_flutter/theme.dart';
 
-class _RunModel extends RunViewModel {
+import '../../support/test_run_view_model.dart';
+
+class _RunModel extends TestRunViewModel {
   _RunModel() : super(repository: RunRepository(client: AgentClient()));
 
   List<Map<String, dynamic>>? sent;

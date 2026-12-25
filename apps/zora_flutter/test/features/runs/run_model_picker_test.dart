@@ -11,6 +11,7 @@ import 'package:zora_flutter/theme.dart';
 import 'package:zora_flutter/ui/components/fields.dart';
 
 import '../../support/fake_agent_transport.dart';
+import '../../support/test_run_view_model.dart';
 
 class _Repository extends RunRepository {
   _Repository(FakeAgentTransport transport) : super(client: transport);
@@ -38,7 +39,7 @@ class _Repository extends RunRepository {
   }
 }
 
-class _ModelPickerViewModel extends RunViewModel {
+class _ModelPickerViewModel extends TestRunViewModel {
   _ModelPickerViewModel({required super.repository});
 
   String? pinned;
@@ -97,7 +98,7 @@ void main() {
   testWidgets('send and Enter wait for history without losing the draft', (
     tester,
   ) async {
-    final vm = RunViewModel(repository: RunRepository(client: transport))
+    final vm = TestRunViewModel(repository: RunRepository(client: transport))
       ..start()
       ..selectThread('t');
     addTearDown(vm.dispose);
@@ -119,7 +120,12 @@ void main() {
         createdAt: 1,
         source: 'system',
         scope: 'local',
-        payload: {'thread_id': 't', 'messages': []},
+        payload: {
+          'command_id': transport.messageCommandIds['t'],
+          'thread_id': 't',
+          'messages': [],
+          'has_more': false,
+        },
       ),
     );
     await tester.pumpAndSettle();
@@ -128,6 +134,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(transport.lastCreate?['prompt'], '草稿');
     expect(transport.lastCreate?['threadId'], 't');
+    await tester.pumpWidget(const SizedBox.shrink());
+    vm.dispose();
   });
 
   testWidgets(
@@ -174,6 +182,7 @@ void main() {
       expect(find.text('deepseek-chat'), findsNothing);
       expect(find.text('默认'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
+      vm.dispose();
     },
   );
 
@@ -206,6 +215,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('deepseek-chat'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
+      vm.dispose();
     },
   );
 }

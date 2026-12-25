@@ -1,0 +1,468 @@
+import 'dart:async';
+import 'dart:collection';
+
+import 'package:uuid/uuid.dart';
+
+import '../../../agent_client/event_reducer.dart';
+import '../../../agent_client/models.dart';
+import '../../../agent_client/replay_protocol.dart';
+import '../run_repository.dart';
+import '../thread_timeline.dart';
+import 'runs_snapshot.dart';
+
+/// The application-owned consumer of Runs events and read receipts.
+///
+/// Start once before connecting. Each accepted prefix updates the workspace
+/// synchronously, then [publish] commits all affected slices together. Neither
+/// a route change nor disposing a selector changes a cursor. [dispose] cancels
+/// pending reads and subscriptions without closing the borrowed transport.
+final class RunEventCoordinator {
+  RunEventCoordinator({
+    required this.repository,
+    required this.activeFor,
+    required this.onAccepted,
+    required this.onControl,
+    required this.onMissingRun,
+    required this.onScopeChanged,
+    required this.publish,
+    this.timeout = const Duration(seconds: 30),
+  }) : _scope = repository.runScope;
+
+  final RunRepository repository;
+  final String? Function(String threadId) activeFor;
+  final void Function(ZoraEvent event, RunTimelineState run) onAccepted;
+  final bool Function(ZoraEvent event) onControl;
+  final bool Function(String threadId, String runId) onMissingRun;
+  final void Function() onScopeChanged;
+  final void Function() publish;
+  final Duration timeout;
+
+  static const _uuid = Uuid();
+  final _threads = <String, _ThreadSync>{};
+  // Receipts carry run_id but no thread_id. Keep the mapping for exactly
+  // the lifetime of the corresponding run stream.
+  final _owners = <String, String>{};
+  final _dirty = <String>{};
+  final _removed = <String>{};
+  Object _scope;
+  StreamSubscription<ZoraEvent>? _events;
+  StreamSubscription<bool>? _connections;
+  bool _disposed = false;
+
+  bool isRemoved(String id) => _removed.contains(id);
+  bool get isCurrent => !_disposed && _scope == repository.runScope;
+
+  void start() {
+    if (_disposed || _events != null) return;
+    _events = repository.events.listen(_receive);
+    _connections = repository.connectionStatus.listen(_connection);
+    if (repository.isConnected) _connection(true, initial: true);
+  }
+
+  void _connection(bool connected, {bool initial = false}) {
+    if (_disposed) return;
+    if (_scope != repository.runScope) {
+      _clear();
+      _scope = repository.runScope;
+      onScopeChanged();
+    }
+    if (connected) {
+      repository.fetchThreads();
+      repository.fetchPendingApprovals();
+      repository.fetchModels();
+      for (final id in _threads.keys.toList()) {
+        final active = activeFor(id);
+        if (active != null) _replay(id, active);
+      }
+    } else {
+      for (final entry in _threads.entries) {
+        final id = entry.key;
+        final thread = entry.value;
+        if (thread.history != null) {
+          thread.history!.timer.cancel();
+          thread.history = null;
+          thread.timeline.pageState = HistoryPageState.failed;
+        }
+        final active = activeFor(id);
+        for (final run in thread.runs.entries) {
+          final sync = run.value;
+          if (sync.error != null) continue;
+          if (run.key == active) {
+            sync.cancel();
+            sync.stale = true;
+          } else if (sync.page != null) {
+            sync.fail('DISCONNECTED');
+          }
+        }
+        _dirty.add(id);
+      }
+    }
+    if (!initial || _dirty.isNotEmpty) publish();
+  }
+
+  void _receive(ZoraEvent event) {
+    if (!isCurrent) return;
+    if (event.seq > 0) {
+      final id = event.threadId;
+      final runId = event.runId;
+      if (id == null || runId == null || isRemoved(id)) return;
+      final page = _threads[id]?.runs[runId]?.page;
+      if (event.isReplay && (page == null || page.id != event.commandId)) {
+        return;
+      }
+      if (_owners.putIfAbsent(runId, () => id) != id) return;
+      final thread = _thread(id);
+      final sync = thread.sync(runId);
+      final timeline = thread.timeline;
+      if (event.isReplay &&
+          (event.seq < page!.from ||
+              (page.through != null && event.seq > page.through!))) {
+        sync.fail('INVALID_REPLAY_RANGE');
+      } else {
+        var changed = false;
+        for (final accepted in timeline.accept(event)) {
+          onAccepted(accepted, timeline.run(runId)!);
+          changed = true;
+        }
+        final error = timeline.syncError(runId);
+        if (error != null) {
+          sync.fail(error);
+        } else if (timeline.hasGap(runId)) {
+          _replay(id, runId);
+        } else if (!changed) {
+          return;
+        }
+      }
+      _dirty.add(id);
+    } else {
+      if (event.seq != 0 || event.isReplay || event.payload is! Map) return;
+      final payload = event.payload as Map;
+      if (event.type == 'events.replay_response') {
+        if (!_receipt(payload)) return;
+      } else if (event.type == 'thread.messages_response' ||
+          ((event.type == 'error' || event.type == 'device.command_rejected') &&
+              payload['command_type'] == 'thread.messages')) {
+        if (!_historyResponse(
+          payload,
+          event.type == 'thread.messages_response',
+        )) {
+          return;
+        }
+      } else if (!onControl(event)) {
+        return;
+      }
+    }
+    publish();
+  }
+
+  _ThreadSync _thread(String id) => _threads.putIfAbsent(id, _ThreadSync.new);
+
+  /// Select history once. Active streams can arrive before their saved rows.
+  void open(String id) {
+    if (isRemoved(id)) return;
+    final thread = _thread(id);
+    if (thread.timeline.pageState == HistoryPageState.initial) {
+      _load(id, thread);
+    }
+    _dirty.add(id);
+  }
+
+  void replayUnseen(String id, String runId) {
+    if (isRemoved(id)) return;
+    final thread = _thread(id);
+    if (thread.timeline.nextSeq(runId) == 1 &&
+        thread.runs[runId]?.through == null) {
+      _replay(id, runId);
+    }
+  }
+
+  /// Confirmed deletion invalidates in-flight commands and late live events.
+  void remove(String id) {
+    _removed.add(id);
+    final thread = _threads.remove(id);
+    if (thread != null) {
+      for (final runId in thread.runs.keys) {
+        if (_owners[runId] == id) _owners.remove(runId);
+      }
+      thread.dispose();
+    }
+    _dirty.add(id);
+  }
+
+  void addLocal(ZoraEvent event, {bool newThread = false}) {
+    final id = event.threadId!;
+    final timeline = _thread(id).timeline;
+    if (newThread) timeline.pageState = HistoryPageState.loaded;
+    timeline.addLocal(event);
+    _dirty.add(id);
+  }
+
+  void loadOlder(String id) {
+    final thread = _threads[id];
+    if (thread == null ||
+        thread.timeline.beforeId == null ||
+        thread.timeline.pageState != HistoryPageState.loaded) {
+      return;
+    }
+    _load(id, thread);
+    publish();
+  }
+
+  /// Retry failed reads only. No retry path resubmits a user turn.
+  void retry(String id) {
+    final thread = _threads[id];
+    if (thread == null || !isCurrent || !repository.isConnected) return;
+    if (thread.timeline.pageState == HistoryPageState.failed) _load(id, thread);
+    for (final entry in thread.runs.entries.toList()) {
+      if (entry.value.error == null) continue;
+      entry.value.error = null;
+      thread.timeline.resetSyncError(entry.key);
+      _replay(id, entry.key);
+    }
+    if (_dirty.isNotEmpty) publish();
+  }
+
+  void _load(String id, _ThreadSync thread) {
+    _dirty.add(id);
+    final timeline = thread.timeline;
+    if (!repository.isConnected || !isCurrent) {
+      timeline.pageState = HistoryPageState.failed;
+      return;
+    }
+    timeline.pageState = HistoryPageState.loading;
+    final commandId = _uuid.v4();
+    thread.history = (
+      id: commandId,
+      timer: Timer(timeout, () {
+        if (!isCurrent || thread.history?.id != commandId) return;
+        thread.history = null;
+        timeline.pageState = HistoryPageState.failed;
+        _dirty.add(id);
+        publish();
+      }),
+    );
+    repository.fetchThreadMessages(
+      id,
+      beforeId: timeline.beforeId,
+      commandId: commandId,
+    );
+  }
+
+  bool _historyResponse(Map payload, bool success) {
+    final id = payload['thread_id'];
+    if (id is! String) return false;
+    final thread = _threads[id];
+    if (thread == null ||
+        thread.history == null ||
+        thread.history!.id != payload['command_id']) {
+      return false;
+    }
+    thread.history!.timer.cancel();
+    thread.history = null;
+    final timeline = thread.timeline;
+    timeline.pageState = HistoryPageState.failed;
+    if (success) {
+      try {
+        final before = payload['next_before_id'];
+        final more = payload['has_more'];
+        if (more == false ||
+            (more == true &&
+                before is String &&
+                before.isNotEmpty &&
+                before != timeline.beforeId)) {
+          timeline.addPage(id, payload);
+        }
+      } on FormatException {
+        // A corrupt message remains retryable at the original cursor.
+      } on TypeError {
+        // A malformed page cannot establish history readiness.
+      }
+    }
+    _dirty.add(id);
+    return true;
+  }
+
+  void _replay(String id, String runId, {int? from, int? through}) {
+    if (!isCurrent || !repository.isConnected) return;
+    final thread = _thread(id);
+    final sync = thread.sync(runId);
+    if (sync.page != null || sync.error != null) return;
+    final start = from ?? thread.timeline.nextSeq(runId);
+    final commandId = _uuid.v4();
+    _dirty.add(id);
+    if (_owners.putIfAbsent(runId, () => id) != id) {
+      sync.fail('RUN_OWNER_CONFLICT');
+      return;
+    }
+    sync.stale = false;
+    sync.through = through;
+    sync.page = (
+      id: commandId,
+      from: start,
+      through: through,
+      timer: Timer(timeout, () {
+        if (!isCurrent || sync.page?.id != commandId) return;
+        sync.fail('TIMEOUT');
+        _dirty.add(id);
+        publish();
+      }),
+    );
+    repository.replayRun(
+      runId,
+      commandId: commandId,
+      fromSeq: start,
+      throughSeq: through,
+    );
+  }
+
+  bool _receipt(Map payload) {
+    final runId = payload['run_id'];
+    final id = _owners[runId];
+    if (runId is! String || id == null) return false;
+    final thread = _threads[id];
+    final sync = thread?.runs[runId];
+    final page = sync?.page;
+    if (thread == null ||
+        sync == null ||
+        page == null ||
+        page.id != payload['command_id']) {
+      return false;
+    }
+    sync.cancel();
+    _dirty.add(id);
+    final receipt = ReplayReceipt.parse(
+      payload,
+      fromSeq: page.from,
+      throughSeq: page.through,
+      nextSeq: thread.timeline.nextSeq(runId),
+    );
+    final error = receipt.errorCode;
+    if (error != null) {
+      if (error == 'RUN_NOT_FOUND' && onMissingRun(id, runId)) {
+        thread.runs.remove(runId);
+        _owners.remove(runId);
+      } else {
+        sync.fail(error);
+      }
+    } else if (receipt.nextFromSeq != null) {
+      _replay(
+        id,
+        runId,
+        from: receipt.nextFromSeq,
+        through: receipt.throughSeq,
+      );
+    } else if (thread.timeline.hasGap(runId)) {
+      // Live traffic may expose a new gap beyond this fixed snapshot. Start
+      // a separate read only after progress, so an empty page cannot loop.
+      if (thread.timeline.nextSeq(runId) > page.from) {
+        _replay(id, runId);
+      } else {
+        sync.fail('HISTORY_GAP');
+      }
+    } else {
+      sync.through = receipt.throughSeq;
+    }
+    return true;
+  }
+
+  /// A list response can change an active run even without a timeline event.
+  void refreshSummaries() => _dirty.addAll(_threads.keys);
+
+  /// Reuse unaffected timeline identities and publish only immutable values.
+  Map<String, ThreadSnapshot> project(
+    Map<String, ThreadSnapshot> previous,
+    Map<String, dynamic>? Function(String) summary,
+  ) {
+    if (_dirty.isEmpty) return previous;
+    final next = {...previous};
+    for (final id in _dirty) {
+      final thread = _threads[id];
+      if (thread == null) {
+        next.remove(id);
+        continue;
+      }
+      final row = summary(id);
+      final timeline = thread.timeline;
+      next[id] = ThreadSnapshot(
+        timeline: timeline.stateFor(
+          activeRunId: activeFor(id),
+          latestRunId: row?['latest_run_id'] as String?,
+          status: row?['status'] as String?,
+        ),
+        history: timeline.pageState,
+        hasOlder: timeline.beforeId != null,
+        runs: UnmodifiableMapView({
+          for (final entry in thread.runs.entries)
+            entry.key: entry.value.snapshot(timeline.nextSeq(entry.key) - 1),
+        }),
+      );
+    }
+    _dirty.clear();
+    return UnmodifiableMapView(next);
+  }
+
+  void _clear() {
+    for (final thread in _threads.values) {
+      thread.dispose();
+    }
+    _threads.clear();
+    _owners.clear();
+    _removed.clear();
+    _dirty.clear();
+  }
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _events?.cancel();
+    _connections?.cancel();
+    _clear();
+  }
+}
+
+final class _ThreadSync {
+  final timeline = ThreadTimeline(const EventReducer());
+  final runs = <String, _RunSync>{};
+  ({String id, Timer timer})? history;
+
+  _RunSync sync(String id) => runs.putIfAbsent(id, _RunSync.new);
+
+  void dispose() {
+    history?.timer.cancel();
+    for (final run in runs.values) {
+      run.cancel();
+    }
+  }
+}
+
+final class _RunSync {
+  ({String id, int from, int? through, Timer timer})? page;
+  String? error;
+  int? through;
+  bool stale = false;
+
+  void cancel() {
+    page?.timer.cancel();
+    page = null;
+  }
+
+  void fail(String code) {
+    cancel();
+    error = code;
+  }
+
+  RunSyncState snapshot(int cursor) => (
+    phase: error != null
+        ? RunSyncPhase.failed
+        : stale
+        ? RunSyncPhase.stale
+        : page != null
+        ? RunSyncPhase.replaying
+        : through != null
+        ? RunSyncPhase.ready
+        : RunSyncPhase.live,
+    cursor: cursor,
+    throughSeq: through,
+    errorCode: error,
+  );
+}
