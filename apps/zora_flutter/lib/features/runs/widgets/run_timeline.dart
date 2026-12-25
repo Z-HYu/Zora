@@ -23,14 +23,14 @@ import 'timeline_builder.dart';
 
 /// Renders an animated run timeline from [RunViewModel].
 class RunTimeline extends StatefulWidget {
-  final String? filterRunId;
+  final String? filterThreadId;
   final RunViewModel viewModel;
   final VoidCallback? onCompleted;
 
   const RunTimeline({
     super.key,
     required this.viewModel,
-    this.filterRunId,
+    this.filterThreadId,
     this.onCompleted,
   });
 
@@ -53,13 +53,6 @@ class _RunTimelineState extends State<RunTimeline> {
   void initState() {
     super.initState();
     widget.viewModel.addListener(_onVmChanged);
-    final runId = widget.filterRunId;
-    if (runId != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        widget.viewModel.loadTimeline(runId);
-      });
-    }
   }
 
   @override
@@ -69,16 +62,12 @@ class _RunTimelineState extends State<RunTimeline> {
       oldWidget.viewModel.removeListener(_onVmChanged);
       widget.viewModel.addListener(_onVmChanged);
     }
-    if (oldWidget.filterRunId != widget.filterRunId &&
-        widget.filterRunId != null) {
+    if (oldWidget.filterThreadId != widget.filterThreadId &&
+        widget.filterThreadId != null) {
       _lastEventCount = 0;
       _wasTerminal = false;
       _processExpandedOverride = null;
       _animatedKeys.clear();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        widget.viewModel.loadTimeline(widget.filterRunId!);
-      });
     }
   }
 
@@ -91,13 +80,13 @@ class _RunTimelineState extends State<RunTimeline> {
 
   void _onVmChanged() {
     if (!mounted) return;
-    final runId = widget.filterRunId;
-    if (runId == null) {
+    final threadId = widget.filterThreadId;
+    if (threadId == null) {
       setState(() {});
       return;
     }
 
-    final state = widget.viewModel.timelineFor(runId);
+    final state = widget.viewModel.timelineFor(threadId);
     final count = state.events.length;
 
     final grew = count > _lastEventCount;
@@ -125,9 +114,9 @@ class _RunTimelineState extends State<RunTimeline> {
   }
 
   RunTimelineState get _state {
-    final runId = widget.filterRunId;
-    if (runId == null) return const RunTimelineState();
-    return widget.viewModel.timelineFor(runId);
+    final threadId = widget.filterThreadId;
+    if (threadId == null) return const RunTimelineState();
+    return widget.viewModel.timelineFor(threadId);
   }
 
   String _stableItemKey(TimelineItem item) {
@@ -193,11 +182,17 @@ class _RunTimelineState extends State<RunTimeline> {
     final theme = ShadTheme.of(context);
     final state = _state;
     final items = buildTimelineItems(state);
+    final threadId = widget.filterThreadId;
+    final retry = threadId != null && widget.viewModel.canRetrySync(threadId);
+    final older =
+        !retry &&
+        threadId != null &&
+        widget.viewModel.hasOlderMessages(threadId);
 
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 280),
       switchInCurve: Curves.easeOutCubic,
-      child: state.events.isEmpty
+      child: state.events.isEmpty && !retry
           ? _EmptyConnecting(key: const ValueKey('empty'))
           : KeyedSubtree(
               key: const ValueKey('list'),
@@ -211,19 +206,36 @@ class _RunTimelineState extends State<RunTimeline> {
                 thickness: 5,
                 radius: const Radius.circular(3),
                 child: ScrollConfiguration(
-                  behavior: ScrollConfiguration.of(
-                    context,
-                  ).copyWith(scrollbars: false),
+                  behavior: ScrollConfiguration.of(context)
+                      .copyWith(scrollbars: false),
                   child: ListView.builder(
-                    key: ValueKey(widget.filterRunId),
+                    key: ValueKey(widget.filterThreadId),
                     controller: _scrollController,
                     physics: const _TimelineScrollPhysics(
                       parent: AlwaysScrollableScrollPhysics(),
                     ),
                     padding: const EdgeInsets.fromLTRB(24, 16, 24, 28),
-                    itemCount: items.length,
+                    itemCount: items.length + (older || retry ? 1 : 0),
                     itemBuilder: (context, index) {
-                      return _buildItem(items, index);
+                      if (retry && index == items.length) {
+                        return Center(
+                          child: TextButton(
+                            onPressed: () =>
+                                widget.viewModel.retrySync(threadId),
+                            child: const Text('重试同步'),
+                          ),
+                        );
+                      }
+                      if (older && index == 0) {
+                        return Center(
+                          child: TextButton(
+                            onPressed: () =>
+                                widget.viewModel.loadOlderMessages(threadId),
+                            child: const Text('加载更早的消息'),
+                          ),
+                        );
+                      }
+                      return _buildItem(items, older ? index - 1 : index);
                     },
                   ),
                 ),
@@ -279,19 +291,21 @@ class _RunTimelineState extends State<RunTimeline> {
   }
 
   VoidCallback? _retryAction(TimelineUserMessage? message) {
-    final runId = widget.filterRunId;
+    final threadId = widget.filterThreadId;
     final vm = widget.viewModel;
-    if (runId == null || message == null || !vm.canRetryTurn(runId, message)) {
+    if (threadId == null ||
+        message == null ||
+        !vm.canRetryTurn(threadId, message)) {
       return null;
     }
-    return () => vm.retryTurn(runId, message);
+    return () => vm.retryTurn(threadId, message);
   }
 
   Widget _buildItem(List<TimelineItem> items, int index) {
     final item = items[index];
     final key = _stableItemKey(item);
     final animate = _shouldAnimate(key);
-    final runId = widget.filterRunId;
+    final runId = widget.viewModel.activeRunId;
 
     final Offset slideBegin = switch (item) {
       TimelineUserMessage() => const Offset(0.06, 0.1),

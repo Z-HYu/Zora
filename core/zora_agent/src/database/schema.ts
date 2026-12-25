@@ -1,28 +1,55 @@
-import { sqliteTable, text, integer, real, index } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
+import { sqliteTable, text, integer, real, index, uniqueIndex, foreignKey, check } from "drizzle-orm/sqlite-core";
 
-export const runs = sqliteTable('runs', {
+// The partial unique index and the runtime's active-run query share this predicate.
+export const activeRunCondition =
+  "status IN ('pending', 'running', 'waiting_for_approval', 'waiting_for_user_input', 'paused')";
+
+export const threads = sqliteTable('threads', {
   id: text('id').primaryKey(),
-  deviceId: text('device_id').notNull(),
-  status: text('status').notNull(),
-  title: text('title'),
-  inputJson: text('input_json').notNull(),
-  modelId: text('model_id'),
-  privacyMode: text('privacy_mode').notNull().default('local_only'),
+  title: text('title').notNull(),
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
 });
 
+export const runs = sqliteTable('runs', {
+  id: text('id').primaryKey(),
+  threadId: text('thread_id').notNull().references(() => threads.id, { onDelete: 'cascade' }),
+  runSeq: integer('run_seq').notNull(),
+  deviceId: text('device_id').notNull(),
+  status: text('status').notNull(),
+  inputJson: text('input_json').notNull(),
+  modelId: text('model_id'),
+  privacyMode: text('privacy_mode').notNull().default('local_only'),
+  startedAt: integer('started_at').notNull(),
+  completedAt: integer('completed_at'),
+  updatedAt: integer('updated_at').notNull(),
+}, (table) => [
+  uniqueIndex('uq_runs_thread_id').on(table.threadId, table.id),
+  check('positive_run_seq', sql`typeof(${table.runSeq}) = 'integer' AND ${table.runSeq} >= 1`),
+  uniqueIndex('uq_runs_thread_seq').on(table.threadId, table.runSeq),
+  uniqueIndex('uq_runs_active_thread').on(table.threadId).where(sql.raw(activeRunCondition)),
+]);
+
 export const messages = sqliteTable('messages', {
   id: text('id').primaryKey(),
-  runId: text('run_id').notNull().references(() => runs.id),
+  runId: text('run_id').notNull(),
+  threadId: text('thread_id').notNull(),
   role: text('role').notNull(),
   contentJson: text('content_json').notNull(),
   createdAt: integer('created_at').notNull(),
-});
+}, (table) => [
+  foreignKey({ columns: [table.threadId, table.runId], foreignColumns: [runs.threadId, runs.id] })
+    .onDelete('cascade'),
+  uniqueIndex('uq_messages_run_id').on(table.runId, table.id),
+  uniqueIndex('uq_messages_thread_id').on(table.threadId, table.id),
+  index('idx_messages_thread').on(table.threadId)
+]);
 
 export const toolCalls = sqliteTable('tool_calls', {
   id: text('id').primaryKey(),
-  runId: text('run_id').notNull().references(() => runs.id),
+  runId: text('run_id').notNull(),
+  messageId: text('message_id').notNull(),
   toolName: text('tool_name').notNull(),
   inputJson: text('input_json').notNull(),
   outputJson: text('output_json'),
@@ -32,22 +59,32 @@ export const toolCalls = sqliteTable('tool_calls', {
   skillId: text('skill_id'), // Optional tracking of which skill invoked this tool
   createdAt: integer('created_at').notNull(),
   completedAt: integer('completed_at'),
-});
+}, (table) => [
+  foreignKey({ columns: [table.runId, table.messageId], foreignColumns: [messages.runId, messages.id] })
+    .onDelete('cascade'),
+  uniqueIndex('uq_tool_calls_run_id').on(table.runId, table.id),
+  index('idx_tool_calls_message').on(table.runId, table.messageId)
+]);
 
 export const approvals = sqliteTable('approvals', {
   id: text('id').primaryKey(),
-  runId: text('run_id').notNull().references(() => runs.id),
-  toolCallId: text('tool_call_id'),
+  runId: text('run_id').notNull(),
+  toolCallId: text('tool_call_id').notNull(),
   summary: text('summary').notNull(),
   detailsJson: text('details_json').notNull(),
   status: text('status').notNull(),
   createdAt: integer('created_at').notNull(),
   resolvedAt: integer('resolved_at'),
-});
+}, (table) => [
+  foreignKey({ columns: [table.runId, table.toolCallId], foreignColumns: [toolCalls.runId, toolCalls.id] })
+    .onDelete('cascade'),
+  index('idx_approvals_run_status').on(table.runId, table.status)
+]);
 
 export const eventLog = sqliteTable('event_log', {
   id: text('id').primaryKey(),
-  runId: text('run_id').notNull().references(() => runs.id),
+  runId: text('run_id').notNull(),
+  threadId: text('thread_id').notNull(),
   seq: integer('seq').notNull(),
   type: text('type').notNull(),
   source: text('source').notNull(),
@@ -57,7 +94,10 @@ export const eventLog = sqliteTable('event_log', {
   payloadJson: text('payload_json').notNull(),
   createdAt: integer('created_at').notNull(),
 }, (table) => [
-  index('idx_event_log_run_seq').on(table.runId, table.seq)
+  foreignKey({ columns: [table.threadId, table.runId], foreignColumns: [runs.threadId, runs.id] })
+    .onDelete('cascade'),
+  check('positive_event_seq', sql`typeof(${table.seq}) = 'integer' AND ${table.seq} >= 1`),
+  uniqueIndex('uq_event_log_run_seq').on(table.runId, table.seq)
 ]);
 
 export const auditEvents = sqliteTable('audit_events', {
@@ -88,17 +128,21 @@ export const modelEndpoints = sqliteTable('model_endpoints', {
   contextWindow: integer('context_window'),
 });
 
-export const runSummaries = sqliteTable('run_summaries', {
+export const threadSummaries = sqliteTable('thread_summaries', {
   id: text('id').primaryKey(),
-  runId: text('run_id').notNull().references(() => runs.id),
-  summaryJson: text('summary_json').notNull(),
+  threadId: text('thread_id').notNull().references(() => threads.id, { onDelete: 'cascade' }),
+  summary: text('summary').notNull(),
   compactedUpToMessageId: text('compacted_up_to_message_id'),
   messageCount: integer('message_count').notNull(),
   beforeTokens: integer('before_tokens').notNull(),
   afterTokens: integer('after_tokens').notNull(),
   createdAt: integer('created_at').notNull(),
 }, (table) => [
-  index('idx_run_summaries_run').on(table.runId, table.createdAt)
+  foreignKey({
+    columns: [table.threadId, table.compactedUpToMessageId],
+    foreignColumns: [messages.threadId, messages.id]
+  }).onDelete('cascade'),
+  index('idx_thread_summaries_thread').on(table.threadId, table.createdAt)
 ]);
 
 export const memories = sqliteTable('memories', {
@@ -147,7 +191,7 @@ export const skills = sqliteTable('skills', {
 export const skillActivations = sqliteTable('skill_activations', {
   id: text('id').primaryKey(),
   skillId: text('skill_id').notNull(),
-  runId: text('run_id').notNull().references(() => runs.id),
+  runId: text('run_id').notNull().references(() => runs.id, { onDelete: 'cascade' }),
   traceId: text('trace_id'),
   digest: text('digest'),
   version: text('version'),
@@ -157,4 +201,6 @@ export const skillActivations = sqliteTable('skill_activations', {
   status: text('status').notNull(), // "activated" | "completed" | "failed"
   createdAt: integer('created_at').notNull(),
   completedAt: integer('completed_at'),
-});
+}, (table) => [
+  index('idx_skill_activations_run').on(table.runId)
+]);

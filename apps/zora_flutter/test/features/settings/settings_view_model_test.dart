@@ -16,7 +16,6 @@ void main() {
 
     setUp(() {
       SharedPreferences.setMockInitialValues({});
-      AgentClient.autoReconnect = false;
       repository = SettingsRepository();
       viewModel = SettingsViewModel(repository: repository);
     });
@@ -24,7 +23,6 @@ void main() {
     tearDown(() {
       viewModel.dispose();
       AgentClient().debugReset();
-      AgentClient.autoReconnect = true;
     });
 
     test('validates the current schema and clears stale model values', () {

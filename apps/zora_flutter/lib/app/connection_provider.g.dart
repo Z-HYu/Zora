@@ -8,24 +8,24 @@ part of 'connection_provider.dart';
 
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
-/// Shares the latest endpoint and phase across routes without opening a socket.
+/// Shares the latest endpoint and connection phase across all routes.
 ///
-/// The transport owns retries and handshakes. This read-only projection owns
-/// only its listener and does not consume Runtime events or refresh models.
+/// Listening never starts an attempt. The application owns the transport
+/// and the initial connection. This notifier only disposes its listener.
 
 @ProviderFor(ConnectionNotifier)
 final connectionProvider = ConnectionNotifierProvider._();
 
-/// Shares the latest endpoint and phase across routes without opening a socket.
+/// Shares the latest endpoint and connection phase across all routes.
 ///
-/// The transport owns retries and handshakes. This read-only projection owns
-/// only its listener and does not consume Runtime events or refresh models.
+/// Listening never starts an attempt. The application owns the transport
+/// and the initial connection. This notifier only disposes its listener.
 final class ConnectionNotifierProvider
     extends $NotifierProvider<ConnectionNotifier, AgentConnection> {
-  /// Shares the latest endpoint and phase across routes without opening a socket.
+  /// Shares the latest endpoint and connection phase across all routes.
   ///
-  /// The transport owns retries and handshakes. This read-only projection owns
-  /// only its listener and does not consume Runtime events or refresh models.
+  /// Listening never starts an attempt. The application owns the transport
+  /// and the initial connection. This notifier only disposes its listener.
   ConnectionNotifierProvider._()
     : super(
         from: null,
@@ -54,12 +54,12 @@ final class ConnectionNotifierProvider
 }
 
 String _$connectionNotifierHash() =>
-    r'c39657075c62f08b0c6e37ecf472dac1cbdeef0c';
+    r'86952d2d6f0eddf7493ae07cedab53d6a0386da3';
 
-/// Shares the latest endpoint and phase across routes without opening a socket.
+/// Shares the latest endpoint and connection phase across all routes.
 ///
-/// The transport owns retries and handshakes. This read-only projection owns
-/// only its listener and does not consume Runtime events or refresh models.
+/// Listening never starts an attempt. The application owns the transport
+/// and the initial connection. This notifier only disposes its listener.
 
 abstract class _$ConnectionNotifier extends $Notifier<AgentConnection> {
   AgentConnection build();

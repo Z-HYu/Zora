@@ -1,16 +1,18 @@
 import path from "path";
+import { sqlite } from "../database/db";
 import type { ContentPart, PrivacyMode } from "../events/protocol";
 import {
+  eventRepository,
   messageRepository,
   runRepository,
-  runSummaryRepository,
+  threadRepository,
+  threadSummaryRepository,
   toolCallRepository
 } from "../database/repository";
-import { normalizeCompactionSummary } from "./compactor";
+import { normalizeCompactionSummary, sliceUncompactedMessages } from "./compactor";
 import {
   DEFAULT_BUDGETS,
   createDefaultCounters,
-  newId,
   type AgentMessage,
   type MessageAttachment,
   type Observation,
@@ -74,123 +76,97 @@ export interface CreateRunInput {
   input: ContentPart[];
   privacyMode?: PrivacyMode;
   modelId?: string;
-  title?: string;
   contextWindow?: number;
   enableLlmCompaction?: boolean;
   budgets?: Partial<RunBudgets>;
 }
 
-export class RunStore {
-  private runs = new Map<string, RunState>();
+/** Owns thread metadata, history pagination and the rolling context boundary. */
+export class ThreadStore {
+  create = threadRepository.createThread;
+  get = threadRepository.getThread;
+  list = threadRepository.getThreads;
+  rename = threadRepository.renameThread;
+  delete = threadRepository.deleteThread;
 
-  create(input: CreateRunInput): RunState {
-    const now = Date.now();
-    const id = input.runId ?? newId("run");
-    const text =
-      input.input.find((p): p is { type: "text"; text: string } => p.type === "text")?.text ??
-      "";
-    const attachments = extractAttachments(input.input);
-    let title = input.title;
-    if (!title) {
-      title = text.trim() || (attachments[0]?.name ?? "");
-      if (title.length > 30) title = title.substring(0, 28) + "...";
-    }
+  /** Reads a page of committed messages immediately before the exclusive cursor. */
+  messages(threadId: string, beforeId?: string, limit = 50) {
+    return messageRepository.pageForThread(threadId, limit, beforeId);
+  }
 
-    let existing = this.runs.get(id);
-    if (!existing && input.runId) {
-      existing = this.hydrateFromDb(id) ?? undefined;
-    }
-    if (existing) {
-      // Continue conversation on existing run
-      const userMsg: AgentMessage = {
-        id: newId("msg"),
-        role: "user",
-        content: text,
-        ...(attachments.length > 0 ? { attachments } : {}),
-        createdAt: now
-      };
-      existing.messages.push(userMsg);
-      existing.input = input.input;
-      existing.browser = input.browser;
-      existing.status = "running";
-      existing.updatedAt = now;
-      existing.error = undefined;
-      existing.pendingApprovalId = undefined;
-      existing.pendingToolCall = undefined;
-      if (input.privacyMode !== undefined) existing.privacyMode = input.privacyMode;
-      if (input.modelId !== undefined) existing.modelId = input.modelId;
-      if (input.contextWindow !== undefined) existing.contextWindow = input.contextWindow;
-      if (input.enableLlmCompaction !== undefined) {
-        existing.enableLlmCompaction = input.enableLlmCompaction;
-      }
-      if (input.remote === true) existing.remote = true;
-      // Reset step counters and turn trace context for a new user turn but keep history
-      existing.counters.steps = 0;
-      existing.counters.modelCalls = 0;
-      existing.counters.toolCalls = 0;
-      existing.counters.startedAt = now;
-      existing.traceId = undefined;
-      existing.skillSelection = input.skillSelection;
-      existing.activeSkillId = undefined;
-      existing.skillActivationId = undefined;
-      existing.skill = undefined;
-      existing.skillDenied = false;
-      existing.approvedToolCall = undefined;
-      existing.rootEventId = undefined;
-      runRepository.createRun(
-        id,
-        existing.deviceId,
-        existing.title ?? id,
-        existing.input,
-        existing.modelId,
-        existing.privacyMode
-      );
-      return existing;
-    }
-
-    const state: RunState = {
-      id,
-      threadId: input.threadId ?? newId("thread"),
-      userId: input.userId ?? "user_local",
-      deviceId: input.deviceId ?? "device_local",
-      remote: input.remote === true,
-      browser: input.browser,
-      status: "pending",
-      input: input.input,
-      messages:
-        text || attachments.length > 0
-          ? [
-              {
-                id: newId("msg"),
-                role: "user",
-                content: text,
-                ...(attachments.length > 0 ? { attachments } : {}),
-                createdAt: now
-              }
-            ]
-          : [],
-      observations: [],
-      skillSelection: input.skillSelection,
-      privacyMode: input.privacyMode ?? "local_only",
-      modelId: input.modelId,
-      contextWindow: input.contextWindow,
-      enableLlmCompaction: input.enableLlmCompaction,
-      budgets: { ...DEFAULT_BUDGETS, ...input.budgets },
-      counters: createDefaultCounters(now),
-      title,
-      createdAt: now,
-      updatedAt: now
-    };
-
-    this.runs.set(id, state);
-    runRepository.createRun(
-      id,
-      state.deviceId,
-      title ?? id,
-      input.input,
-      state.modelId,
-      state.privacyMode
+  /** Returns only the messages not already represented by the thread summary. */
+  history(threadId: string) {
+    const latest = threadSummaryRepository.getLatestSummary(threadId);
+    const compactionSummary = normalizeCompactionSummary(latest?.summary);
+    const messages = sliceUncompactedMessages(
+      messageRepository.getMessagesForThread(threadId),
+      compactionSummary
     );
+    return { messages, compactionSummary };
+  }
+}
+
+export const threadStore = new ThreadStore();
+
+/** Tracks execution state for the current run of each thread. SQLite owns history. */
+export class RunStore {
+  private readonly runs = new Map<string, RunState>();
+
+  /** Starts a fresh turn. A duplicate run ID or an active sibling rejects the entire write. */
+  create(input: CreateRunInput): RunState {
+    const id = input.runId ?? crypto.randomUUID();
+    const threadId = input.threadId ?? crypto.randomUUID();
+    const text = input.input.find(p => p.type === "text")?.text ?? "";
+    const attachments = extractAttachments(input.input);
+    const title = text.trim() || attachments[0]?.name || "";
+    const now = Date.now();
+    const state = sqlite.transaction((): RunState => {
+      if (runRepository.getRun(id)) throw new Error("RUN_ALREADY_EXISTS");
+      const thread = threadStore.get(threadId);
+      if (thread?.activeRunId) throw new Error("THREAD_BUSY");
+      if (!thread) threadStore.create(threadId, title.length > 30 ? title.substring(0, 28) + "..." : title);
+
+      const deviceId = input.deviceId ?? "device_local";
+      const modelId = input.modelId ?? thread?.modelId ?? undefined;
+      const privacyMode = input.privacyMode ?? "local_only";
+      const runSeq = runRepository.createRun(id, threadId, deviceId, input.input, modelId, privacyMode);
+      const history = threadStore.history(threadId);
+      if (input.input.length) {
+        history.messages.push({
+          id: crypto.randomUUID(),
+          runId: id,
+          threadId,
+          role: "user",
+          content: text,
+          ...(attachments.length > 0 ? { attachments } : {}),
+          createdAt: now
+        });
+      }
+      return {
+        id,
+        threadId,
+        runSeq,
+        userId: input.userId ?? "user_local",
+        deviceId,
+        remote: input.remote === true,
+        browser: input.browser,
+        status: "pending",
+        input: input.input,
+        ...history,
+        observations: [],
+        skillSelection: input.skillSelection,
+        privacyMode,
+        modelId,
+        contextWindow: input.contextWindow,
+        enableLlmCompaction: input.enableLlmCompaction,
+        budgets: { ...DEFAULT_BUDGETS, ...input.budgets },
+        counters: createDefaultCounters(now),
+        createdAt: now,
+        updatedAt: now
+      };
+    }).immediate();
+    this.deleteThread(threadId);
+    this.runs.set(id, state);
     return state;
   }
 
@@ -204,43 +180,45 @@ export class RunStore {
     return state;
   }
 
-  list(): RunState[] {
-    return Array.from(this.runs.values()).sort((a, b) => b.createdAt - a.createdAt);
+  /** Evicts a single execution from memory without deleting its history. */
+  delete(runId: string): boolean {
+    return this.runs.delete(runId);
   }
 
-  delete(runId: string): boolean {
-    const existed = this.runs.has(runId);
-    this.runs.delete(runId);
-    return existed;
+  /** Evicts runtime state only. The caller owns cancellation and deletion in SQLite. */
+  deleteThread(threadId: string): void {
+    for (const run of this.runs.values()) {
+      if (run.threadId === threadId) this.runs.delete(run.id);
+    }
   }
 
   update(runId: string, patch: Partial<RunState>): RunState {
     const state = this.require(runId);
-    Object.assign(state, patch, { updatedAt: Date.now() });
-    this.runs.set(runId, state);
-    return state;
+    const now = Date.now();
+    if (patch.status === "running" && (state.status === "paused" || state.status === "waiting_for_approval")) {
+      // User wait time does not consume the execution budget.
+      state.counters.startedAt += now - Math.max(state.updatedAt, state.counters.startedAt);
+    }
+    return Object.assign(state, patch, { updatedAt: now });
   }
 
   setStatus(runId: string, status: RunStatus, error?: string): RunState {
-    const state = this.require(runId);
-    state.status = status;
-    state.updatedAt = Date.now();
-    if (error !== undefined) state.error = error;
+    this.require(runId);
     runRepository.updateRunStatus(runId, status);
-    return state;
+    return this.update(runId, { status, error });
   }
 
   setModelId(runId: string, modelId?: string): RunState {
     const state = this.require(runId);
+    runRepository.updateRunModel(runId, modelId);
     state.modelId = modelId;
     state.updatedAt = Date.now();
-    runRepository.updateRunModel(runId, modelId);
     return state;
   }
 
   addMessage(runId: string, message: AgentMessage): void {
     const state = this.require(runId);
-    state.messages.push(message);
+    state.messages.push({ ...message, runId, threadId: state.threadId });
     state.updatedAt = Date.now();
   }
 
@@ -280,33 +258,14 @@ export class RunStore {
     });
   }
 
-  clearPendingApproval(runId: string): RunState {
-    const state = this.require(runId);
-    state.pendingApprovalId = undefined;
-    state.pendingToolCall = undefined;
-    state.updatedAt = Date.now();
-    return state;
-  }
-
-  /** Hydrates an existing run from SQLite into memory (eliminates cold-restart amnesia). */
+  /** Restores a persisted execution and its thread context without creating a new turn. */
   hydrateFromDb(runId: string): RunState | null {
     const row = runRepository.getRun(runId);
     if (!row) return null;
-
-    const dbMessages = messageRepository.getMessagesForRun(runId);
-    const latestSummary = runSummaryRepository.getLatestSummary(runId);
-    const summary = normalizeCompactionSummary(latestSummary?.summary);
-
-    // If a compaction summary exists, drop already-compacted messages so context stays lean
-    let hydratedMessages = dbMessages;
-    if (summary?.compactedUpToMessageId) {
-      const idx = dbMessages.findIndex((m) => m.id === summary.compactedUpToMessageId);
-      if (idx >= 0) {
-        hydratedMessages = dbMessages.slice(idx + 1);
-      }
-    }
-
-    const status = (row.status as RunStatus) || "completed";
+    const root = eventRepository.getRunStart(runId);
+    const history = threadStore.history(row.threadId);
+    const user = history.messages.findLast(m => m.runId === runId && m.role === "user");
+    const status = row.status as RunStatus;
     const approvedToolCall =
       status === "paused" || status === "running"
         ? (toolCallRepository.getApprovedPendingToolCallForRun(runId) ?? undefined)
@@ -318,24 +277,26 @@ export class RunStore {
 
     const state: RunState = {
       id: row.id,
-      threadId: newId("thread"),
+      threadId: row.threadId,
+      runSeq: row.runSeq,
+      rootEventId: root?.event_id,
+      traceId: root?.trace_id ?? undefined,
       userId: "user_local",
       deviceId: row.deviceId,
-      remote: false,
+      remote: user?.remote === true,
+      skillSelection: user?.skillSelection,
       status,
       input: Array.isArray(row.input) ? row.input : [],
-      messages: hydratedMessages,
+      ...history,
       observations: [],
       pendingApprovalId: pendingApproval?.approvalId,
       pendingToolCall: pendingApproval?.toolCall,
       approvedToolCall,
       privacyMode: row.privacyMode ?? "local_only",
       modelId: row.modelId ?? undefined,
-      compactionSummary: summary,
       budgets: { ...DEFAULT_BUDGETS },
-      counters: createDefaultCounters(row.createdAt),
-      title: row.title ?? undefined,
-      createdAt: row.createdAt,
+      counters: createDefaultCounters(),
+      createdAt: row.startedAt,
       updatedAt: row.updatedAt
     };
 
@@ -343,7 +304,7 @@ export class RunStore {
     return state;
   }
 
-  /** Hydrate from DB list is UI-only; active loop state is memory-backed. */
+  /** Returns the active execution currently waiting for this decision. */
   findByApprovalId(approvalId: string): RunState | undefined {
     for (const run of this.runs.values()) {
       if (run.pendingApprovalId === approvalId) return run;

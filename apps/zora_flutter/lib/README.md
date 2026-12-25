@@ -101,7 +101,7 @@ Bun 发布 ZoraEvent
   → RunViewModel（订阅一次）
   → EventReducer.reduceTimeline / reduceWorkspace
   → notifyListeners
-  → RunTimeline / RunListSidebar / ApprovalsPanel 只读 state 渲染
+  → RunTimeline / ThreadListSidebar / ApprovalsPanel 只读 state 渲染
 ```
 
 **禁止**：`RunTimeline`、Sidebar、多个 Page 各自 `AgentClient().events.listen`。
@@ -124,12 +124,22 @@ features/<name>/
 1. Composer 假 terminal 状态 → 绑定 `connectionProvider`
 2. 将 `theme.dart` 中的色板与主题构建逻辑整理到 `ui/theme/`
 3. Approvals 乐观更新（resolve 后本地先摘掉，再等 list 刷新）  
-4. 强类型 model 替换 `Map<String, dynamic>` runs/approvals  
+4. 强类型 model 替换 `Map<String, dynamic>` threads/approvals
 5. `app/router.dart` 替代 bool 导航标志  
 
-## 7. 兼容 re-export
+## 7. Conversation and execution identity
 
-旧路径仍可用，**新代码请用 feature 路径**：
+The sidebar selects a thread. Its history comes from `thread.messages`, with
+`before_id` pointing to the first message on the preceding request. Each send
+creates a new run UUID in that thread. Only the active run accepts execution
+controls. Approval decisions identify the run, tool call and approval.
 
-- `ui/widgets/run_timeline.dart` → `features/runs/widgets/run_timeline.dart`  
-- `ui/widgets/left_sidebar.dart` → `features/runs/widgets/run_list_sidebar.dart`  
+`ThreadTimeline` orders runs by the server's one-based `run_seq`. It merges
+saved and streaming messages by `message_id`, preferring committed text while
+retaining live deltas for unsaved messages. The thread's `active_run_id`
+selects the live segment independently of which pages are visible.
+
+Within each run, the shared reducer deduplicates events by `event_id`. Replay
+starts at the next missing `seq`, initially 1. Each V2 receipt identifies its
+request and fixes the upper bound for the next page. Message snapshots and
+local echoes never advance this cursor.

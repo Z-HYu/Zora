@@ -11,7 +11,6 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
-    AgentClient.autoReconnect = false;
     AgentClient().debugReset();
     vm = DevicesViewModel();
   });
@@ -19,7 +18,6 @@ void main() {
   tearDown(() {
     vm.dispose();
     AgentClient().debugReset();
-    AgentClient.autoReconnect = true;
   });
 
   test('device.list_response fills node and clients', () async {

@@ -21,7 +21,7 @@ Future<void> showApprovalsSheet({
   required Listenable listenable,
   required List<Map<String, dynamic>> Function() approvalsOf,
   required void Function(String approvalId, String decision) onResolve,
-  void Function(String runId)? onOpenRun,
+  void Function(String threadId)? onOpenThread,
 }) {
   Widget panel(BuildContext ctx) {
     return ListenableBuilder(
@@ -31,11 +31,11 @@ Future<void> showApprovalsSheet({
         return ApprovalsPanel(
           approvals: approvals,
           onResolve: onResolve,
-          onOpenRun: onOpenRun == null
+          onOpenThread: onOpenThread == null
               ? null
-              : (runId) {
+              : (threadId) {
                   Navigator.of(ctx).pop();
-                  onOpenRun(runId);
+                  onOpenThread(threadId);
                 },
           onClose: () => Navigator.of(ctx).pop(),
         );

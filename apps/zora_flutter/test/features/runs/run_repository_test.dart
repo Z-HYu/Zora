@@ -5,6 +5,37 @@ import 'package:zora_flutter/features/runs/run_repository.dart';
 import '../../support/fake_agent_transport.dart';
 
 void main() {
+  test('run events carry the same thread position through replay and serialization', () async {
+    final transport = FakeAgentTransport();
+    addTearDown(transport.dispose);
+    final repository = RunRepository(client: transport);
+    final wire = {
+      'event_id': 'e',
+      'thread_id': 't',
+      'run_id': 'r',
+      'run_seq': 4,
+      'seq': 1,
+      'created_at': 10,
+      'source': 'system',
+      'scope': 'local',
+      'type': 'run.started',
+      'is_replay': true,
+      'payload': <String, dynamic>{},
+    };
+    final next = repository.events.first;
+    transport.emit(ZoraEvent.fromJson(wire));
+    final event = await next;
+    expect(event.runSeq, 4);
+    expect(event.seq, 1);
+    expect(event.toJson()['run_seq'], 4);
+    for (final invalid in [null, 0, -1]) {
+      expect(
+        () => ZoraEvent.fromJson({...wire, 'run_seq': invalid}),
+        throwsFormatException,
+      );
+    }
+  });
+
   test(
     'repository forwards explicit transport command and privacy options',
     () async {
@@ -19,6 +50,7 @@ void main() {
         await repository.createRun(
           'task',
           runId: 'r',
+          threadId: 't',
           input: input,
           modelId: 'model-a',
           skillSelection: skill,
@@ -29,13 +61,14 @@ void main() {
       expect(transport.lastCreate, {
         'prompt': 'task',
         'runId': 'r',
+        'threadId': 't',
         'input': input,
         'modelId': 'model-a',
         'skillSelection': skill,
         'privacyMode': 'local_only',
       });
-      repository.resolveApproval('a', 'deny');
-      expect(transport.commands, ['create:task', 'approval:a:deny']);
+      repository.resolveApproval('a', 'denied', runId: 'r', toolCallId: 'c');
+      expect(transport.commands, ['create:task', 'approval:r:c:a:denied']);
     },
   );
 
@@ -48,20 +81,20 @@ void main() {
       client.eventController.add(
         ZoraEvent.fromJson({
           'event_id': 'removed',
-          'type': 'run.history_removed',
+          'type': 'thread.history_removed',
           'seq': 0,
           'created_at': 0,
           'scope': 'local',
           'source': 'system',
           'payload': {
-            'ids': ['old', 'older'],
+            'thread_ids': ['old', 'older'],
           },
         }),
       );
       final event = await next;
       expect(event.runId, isNull);
-      expect(event.type, 'run.history_removed');
-      expect(event.payload['ids'], ['old', 'older']);
+      expect(event.type, 'thread.history_removed');
+      expect(event.payload['thread_ids'], ['old', 'older']);
     },
   );
 }

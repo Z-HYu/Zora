@@ -1,3 +1,4 @@
+import { threadRepository, runRepository } from "../src/database/repository";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import fs from "fs";
 import os from "os";
@@ -49,7 +50,7 @@ import { auditRepository } from "../src/database/repository";
 import type { ToolCallRequest } from "../src/agent/state";
 import { setWorkspaceRoot } from "../src/host";
 
-function cmd(type: string, payload: unknown, actor = "user_local"): ZoraCommand {
+function cmd(type: ZoraCommand["type"], payload: unknown, actor = "user_local"): ZoraCommand {
   return {
     command_id: `cmd_${type}`,
     type,
@@ -118,6 +119,8 @@ describe("P4 security", () => {
         actorId: "phone_1",
         targetDeviceId: node.deviceId,
         intent: "run.create",
+        threadId: crypto.randomUUID(),
+        runId: crypto.randomUUID(),
         content: [{ type: "text", text: "secret prompt" }],
         requestedPrivacy: "local_only",
         expiresAt: Date.now() + 60_000
@@ -146,6 +149,8 @@ describe("P4 security", () => {
         actorId: paired.client.clientId,
         targetDeviceId: paired.deviceId,
         intent: "run.create",
+        threadId: crypto.randomUUID(),
+        runId: crypto.randomUUID(),
         content: [{ type: "text", text: plaintext }],
         requestedPrivacy: "allow_cloud",
         expiresAt: Date.now() + 60_000,
@@ -201,6 +206,8 @@ describe("P4 security", () => {
         actorId: paired.client.clientId,
         targetDeviceId: paired.deviceId,
         intent: "run.create",
+        threadId: crypto.randomUUID(),
+        runId: crypto.randomUUID(),
         content: [{ type: "text", text: "hello" }],
         requestedPrivacy: "local_only",
         expiresAt: Date.now() + 60_000
@@ -284,6 +291,8 @@ describe("P4 security", () => {
         actorId: "phone_1",
         targetDeviceId: paired.payload.device_id,
         intent: "run.create",
+        threadId: crypto.randomUUID(),
+        runId: crypto.randomUUID(),
         content: [{ type: "text", text: "do not leak" }],
         requestedPrivacy: "allow_cloud",
         expiresAt: Date.now() + 60_000
@@ -512,6 +521,8 @@ describe("P4 security", () => {
         actorId: "phone_1",
         targetDeviceId: "node_abc",
         intent: "run.create",
+        threadId: "00000000-0000-4000-8000-000000000002",
+        runId: "00000000-0000-4000-8000-000000000001",
         content: [{ type: "text", text: "hello" }],
         requestedPrivacy: "local_only",
         expiresAt: 1_700_000_000_000
@@ -528,7 +539,7 @@ describe("P4 security", () => {
       "8c12ff41142e2ba3ff747efeab56b8e55d7902386a1c6cbc87e69c8b030d50a746694c097540bb84b7496060d658fa79"
     );
     expect(sealed.signature).toBe(
-      "74821ec9b9601865ced357d2134141d213da730f558146c61040f229408716e6ea67d35a911d018e172e448c293c68b999f4b26f7237353bbd9905fc2ed2790a"
+      "c81455b61d7eb49f4d9caea9b71e7701f5fa0a553b1f46fe5467657e5501d1a1ad7d038370e3e7bbb2a1e638cc59d9d493ddd5791b32e4d75c1035d76393ce04"
     );
   });
 
@@ -542,6 +553,8 @@ describe("P4 security", () => {
         actorId: "phone_1",
         targetDeviceId: "node_abc",
         intent: "run.create",
+        threadId: crypto.randomUUID(),
+        runId: crypto.randomUUID(),
         content: [{ type: "text", text: "classified" }],
         requestedPrivacy: "local_only",
         expiresAt: Date.now() + 60_000
@@ -581,10 +594,13 @@ describe("P4 security", () => {
 
   test("EventBus audits security events with redaction", async () => {
     const bus = new EventBus();
+    const thread = threadRepository.createThread(crypto.randomUUID(), "Audit test");
+    const runId = crypto.randomUUID();
+    runRepository.createRun(runId, thread.id, "device_local", []);
     await bus.publish(
       "security.kill_changed",
       { token: "should-not-leak-secret", engaged: true },
-      { runId: "run_sec", audit: true }
+      { runId, audit: true }
     );
     const exported = exportAudit();
     const row = exported.events.find((e) => e.eventType === "security.kill_changed");

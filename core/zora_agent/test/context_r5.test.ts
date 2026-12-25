@@ -16,7 +16,7 @@ import {
   approvalRepository,
   eventRepository,
   messageRepository,
-  runSummaryRepository
+  threadSummaryRepository
 } from "../src/database/repository";
 import { setWorkspaceRoot } from "../src/host";
 import { modelRouter } from "../src/models/router";
@@ -29,6 +29,21 @@ const msg = (content: string, role: AgentMessage["role"] = "user"): AgentMessage
   content,
   createdAt: Date.now()
 });
+
+function previousTurn(...messages: AgentMessage[]): string {
+  const store = new RunStore();
+  const run = store.create({ input: [] });
+  for (const message of messages) {
+    messageRepository.addMessage(message.id, run.id, message.role, {
+      text: message.content,
+      tool_name: message.toolName,
+      tool_call_id: message.toolCallId,
+      tool_status: message.toolStatus
+    });
+  }
+  store.setStatus(run.id, "completed");
+  return run.threadId;
+}
 
 let tmpRoot = "";
 const spies: Array<{ mockRestore: () => void }> = [];
@@ -211,14 +226,14 @@ test("R5 LLM incremental compaction uses structured SemanticSummary, respects co
   });
   const runnerOff = new AgentRunner({ events: eventsOff, eventDelayMs: 0 });
   const offState = runnerOff.createRun({
+    threadId: previousTurn(
+      msg("先核对今年一季度的订单明细并列出异常项"),
+      msg("详细核对过程：".repeat(380), "assistant")
+    ),
     input: [{ type: "text", text: "分析订单流水，禁止外发给客户" }],
     privacyMode: "local_only",
     contextWindow: 1536
   });
-  offState.messages.unshift(
-    msg("先核对今年一季度的订单明细并列出异常项"),
-    msg("详细核对过程：".repeat(380), "assistant")
-  );
   await runnerOff.startRun(offState.id);
   const offCompacted = offCollected.find((e) => e.type === "context.compacted");
   expect((offCompacted?.payload as { llm_summarized?: boolean })?.llm_summarized).toBe(false);
@@ -231,25 +246,24 @@ test("R5 LLM incremental compaction uses structured SemanticSummary, respects co
   });
   const runner = new AgentRunner({ events: eventsOn, eventDelayMs: 0 });
   const state = runner.createRun({
+    threadId: previousTurn(
+      msg("先核对今年一季度的订单明细并列出异常项"),
+      {
+        id: "denied-tool-hist",
+        role: "tool",
+        toolName: "shell.run",
+        toolCallId: "tc_denied_hist",
+        toolStatus: "denied",
+        content: "ERROR: User denied execution permission.",
+        createdAt: Date.now()
+      },
+      msg("详细核对过程：".repeat(380), "assistant")
+    ),
     input: [{ type: "text", text: "分析订单流水，禁止外发给客户" }],
     privacyMode: "local_only",
     contextWindow: 1536,
     enableLlmCompaction: true
   });
-  state.messages.unshift(
-    msg("先核对今年一季度的订单明细并列出异常项"),
-    {
-      id: "denied-tool-hist",
-      role: "tool",
-      toolName: "shell.run",
-      toolCallId: "tc_denied_hist",
-      toolStatus: "denied",
-      content: "ERROR: User denied execution permission.",
-      createdAt: Date.now()
-    },
-    msg("详细核对过程：".repeat(380), "assistant")
-  );
-
   await runner.startRun(state.id);
   expect(state.status).toBe("completed");
   expect(sawFakeAck).toBe(false);
@@ -335,9 +349,9 @@ test("R5-#2 material header split keeps full redaction rule across SQLite cold-r
   for (const m of state.messages) {
     messageRepository.addMessage(m.id, state.id, m.role, { text: m.content });
   }
-  runSummaryRepository.saveSummary({
+  threadSummaryRepository.saveSummary({
     id: crypto.randomUUID(),
-    runId: state.id,
+    threadId: state.threadId,
     summary,
     compactedUpToMessageId: summary.compactedUpToMessageId,
     messageCount: summary.messageCount,
@@ -435,12 +449,14 @@ test("R5-#9 local_only privacy mode blocks cloud compaction and local summarizer
 
   const runnerBlocked = new AgentRunner({ events: new EventBus(), eventDelayMs: 0 });
   const blockedState = runnerBlocked.createRun({
+    threadId: previousTurn(
+      msg("第一阶段数据 " + "内容".repeat(400), "assistant")
+    ),
     input: [{ type: "text", text: "整理报表" }],
     privacyMode: "local_only",
     contextWindow: 1536,
     enableLlmCompaction: true
   });
-  blockedState.messages.unshift(msg("第一阶段数据 " + "内容".repeat(400), "assistant"));
   await runnerBlocked.startRun(blockedState.id);
   expect(cloudCalled).toBe(false);
   expect(blockedState.status).toBe("failed");
@@ -467,16 +483,16 @@ test("R5-#9 local_only privacy mode blocks cloud compaction and local summarizer
 
   const runnerLocal = new AgentRunner({ events: new EventBus(), eventDelayMs: 0 });
   const localState = runnerLocal.createRun({
+    threadId: previousTurn(
+      msg("先核对今年一季度的订单明细"),
+      msg("第一阶段数据 " + "内容".repeat(700), "assistant"),
+      msg("继续整理第二部分")
+    ),
     input: [{ type: "text", text: "整理报表" }],
     privacyMode: "local_only",
     contextWindow: 1536,
     enableLlmCompaction: true
   });
-  localState.messages.unshift(
-    msg("先核对今年一季度的订单明细"),
-    msg("第一阶段数据 " + "内容".repeat(700), "assistant"),
-    msg("继续整理第二部分")
-  );
   await runnerLocal.startRun(localState.id);
   expect(localState.status).toBe("completed");
   expect(localState.compactionSummary?.mode).toBe("fallback");

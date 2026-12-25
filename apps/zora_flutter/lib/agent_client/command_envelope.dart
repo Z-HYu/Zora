@@ -40,6 +40,7 @@ class CommandEnvelope {
   final int expiresAt;
   final String? modelId;
   final String? runId;
+  final String? threadId;
   final String signature;
   final String? nonce;
   final String? ciphertext;
@@ -55,6 +56,7 @@ class CommandEnvelope {
     required this.expiresAt,
     this.modelId,
     this.runId,
+    this.threadId,
     required this.signature,
     this.nonce,
     this.ciphertext,
@@ -70,6 +72,7 @@ class CommandEnvelope {
     required List<Map<String, dynamic>> content,
     String? modelId,
     String? runId,
+    String? threadId,
   }) {
     return [
       commandId,
@@ -80,6 +83,7 @@ class CommandEnvelope {
       requestedPrivacy,
       modelId ?? '',
       runId ?? '',
+      threadId ?? '',
       jsonEncode(content),
     ].join('\n');
   }
@@ -95,6 +99,7 @@ class CommandEnvelope {
     required String ciphertext,
     String? modelId,
     String? runId,
+    String? threadId,
   }) {
     return [
       '2',
@@ -106,6 +111,7 @@ class CommandEnvelope {
       requestedPrivacy,
       modelId ?? '',
       runId ?? '',
+      threadId ?? '',
       nonce,
       ciphertext,
     ].join('\n');
@@ -127,6 +133,7 @@ class CommandEnvelope {
     required String secret,
     String? modelId,
     String? runId,
+    String? threadId,
   }) {
     final canonical = canonicalize(
       commandId: commandId,
@@ -138,6 +145,7 @@ class CommandEnvelope {
       content: content,
       modelId: modelId,
       runId: runId,
+      threadId: threadId,
     );
     return CommandEnvelope(
       version: 1,
@@ -150,6 +158,7 @@ class CommandEnvelope {
       expiresAt: expiresAt,
       modelId: modelId,
       runId: runId,
+      threadId: threadId,
       signature: hmacHex(secret, canonical),
     );
   }
@@ -191,10 +200,7 @@ class CommandEnvelope {
   }) async {
     final x25519 = X25519();
     final keyPair = await x25519.newKeyPairFromSeed(ecdhPrivateSeed);
-    final remote = SimplePublicKey(
-      peerEcdhPublicKey,
-      type: KeyPairType.x25519,
-    );
+    final remote = SimplePublicKey(peerEcdhPublicKey, type: KeyPairType.x25519);
     final secret = await x25519.sharedSecretKey(
       keyPair: keyPair,
       remotePublicKey: remote,
@@ -216,6 +222,7 @@ class CommandEnvelope {
     required List<int> peerEcdhPublicKey,
     String? modelId,
     String? runId,
+    String? threadId,
     List<int>? nonceBytes,
   }) async {
     final key = await sharedEnvelopeKey(
@@ -245,6 +252,7 @@ class CommandEnvelope {
       ciphertext: ciphertextHex,
       modelId: modelId,
       runId: runId,
+      threadId: threadId,
     );
     final keyPair = await Ed25519().newKeyPairFromSeed(privateKeySeed);
     final signature = await Ed25519().sign(
@@ -262,6 +270,7 @@ class CommandEnvelope {
       expiresAt: expiresAt,
       modelId: modelId,
       runId: runId,
+      threadId: threadId,
       nonce: nonceHex,
       ciphertext: ciphertextHex,
       signature: bytesToHex(signature.bytes),
@@ -280,6 +289,7 @@ class CommandEnvelope {
         'expiresAt': expiresAt,
         if (modelId != null && modelId!.isNotEmpty) 'modelId': modelId,
         if (runId != null && runId!.isNotEmpty) 'runId': runId,
+        if (threadId != null) 'threadId': threadId,
         'nonce': nonce,
         'ciphertext': ciphertext,
         'signature': signature,
@@ -295,6 +305,7 @@ class CommandEnvelope {
       'expiresAt': expiresAt,
       if (modelId != null && modelId!.isNotEmpty) 'modelId': modelId,
       if (runId != null && runId!.isNotEmpty) 'runId': runId,
+      if (threadId != null) 'threadId': threadId,
       'signature': signature,
     };
   }

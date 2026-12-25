@@ -111,13 +111,14 @@ agent_client/
   agent_client.dart       # 仅 transport + commands
 features/runs/
   run_repository.dart
+  thread_timeline.dart    # 合并会话历史和各轮有序事件
   run_view_model.dart     # 唯一订阅 ZoraEvent 的 runs/workspace 路径
   run_page.dart           # 中栏 home / detail + composer
   widgets/
     run_timeline.dart
     run_detail_pane.dart
     run_composer.dart
-    run_list_sidebar.dart
+    thread_list_sidebar.dart
 features/approvals/
   approvals_repository.dart
   approvals_sheet.dart
@@ -128,7 +129,7 @@ ui/app_shell.dart         # 仅 chrome：header / rail / 布局 / 导航
 ui/widgets/pulsing_dot.dart
 ```
 
-兼容 re-export：`ui/widgets/run_timeline.dart`、`ui/widgets/left_sidebar.dart`。
+会话列表和历史消息使用 `threadId`。停止和恢复使用 `activeRunId`，审批再核对 `toolCallId` 和 `approvalId`。
 
 `app_shell` 不应再增长业务逻辑；新 runs/approvals UI 放对应 feature 目录。
 
@@ -239,6 +240,12 @@ Flutter 只能发送 command 和消费 event。
 允许：
 
 ```text
+thread.create
+thread.list
+thread.rename
+thread.delete
+thread.messages
+run.list
 run.create
 run.cancel
 run.pause
@@ -246,7 +253,6 @@ run.resume
 approval.resolve
 skill.list
 skill.toggle
-events.subscribe
 events.replay
 ```
 

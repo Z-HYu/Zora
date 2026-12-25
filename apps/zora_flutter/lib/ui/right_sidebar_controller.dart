@@ -51,21 +51,21 @@ class RightSidebarController extends ChangeNotifier {
     notifyListeners();
   }
 
-  String? _runId;
+  String? _threadId;
   int _cursor = 0;
   String? _lastEventId;
 
-  /// Observe the already reduced timeline. Selecting a buffered run establishes
+  /// Observe the already reduced timeline. Selecting a buffered thread establishes
   /// a baseline, and only a new live request can move focus away from trace.
-  void observeRun(String? runId, RunTimelineState? timeline) {
+  void observeThread(String? threadId, RunTimelineState? timeline) {
     final events = (timeline ?? const RunTimelineState()).events;
     final appended =
-        runId == _runId &&
+        threadId == _threadId &&
         events.length >= _cursor &&
         (_cursor == 0 || events[_cursor - 1].eventId == _lastEventId);
     final start = _cursor;
     _cursor = events.length;
-    _runId = runId;
+    _threadId = threadId;
     _lastEventId = events.lastOrNull?.eventId;
     if (!appended || !_open || _panel != SidebarPanel.trace) return;
     for (var i = start; i < events.length; i++) {

@@ -58,8 +58,8 @@ Flutter command -> Runtime / Model Router / Tool Dispatcher / Native helper
 
 | 字段 | 语义 |
 |---|---|
-| thread_id | 已有会话标识；没有时允许为空，不为接监控强行重构会话模型 |
-| run_id | 当前任务标识，沿用现有语义 |
+| thread_id | 会话标识，跨轮保持一致。持久化执行事件必填 |
+| run_id | 单轮执行标识。新输入生成新 ID，恢复执行保留原值 |
 | execution_id | 每次实际启动或恢复执行的标识 |
 | command_id | 用户命令及幂等关联 |
 | trace_id / span_id | 诊断追踪标识，与业务 ID 分开 |

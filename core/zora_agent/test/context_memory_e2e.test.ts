@@ -7,10 +7,32 @@ import path from "path";
 interface WsEventFrame {
   type: string;
   run_id?: string;
+  thread_id?: string;
   seq?: number;
   trace_id?: string;
   parent_event_id?: string;
   payload?: Record<string, unknown>;
+}
+
+function seedHistory(db: Database, when: number, status = "completed") {
+  const threadId = crypto.randomUUID();
+  const runId = crypto.randomUUID();
+  const messageId = crypto.randomUUID();
+  db.run("INSERT INTO threads(id,title,created_at,updated_at) VALUES (?,'History',?,?)", [threadId, when, when]);
+  db.run(`INSERT INTO runs(id,thread_id,run_seq,device_id,status,input_json,started_at,updated_at)
+          VALUES (?,?,1,'local',?,'[]',?,?)`, [runId, threadId, status, when, when]);
+  db.run(`INSERT INTO messages(id,thread_id,run_id,role,content_json,created_at)
+          VALUES (?,?,?,'user','{"text":"One"}',?)`, [messageId, threadId, runId, when]);
+  db.run(`INSERT INTO event_log(id,thread_id,run_id,seq,type,source,scope,payload_json,created_at)
+          VALUES (?,?,?,1,'run.started','agent','local','{}',?)`, [crypto.randomUUID(), threadId, runId, when]);
+  if (status === "waiting_for_approval") {
+    const callId = crypto.randomUUID();
+    db.run(`INSERT INTO tool_calls(id,run_id,message_id,tool_name,input_json,risk,status,created_at)
+            VALUES (?,?,?,'file.read','{}','low','requested',?)`, [callId, runId, messageId, when]);
+    db.run(`INSERT INTO approvals(id,run_id,tool_call_id,summary,details_json,status,created_at)
+            VALUES (?,?,?,'review','{}','pending',?)`, [crypto.randomUUID(), runId, callId, when]);
+  }
+  return threadId;
 }
 
 async function getFreePort(): Promise<number> {
@@ -172,31 +194,27 @@ describe("Context & Memory real WebSocket E2E (with cold-restart hydration)", ()
     proc1.kill();
     await proc1.exited;
     const old = Date.now() - 100 * 86400000;
-    const ids = Array.from({ length: 41 }, (_, i) => "old_" + i);
-    for (const id of ids) {
-      db.run("INSERT INTO runs(id,device_id,status,input_json,created_at,updated_at) VALUES (?,'local','running','[]',?,?)", [id, old, old]);
-    }
-    for (let i = 0; i < 6; i++) {
-      const id = "waiting_" + i;
-      db.run("INSERT INTO runs(id,device_id,status,input_json,created_at,updated_at) VALUES (?,'local','waiting_for_approval','[]',?,?)", [id, old, old]);
-      db.run("INSERT INTO approvals(id,run_id,summary,details_json,status,created_at) VALUES (?,?,'review','{}','pending',?)", ["a_"+i,id,old]);
-    }
+    const ids = Array.from({ length: 41 }, () => seedHistory(db, old, "running"));
+    for (let i = 0; i < 6; i++) seedHistory(db, old, "waiting_for_approval");
     const next = await getFreePort();
     proc2 = spawnAgent(next);
     await waitForHealth(next);
     const desktop = await TestWsClient.connect(`ws://127.0.0.1:${next}`);
     const observer = await TestWsClient.connect(`ws://127.0.0.1:${next}`);
     try {
-      const run_id = "test_interrupted";
-      desktop.sendCommand("run.create", {run_id, model_id: "mock-backend", input:"清理2个月前的对话"});
+      const run_id = crypto.randomUUID();
+      desktop.sendCommand("run.create", { thread_id: crypto.randomUUID(), run_id, model_id: "mock-backend", input: [{ type: "text", text: "清理2个月前的对话" }]});
       const approval = await desktop.waitForFrame(f => f.type === "approval.requested" && f.run_id === run_id);
       expect(approval.frame.payload?.["summary"]).toContain("重启前中断 41 条");
-      const count = db.query("SELECT COUNT(*) n FROM runs WHERE updated_at=?");
+      const count = db.query("SELECT COUNT(*) n FROM threads WHERE updated_at=?");
       expect(count.get(old)).toEqual({n:47});
-      desktop.sendCommand("approval.resolve", { approval_id:approval.frame.payload?.["approval_id"],decision:"approved" });
+      desktop.sendCommand("approval.resolve", {
+        run_id, approval_id: approval.frame.payload?.["approval_id"],
+        tool_call_id: approval.frame.payload?.["tool_call_id"], decision: "approved"
+      });
       for (const client of [desktop, observer]) {
-        const removed = await client.waitForFrame(f => f.type === "run.history_removed");
-        expect(removed.frame.payload?.["ids"]).toEqual([...ids].sort());
+        const removed = await client.waitForFrame(f => f.type === "thread.history_removed");
+        expect(removed.frame.payload?.["thread_ids"]).toEqual([...ids].sort());
       }
       await desktop.waitForFrame(f => f.type==="run.completed" && f.run_id===run_id);
       expect(count.get(old)).toEqual({n:6});
@@ -219,21 +237,33 @@ describe("Context & Memory real WebSocket E2E (with cold-restart hydration)", ()
     const db = new Database(path.join(tmpHome, ".zora", "users", "default", "data", "zora.db"), { readwrite: true });
     try {
       const old = Date.now() - 70 * 86400000;
-      db.run(`INSERT INTO runs(id, device_id, status, input_json, created_at, updated_at)
-              VALUES ('test_history', 'local', 'completed', '[]', ?, ?)`, [old, old]);
-      const run_id = "test_management";
-      desktop.sendCommand("run.create", { run_id, model_id: "mock-backend", input: "清理1个月前的历史对话" });
+      const oldThreadId = seedHistory(db, old);
+      const run_id = crypto.randomUUID();
+      desktop.sendCommand("run.create", { thread_id: crypto.randomUUID(), run_id, model_id: "mock-backend", input: [{ type: "text", text: "清理1个月前的历史对话" }] });
       const approval = await desktop.waitForFrame(f => f.type === "approval.requested" && f.run_id === run_id);
       expect(approval.frame.payload?.["summary"]).toContain("永久删除 1 条");
-      const find = db.query("SELECT id FROM runs WHERE id = 'test_history'");
-      expect(find.get()).not.toBeNull();
-      desktop.sendCommand("approval.resolve", { approval_id: approval.frame.payload?.["approval_id"], decision: "approved" });
+      const find = db.query("SELECT id FROM threads WHERE id = ?");
+      expect(find.get(oldThreadId)).not.toBeNull();
+      const decision = {
+        run_id, approval_id: approval.frame.payload?.["approval_id"],
+        tool_call_id: approval.frame.payload?.["tool_call_id"], decision: "approved"
+      };
+      desktop.sendCommand("approval.list");
+      const pending = await desktop.waitForFrame(f => f.type === "approval.list_response");
+      expect(pending.frame.payload?.["approvals"]).toMatchObject([{
+        id: decision.approval_id, run_id, thread_id: approval.frame.thread_id, tool_call_id: decision.tool_call_id
+      }]);
+      desktop.sendCommand("approval.resolve", { ...decision, tool_call_id: crypto.randomUUID() });
+      const rejected = await desktop.waitForFrame(f => f.type === "error");
+      expect(rejected.frame.payload?.["code"]).toBe("APPROVAL_NOT_FOUND");
+      expect(find.get(oldThreadId)).not.toBeNull();
+      desktop.sendCommand("approval.resolve", decision);
       for (const client of [desktop, observer]) {
-        const removed = await client.waitForFrame(f => f.type === "run.history_removed");
-        expect(removed.frame.payload?.["ids"]).toEqual(["test_history"]);
+        const removed = await client.waitForFrame(f => f.type === "thread.history_removed");
+        expect(removed.frame.payload?.["thread_ids"]).toEqual([oldThreadId]);
       }
       await desktop.waitForFrame(f => f.type === "run.completed" && f.run_id === run_id);
-      expect(find.get()).toBeNull();
+      expect(find.get(oldThreadId)).toBeNull();
       expect(desktop.getFrames().some(f => f.type === "message.delta" &&
         String(f.payload?.["delta"]).includes("已永久删除 1 条"))).toBe(true);
     } finally {
@@ -250,10 +280,9 @@ describe("Context & Memory real WebSocket E2E (with cold-restart hydration)", ()
     const client = await TestWsClient.connect(`ws://127.0.0.1:${port}`);
     const db = new Database(path.join(tmpHome, ".zora", "users", "default", "data", "zora.db"), { readwrite: true });
     try {
-      const run_id = "test_restart";
-      db.run(`INSERT INTO runs(id, device_id, status, input_json, created_at, updated_at)
-              VALUES ('test_history', 'local', 'completed', '[]', 1, 1)`);
-      client.sendCommand("run.create", { run_id, model_id: "mock-backend", input: "清理一个月前的历史对话" });
+      const run_id = crypto.randomUUID();
+      const oldThreadId = seedHistory(db, 1);
+      client.sendCommand("run.create", { thread_id: crypto.randomUUID(), run_id, model_id: "mock-backend", input: [{ type: "text", text: "清理一个月前的历史对话" }] });
       await client.waitForFrame(f => f.type === "approval.requested");
       client.close();
       proc1.kill();
@@ -261,7 +290,7 @@ describe("Context & Memory real WebSocket E2E (with cold-restart hydration)", ()
       const next = await getFreePort();
       proc2 = spawnAgent(next);
       await waitForHealth(next);
-      expect(db.query("SELECT id FROM runs WHERE id='test_history'").get()).not.toBeNull();
+      expect(db.query("SELECT id FROM threads WHERE id=?").get(oldThreadId)).not.toBeNull();
       expect(db.query("SELECT status FROM runs WHERE id=?").get(run_id)).toEqual({status: "cancelled"});
       expect(db.query("SELECT status FROM approvals WHERE run_id=?").get(run_id)).toEqual({status: "cancelled"});
       expect(db.query("SELECT id FROM event_log WHERE run_id=? AND type='approval.expired'").get(run_id)).not.toBeNull();
@@ -295,10 +324,10 @@ describe("Context & Memory real WebSocket E2E (with cold-restart hydration)", ()
     const row = (list.frame.payload?.["skills"] as Array<Record<string,unknown>>).find(s=>s["id"]==="meeting-notes")!;
     expect(row["enabled"]).toBe(true);
     expect(row).not.toHaveProperty("instructions");
-    const run_id="run_test_notes";
-    restarted.sendCommand("run.create", {run_id,model_id:"mock-backend",input:"总结会议",skill_selection:{mode:"explicit",id:"meeting-notes"}});
+    const run_id = crypto.randomUUID();
+    restarted.sendCommand("run.create", { thread_id: crypto.randomUUID(), run_id, model_id: "mock-backend", input: [{ type: "text", text: "总结会议" }],skill_selection:{mode:"explicit",id:"meeting-notes"}});
     const done=await restarted.waitForFrame(f=>f.type==="run.completed"&&f.run_id===run_id);
-    restarted.sendCommand("events.replay",{run_id,from_seq:1});
+    restarted.sendCommand("events.replay", { run_id, from_seq: 1, replay_version: 2 });
     const replay=await restarted.waitForFrame(f=>f.type==="skill.activated",done.index+1);
     expect(replay.frame.payload?.["digest"]).toEqual(row["digest"]);
     expect(replay.frame.payload?.["selection"]).toBe("explicit");
@@ -308,7 +337,7 @@ describe("Context & Memory real WebSocket E2E (with cold-restart hydration)", ()
     restarted.close();
   }, 20000);
 
-  test("full lifecycle: memory WS commands -> run.create with recall + trace -> cold restart -> resume run with DB hydration", async () => {
+  test("full lifecycle: memory WS commands -> run.create with recall + trace -> cold restart -> new run with thread history", async () => {
     const port1 = await getFreePort();
     proc1 = spawnAgent(port1);
     await waitForHealth(port1);
@@ -342,9 +371,11 @@ describe("Context & Memory real WebSocket E2E (with cold-restart hydration)", ()
     expect(errResp.payload?.["code"]).toBe("MEMORY_SECRET_REJECTED");
 
     // 3. Create first run turn and wait for run.completed
-    const runId = `run_e2e_${Date.now()}`;
+    const thread_id = crypto.randomUUID();
+    const runId = crypto.randomUUID();
     const turn1FromIdx = client1.getFrames().length;
     client1.sendCommand("run.create", {
+      thread_id,
       run_id: runId,
       input: [{ type: "text", text: "你好，请介绍一下我的开发偏好" }],
       privacy_mode: "local_only"
@@ -389,19 +420,21 @@ describe("Context & Memory real WebSocket E2E (with cold-restart hydration)", ()
     const listedItems = (listResp.payload?.["items"] as Array<Record<string, unknown>>) ?? [];
     expect(listedItems.some((it) => it["id"] === memId)).toBe(true);
 
-    // 5. Continue the SAME run_id on fresh process #2 -> verifies DB Hydration + larger context tokens
+    // 5. A new run in the same thread includes the prior conversation after restart.
+    const nextRunId = crypto.randomUUID();
     const turn2FromIdx = client2.getFrames().length;
     client2.sendCommand("run.create", {
-      run_id: runId,
+      thread_id,
+      run_id: nextRunId,
       input: [{ type: "text", text: "你好，基于刚才的对话继续回答" }],
       privacy_mode: "local_only"
     });
     await client2.waitForFrame(
-      (f) => f.type === "run.completed" && f.run_id === runId,
+      (f) => f.type === "run.completed" && f.run_id === nextRunId,
       turn2FromIdx
     );
 
-    const turn2Frames = client2.getFrames().slice(turn2FromIdx).filter((f) => f.run_id === runId);
+    const turn2Frames = client2.getFrames().slice(turn2FromIdx).filter((f) => f.run_id === nextRunId);
     const secondTraceId = turn2Frames.find((f) => f.type === "run.started")?.trace_id;
     expect(secondTraceId).toBeString();
     expect(secondTraceId).not.toBe(firstTraceId);
@@ -419,13 +452,17 @@ describe("Context & Memory real WebSocket E2E (with cold-restart hydration)", ()
     const conv2 = (ctx2["breakdown"] as Record<string, number>)["conversation"]!;
     expect(conv2).toBeGreaterThan(conv1);
 
-    // 6. Verify events.replay returns complete history across both turns with trace_ids
-    const replayFromIdx = client2.getFrames().length;
-    client2.sendCommand("events.replay", { run_id: runId, from_seq: 1 });
-    await client2.waitForFrame(
-      (f) => f.type === "run.completed" && f.trace_id === secondTraceId,
-      replayFromIdx
-    );
+    // 6. Each run has an independent replay stream and trace.
+    for (const [id, trace] of [[runId, firstTraceId], [nextRunId, secondTraceId]]) {
+      const replayFromIdx = client2.getFrames().length;
+      client2.sendCommand("events.replay", { run_id: id, from_seq: 1, replay_version: 2 });
+      const { frame } = await client2.waitForFrame(f => f.type === "events.replay_response", replayFromIdx);
+      expect(frame.payload?.["ok"]).toBe(true);
+      const replay = client2.getFrames().slice(replayFromIdx).filter(f => f.run_id);
+      expect(replay[0]).toMatchObject({ type: "run.started", seq: 1, thread_id, run_id: id, trace_id: trace });
+      expect(replay.at(-1)).toMatchObject({ type: "run.completed", thread_id, run_id: id, trace_id: trace });
+      expect(replay.every(f => f.run_id === id)).toBe(true);
+    }
 
     // 7. Delete memory via WS and verify forgotten
     client2.sendCommand("memory.delete", { id: memId });

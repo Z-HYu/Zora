@@ -129,11 +129,11 @@ class RunComposerState extends State<RunComposer>
 
   Future<void> _paste(VoidCallback pasteText) async {
     if (_pasting) return;
-    final runId = widget.viewModel.selectedRunId;
+    final threadId = widget.viewModel.selectedThreadId;
     setState(() => _pasting = true);
     try {
       final files = await MediaInput.paste();
-      if (!mounted || runId != widget.viewModel.selectedRunId) return;
+      if (!mounted || threadId != widget.viewModel.selectedThreadId) return;
       final images = files.where((f) => ComposerAttachment(f).isImage).toList();
       if (images.isEmpty) {
         pasteText();
@@ -141,7 +141,7 @@ class RunComposerState extends State<RunComposer>
         await addFiles(images);
       }
     } catch (error) {
-      if (!mounted || runId != widget.viewModel.selectedRunId) return;
+      if (!mounted || threadId != widget.viewModel.selectedThreadId) return;
       if (error is MissingPluginException || error is PlatformException) {
         pasteText();
       } else {
@@ -161,6 +161,7 @@ class RunComposerState extends State<RunComposer>
   }
 
   bool get _canSend =>
+      widget.viewModel.canSend &&
       !_sending &&
       !_pasting &&
       _selectedFiles.every((item) => item.status == AttachmentStatus.ready);
@@ -174,6 +175,7 @@ class RunComposerState extends State<RunComposer>
   }
 
   Future<void> _submit() async {
+    if (!_canSend) return;
     final original = _controller.text;
     final attachments = List.of(_selectedFiles);
     if (_imageMode &&
@@ -193,8 +195,6 @@ class RunComposerState extends State<RunComposer>
     }
     var prompt = _imageMode ? original : original.trim();
     if (prompt.isEmpty && _selectedFiles.isEmpty) return;
-    if (!_canSend) return;
-
     if (prompt.isEmpty) {
       final allImages = _selectedFiles.every((f) => f.isImage);
       prompt = allImages ? '请查看我上传的图片。' : '我上传了文件，请帮我处理。';
@@ -213,15 +213,16 @@ class RunComposerState extends State<RunComposer>
     _sendPulse.forward(from: 0);
 
     final choice = _choice;
-    final runId = widget.viewModel.selectedRunId;
+    final threadId = widget.viewModel.selectedThreadId;
     if (choice == null) {
-      widget.viewModel.createRun(prompt, runId: runId, input: inputList);
+      widget.viewModel.createRun(prompt, threadId: threadId, input: inputList);
     } else {
       if (choice.id != null) {
         final available = await _skills!.available(choice.id!);
         if (!mounted) return;
         if (!available ||
-            runId != widget.viewModel.selectedRunId ||
+            !widget.viewModel.canSend ||
+            threadId != widget.viewModel.selectedThreadId ||
             choice != _choice ||
             original != _controller.text ||
             !listEquals(attachments, _selectedFiles)) {
@@ -232,7 +233,7 @@ class RunComposerState extends State<RunComposer>
       }
       widget.viewModel.createSkillRun(
         prompt,
-        runId: runId,
+        threadId: threadId,
         input: inputList,
         skillSelection: choice.payload,
       );
@@ -254,6 +255,7 @@ class RunComposerState extends State<RunComposer>
   Widget build(BuildContext context) {
     final colors = ShadTheme.of(context).colorScheme;
     final hasFiles = _selectedFiles.isNotEmpty;
+    final active = widget.viewModel.activeRunId;
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 460;
@@ -388,39 +390,54 @@ class RunComposerState extends State<RunComposer>
                     else if (models.isNotEmpty)
                       modelPicker,
                     const SizedBox(width: 8),
-                    ScaleTransition(
-                      scale: TweenSequence<double>([
-                        TweenSequenceItem(
-                          tween: Tween(begin: 1.0, end: .91),
-                          weight: 40,
+                    if (active != null)
+                      ZoraButton(
+                        onPressed: () => widget.viewModel.cancelRun(active),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text('停止'),
+                            SizedBox(width: 6),
+                            Icon(Icons.stop_rounded, size: 14),
+                          ],
                         ),
-                        TweenSequenceItem(
-                          tween: Tween(begin: .91, end: 1.0),
-                          weight: 60,
-                        ),
-                      ]).animate(_sendPulse),
-                      child: Tooltip(
-                        message: _canSend || _sending
-                            ? '发送'
-                            : '请等待读取完成，或重试、移除失败的附件',
-                        child: ZoraButton(
-                          onPressed: _canSend ? _submit : null,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Text('发送'),
-                              const SizedBox(width: 6),
-                              Icon(
-                                _sending
-                                    ? LucideIcons.check
-                                    : LucideIcons.arrowRight,
-                                size: 14,
-                              ),
-                            ],
+                      )
+                    else
+                      ScaleTransition(
+                        scale: TweenSequence<double>([
+                          TweenSequenceItem(
+                            tween: Tween(begin: 1.0, end: .91),
+                            weight: 40,
+                          ),
+                          TweenSequenceItem(
+                            tween: Tween(begin: .91, end: 1.0),
+                            weight: 60,
+                          ),
+                        ]).animate(_sendPulse),
+                        child: Tooltip(
+                          message: !widget.viewModel.canSend
+                              ? '会话尚未就绪'
+                              : _canSend || _sending
+                              ? '发送'
+                              : '请等待读取完成，或重试、移除失败的附件',
+                          child: ZoraButton(
+                            onPressed: _canSend ? _submit : null,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Text('发送'),
+                                const SizedBox(width: 6),
+                                Icon(
+                                  _sending
+                                      ? LucideIcons.check
+                                      : LucideIcons.arrowRight,
+                                  size: 14,
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
                   ],
                 ),
               ],
@@ -455,7 +472,7 @@ class _ComposerModelPicker extends StatelessWidget {
           ? '切换此会话的模型 · ${_label(current)}'
           : '切换此会话的模型',
       child: ZoraSelect<String>(
-        key: ValueKey(viewModel.selectedRunId),
+        key: ValueKey(viewModel.selectedThreadId),
         small: true,
         options: models.keys.toList(),
         value: models.containsKey(current) ? current : null,

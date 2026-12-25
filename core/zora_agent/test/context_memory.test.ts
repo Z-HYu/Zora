@@ -17,7 +17,8 @@ import { RunStore } from "../src/agent/store";
 import {
   messageRepository,
   runRepository,
-  runSummaryRepository
+  threadRepository,
+  threadSummaryRepository
 } from "../src/database/repository";
 import type { ZoraEvent } from "../src/events/protocol";
 import { getWorkspaceRoot, setWorkspaceRoot } from "../src/host";
@@ -246,7 +247,8 @@ describe("context management & memory system", () => {
   });
 
   test("RunStore hydrates conversation history and compaction summary from SQLite across cold restarts", async () => {
-    const runId = `run_hydrate_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const threadId = crypto.randomUUID();
+    const runId = crypto.randomUUID();
     const sumId = `sum_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const msgU1 = `msg_u1_${Date.now()}`;
     const msgA1 = `msg_a1_${Date.now()}`;
@@ -254,6 +256,7 @@ describe("context management & memory system", () => {
     try {
       const storeA = new RunStore();
       const created = storeA.create({
+        threadId,
         runId,
         input: [{ type: "text", text: "第一轮对话内容" }]
       });
@@ -261,14 +264,20 @@ describe("context management & memory system", () => {
       messageRepository.addMessage(msgA1, created.id, "assistant", {
         text: "第一轮已完成回答"
       });
-      runSummaryRepository.saveSummary({
+      threadSummaryRepository.saveSummary({
         id: sumId,
-        runId: created.id,
+        threadId,
         summary: {
-          goal: "历史目标",
-          decisions: ["决定使用 SQLite FTS5"],
-          filesTouched: ["core/zora_agent/src/memory/store.ts"],
-          openIssues: [],
+          mode: "fallback",
+          semantic: {
+            currentTask: "历史目标", progress: ["决定使用 SQLite FTS5"],
+            requirements: [], constraints: [], pending: []
+          },
+          facts: {
+            filesTouched: ["core/zora_agent/src/memory/store.ts"],
+            artifactRefs: [], completedActions: [], deniedActions: [], openIssues: []
+          },
+          recentUserInputs: [],
           messageCount: 1,
           compactedUpToMessageId: msgU1,
           updatedAt: Date.now()
@@ -279,10 +288,11 @@ describe("context management & memory system", () => {
         afterTokens: 120
       });
 
-      // Simulate process restart with brand new RunStore (empty in-memory Map)
+      storeA.setStatus(runId, "completed");
+      // Start a new turn after a process restart.
       const storeB = new RunStore();
       const resumed = storeB.create({
-        runId,
+        threadId,
         input: [{ type: "text", text: "第二轮继续刚才的话题" }]
       });
 
@@ -291,9 +301,10 @@ describe("context management & memory system", () => {
         "第一轮已完成回答",
         "第二轮继续刚才的话题"
       ]);
-      expect(runRepository.getRun(runId)).not.toBeNull();
+      expect(resumed.id).not.toBe(runId);
+      expect(runRepository.getRun(runId)?.status).toBe("completed");
     } finally {
-      runRepository.deleteRun(runId);
+      threadRepository.deleteThread(threadId);
     }
   });
 
@@ -399,6 +410,7 @@ describe("context management & memory system", () => {
         role: "tool" as const,
         toolName: "shell.run",
         toolCallId: "tc_deny",
+        toolStatus: "denied" as const,
         content: "ERROR: User denied execution permission.",
         createdAt: 3
       },
@@ -717,9 +729,11 @@ describe("context management & memory system", () => {
     ).toBe(true);
 
     // Verify SQLite persistence roundtrip for tool_status
-    const runId = `run_tool_status_${Date.now()}`;
+    const threadId = crypto.randomUUID();
+    const runId = crypto.randomUUID();
     try {
-      runRepository.createRun(runId, "device_local", "toolStatus persistence", []);
+      threadRepository.createThread(threadId, "toolStatus persistence");
+      runRepository.createRun(runId, threadId, "device_local", []);
       messageRepository.addMessage("ms_1", runId, "tool", {
         text: "permission guide",
         tool_call_id: "tc_sql_1",
@@ -736,7 +750,7 @@ describe("context management & memory system", () => {
       expect(hydrated[0]!.toolStatus).toBe("completed");
       expect(hydrated[1]!.toolStatus).toBe("denied");
     } finally {
-      runRepository.deleteRun(runId);
+      threadRepository.deleteThread(threadId);
     }
   });
 

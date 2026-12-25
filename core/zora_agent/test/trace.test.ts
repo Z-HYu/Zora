@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { EventBus } from "../src/agent/events";
 import { AgentRunner } from "../src/agent/runner";
-import { eventRepository } from "../src/database/repository";
+import { runStore, threadStore } from "../src/agent/store";
+import { contextBuilder } from "../src/agent/context";
+import { eventRepository, messageRepository, runRepository } from "../src/database/repository";
 import type { ZoraEvent } from "../src/events/protocol";
+
+const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 describe("agent execution trace", () => {
   test("links run, step, model, tool, and DB replay via trace_id and parent_event_id", async () => {
@@ -14,11 +18,35 @@ describe("agent execution trace", () => {
     const runner = new AgentRunner({ events, eventDelayMs: 0 });
 
     const run = runner.createRun({
-      input: [{ type: "text", text: "读取 package.json 看一下" }]
+      input: [{ type: "text", text: "read package.json" }]
     });
     await runner.startRun(run.id);
 
-    expect(collected.length).toBeGreaterThan(0);
+    expect(run.threadId).toMatch(uuidV4);
+    expect(run.id).toMatch(uuidV4);
+    expect(collected.slice(0, 4).map(e => e.type)).toEqual([
+      "run.started", "message.started", "message.delta", "message.completed"
+    ]);
+    expect(new Set(collected.map(e => e.event_id)).size).toBe(collected.length);
+    expect(collected.map(e => e.seq)).toEqual(collected.map((_, i) => i + 1));
+    for (const event of collected) {
+      expect(event.run_id).toBe(run.id);
+      expect(event.thread_id).toBe(run.threadId);
+      expect(event.event_id).toMatch(uuidV4);
+    }
+    const stored = messageRepository.getMessagesForRun(run.id);
+    for (const message of stored) {
+      expect(message.id).toMatch(uuidV4);
+      const messageEvents = collected.filter(e => e.payload.message_id === message.id);
+      expect(messageEvents.length).toBeGreaterThan(0);
+      if (message.role !== "tool") {
+        const visible = messageEvents.filter(e => e.type === "message.delta");
+        expect(visible.map(e => e.payload.delta).join("")).toBe(message.content);
+      }
+    }
+    const request = collected.find(e => e.type === "tool.requested")!;
+    expect(request.payload.tool_call_id).toMatch(uuidV4);
+    expect(stored.find(message => message.id === request.payload.message_id)?.role).toBe("assistant");
 
     const started = collected.find((e) => e.type === "run.started");
     expect(started).toBeDefined();
@@ -72,16 +100,68 @@ describe("agent execution trace", () => {
       expect(replayed[i]!.parent_event_id).toBe(collected[i]!.parent_event_id);
     }
 
-    // Second turn on the same run gets a new trace_id
+    // Each turn in a thread starts a new trace and a new sequence.
     const prevCount = collected.length;
-    runner.createRun({
-      runId: run.id,
+    const next = runner.createRun({
+      threadId: run.threadId,
       input: [{ type: "text", text: "你好" }]
     });
-    await runner.startRun(run.id);
+    expect(next.id).not.toBe(run.id);
+    await runner.startRun(next.id);
     const secondTurnEvents = collected.slice(prevCount);
     const secondStarted = secondTurnEvents.find((e) => e.type === "run.started");
+    expect(secondStarted).toMatchObject({ seq: 1, run_id: next.id, thread_id: run.threadId });
     expect(secondStarted?.trace_id).toBeString();
     expect(secondStarted?.trace_id).not.toBe(traceId);
+  });
+
+
+  test("a thread preserves conversation history without reusing execution state", async () => {
+    const events = new EventBus();
+    const runner = new AgentRunner({ events });
+    const input = [{ type: "text", text: "你好，请记住我的名字是小青" }] as const;
+    const first = runner.createRun({ input: [...input], modelId: "mock-backend" });
+    const threadId = first.threadId;
+    const completed: string[] = [];
+    events.subscribe(event => {
+      if (event.type !== "message.completed") return;
+      const saved = messageRepository.getMessagesForRun(event.run_id!);
+      completed.push(saved.at(-1)!.id);
+    });
+    expect(() => runner.createRun({ threadId, input: [...input] })).toThrow("THREAD_BUSY");
+    expect(() => runner.createRun({ runId: first.id, input: [...input] })).toThrow("RUN_ALREADY_EXISTS");
+    await runner.startRun(first.id);
+    await expect(runner.startRun(first.id)).rejects.toThrow("RUN_ALREADY_STARTED");
+    const firstMessages = messageRepository.getMessagesForRun(first.id);
+    expect(completed).toEqual(firstMessages.map(m => m.id));
+    expect(firstMessages.map(m => m.role)).toEqual(["user", "assistant"]);
+    runStore.delete(first.id);
+    expect(() => runner.createRun({ runId: first.id, threadId, input: [...input] }))
+      .toThrow("RUN_ALREADY_EXISTS");
+
+    const second = runner.createRun({ threadId, input: [{ type: "text", text: "我叫什么？" }] });
+    expect(second.id).not.toBe(first.id);
+    expect(second.modelId).toBe("mock-backend");
+    expect(second.counters.steps).toBe(0);
+    expect(second.observations).toEqual([]);
+    expect(second.messages.slice(0, 2)).toEqual(firstMessages);
+    const context = contextBuilder.build(second, undefined, { enableMemoryRecall: false });
+    expect(context.messages.map(m => m.content)).toContain(input[0].text);
+    await runner.startRun(second.id);
+    expect(eventRepository.getEventsForRun(second.id)[0]?.seq).toBe(1);
+    expect(messageRepository.getMessagesForRun(first.id)).toEqual(firstMessages);
+    expect(runRepository.getRuns(threadId).map(r => r.id)).toEqual([second.id, first.id]);
+    const all = messageRepository.getMessagesForThread(threadId);
+    expect(all.map(m => m.runId)).toEqual([first.id, first.id, second.id, second.id]);
+    expect(completed).toEqual(all.map(m => m.id));
+    const isolated = runner.createRun({ input: [{ type: "text", text: "另一段对话" }] });
+    expect(isolated.messages).toHaveLength(1);
+    expect(runner.deleteThread(threadId)).toBe(true);
+    expect(runner.getRun(second.id)).toBeUndefined();
+    expect(threadStore.get(threadId)).toBeNull();
+    expect(runRepository.getRuns(threadId)).toEqual([]);
+    expect(eventRepository.getEventsForRun(first.id)).toEqual([]);
+    expect(runner.getRun(isolated.id)).toBe(isolated);
+    runner.deleteThread(isolated.threadId);
   });
 });

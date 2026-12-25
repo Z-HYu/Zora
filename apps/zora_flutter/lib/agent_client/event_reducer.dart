@@ -1,30 +1,16 @@
-/// 将 [ZoraEvent] 归约为 UI 可读状态的唯一入口。
-///
-/// # 本文件包含
-/// - [RunTimelineState]：单 run 时间线（事件列表、消息拼接、待审批 map）
-/// - [WorkspaceEventState]：工作区 runs / approvals 列表
-/// - [EventReducer]：纯函数 reduce（无 IO、无 Flutter 依赖）
-///
-/// # 设计要点
-/// - **去重**：按 `eventId` 忽略重复（live + replay 并存时必需）
-/// - **message.delta**：累加到 `messages[message_id]`
-/// - **reasoning.message.delta**：累加到 `reasoning[message_id]`
-/// - **approval.***：维护 `pendingApprovals`
-/// - Widget **禁止**再实现上述逻辑
-///
-/// # 未来扩展
-/// - 新 timeline 事件：在 [EventReducer.reduceTimeline] 增加分支，并更新
-///   `features/runs/widgets/run_timeline.dart` 的渲染 switch
-/// - seq 缺口检测 / 自动 replay：在此层记录 `lastSeq`，由 ViewModel 触发
-///   `AgentClient.replayRun`
-/// - 强类型 payload：reducer 内解析后写入 typed state 字段
-/// - 勿在此发网络请求；副作用留给 ViewModel / Repository
+/// Pure event reduction shared by live streams, replay and thread history.
 library;
 
 import 'models.dart';
 
-/// 单次 run 的时间线聚合状态（EventReducer 输出）。
+/// Immutable presentation state for a run or an ordered thread timeline.
 class RunTimelineState {
+  /// The run that owns live controls and pending approvals, if any.
+  final String? activeRunId;
+
+  /// The active run or the most recent execution when the thread is idle.
+  final String? displayRunId;
+
   final List<ZoraEvent> events;
   final Map<String, String> messages;
 
@@ -41,6 +27,8 @@ class RunTimelineState {
   final Set<String> seenEventIds;
 
   const RunTimelineState({
+    this.activeRunId,
+    this.displayRunId,
     this.events = const [],
     this.messages = const {},
     this.reasoning = const {},
@@ -62,6 +50,8 @@ class RunTimelineState {
     Set<String>? seenEventIds,
   }) {
     return RunTimelineState(
+      activeRunId: activeRunId,
+      displayRunId: displayRunId,
       events: events ?? this.events,
       messages: messages ?? this.messages,
       reasoning: reasoning ?? this.reasoning,
@@ -74,19 +64,22 @@ class RunTimelineState {
   }
 }
 
-/// 工作区级列表状态（runs 侧栏、顶栏审批角标）。
+/// Thread summaries and pending approvals shared by the workspace.
 class WorkspaceEventState {
-  final List<dynamic> runs;
-  final List<dynamic> approvals;
+  final List<Map<String, dynamic>> threads;
+  final List<Map<String, dynamic>> approvals;
 
-  const WorkspaceEventState({this.runs = const [], this.approvals = const []});
+  const WorkspaceEventState({
+    this.threads = const [],
+    this.approvals = const [],
+  });
 
   WorkspaceEventState copyWith({
-    List<dynamic>? runs,
-    List<dynamic>? approvals,
+    List<Map<String, dynamic>>? threads,
+    List<Map<String, dynamic>>? approvals,
   }) {
     return WorkspaceEventState(
-      runs: runs ?? this.runs,
+      threads: threads ?? this.threads,
       approvals: approvals ?? this.approvals,
     );
   }
@@ -188,7 +181,7 @@ class EventReducer {
       }
     }
 
-    // Multi-turn reuses the same run_id: a new start re-opens the timeline.
+    // Each new run has its own sequence, starting at one.
     if (event.type == 'run.started' || event.type == 'run.resumed') {
       isTerminal = false;
       runStatus = 'running';
@@ -206,6 +199,8 @@ class EventReducer {
     }
 
     return RunTimelineState(
+      activeRunId: isTerminal ? null : event.runId,
+      displayRunId: event.runId,
       events: events,
       messages: messages,
       reasoning: reasoning,
@@ -217,39 +212,57 @@ class EventReducer {
     );
   }
 
-  Set<String> removedHistoryIds(ZoraEvent event) {
-    if (event.type != 'run.history_removed' ||
-        event.isReplay ||
-        event.payload is! Map) {
-      return const {};
+  /// Only confirmed workspace events remove cached conversation data.
+  Set<String> removedThreadIds(ZoraEvent event) {
+    if (event.isReplay || event.payload is! Map) return const {};
+    final payload = event.payload as Map;
+    if (event.type == 'thread.deleted' && payload['thread_id'] is String) {
+      return {payload['thread_id'] as String};
     }
-    final ids = (event.payload as Map)['ids'];
-    return ids is List ? ids.whereType<String>().toSet() : const {};
+    final ids = payload['thread_ids'];
+    return event.type == 'thread.history_removed' && ids is List
+        ? ids.whereType<String>().toSet()
+        : const {};
   }
 
-  /// 归约工作区列表。与 timeline 无关的事件返回 null。
+  /// Execution lists never replace the conversation sidebar.
   WorkspaceEventState? reduceWorkspace(
     WorkspaceEventState current,
     ZoraEvent event,
   ) {
+    if (event.isReplay || event.payload is! Map) return null;
+    final payload = event.payload as Map;
     switch (event.type) {
-      case 'run.history_removed':
-        final removed = removedHistoryIds(event);
+      case 'thread.deleted':
+      case 'thread.history_removed':
+        final removed = removedThreadIds(event);
         if (removed.isEmpty) return null;
         return current.copyWith(
-          runs: current.runs
-              .where((row) => row is! Map || !removed.contains(row['id']))
+          threads: current.threads
+              .where((row) => !removed.contains(row['id']))
+              .toList(),
+          approvals: current.approvals
+              .where((row) => !removed.contains(row['thread_id']))
               .toList(),
         );
-      case 'run.list_response':
-        if (event.payload is! Map) return null;
-        final runs = (event.payload as Map)['runs'] as List<dynamic>? ?? [];
-        return current.copyWith(runs: runs);
+      case 'thread.list_response':
+        final rows = payload['threads'];
+        if (rows is! List) return null;
+        return current.copyWith(
+          threads: rows
+              .whereType<Map>()
+              .map(Map<String, dynamic>.from)
+              .toList(),
+        );
       case 'approval.list_response':
-        if (event.payload is! Map) return null;
-        final approvals =
-            (event.payload as Map)['approvals'] as List<dynamic>? ?? [];
-        return current.copyWith(approvals: approvals);
+        final rows = payload['approvals'];
+        if (rows is! List) return null;
+        return current.copyWith(
+          approvals: rows
+              .whereType<Map>()
+              .map(Map<String, dynamic>.from)
+              .toList(),
+        );
       default:
         return null;
     }

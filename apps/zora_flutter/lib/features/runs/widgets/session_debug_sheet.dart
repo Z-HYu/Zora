@@ -1,4 +1,4 @@
-/// 会话调试弹窗：展示当前选中 run 的原始数据、事件与 UI 派生项。
+/// Inspect a thread, its individual executions, events and rendered items.
 library;
 
 import 'dart:convert';
@@ -19,6 +19,7 @@ Future<void> showSessionDebugSheet({
   try {
     // Touch snapshot once so any crash happens before the route is pushed.
     viewModel.debugSnapshot();
+    viewModel.loadRunRecords();
 
     if (!context.mounted) return;
 
@@ -114,8 +115,8 @@ class _SessionDebugPanelState extends State<_SessionDebugPanel>
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
     final snap = _snap;
-    final runId = (snap['selected_run'] is Map)
-        ? (snap['selected_run'] as Map)['run_id']?.toString()
+    final threadId = (snap['selected_thread'] is Map)
+        ? (snap['selected_thread'] as Map)['thread_id']?.toString()
         : null;
 
     return Material(
@@ -156,7 +157,7 @@ class _SessionDebugPanelState extends State<_SessionDebugPanel>
                           ),
                         ),
                         Text(
-                          runId ?? '未选中 run（仍可查看工作区）',
+                          threadId ?? '未选中会话（仍可查看工作区）',
                           style: TextStyle(
                             fontSize: 11,
                             fontFamily: 'monospace',
@@ -192,7 +193,7 @@ class _SessionDebugPanelState extends State<_SessionDebugPanel>
                 controller: _tabs,
                 children: [
                   _OverviewTab(snap: snap),
-                  _RunRowTab(snap: snap),
+                  _ThreadRowTab(snap: snap),
                   _EventsTab(
                     events: (snap['events'] as List?) ?? const [],
                     onCopyEvent: (json) => _copy(json, '事件'),
@@ -239,10 +240,10 @@ class _OverviewTab extends StatelessWidget {
     }
     final conn = snap['connection'] as Map? ?? {};
     final ws = snap['workspace'] as Map? ?? {};
-    final sel = snap['selected_run'] as Map? ?? {};
+    final sel = snap['selected_thread'] as Map? ?? {};
     final tl = snap['timeline_state'] as Map? ?? {};
     final hist = (tl['event_type_histogram'] as Map?) ?? {};
-    final cached = ((ws['cached_timeline_run_ids'] as List?) ?? const [])
+    final cached = ((ws['cached_timeline_thread_ids'] as List?) ?? const [])
         .map((e) => e.toString())
         .join(', ');
 
@@ -252,7 +253,7 @@ class _OverviewTab extends StatelessWidget {
         _Section(
           title: '建议关注',
           child: Text(
-            '连接 · run_id/status · 事件数/类型 · messages · UI 项顺序 · is_replay',
+            '连接 · thread_id/status · 事件数/类型 · messages · UI 项顺序 · is_replay',
             style: TextStyle(
               fontSize: 12,
               height: 1.45,
@@ -270,15 +271,16 @@ class _OverviewTab extends StatelessWidget {
               ? '已连接'
               : '未连接',
         ),
-        _kv(theme, '选中 run', sel['run_id']?.toString() ?? '（无）'),
+        _kv(theme, '选中会话', sel['thread_id']?.toString() ?? '（无）'),
+        _kv(theme, '活跃 Run', ws['active_run_id']?.toString() ?? '（无）'),
         _kv(theme, '标题', sel['title']?.toString() ?? '—'),
         _kv(theme, 'status（列表行）', sel['status']?.toString() ?? '—'),
         _kv(theme, '事件数', '${tl['event_count'] ?? 0}'),
         _kv(theme, '消息条数', '${(tl['message_ids'] as List?)?.length ?? 0}'),
         _kv(theme, 'terminal', '${tl['is_terminal'] ?? false}'),
         _kv(theme, 'pending approvals', '${ws['approvals_count'] ?? 0}'),
-        _kv(theme, 'workspace runs', '${ws['runs_count'] ?? 0}'),
-        _kv(theme, '缓存 timeline 的 run', cached.isEmpty ? '—' : cached),
+        _kv(theme, 'workspace threads', '${ws['threads_count'] ?? 0}'),
+        _kv(theme, '缓存 timeline 的会话', cached.isEmpty ? '—' : cached),
         const SizedBox(height: 12),
         _Section(
           title: '事件类型直方图',
@@ -301,18 +303,20 @@ class _OverviewTab extends StatelessWidget {
   }
 }
 
-class _RunRowTab extends StatelessWidget {
+class _ThreadRowTab extends StatelessWidget {
   final Map<String, dynamic> snap;
-  const _RunRowTab({required this.snap});
+  const _ThreadRowTab({required this.snap});
 
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
-    final row = (snap['selected_run'] as Map?)?['run_row'];
+    final thread = snap['selected_thread'] as Map?;
+    final row = thread?['thread_row'];
+    final runs = thread?['runs'] as List? ?? const [];
     if (row == null) {
       return Center(
         child: Text(
-          '未选中会话，或列表中找不到该 run',
+          '未选中会话，或列表中找不到该会话',
           style: TextStyle(color: theme.colorScheme.mutedForeground),
         ),
       );
@@ -324,9 +328,9 @@ class _RunRowTab extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       children: [
         _Section(
-          title: 'run.list 原始行（workspace）',
+          title: 'thread.list 原始行（workspace）',
           child: Text(
-            '来自 run.list_response，用于核对侧栏与 timeline 是否脱节。',
+            '来自 thread.list_response，用于核对侧栏与 timeline 是否脱节。',
             style: TextStyle(
               fontSize: 11,
               color: theme.colorScheme.mutedForeground,
@@ -335,6 +339,18 @@ class _RunRowTab extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         ...map.entries.map((e) => _kv(theme, e.key, _fmt(e.value))),
+        if (runs.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _Section(
+            title: '执行记录',
+            child: Column(
+              children: [
+                for (final run in runs.whereType<Map>())
+                  _kv(theme, run['id'].toString(), run['status'].toString()),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -352,7 +368,7 @@ class _EventsTab extends StatelessWidget {
     if (events.isEmpty) {
       return Center(
         child: Text(
-          '当前 run 无内存事件（可重新打开会话触发 replay）',
+          '当前会话暂无事件',
           style: TextStyle(
             color: theme.colorScheme.mutedForeground,
             fontSize: 12,

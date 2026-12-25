@@ -20,6 +20,7 @@ export interface CommandEnvelope {
   expiresAt: number;
   modelId?: string;
   runId?: string;
+  threadId?: string;
   signature: string;
   nonce?: string;
   ciphertext?: string;
@@ -42,7 +43,7 @@ export interface OpenEnvelopeErr {
 
 /**
  * HMAC v1 canonical form. Flutter `CommandEnvelope.canonicalize` must match.
- * Includes empty modelId/runId so those fields are signed even when omitted.
+ * Includes empty modelId/runId/threadId so those fields are signed even when omitted.
  */
 export function canonicalizeEnvelope(env: UnsignedEnvelope): string {
   return [
@@ -54,6 +55,7 @@ export function canonicalizeEnvelope(env: UnsignedEnvelope): string {
     env.requestedPrivacy,
     env.modelId ?? "",
     env.runId ?? "",
+    env.threadId ?? "",
     JSON.stringify(env.content)
   ].join("\n");
 }
@@ -68,6 +70,7 @@ export function canonicalizeEnvelopeV2(env: {
   requestedPrivacy: string;
   modelId?: string;
   runId?: string;
+  threadId?: string;
   nonce: string;
   ciphertext: string;
 }): string {
@@ -81,6 +84,7 @@ export function canonicalizeEnvelopeV2(env: {
     env.requestedPrivacy,
     env.modelId ?? "",
     env.runId ?? "",
+    env.threadId ?? "",
     env.nonce,
     env.ciphertext
   ].join("\n");
@@ -124,6 +128,7 @@ export function sealEnvelope(
     requestedPrivacy: unsigned.requestedPrivacy,
     modelId: unsigned.modelId,
     runId: unsigned.runId,
+    threadId: unsigned.threadId,
     nonce,
     ciphertext
   });
@@ -139,6 +144,7 @@ export function sealEnvelope(
     expiresAt: unsigned.expiresAt,
     modelId: unsigned.modelId,
     runId: unsigned.runId,
+    threadId: unsigned.threadId,
     nonce,
     ciphertext,
     signature
@@ -157,6 +163,7 @@ export function relayView(env: CommandEnvelope): Record<string, unknown> {
     expiresAt: env.expiresAt,
     modelId: env.modelId,
     runId: env.runId,
+    threadId: env.threadId,
     nonce: env.nonce,
     ciphertext: env.ciphertext,
     signature: env.signature
@@ -184,7 +191,8 @@ export function verifyEnvelope(
       requestedPrivacy: env.requestedPrivacy,
       expiresAt: env.expiresAt,
       modelId: env.modelId,
-      runId: env.runId
+      runId: env.runId,
+      threadId: env.threadId
     },
     secret
   ).signature;
@@ -234,6 +242,7 @@ export function openEnvelope(
       requestedPrivacy: env.requestedPrivacy,
       modelId: env.modelId,
       runId: env.runId,
+      threadId: env.threadId,
       nonce: env.nonce,
       ciphertext: env.ciphertext
     });
@@ -302,6 +311,7 @@ export function parseEnvelope(raw: unknown): CommandEnvelope | null {
   const content = Array.isArray(o["content"]) ? (o["content"] as ContentPart[]) : [];
   const modelIdRaw = o["modelId"] ?? o["model_id"];
   const runIdRaw = o["runId"] ?? o["run_id"];
+  const threadId = o["threadId"] ?? o["thread_id"];
   const modelId =
     typeof modelIdRaw === "string" && modelIdRaw ? modelIdRaw : undefined;
   const runId =
@@ -327,6 +337,7 @@ export function parseEnvelope(raw: unknown): CommandEnvelope | null {
     expiresAt,
     modelId,
     runId,
+    threadId: typeof threadId === "string" ? threadId : undefined,
     signature,
     nonce,
     ciphertext

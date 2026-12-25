@@ -1152,9 +1152,7 @@ class AgUiErrorBanner extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: ZoraAlert(
-        item.retryCount != null
-            ? '${item.error}（第 ${item.retryCount} 次自动重试）'
-            : item.error,
+        item.error,
         tone: ZoraTone.danger,
         title: item.recoverable ? '可恢复异常 (RUN_ERROR)' : '运行失败 · $timeLabel',
         tag: item.code,

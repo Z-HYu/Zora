@@ -1,7 +1,7 @@
 /// Agent Runtime 传输层（Flutter ↔ Bun WebSocket）。
 ///
 /// # 本文件包含
-/// - [AgentClient] 单例：连接、重连、`sendCommand`、领域快捷方法
+/// - [AgentClient] handles explicit connections and command dispatch.
 /// - 解析下行 JSON → [ZoraEvent]，广播到 [events]
 /// - re-export：[models]、[event_reducer]（方便一处 import）
 ///
@@ -82,7 +82,6 @@ class AgentClient implements AgentTransport {
       _socket != null && _socket!.readyState == WebSocket.open;
 
   bool _disposed = false;
-  Timer? _reconnectTimer;
   int _generation = 0;
   String _serverUrl = AgentEndpoint.defaultUrl();
   String _actorId = 'user_local';
@@ -92,18 +91,12 @@ class AgentClient implements AgentTransport {
   List<int>? _ecdhSeed;
   List<int>? _nodeEcdhPublicKey;
 
-  /// Tests disable this so a failed handshake does not leak a pending Timer.
-  @visibleForTesting
-  static bool autoReconnect = true;
-
   @override
   String get serverUrl => _serverUrl;
 
   @visibleForTesting
   void debugReset() {
     _generation++;
-    _reconnectTimer?.cancel();
-    _reconnectTimer = null;
     _socket?.close();
     _socket = null;
     _serverUrl = AgentEndpoint.defaultUrl();
@@ -159,7 +152,6 @@ class AgentClient implements AgentTransport {
       _serverUrl = AgentEndpoint.normalize(url);
     }
     _generation++;
-    _reconnectTimer?.cancel();
     final previous = _socket;
     _socket = null;
     _publishConnection(
@@ -167,13 +159,10 @@ class AgentClient implements AgentTransport {
       status: previous == null ? null : false,
     );
     previous?.close();
-    _connect(_generation);
+    unawaited(_connect(_generation));
   }
 
   Future<void> _connect(int generation) async {
-    if (generation != _generation) return;
-    if (isConnected) return;
-
     final url = _serverUrl;
     try {
       if (kDebugMode) {
@@ -203,14 +192,14 @@ class AgentClient implements AgentTransport {
           if (kDebugMode) {
             print('WebSocket Error: $err');
           }
-          _handleDisconnect(generation);
+          _handleDisconnect();
         },
         onDone: () {
           if (generation != _generation) return;
           if (kDebugMode) {
             print('WebSocket connection closed.');
           }
-          _handleDisconnect(generation);
+          _handleDisconnect();
         },
       );
       helloDevice();
@@ -219,19 +208,13 @@ class AgentClient implements AgentTransport {
       if (kDebugMode) {
         print('Failed to connect to agent: $e');
       }
-      _handleDisconnect(generation);
+      _handleDisconnect();
     }
   }
 
   void _handleMessage(dynamic data) {
     try {
       final decoded = jsonDecode(data as String) as Map<String, dynamic>;
-      if (decoded['type'] == 'error') {
-        if (kDebugMode) {
-          print('Agent error: ${decoded['payload']}');
-        }
-        return;
-      }
       final event = ZoraEvent.fromJson(decoded);
       _eventController.add(event);
     } catch (e) {
@@ -241,26 +224,11 @@ class AgentClient implements AgentTransport {
     }
   }
 
-  void _handleDisconnect([int? generation]) {
-    if (generation != null && generation != _generation) return;
+  void _handleDisconnect() {
+    // Ignore a trailing onDone after onError for the same socket.
+    _generation++;
     _socket = null;
-    _publishConnection(
-      autoReconnect
-          ? ConnectionPhase.reconnecting
-          : ConnectionPhase.disconnected,
-      status: false,
-    );
-
-    _reconnectTimer?.cancel();
-    if (!autoReconnect) return;
-    final gen = generation ?? _generation;
-    _reconnectTimer = Timer(const Duration(seconds: 3), () {
-      if (gen != _generation) return;
-      if (kDebugMode) {
-        print('Attempting to reconnect...');
-      }
-      _connect(gen);
-    });
+    _publishConnection(ConnectionPhase.disconnected, status: false);
   }
 
   /// Serializes and attempts to write a command envelope.
@@ -301,35 +269,47 @@ class AgentClient implements AgentTransport {
     return true;
   }
 
-  @override
-  void fetchRuns() {
+  void _request(
+    String type,
+    Map<String, dynamic> payload, {
+    String? commandId,
+  }) {
     sendCommand(
-      type: 'run.list',
-      actorId: 'user_local',
-      targetDeviceId: 'device_local',
-      payload: {},
+      commandId: commandId,
+      type: type,
+      actorId: _actorId,
+      targetDeviceId: _targetDeviceId,
+      payload: payload,
     );
   }
 
   @override
-  void deleteRun(String runId) {
-    sendCommand(
-      type: 'run.delete',
-      actorId: 'user_local',
-      targetDeviceId: 'device_local',
-      payload: {'run_id': runId},
-    );
-  }
+  void fetchThreads() => _request('thread.list', {});
 
   @override
-  void fetchPendingApprovals() {
-    sendCommand(
-      type: 'approval.list',
-      actorId: 'user_local',
-      targetDeviceId: 'device_local',
-      payload: {},
-    );
-  }
+  void createThread(String threadId, {String? title}) =>
+      _request('thread.create', {'thread_id': threadId, 'title': ?title});
+
+  @override
+  void renameThread(String threadId, String title) =>
+      _request('thread.rename', {'thread_id': threadId, 'title': title});
+
+  @override
+  void deleteThread(String threadId) =>
+      _request('thread.delete', {'thread_id': threadId});
+
+  @override
+  void fetchThreadMessages(String threadId, {String? beforeId}) => _request(
+    'thread.messages',
+    {'thread_id': threadId, 'before_id': ?beforeId},
+  );
+
+  @override
+  void fetchRuns(String threadId) =>
+      _request('run.list', {'thread_id': threadId});
+
+  @override
+  void fetchPendingApprovals() => _request('approval.list', {});
 
   @override
   void fetchModels() {
@@ -467,44 +447,32 @@ class AgentClient implements AgentTransport {
   }
 
   @override
-  void replayRun(String runId) {
-    sendCommand(
-      type: 'events.replay',
-      actorId: 'user_local',
-      targetDeviceId: 'device_local',
-      payload: {'run_id': runId, 'from_seq': 0},
-    );
+  void replayRun(
+    String runId, {
+    required String commandId,
+    required int fromSeq,
+    int? throughSeq,
+  }) {
+    _request('events.replay', {
+      'run_id': runId,
+      'replay_version': 2,
+      'from_seq': fromSeq,
+      'through_seq': ?throughSeq,
+    }, commandId: commandId);
   }
 
   @override
-  void pauseRun(String runId) {
-    sendCommand(
-      type: 'run.pause',
-      actorId: 'user_local',
-      targetDeviceId: 'device_local',
-      payload: {'run_id': runId},
-    );
-  }
+  void cancelRun(String runId) => _request('run.cancel', {'run_id': runId});
 
   @override
-  void resumeRun(String runId) {
-    sendCommand(
-      type: 'run.resume',
-      actorId: 'user_local',
-      targetDeviceId: 'device_local',
-      payload: {'run_id': runId},
-    );
-  }
+  void pauseRun(String runId) => _request('run.pause', {'run_id': runId});
 
   @override
-  void setRunModel(String runId, String modelId) {
-    sendCommand(
-      type: 'run.model.set',
-      actorId: 'user_local',
-      targetDeviceId: 'device_local',
-      payload: {'run_id': runId, 'model_id': modelId},
-    );
-  }
+  void resumeRun(String runId) => _request('run.resume', {'run_id': runId});
+
+  @override
+  void setRunModel(String runId, String modelId) =>
+      _request('run.model.set', {'run_id': runId, 'model_id': modelId});
 
   /// See [AgentTransport.createRun] for dispatch and completion semantics.
   ///
@@ -513,7 +481,8 @@ class AgentClient implements AgentTransport {
   @override
   Future<bool> createRun(
     String prompt, {
-    String? runId,
+    required String runId,
+    required String threadId,
     Map<String, dynamic>? skillSelection,
     List<Map<String, dynamic>>? input,
     String? modelId,
@@ -528,6 +497,7 @@ class AgentClient implements AgentTransport {
       return sendRemoteRun(
         prompt: prompt,
         runId: runId,
+        threadId: threadId,
         input: parts,
         modelId: modelId,
         privacyMode: privacyMode,
@@ -542,8 +512,9 @@ class AgentClient implements AgentTransport {
           'input': parts,
           'skill_selection': ?skillSelection,
           'privacy_mode': privacyMode,
-          if (runId != null) 'run_id': runId,
-          if (modelId != null) 'model_id': modelId,
+          'run_id': runId,
+          'thread_id': threadId,
+          'model_id': ?modelId,
         },
       ),
     );
@@ -551,7 +522,8 @@ class AgentClient implements AgentTransport {
 
   Future<bool> sendRemoteRun({
     required String prompt,
-    String? runId,
+    required String runId,
+    required String threadId,
     List<Map<String, dynamic>>? input,
     String? modelId,
     String privacyMode = 'allow_cloud',
@@ -585,6 +557,7 @@ class AgentClient implements AgentTransport {
         nodeEcdhPublicKey: nodeEcdh,
         modelId: modelId,
         runId: runId,
+        threadId: threadId,
       );
     }
     final env = CommandEnvelope.sign(
@@ -598,6 +571,7 @@ class AgentClient implements AgentTransport {
       secret: token,
       modelId: modelId,
       runId: runId,
+      threadId: threadId,
     );
     return sendCommand(
       type: 'device.command',
@@ -616,7 +590,8 @@ class AgentClient implements AgentTransport {
     required List<int> ecdhSeed,
     required List<int> nodeEcdhPublicKey,
     String? modelId,
-    String? runId,
+    required String runId,
+    required String threadId,
   }) async {
     try {
       final env = await CommandEnvelope.seal(
@@ -632,6 +607,7 @@ class AgentClient implements AgentTransport {
         peerEcdhPublicKey: nodeEcdhPublicKey,
         modelId: modelId,
         runId: runId,
+        threadId: threadId,
       );
       return sendCommand(
         type: 'device.command',
@@ -709,13 +685,18 @@ class AgentClient implements AgentTransport {
   }
 
   @override
-  void resolveApproval(String approvalId, String decision) {
-    sendCommand(
-      type: 'approval.resolve',
-      actorId: _actorId,
-      targetDeviceId: _targetDeviceId,
-      payload: {'approval_id': approvalId, 'decision': decision},
-    );
+  void resolveApproval(
+    String approvalId,
+    String decision, {
+    required String runId,
+    required String toolCallId,
+  }) {
+    _request('approval.resolve', {
+      'run_id': runId,
+      'tool_call_id': toolCallId,
+      'approval_id': approvalId,
+      'decision': decision,
+    });
   }
 
   @override
@@ -757,8 +738,6 @@ class AgentClient implements AgentTransport {
     if (_disposed) return;
     _disposed = true;
     ++_generation;
-    _reconnectTimer?.cancel();
-    _reconnectTimer = null;
     final socket = _socket;
     _socket = null;
     socket?.close();

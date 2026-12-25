@@ -26,10 +26,10 @@ void main() {
     expect(fake.connectCalls, 1);
     a.close();
     b.close();
-    fake.transition(ConnectionPhase.reconnecting);
+    fake.transition(ConnectionPhase.disconnected);
     expect(
       container.read(connectionProvider).phase,
-      ConnectionPhase.reconnecting,
+      ConnectionPhase.disconnected,
     );
     fake.deferHandshake = true;
     fake.connect(url: 'ws://second:9000');
@@ -47,6 +47,35 @@ void main() {
     container.dispose();
     expect(fake.snapshotCancels, 1);
     expect(fake.disposeCalls, 0);
+  });
+
+  test('reconnect reuses the current endpoint only while disconnected', () {
+    final fake = FakeAgentTransport()..connect(url: 'ws://first:8080');
+    addTearDown(fake.dispose);
+    final container = ProviderContainer.test(
+      overrides: [agentTransportProvider.overrideWithValue(fake)],
+    );
+    final notifier = container.read(connectionProvider.notifier);
+    notifier.reconnect();
+    expect(fake.connectCalls, 1);
+
+    fake.transition(ConnectionPhase.disconnected);
+    fake.deferHandshake = true;
+    notifier.reconnect();
+    notifier.reconnect();
+    expect(fake.connectCalls, 2);
+    expect(container.read(connectionProvider), (
+      url: 'ws://first:8080',
+      phase: ConnectionPhase.connecting,
+    ));
+
+    fake.connect(url: 'ws://second:9000');
+    fake.transition(ConnectionPhase.disconnected);
+    notifier.reconnect();
+    expect(fake.connectCalls, 4);
+    expect(fake.serverUrl, 'ws://second:9000');
+    expect(fake.commands, isEmpty);
+    expect(fake.snapshotListens, 1);
   });
 
   test('containers never share endpoints or connection phases', () {

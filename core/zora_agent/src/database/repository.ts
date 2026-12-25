@@ -1,6 +1,10 @@
-import db from "./db";
-import { eq, and, gte, asc, desc } from "drizzle-orm";
+import type { AgentMessage, RunStatus } from "../agent/state";
+import type { SkillSelection } from "../skills/matcher";
+import db, { sqlite } from "./db";
+import { eq, and, gte, asc, desc, getTableColumns, inArray, sql } from "drizzle-orm";
 import {
+  activeRunCondition,
+  threads,
   runs,
   messages,
   eventLog,
@@ -9,7 +13,7 @@ import {
   approvals,
   skills,
   skillActivations,
-  runSummaries
+  threadSummaries
 } from "./schema";
 import {
   EventScopeSchema,
@@ -26,59 +30,107 @@ function normalizePrivacyMode(value?: string | null): PrivacyMode {
   return "local_only";
 }
 
-export const runRepository = {
-  createRun(
-    id: string,
-    deviceId: string,
-    title: string,
-    input: any,
-    modelId?: string,
-    privacyMode?: PrivacyMode
-  ) {
+type ThreadRow = typeof threads.$inferSelect & {
+  activeRunId: string | null;
+  latestRunId: string | null;
+  latestRunSeq: number | null;
+  status: string | null;
+  modelId: string | null;
+};
+
+const threadQuery = `
+  SELECT t.id, t.title, t.created_at AS createdAt, t.updated_at AS updatedAt,
+         (SELECT id FROM runs WHERE thread_id = t.id AND ${activeRunCondition}) AS activeRunId,
+         r.id AS latestRunId, r.run_seq AS latestRunSeq, r.status, r.model_id AS modelId
+  FROM threads t
+  LEFT JOIN runs r ON r.id = (
+    SELECT id FROM runs WHERE thread_id = t.id ORDER BY run_seq DESC LIMIT 1
+  )
+`;
+
+function getThread(id: string) {
+  return sqlite.query<ThreadRow, [string]>(threadQuery + " WHERE t.id = ?").get(id);
+}
+
+/** Conversation identity, title and activity. Deletion cascades to every turn. */
+export const threadRepository = {
+  createThread(id: string, title: string) {
     const now = Date.now();
-    const conflictSet: {
-      status: string;
-      title: string;
-      inputJson: string;
-      modelId: string | null;
-      privacyMode?: string;
-      updatedAt: number;
-    } = {
-      status: "running",
-      title,
-      inputJson: JSON.stringify(input),
-      modelId: modelId ?? null,
-      updatedAt: now
-    };
-    if (privacyMode !== undefined) {
-      conflictSet.privacyMode = privacyMode;
-    }
-    db.insert(runs).values({
-      id,
-      deviceId,
-      status: "running",
-      title,
-      inputJson: JSON.stringify(input),
-      modelId: modelId ?? null,
-      privacyMode: privacyMode ?? "local_only",
-      createdAt: now,
-      updatedAt: now
-    })
-    .onConflictDoUpdate({
-      target: runs.id,
-      set: conflictSet
-    })
-    .run();
+    db.insert(threads).values({ id, title, createdAt: now, updatedAt: now }).run();
+    return getThread(id)!;
   },
 
-  updateRunStatus(id: string, status: string) {
-    db.update(runs)
-      .set({
-        status,
-        updatedAt: Date.now()
-      })
-      .where(eq(runs.id, id))
-      .run();
+  getThread,
+
+  getThreads() {
+    return sqlite.query<ThreadRow, []>(threadQuery + " ORDER BY t.updated_at DESC, t.rowid DESC").all();
+  },
+
+  renameThread(id: string, title: string) {
+    db.update(threads).set({ title, updatedAt: Date.now() }).where(eq(threads.id, id)).run();
+    return getThread(id);
+  },
+
+  deleteThread(id: string): boolean {
+    return !!db.delete(threads).where(eq(threads.id, id)).returning({ id: threads.id }).get();
+  }
+};
+
+function decodeRun({ inputJson, ...row }: typeof runs.$inferSelect) {
+  return {
+    ...row,
+    input: JSON.parse(inputJson),
+    privacyMode: normalizePrivacyMode(row.privacyMode)
+  };
+}
+
+function threadForRun(runId: string) {
+  return sql<string>`(SELECT thread_id FROM runs WHERE id = ${runId})`;
+}
+
+/** One insert per turn. SQLite rejects reused IDs and concurrent turns in a thread. */
+export const runRepository = {
+  /** Allocates and returns the one-based thread position in the insert itself. */
+  createRun(
+    id: string,
+    threadId: string,
+    deviceId: string,
+    input: unknown,
+    modelId?: string,
+    privacyMode: PrivacyMode = "local_only"
+  ): number {
+    const now = Date.now();
+    return sqlite.transaction(() => {
+      const { runSeq } = db.insert(runs).values({
+        id,
+        threadId,
+        runSeq: sql`(SELECT COALESCE(MAX(run_seq), 0) + 1 FROM runs WHERE thread_id = ${threadId})`,
+        deviceId,
+        status: "pending",
+        inputJson: JSON.stringify(input),
+        modelId: modelId ?? null,
+        privacyMode,
+        startedAt: now,
+        updatedAt: now
+      }).returning({ runSeq: runs.runSeq }).get();
+      db.update(threads).set({ updatedAt: now }).where(eq(threads.id, threadId)).run();
+      return runSeq;
+    }).immediate();
+  },
+
+  /** Startup cancellation can preserve thread ordering by passing touchThread: false. */
+  updateRunStatus(id: string, status: RunStatus, options: { touchThread?: boolean } = {}) {
+    const now = Date.now();
+    const done = status === "completed" || status === "failed" || status === "cancelled";
+    sqlite.transaction(() => {
+      db.update(runs)
+        .set({ status, completedAt: done ? now : null, updatedAt: now })
+        .where(eq(runs.id, id))
+        .run();
+      if (options.touchThread !== false) {
+        db.update(threads).set({ updatedAt: now }).where(eq(threads.id, threadForRun(id))).run();
+      }
+    })();
   },
 
   updateRunModel(id: string, modelId?: string) {
@@ -88,168 +140,173 @@ export const runRepository = {
       .run();
   },
 
-  getRuns() {
-    const rows = db.select().from(runs).orderBy(desc(runs.createdAt)).all();
-    return rows.map(r => ({
-      id: r.id,
-      deviceId: r.deviceId,
-      status: r.status,
-      title: r.title,
-      input: JSON.parse(r.inputJson),
-      modelId: r.modelId,
-      privacyMode: normalizePrivacyMode(r.privacyMode),
-      createdAt: r.createdAt,
-      updatedAt: r.updatedAt
-    }));
+  getRuns(threadId: string) {
+    return db.select().from(runs).where(eq(runs.threadId, threadId))
+      .orderBy(desc(runs.runSeq)).all().map(decodeRun);
   },
 
-  /** Delete run and related rows (messages, events, tools, approvals, skill activations, summaries). */
-  deleteRun(id: string): boolean {
-    const existing = db.select({ id: runs.id }).from(runs).where(eq(runs.id, id)).all();
-    if (existing.length === 0) return false;
-    db.delete(messages).where(eq(messages.runId, id)).run();
-    db.delete(eventLog).where(eq(eventLog.runId, id)).run();
-    db.delete(toolCalls).where(eq(toolCalls.runId, id)).run();
-    db.delete(approvals).where(eq(approvals.runId, id)).run();
-    db.delete(skillActivations).where(eq(skillActivations.runId, id)).run();
-    db.delete(runSummaries).where(eq(runSummaries.runId, id)).run();
-    db.delete(runs).where(eq(runs.id, id)).run();
-    return true;
+  getActiveRuns() {
+    return db.select().from(runs).where(sql.raw(activeRunCondition)).all().map(decodeRun);
   },
 
   getRun(id: string) {
-    const r = db.select().from(runs).where(eq(runs.id, id)).all()[0];
-    if (!r) return null;
-    return {
-      id: r.id,
-      deviceId: r.deviceId,
-      status: r.status,
-      title: r.title,
-      input: JSON.parse(r.inputJson),
-      modelId: r.modelId,
-      privacyMode: normalizePrivacyMode(r.privacyMode),
-      createdAt: r.createdAt,
-      updatedAt: r.updatedAt
-    };
+    const row = db.select().from(runs).where(eq(runs.id, id)).get();
+    return row ? decodeRun(row) : null;
+  },
+
+  deleteRun(id: string): boolean {
+    return !!db.delete(runs).where(eq(runs.id, id)).returning({ id: runs.id }).get();
   }
 };
 
+type StoredMessage = AgentMessage & {
+  threadId: string;
+  runId: string;
+  remote?: boolean;
+  skillSelection?: SkillSelection;
+  privacyMode?: PrivacyMode;
+};
+
+function decodeMessage(row: typeof messages.$inferSelect): StoredMessage {
+  const content = JSON.parse(row.contentJson);
+  return {
+    id: row.id,
+    threadId: row.threadId,
+    runId: row.runId,
+    role: row.role as AgentMessage["role"],
+    content: content.text,
+    attachments: content.attachments,
+    directImage: content.direct_image,
+    toolCallId: content.tool_call_id,
+    toolName: content.tool_name,
+    toolStatus: content.tool_status,
+    remote: content.remote,
+    skillSelection: content.skill_selection,
+    privacyMode: content.privacy_mode,
+    createdAt: row.createdAt
+  };
+}
+
+const messageRowId = sql<number>`${messages}.rowid`;
+
+function threadMessages() {
+  return db.select({ ...getTableColumns(messages), runSeq: runs.runSeq })
+    .from(messages).innerJoin(runs, eq(messages.runId, runs.id));
+}
+
+/** Order committed messages by turn, then by append order within that turn. */
 export const messageRepository = {
-  addMessage(id: string, runId: string, role: string, content: any) {
+  addMessage(
+    id: string,
+    runId: string,
+    role: AgentMessage["role"],
+    content: { text: string; [key: string]: unknown }
+  ) {
     db.insert(messages).values({
       id,
       runId,
+      threadId: threadForRun(runId),
       role,
       contentJson: JSON.stringify(content),
       createdAt: Date.now()
-    })
-    .onConflictDoUpdate({
-      target: messages.id,
-      set: {
-        contentJson: JSON.stringify(content),
-        createdAt: Date.now()
-      }
-    })
-    .run();
+    }).run();
+  },
+
+  getMessagesForThread(threadId: string) {
+    return threadMessages().where(eq(runs.threadId, threadId))
+      .orderBy(asc(runs.runSeq), asc(messageRowId)).all().map(decodeMessage);
   },
 
   getMessagesForRun(runId: string) {
-    const rows = db
-      .select()
-      .from(messages)
-      .where(eq(messages.runId, runId))
-      .orderBy(asc(messages.createdAt))
-      .all();
-    return rows.map((r) => {
-      let parsed: any;
-      try {
-        parsed = JSON.parse(r.contentJson);
-      } catch {
-        parsed = { text: r.contentJson };
-      }
-      const text =
-        typeof parsed === "string"
-          ? parsed
-          : typeof parsed?.text === "string"
-            ? parsed.text
-            : JSON.stringify(parsed ?? "");
-      const toolStatus =
-        parsed?.tool_status === "completed" ||
-        parsed?.tool_status === "failed" ||
-        parsed?.tool_status === "denied"
-          ? (parsed.tool_status as "completed" | "failed" | "denied")
-          : undefined;
-      const attachments = Array.isArray(parsed?.attachments)
-        ? (parsed.attachments as import("../agent/state").MessageAttachment[])
-        : undefined;
-      return {
-        id: r.id,
-        role: (r.role === "assistant" || r.role === "tool" || r.role === "system"
-          ? r.role
-          : "user") as "system" | "user" | "assistant" | "tool",
-        content: text,
-        ...(attachments && attachments.length > 0 ? { attachments } : {}),
-        ...(parsed?.direct_image === true ? { directImage: true } : {}),
-        toolCallId: typeof parsed?.tool_call_id === "string" ? parsed.tool_call_id : undefined,
-        toolName: typeof parsed?.tool_name === "string" ? parsed.tool_name : undefined,
-        toolStatus,
-        createdAt: r.createdAt
-      };
-    });
+    return db.select().from(messages).where(eq(messages.runId, runId))
+      .orderBy(asc(sql`rowid`)).all().map(decodeMessage);
+  },
+
+  /** Returns the newest page before an exclusive, thread-local message ID in chronological order. */
+  pageForThread(threadId: string, limit: number, beforeId?: string) {
+    const cursor = beforeId === undefined ? undefined : db.select({ runSeq: runs.runSeq, rowId: messageRowId })
+      .from(messages).innerJoin(runs, eq(messages.runId, runs.id))
+      .where(and(eq(messages.threadId, threadId), eq(messages.id, beforeId))).get();
+    if (beforeId !== undefined && !cursor) throw new Error("INVALID_MESSAGE_CURSOR");
+    const rows = threadMessages()
+      .where(and(eq(runs.threadId, threadId),
+        cursor && sql`(${runs.runSeq}, ${messageRowId}) < (${cursor.runSeq}, ${cursor.rowId})`))
+      .orderBy(desc(runs.runSeq), desc(messageRowId)).limit(limit + 1).all();
+    const hasMore = rows.length > limit;
+    if (hasMore) rows.pop();
+    rows.reverse();
+    return { messages: rows, hasMore, nextBeforeId: hasMore ? rows[0]!.id : null };
   }
 };
 
-export const runSummaryRepository = {
+/** The compaction boundary applies to the thread across successive turns. */
+export const threadSummaryRepository = {
   saveSummary(input: {
     id: string;
-    runId: string;
+    threadId: string;
     summary: unknown;
     compactedUpToMessageId?: string;
     messageCount: number;
     beforeTokens: number;
     afterTokens: number;
   }) {
-    db.insert(runSummaries)
-      .values({
-        id: input.id,
-        runId: input.runId,
-        summaryJson: JSON.stringify(input.summary),
-        compactedUpToMessageId: input.compactedUpToMessageId ?? null,
-        messageCount: input.messageCount,
-        beforeTokens: input.beforeTokens,
-        afterTokens: input.afterTokens,
-        createdAt: Date.now()
-      })
-      .run();
+    db.insert(threadSummaries).values({
+      ...input,
+      summary: JSON.stringify(input.summary),
+      createdAt: Date.now()
+    }).run();
   },
 
-  getLatestSummary(runId: string) {
-    const row = db
-      .select()
-      .from(runSummaries)
-      .where(eq(runSummaries.runId, runId))
-      .orderBy(desc(runSummaries.createdAt))
-      .limit(1)
-      .all()[0];
+  getLatestSummary(threadId: string) {
+    const row = db.select().from(threadSummaries)
+      .where(eq(threadSummaries.threadId, threadId))
+      .orderBy(desc(threadSummaries.createdAt), desc(sql`rowid`))
+      .limit(1).get();
     if (!row) return null;
     return {
-      id: row.id,
-      runId: row.runId,
-      summary: JSON.parse(row.summaryJson),
-      compactedUpToMessageId: row.compactedUpToMessageId ?? undefined,
-      messageCount: row.messageCount,
-      beforeTokens: row.beforeTokens,
-      afterTokens: row.afterTokens,
-      createdAt: row.createdAt
+      ...row,
+      summary: JSON.parse(row.summary),
+      compactedUpToMessageId: row.compactedUpToMessageId ?? undefined
     };
   }
 };
 
 export const eventRepository = {
+  /** Returns the persisted root identities for resuming a paused execution. */
+  getRunStart(runId: string) {
+    return sqlite.query<{ event_id: string; trace_id: string | null }, [string]>(
+      "SELECT id AS event_id, trace_id FROM event_log WHERE run_id = ? AND seq = 1 AND type = 'run.started'"
+    ).get(runId);
+  },
+
+  /** Read the run owner and next event position in the caller's write transaction. */
+  getNextPosition(runId: string) {
+    const row = sqlite.query<{ threadId: string; runSeq: number; seq: number }, [string]>(`
+      SELECT thread_id AS threadId, run_seq AS runSeq,
+             (SELECT COALESCE(MAX(seq), 0) + 1 FROM event_log WHERE run_id = runs.id) AS seq
+      FROM runs WHERE id = ?
+    `).get(runId);
+    if (!row) throw new Error("RUN_NOT_FOUND");
+    return row;
+  },
+
+  /**
+   * Inserts a persisted run event into `event_log`.
+   *
+   * Rejects blank `run_id` values or non-positive/non-integer `seq` values so
+   * management frames (`seq = 0`) never enter persisted run history.
+   */
   addEvent(event: ZoraEvent) {
+    if (typeof event.run_id !== "string" || event.run_id.trim().length === 0) {
+      throw new Error("Persisted event requires a non-empty run_id");
+    }
+    if (!Number.isSafeInteger(event.seq) || event.seq < 1) {
+      throw new Error(`Persisted event requires integer seq >= 1 (received ${event.seq})`);
+    }
     db.insert(eventLog).values({
       id: event.event_id,
-      runId: event.run_id || "",
+      runId: event.run_id,
+      threadId: event.thread_id ?? threadForRun(event.run_id),
       seq: event.seq,
       type: event.type,
       source: event.source,
@@ -261,9 +318,11 @@ export const eventRepository = {
     }).run();
   },
 
-  getEventsForRun(runId: string, fromSeq: number = 0): ZoraEvent[] {
-    const rows = db.select()
+  /** Reads persisted events for [runId] with `seq >= fromSeq`, ordered ascending. */
+  getEventsForRun(runId: string, fromSeq: number = 1): ZoraEvent[] {
+    const rows = db.select({ ...getTableColumns(eventLog), runSeq: runs.runSeq })
       .from(eventLog)
+      .innerJoin(runs, eq(eventLog.runId, runs.id))
       .where(
         and(
           eq(eventLog.runId, runId),
@@ -277,7 +336,9 @@ export const eventRepository = {
       schema_version: "zora.event.v1" as const,
       event_id: r.id,
       type: ZoraEventTypeSchema.parse(r.type),
-      run_id: r.runId || undefined,
+      run_id: r.runId,
+      run_seq: r.runSeq,
+      thread_id: r.threadId,
       seq: r.seq,
       created_at: r.createdAt,
       source: EventSourceSchema.parse(r.source),
@@ -291,7 +352,7 @@ export const eventRepository = {
 
 export const auditRepository = {
   addAuditEvent(runId: string | undefined, actorId: string | undefined, eventType: string, payload: any) {
-    const id = `aud_${Math.random().toString(36).substring(2, 15)}`;
+    const id = crypto.randomUUID();
     db.insert(auditEvents).values({
       id,
       runId: runId || null,
@@ -327,10 +388,15 @@ export const auditRepository = {
 };
 
 export const toolCallRepository = {
-  addToolCall(id: string, runId: string, toolName: string, input: any, risk: string, skillId?: string, skillActivationId?: string) {
+  /** A tool invocation belongs to a persisted message in the same run. */
+  addToolCall(
+    id: string, runId: string, messageId: string, toolName: string, input: unknown,
+    risk: string, skillId?: string, skillActivationId?: string
+  ) {
     db.insert(toolCalls).values({
       id,
       runId,
+      messageId,
       toolName,
       inputJson: JSON.stringify(input),
       risk,
@@ -339,6 +405,12 @@ export const toolCallRepository = {
       skillActivationId,
       createdAt: Date.now()
     }).run();
+  },
+  /** Terminates unfinished tool invocations without overwriting completed output. */
+  cancelOpenForRun(runId: string) {
+    db.update(toolCalls).set({ status: "cancelled", completedAt: Date.now() })
+      .where(and(eq(toolCalls.runId, runId), inArray(toolCalls.status, ["requested", "running"])))
+      .run();
   },
   markToolCallRunning(id: string) {
     db.update(toolCalls)
@@ -382,6 +454,7 @@ export const toolCallRepository = {
     return {
       id: row.id,
       runId: row.runId,
+      messageId: row.messageId,
       toolName: row.toolName,
       input: parsedInput,
       riskHint:
@@ -419,6 +492,7 @@ export const toolCallRepository = {
       toolCall: {
         id: row.toolCall.id,
         runId: row.toolCall.runId,
+        messageId: row.toolCall.messageId,
         toolName: row.toolCall.toolName,
         input: parsedInput,
         riskHint:
@@ -453,9 +527,11 @@ export const approvalRepository = {
     }).where(eq(approvals.id, id)).run();
   },
   getPendingApprovals() {
-    const rows = db.select().from(approvals).where(eq(approvals.status, "pending")).all();
-    return rows.map(r => ({
+    const rows = db.select({ approval: approvals, threadId: runs.threadId }).from(approvals)
+      .innerJoin(runs, eq(approvals.runId, runs.id)).where(eq(approvals.status, "pending")).all();
+    return rows.map(({ approval: r, threadId }) => ({
       id: r.id,
+      threadId,
       runId: r.runId,
       toolCallId: r.toolCallId,
       summary: r.summary,
@@ -529,6 +605,13 @@ export const skillRepository = {
       status: "activated",
       createdAt: Date.now()
     }).run();
+  },
+
+  /** Finds a persisted activation whose in-memory skill pin may have been lost. */
+  getActiveForRun(runId: string) {
+    return db.select({ id: skillActivations.id }).from(skillActivations)
+      .where(and(eq(skillActivations.runId, runId), eq(skillActivations.status, "activated")))
+      .get() ?? null;
   },
 
   completeSkillActivation(id: string, status: "completed" | "failed" | "cancelled") {

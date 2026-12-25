@@ -7,7 +7,6 @@ import { EventBus } from "../src/agent/events";
 import { runStore } from "../src/agent/store";
 import { contextBuilder } from "../src/agent/context";
 import { isDirectImageRequest } from "../src/agent/directImage";
-import { runRepository } from "../src/database/repository";
 import { ContentPartSchema, type ContentPart, type ZoraEvent } from "../src/events/protocol";
 import { modelRouter } from "../src/models/router";
 import { DashScopeImageProvider, OpenAIImageProvider } from "../src/models/image";
@@ -19,7 +18,7 @@ const google = {
   apiKey: "test", provider: "gemini", purpose: "image_generation" as const
 };
 const original = globalThis.fetch;
-const runs = new Set<string>();
+const threads = new Set<string>();
 const files = [png, other].map((base64, index) => {
   const path = join(process.env["ZORA_WORKSPACE"]!, "reference-" + index + ".png");
   writeFileSync(path, Buffer.from(base64, "base64"));
@@ -52,16 +51,13 @@ afterEach(() => {
   env.chat.mockRestore();
   env.endpoint.mockRestore();
   globalThis.fetch = original;
-  for (const id of runs) {
-    runStore.delete(id);
-    runRepository.deleteRun(id);
-  }
-  runs.clear();
+  for (const id of threads) env.runner.deleteThread(id);
+  threads.clear();
 });
 
 async function send(input: ContentPart[], options: Partial<Parameters<AgentRunner["createRun"]>[0]> = {}) {
   const state = env.runner.createRun({input, privacyMode: "allow_cloud", ...options});
-  runs.add(state.id);
+  threads.add(state.threadId);
   await env.runner.startRun(state.id);
   expect(state.counters.modelCalls).toBe(0);
   expect(env.chat).not.toHaveBeenCalled();
@@ -89,7 +85,7 @@ test("direct mode sends one unmodified prompt and ordered reference bytes, witho
   expect(env.events.at(-1)?.type).toBe("run.completed");
   env.chat.mockRestore();
   runStore.delete(state.id);
-  const next = env.runner.createRun({runId:state.id,input:[{type:"text",text:"你好"}]});
+  const next = env.runner.createRun({threadId:state.threadId,input:[{type:"text",text:"你好"}]});
   const messages = JSON.stringify(contextBuilder.build(next).messages);
   expect(messages).not.toContain("keep this exact prompt");
   expect(messages).not.toContain(other);
@@ -100,7 +96,7 @@ test("natural language routes locally, uses only this turn's attachments and pre
   const initial = await send([{type:"text",text:"参考这两张图生成一张海报"}, ...attachments]);
   expect(initial.status).toBe("completed");
   const prompt = "生成一张竖版山水图片";
-  const next = await send([{type:"text",text:prompt}], {runId:initial.id});
+  const next = await send([{type:"text",text:prompt}], {threadId:initial.threadId});
   expect(next.status).toBe("completed");
   expect(env.requests).toHaveLength(2);
   expect(env.requests[1]?.body.contents[0].parts).toEqual([{text:prompt}]);
@@ -162,7 +158,7 @@ test("pausing before image dispatch resumes once with the same attachments", asy
   const events = new EventBus();
   const runner = new AgentRunner({events});
   const state = runner.createRun({input:[{type:"text",text:"重绘这张图"}, ...attachments],privacyMode:"allow_cloud"});
-  runs.add(state.id);
+  threads.add(state.threadId);
   events.subscribe(e => {
     if (e.type === "tool.requested") runner.pauseRun(state.id);
   });

@@ -15,11 +15,10 @@ export interface EventTransition {
   /** Synchronous SQLite mutations committed together with the event and audit. */
   persist: () => void;
   /** Mirror the committed state before notifying listeners or yielding. */
-  apply: () => void;
+  apply?: () => void;
 }
 
 export class EventBus {
-  private seqByRun = new Map<string, number>();
   private listeners = new Set<EventListener>();
 
   constructor(private defaultSource: EventSource = "agent") {}
@@ -29,16 +28,10 @@ export class EventBus {
     return () => this.listeners.delete(listener);
   }
 
-  seedSeq(runId: string, nextSeq: number): void {
-    this.seqByRun.set(runId, nextSeq);
-  }
-
-  getNextSeq(runId: string): number {
-    const current = this.seqByRun.get(runId) ?? 1;
-    this.seqByRun.set(runId, current + 1);
-    return current;
-  }
-
+  /**
+   * Allocate the next persisted sequence and commit the event, transition and
+   * audit together before notifying subscribers. Ephemeral events use seq 0.
+   */
   async publish(
     type: ZoraEventType,
     payload: unknown,
@@ -53,15 +46,6 @@ export class EventBus {
       transition?: EventTransition;
     }
   ): Promise<ZoraEvent> {
-    const seq = this.getNextSeq(options.runId);
-    const event = createZoraEvent(type, seq, payload, {
-      runId: options.runId,
-      threadId: options.threadId,
-      source: options.source ?? this.defaultSource,
-      traceId: options.traceId,
-      parentEventId: options.parentEventId
-    });
-
     const shouldAudit =
       options.audit === true ||
       type.startsWith("skill.") ||
@@ -69,28 +53,29 @@ export class EventBus {
       type.startsWith("approval.") ||
       type.startsWith("policy.") ||
       type.startsWith("security.");
-    const persist = () => {
-      if (options.persist !== false) eventRepository.addEvent(event);
+    const { runId, transition } = options;
+    const persist = options.persist !== false;
+    const publishEvent = () => {
+      const { threadId, runSeq, seq } = eventRepository.getNextPosition(runId);
+      const event = createZoraEvent(type, persist ? seq : 0, payload, {
+        runId,
+        threadId: options.threadId ?? threadId,
+        runSeq,
+        source: options.source ?? this.defaultSource,
+        traceId: options.traceId,
+        parentEventId: options.parentEventId
+      });
+      transition?.persist();
+      if (persist) eventRepository.addEvent(event);
       if (shouldAudit) {
-        auditRepository.addAuditEvent(options.runId, "user_local", type, redactValue(payload));
+        auditRepository.addAuditEvent(runId, "user_local", type, redactValue(payload));
       }
+      return event;
     };
-    const transition = options.transition;
-    if (transition) {
-      try {
-        sqlite.transaction(() => {
-          transition.persist();
-          persist();
-        })();
-      } catch (error) {
-        // No event was committed or delivered. A retry must not create a sequence gap.
-        this.seedSeq(options.runId, seq);
-        throw error;
-      }
-      transition.apply();
-    } else {
-      persist();
-    }
+    const event = persist || transition || shouldAudit
+      ? sqlite.transaction(publishEvent).immediate()
+      : publishEvent();
+    transition?.apply?.();
 
     for (const listener of this.listeners) {
       try {

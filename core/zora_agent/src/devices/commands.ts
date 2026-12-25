@@ -1,4 +1,12 @@
-import type { ContentPart, PrivacyMode, ZoraCommand } from "../events/protocol";
+import {
+  ContentPartSchema,
+  DomainIdSchema,
+  PrivacyModeSchema,
+  RUNTIME_CAPABILITIES,
+  type ContentPart,
+  type PrivacyMode,
+  type ZoraCommand
+} from "../events/protocol";
 import { isLocalAdmin } from "./access";
 import { openEnvelope, parseEnvelope } from "./envelope";
 import { loadOrCreateIdentity } from "./identity";
@@ -13,8 +21,7 @@ import {
   closeSockets,
   forgetClientSockets,
   identifySocket,
-  listDevices,
-  socketIdentity
+  listDevices
 } from "./presence";
 import { recallCommand, rememberCommand } from "./replay";
 
@@ -23,7 +30,8 @@ export interface DeviceCommandDeps {
     actorId: string;
     input: ContentPart[];
     privacyMode: PrivacyMode;
-    runId?: string;
+    runId: string;
+    threadId: string;
     modelId?: string;
     ws: unknown;
   }) => void;
@@ -32,16 +40,10 @@ export interface DeviceCommandDeps {
   broadcast?: (event: Record<string, unknown>) => void;
 }
 
-function parseCommandMeta(raw: unknown): { actorId: string; commandId: string } | null {
-  const env = parseEnvelope(raw);
-  if (!env) return null;
-  return { actorId: env.actorId, commandId: env.commandId };
-}
-
 function event(type: string, payload: unknown) {
   return {
     schema_version: "zora.event.v1",
-    event_id: `evt_dev_${Date.now()}`,
+    event_id: crypto.randomUUID(),
     type,
     seq: 0,
     created_at: Date.now(),
@@ -115,7 +117,8 @@ export function handleDeviceCommand(
             url: result.url,
             node_public_key: node.publicKey,
             node_ecdh_public_key: node.ecdhPublicKey,
-            envelope_version: envelopeVersion
+            envelope_version: envelopeVersion,
+            capabilities: RUNTIME_CAPABILITIES
           })
         );
         deps.broadcast?.(event("device.list_response", listDevices()));
@@ -143,7 +146,8 @@ export function handleDeviceCommand(
             ok: true,
             client_id: client.clientId,
             device_id: node.deviceId,
-            name: node.name
+            name: node.name,
+            capabilities: RUNTIME_CAPABILITIES
           })
         );
         deps.broadcast?.(event("device.list_response", listDevices()));
@@ -168,69 +172,63 @@ export function handleDeviceCommand(
       }
       case "device.command": {
         const raw = payload.envelope ?? payload;
-        const preview = parseCommandMeta(raw);
-        const client = preview
-          ? findClientById(preview.actorId)
-          : null;
-        const sock = socketIdentity(ws);
-        const token =
-          client?.token ??
-          (sock?.kind === "paired"
-            ? findClientById(sock.clientId ?? "")?.token
-            : null);
-        if (!client || !token || !preview) {
-          deps.send(
-            ws,
-            event("device.command_rejected", {
-              error: preview ? "not_paired" : "invalid_envelope"
-            })
-          );
+        const preview = parseEnvelope(raw);
+        const reject = (error: string) => {
+          deps.send(ws, event("device.command_rejected", {
+            command_id: preview?.commandId ?? cmd.command_id,
+            command_type: type,
+            run_id: preview?.runId,
+            thread_id: preview?.threadId,
+            error
+          }));
           return true;
-        }
+        };
+        if (!preview) return reject("invalid_envelope");
+        const client = findClientById(preview.actorId);
+        if (!client?.token) return reject("not_paired");
         const node = loadOrCreateIdentity();
         const opened = openEnvelope(raw, {
-          token,
+          token: client.token,
           expectedDeviceId: node.deviceId,
           publicKey: client.publicKey,
           ecdhPrivateKey: node.ecdhPrivateKey,
           peerEcdhPublicKey: client.ecdhPublicKey
         });
         const prior = recallCommand(preview.actorId, preview.commandId);
-        if (opened.ok && prior) {
+        if (prior && (opened.ok || opened.error === "envelope_expired")) {
           deps.send(ws, prior);
           return true;
         }
-        if (!opened.ok) {
-          if (opened.error === "envelope_expired" && prior) {
-            deps.send(ws, prior);
-            return true;
-          }
-          deps.send(
-            ws,
-            event("device.command_rejected", { error: opened.error })
-          );
-          return true;
-        }
+        if (!opened.ok) return reject(opened.error);
         const env = opened.envelope;
-        if (env.intent !== "run.create") {
-          deps.send(
-            ws,
-            event("device.command_rejected", { error: "unsupported_intent" })
-          );
-          return true;
+        if (env.intent !== "run.create") return reject("unsupported_intent");
+        const runId = DomainIdSchema.safeParse(env.runId);
+        const threadId = DomainIdSchema.safeParse(env.threadId);
+        if (!runId.success) return reject("invalid_run_id");
+        if (!threadId.success) return reject("invalid_thread_id");
+        const input = ContentPartSchema.array().min(1).safeParse(env.content);
+        if (!input.success || !PrivacyModeSchema.safeParse(env.requestedPrivacy).success) {
+          return reject("invalid_input");
         }
-        deps.createRemoteRun({
-          actorId: env.actorId,
-          input: env.content,
-          privacyMode: env.requestedPrivacy,
-          runId: env.runId,
-          modelId: env.modelId,
-          ws
-        });
+        try {
+          deps.createRemoteRun({
+            actorId: env.actorId,
+            input: input.data,
+            privacyMode: env.requestedPrivacy,
+            runId: runId.data,
+            threadId: threadId.data,
+            modelId: env.modelId,
+            ws
+          });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "";
+          return reject(message === "THREAD_BUSY" || message === "RUN_ALREADY_EXISTS" ? message : "run_create_failed");
+        }
         const accepted = event("device.command_accepted", {
           command_id: env.commandId,
           intent: env.intent,
           run_id: env.runId,
+          thread_id: env.threadId,
           model_id: env.modelId
         });
         rememberCommand(env.actorId, env.commandId, env.expiresAt, accepted);

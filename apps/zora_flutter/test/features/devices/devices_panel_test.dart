@@ -12,13 +12,11 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
-    AgentClient.autoReconnect = false;
     AgentClient().debugReset();
   });
 
   tearDown(() {
     AgentClient().debugReset();
-    AgentClient.autoReconnect = true;
   });
 
   Future<DevicesViewModel> pumpPanel(

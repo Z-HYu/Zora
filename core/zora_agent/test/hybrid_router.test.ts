@@ -4,7 +4,7 @@ import { EventBus } from "../src/agent/events";
 import { parseManagementProposal } from "../src/agent/hybridRouter";
 import type { CreateRunInput } from "../src/agent/store";
 import { sqlite } from "../src/database/db";
-import { runRepository } from "../src/database/repository";
+import { runRepository, threadRepository } from "../src/database/repository";
 import { assertTestDatabase } from "../src/database/testHome";
 import type { ZoraEvent } from "../src/events/protocol";
 import { modelRouter } from "../src/models/router";
@@ -19,7 +19,7 @@ function proposal(action = "delete", range = "两个月之前") {
 const replies: ModelStreamEvent[] = [];
 const requests: ModelRequest[] = [];
 const events: ZoraEvent[] = [];
-const ids = new Set<string>();
+const threadIds = new Set<string>();
 let runner: AgentRunner;
 const backend: ModelBackend = {
   id: "scripted",
@@ -46,8 +46,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   restore();
-  for (const id of ids) runner.deleteRun(id);
-  ids.clear();
+  for (const id of threadIds) runner.deleteThread(id);
+  threadIds.clear();
   requests.length = replies.length = events.length = 0;
   skillRegistry.toggleSkill(SELF_MANAGEMENT, true);
 });
@@ -57,15 +57,17 @@ async function send(message: string, options: Partial<CreateRunInput> = {}) {
     privacyMode: "allow_cloud",
     ...options,
   });
-  ids.add(state.id);
+  threadIds.add(state.threadId);
   await runner.startRun(state.id);
   return state;
 }
 function seed() {
   const id = crypto.randomUUID();
-  runRepository.createRun(id, "d", "PRIVATE_TITLE", []);
-  ids.add(id);
-  sqlite.run("UPDATE runs SET status='completed',created_at=1,updated_at=1 WHERE id=?", [id]);
+  const threadId = threadRepository.createThread(crypto.randomUUID(), "PRIVATE_TITLE").id;
+  threadIds.add(threadId);
+  runRepository.createRun(id, threadId, "d", []);
+  runRepository.updateRunStatus(id, "completed");
+  sqlite.run("UPDATE threads SET created_at=1,updated_at=1 WHERE id=?", [threadId]);
   return id;
 }
 
@@ -86,7 +88,8 @@ test("semantic delete sends only current text, caches its plan through local rev
   const prior = await send("查看 Zora 状态");
   events.length = 0;
   replies.push({ text: proposal(), done: true });
-  const state = await send(text, { runId: prior.id, budgets: { maxModelCalls: 1 } });
+  const state = await send(text, { threadId: prior.threadId, budgets: { maxModelCalls: 1 } });
+  expect(state.id).not.toBe(prior.id);
   expect(state.status).toBe("waiting_for_approval");
   expect(state.pendingToolCall?.toolName).toBe(DELETE);
   expect(runRepository.getRun(old)).not.toBeNull();

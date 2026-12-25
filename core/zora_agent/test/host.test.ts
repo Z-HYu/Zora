@@ -12,7 +12,6 @@ import {
   getWorkspaceRoot,
   getZoraHome,
   getZoraUserId,
-  migrateLegacyZoraData,
   planShellCommand,
   resolveWorkspacePath,
   setWorkspaceRoot
@@ -232,96 +231,5 @@ describe("unified single-root paths", () => {
     expect(path.dirname(sanitizedPaths.userHome)).toBe(paths.usersRoot);
     expect(sanitizedPaths.userId).not.toContain("/");
     expect(sanitizedPaths.userId).not.toContain("\\");
-  });
-
-  test("migrateLegacyZoraData copies app-level state/logs and relocates user data into users/default", () => {
-    const legacyRoot = makeTmp("zora-legacy-");
-    const legacyPaths = {
-      data: path.join(legacyRoot, "data"),
-      log: path.join(legacyRoot, "log"),
-      cache: path.join(legacyRoot, "cache")
-    };
-    const targetHome = makeTmp("zora-target-");
-    const targetPaths = getAppPaths("Zora", targetHome);
-
-    fs.mkdirSync(path.join(legacyPaths.data, "skills", "demo"), { recursive: true });
-    fs.mkdirSync(path.join(legacyPaths.cache, "captures"), { recursive: true });
-    fs.mkdirSync(legacyPaths.log, { recursive: true });
-
-    fs.writeFileSync(path.join(legacyPaths.data, "zora.db"), "legacy-db");
-    fs.writeFileSync(path.join(legacyPaths.data, "device-identity.json"), "{\"deviceId\":\"old\"}");
-    fs.writeFileSync(path.join(legacyPaths.data, "agent.lock"), "{\"pid\":999}");
-    fs.writeFileSync(path.join(legacyPaths.data, "skills", "demo", "SKILL.md"), "# demo");
-    fs.writeFileSync(path.join(legacyPaths.cache, "captures", "cap1.png"), "png");
-    fs.writeFileSync(path.join(legacyPaths.log, "agent-2026-12-16.log"), "line1\n");
-
-    // Pre-existing target file must never be overwritten
-    fs.mkdirSync(targetPaths.state, { recursive: true });
-    fs.writeFileSync(path.join(targetPaths.state, "security-policy.json"), "{\"denylist\":[\"keep\"]}");
-    fs.writeFileSync(path.join(legacyPaths.data, "security-policy.json"), "{\"denylist\":[\"old\"]}");
-
-    const first = migrateLegacyZoraData(targetPaths, legacyPaths);
-    expect(first.migrated.length).toBeGreaterThanOrEqual(5);
-
-    expect(fs.readFileSync(path.join(targetPaths.data, "zora.db"), "utf8")).toBe("legacy-db");
-    expect(fs.readFileSync(path.join(targetPaths.state, "device-identity.json"), "utf8")).toBe(
-      "{\"deviceId\":\"old\"}"
-    );
-    expect(fs.existsSync(path.join(targetPaths.state, "agent.lock"))).toBe(false);
-    expect(fs.readFileSync(path.join(targetPaths.state, "security-policy.json"), "utf8")).toBe(
-      "{\"denylist\":[\"keep\"]}"
-    );
-    expect(fs.readFileSync(path.join(targetPaths.skills, "demo", "SKILL.md"), "utf8")).toBe(
-      "# demo"
-    );
-    expect(fs.readFileSync(path.join(targetPaths.captures, "cap1.png"), "utf8")).toBe("png");
-    expect(fs.readFileSync(path.join(targetPaths.log, "agent-2026-12-16.log"), "utf8")).toBe(
-      "line1\n"
-    );
-
-    // Second run is a no-op
-    const second = migrateLegacyZoraData(targetPaths, legacyPaths);
-    expect(second.migrated).toEqual([]);
-  });
-
-  test("migrateLegacyZoraData relocates flat ~/.zora user dirs and skips user data for non-default users", () => {
-    const flatHome = makeTmp("zora-flat-");
-    fs.mkdirSync(path.join(flatHome, "data"), { recursive: true });
-    fs.mkdirSync(path.join(flatHome, "skills", "custom"), { recursive: true });
-    fs.mkdirSync(path.join(flatHome, "artifacts", "run_1"), { recursive: true });
-    fs.mkdirSync(path.join(flatHome, "captures"), { recursive: true });
-
-    fs.writeFileSync(path.join(flatHome, "data", "zora.db"), "flat-db");
-    fs.writeFileSync(path.join(flatHome, "skills", "custom", "SKILL.md"), "# custom");
-    fs.writeFileSync(path.join(flatHome, "artifacts", "run_1", "tc_1.txt"), "out");
-
-    const emptyLegacy = {
-      data: path.join(makeTmp("zora-nolegacy-"), "data"),
-      log: path.join(makeTmp("zora-nolegacy-log-"), "log"),
-      cache: path.join(makeTmp("zora-nolegacy-cache-"), "cache")
-    };
-
-    // Non-default user must NOT inherit default user's flat dirs
-    const bobPaths = getAppPaths("Zora", flatHome, "bob");
-    const bobRes = migrateLegacyZoraData(bobPaths, emptyLegacy);
-    expect(bobRes.migrated).toEqual([]);
-    expect(fs.existsSync(path.join(bobPaths.data, "zora.db"))).toBe(false);
-    expect(fs.existsSync(path.join(flatHome, "data", "zora.db"))).toBe(true);
-
-    // Default user relocates flat dirs and cleans up empty top-level user folders
-    const defaultPaths = getAppPaths("Zora", flatHome, "default");
-    const defRes = migrateLegacyZoraData(defaultPaths, emptyLegacy);
-    expect(defRes.migrated.length).toBeGreaterThanOrEqual(3);
-    expect(fs.readFileSync(path.join(defaultPaths.data, "zora.db"), "utf8")).toBe("flat-db");
-    expect(fs.readFileSync(path.join(defaultPaths.skills, "custom", "SKILL.md"), "utf8")).toBe(
-      "# custom"
-    );
-    expect(fs.readFileSync(path.join(defaultPaths.artifacts, "run_1", "tc_1.txt"), "utf8")).toBe(
-      "out"
-    );
-    expect(fs.existsSync(path.join(flatHome, "data"))).toBe(false);
-    expect(fs.existsSync(path.join(flatHome, "skills"))).toBe(false);
-    expect(fs.existsSync(path.join(flatHome, "artifacts"))).toBe(false);
-    expect(fs.existsSync(path.join(flatHome, "captures"))).toBe(false);
   });
 });

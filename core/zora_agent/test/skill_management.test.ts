@@ -200,9 +200,9 @@ test("pure text instructions are lower priority, do not leak to next turn, rejec
     done: true,
     toolCall: { name: "shell.run", arguments: { command: "echo blocked" } },
   }], async (runner, requests, seen) => {
-    const create = (text: string, runId?: string, off = false) =>
+    const create = (text: string, threadId?: string, off = false) =>
       runner.createRun({
-        runId,
+        threadId,
         modelId: "mock-backend",
         input: [{ type: "text", text }],
         skillSelection: off ? { mode: "off" } : { mode: "explicit", id: pack.id },
@@ -223,11 +223,13 @@ test("pure text instructions are lower priority, do not leak to next turn, rejec
     expect(seen.findIndex((e) => e.type === "run.started")).toBeLessThan(
       seen.findIndex((e) => e.type === "skill.activated"),
     );
-    await runner.startRun(create("整理文件", state.id, true).id);
+    await runner.startRun(create("整理文件", state.threadId, true).id);
     expect(JSON.stringify(requests[1]?.messages)).not.toContain("QA_PRIVATE_RULE");
-    await runner.startRun(create("run echo blocked", state.id).id);
-    expect(state.status).toBe("failed");
-    expect(state.counters.toolCalls).toBe(0);
+    const blocked = create("run echo blocked", state.threadId);
+    await runner.startRun(blocked.id);
+    expect(blocked.status).toBe("failed");
+    expect(blocked.counters.toolCalls).toBe(0);
+    expect(state.status).toBe("completed");
     const record = sqlite.query(
       "SELECT digest,trace_id,version,selection FROM skill_activations WHERE run_id=?",
     ).get(state.id);

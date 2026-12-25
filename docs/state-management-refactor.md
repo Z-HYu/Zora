@@ -6,7 +6,7 @@
 - **建议落盘路径**：`docs/state-management-refactor.md`
 - **范围**：Flutter 客户端应用级状态（Runs / Timeline / Models / Settings / Devices / Skills / Theme / Workspace）及 Bun Runtime 事件同步契约。
 - **来源**：用户提供的《Zora 当前状态管理方案分析》（基于 761a514），v1.0 已在云端更新到 c4e68f1，v2.0 在同一固定源码基线重新核对迁移路径。两提交之间的改动为 Skill 格式标准化，未改变本 RFC 所分析的状态管理路径。
-- **验证口径**：R0 已落地根容器、DI、注解生成、lint 和旧 ViewModel 单写者桥接。R1.1 已迁移主题，R1.2 已统一连接状态展示。Runtime 契约仍待实施。R2–R6 仍为方案设计，性能指标尚未实测。
+- **验证口径**：R0 已落地根容器、DI、注解生成、lint 和旧 ViewModel 单写者桥接。R1.1 已迁移主题，R1.2 已统一连接状态展示，R1.3 已落地 Runtime 持久化序号约束、能力协商与 Replay V2 契约。R2–R6 仍为方案设计，性能指标尚未实测。
 
 ## 1. 结论与决策
 
@@ -117,7 +117,7 @@ flowchart TD
 1. 在 `main.dart` 保留 Flutter binding、SharedPreferences、sidecar URL 恢复、配对身份恢复顺序。建议使用应用拥有的单一 ProviderContainer + UncontrolledProviderScope，或等价的 ProviderScope + app bootstrap；二者只选一种。容器通过 overrides 注入 prefs、transport factory、clock / frame scheduler 等。生产过渡期可将现有 AgentClient() 单例只从 DI provider 暴露；最终改为显式实例/接口注入，禁止 Repository/Widget 内重新获取单例。
 2. 推荐由 bootstrap 持有容器及长期订阅：先初始化依赖和 RunProjectionNotifier，再显式 start coordinator、绑定 connection/event handler，恢复配对后发起 connect（订阅先于可能的首次事件）；统一关闭时取消订阅、定时器、socket，再释放容器；预防热重载/多次 start 重复监听。现有单例 dispose 会关闭 stream controller，桥接期不得由多个 Provider 各自 dispose。
 3. Riverpod 3 的 [迁移说明](https://riverpod.dev/docs/3.0_migration) 涉及未显示消费者可能被暂停、Provider 自动重试、ref 生命周期和相等性。应用主连接和 Coordinator 使用显式应用级 service subscription，不依赖页面可见性、`StreamProvider.autoDispose` 或 `ref.watch` 是否被暂停；应用容器持有必要长期订阅。页面销毁只释放该页面读取层和临时任务；后台仍接收运行结果和待审批，回前台后校准。作用域切换显式 bump generation，清空旧身份投影，不能重建另一个仍活跃的连接。
-4. 迁移期建议根容器关闭通用 provider 自动重试（`retry: (_, __) => null`），只对幂等读/同步请求实现有界重试。副作用操作绝不能置于 build 或通用 retry；命令状态由 §5 tracker 管理。`ref.onDispose` 只做资源清理；异步完成前检查 `ref.mounted`、scope 与 operation generation，服务回调不得向已释放 Notifier 发布。
+4. 根容器关闭通用 provider 自动重试（`retry: (_, __) => null`）。读取或同步失败后，由用户点击重试。副作用操作绝不能置于 build 或通用 retry；命令状态由 §5 tracker 管理。`ref.onDispose` 只做资源清理；异步完成前检查 `ref.mounted`、scope 与 operation generation，服务回调不得向已释放 Notifier 发布。
 5. [Family 与 autoDispose](https://riverpod.dev/docs/concepts2/family) 负责派生订阅隔离；[自动释放](https://riverpod.dev/docs/concepts2/auto_dispose) 不是业务缓存策略，更不保证依赖重算时保留状态。RunKey 必须包含授权数据集 scope + runId，值相等稳定。active/waiting/current 的业务缓存由 coordinator pin，非活跃投影进入 LRU；family dispose 不丢 cursor 或 pending。重新计算 Provider 不能重新创建 socket 或重发命令。
 
 ### 3.4 数据流与 Riverpod 接口契约
@@ -165,16 +165,16 @@ Frame batching：Coordinator 对每条真实事件立即验证/归约、推进�
 
 ### 4.1 核心不变量
 
-1. 在同一个已授权 Runtime/数据集内，事件键为 (run_id, seq)，seq 从 1 开始，持久化流单调且连续；event_id 唯一。多轮复用 run_id，seq 不因新一轮而重置。
+1. 在同一个已授权 Runtime/数据集内，事件键为 (run_id, seq)，seq 从 1 开始，持久化流单调且连续；event_id 唯一。多轮共享 thread_id，每轮使用新的 run_id，首个事件序号为 1。
 2. seq=0 的 management response、客户端乐观状态，以及不持久化的控制消息，不能污染游标。现有插件临时任务流使用自身 task_id/seq，不纳入聊天 Replay。
 3. 对真实事件只归约连续前缀。重复的 eventId 或相同 seq/相同 eventId 忽略；同 seq 不同 ID 或同 ID 不同 seq 视为协议异常，记录诊断并重新同步，禁止悄悄覆盖。
 4. 只有明确的 Replay 完成边界且前缀连续，才认为历史已加载；不能用列表非空、timeout 或看到 run.completed 代替。
 5. 断线、切换 endpoint/配对设备/身份、删除会话后到达的旧数据，必须基于 scope + generation + commandId 失效。重连同源可补拉；切换数据源须清空或隔离缓存。
-6. EventBus 针对持久化事件只在事务成功后推进序号并发布。当前 getNextSeq 在 persist 之前递增，transition 失败恢复 seq，但普通 persist 失败没有等价回收；应通过同一串行提交路径修正。审计成功不等于事件成功。不把可选 persist=false 和真实持久化事件共享相同连续序列。上线 unique(run_id, seq) 前检测历史重复/缺口、备份并提供迁移失败退出策略。
+6. EventBus 在 SQLite 写事务内分配持久化事件序号，提交后通知订阅者。`persist: false` 的临时事件不占用持久化序号。
 
-### 4.2 Replay V2 逻辑契约（草案）
+### 4.2 Replay V2 逻辑契约
 
-保持旧 events.replay 兼容，新增显式能力协商及新响应，不要求所有端一次上线。服务端新版本首先兼容旧请求；新客户端仅在服务端声明支持时切换 V2，旧协议保守标记未确认、允许刷新，不宣称严格同步。
+Runtime 和 Flutter 只使用 Replay V2。历史消息按 `thread_id` 翻页，断线后按每个 Run 的连续序号补拉。
 
 建议请求（现有 command envelope 沿用）：
 
@@ -183,7 +183,7 @@ Frame batching：Coordinator 对每条真实事件立即验证/归约、推进�
   "type": "events.replay",
   "command_id": "cmd_replay_01",
   "payload": {
-    "run_id": "run_001",
+    "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
     "from_seq": 102,
     "limit": 500,
     "through_seq": null,
@@ -201,7 +201,7 @@ Frame batching：Coordinator 对每条真实事件立即验证/归约、推进�
   "seq": 0,
   "payload": {
     "command_id": "cmd_replay_01",
-    "run_id": "run_001",
+    "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
     "from_seq": 102,
     "high_watermark": 150,
     "last_returned_seq": 150,
@@ -251,10 +251,10 @@ onReplayResponse(response):
   if hasMore: request next page using fixed watermark
   else if cursor >= watermark and no unresolved gap through watermark:
       historyLoaded = true; drain live; Ready
-  else: request missing range with bounded backoff; Error if irrecoverable
+  else: preserve the cursor and wait for an explicit retry
 ```
 
-重连时无论是否收到后续 live 都应补拉选中、运行中、等待审批的 run；历史非活跃 run 按需补拉。每 run 同一时间至多一条 replay 链，指数退避、超时、缓冲上限均配置化；超过上限触发有界重新同步，不无限堆积。旧版本无法确认缺失尾部时，显式 stale/legacy 状态而不是伪造 Ready。
+用户点击「重新连接」并成功建连后，已知活跃 Run 从最后连续接收的 `seq + 1` 开始回放。每个 Run 同时只发起一次回放，按回执继续分页。重连保留历史消息和分页游标，不重新请求 `thread.messages`。历史加载或回放失败后，用户点击「重试同步」才会再次请求。
 
 ### 4.4 示例：重连时补齐且不重复
 
@@ -309,7 +309,7 @@ idle -> submitting -> awaitingAck -> accepted -> confirmedByEvent
 
 为 create/retry/pause/resume/delete/model change 等操作生成稳定 operationId / commandId，上传与本地 pending 关联。Runtime 返回 ack 或 error，真实 user message / run event 带可关联的 commandId 或 client_turn_id；远程已签名 envelope 内保留同一标识，不绕开签名。
 
-目前 sendCommand 返回 bool，并且远程发送会生成内部 commandId。既有的 false 意味本地未送达；true 不意味着 Runtime 已接收。将 run 命令的返回值改成明确 transport outcome；`AgentClient._handleMessage` 将结构化 error 路由至 command tracker（不进入 Timeline reducer）。类型未支持、断开、超时、拒绝分别处理；不能自动重试可能已执行的命令。只有确认 Runtime 支持幂等（相同 actor/scope + client_turn_id 返回原结果，不重复副作用）后，才能让策略自动重发。用户主动发起新一轮是新操作。
+目前 sendCommand 返回 bool，并且远程发送会生成内部 commandId。既有的 false 意味本地未送达；true 不意味着 Runtime 已接收。将 run 命令的返回值改成明确 transport outcome；`AgentClient._handleMessage` 将结构化 error 路由至 command tracker（不进入 Timeline reducer）。类型未支持、断开、超时、拒绝分别处理；不能自动重试可能已执行的命令。用户点击消息的「重试」后才创建新一轮执行。
 
 乐观消息作为独立 overlay，而不是伪 seq=0 Runtime 事件插入真历史；匹配确认后原子替换本地占位并保留稳定 UI key。历史 user replay 不能清除独立 pending；操作失败仅更新该操作，晚到/重复 ack 不能影响后续 turn。删除可先保留 tombstone/pendingDelete，确认后释放，明确拒绝则恢复；超时先校准。
 
@@ -335,9 +335,9 @@ idle -> submitting -> awaitingAck -> accepted -> confirmedByEvent
 | 消费者 | 订阅项 | 不应受影响 |
 |---|---|---|
 | TopHeader | approvalCount | 普通消息 delta |
-| RunListSidebar | 有序 RunSummary 列表或变更行 | 其他 Timeline 内容 |
+| ThreadListSidebar | 有序 Thread 列表或变更行 | 其他 Timeline 内容 |
 | RunDetailPane | selected run 的标题/status | 其他 run 的 delta |
-| RunTimeline(runId) | 该 run 的 timeline revision / item selector | 模型列表与其他会话 |
+| RunTimeline(threadId) | 该会话的 timeline revision / item selector | 模型列表与其他会话 |
 | Composer | model catalog + 当前 run 操作状态 | 历史 replay 的普通文本 |
 | RightSidebar | 当前 run 的 relevant event / panel state | 历史回放造成重复媒体跳转 |
 
@@ -478,29 +478,37 @@ class RunTimelineHost extends ConsumerWidget {
 | 阶段 | 主要改动 | 退出条件 |
 |---|---|---|
 | R0 基准/依赖 | 事件 fixture、性能基线、SDK/lockfile 解析；引入 Riverpod 根容器和 DI；保持现有行为 | 测试通过（现有失败单独记录）；root scope、composition/overrides 可测；没有新增 socket |
-| R1 低风险 Riverpod 试点 & Runtime 契约 | ThemeSettings、连接读状态先迁移；同时独立 Runtime PR 实施 V2 Replay、持久化序号、回执兼容 | 主题持久化语义一致；服务端测试、旧客户端兼容 |
+| R1 低风险 Riverpod 试点 & Runtime 契约 | ThemeSettings、连接读状态先迁移；统一 Thread、Run、持久化序号与 V2 回执 | 主题持久化语义一致；客户端与 Runtime 契约测试通过 |
 | R2 Run core | 抽离 Coordinator/纯 reducer、scope、cursor、缓冲与历史状态；建立 RunProjectionNotifier，现有页面只读桥接 | 每条 Run 事件仅归约一次；重连、首次加载、空历史和 tail recovery 成立 |
 | R3 Single source + UI | 命令 tracker/pending、RunList/Header/Detail/Composer/Approvals/Compact Chrome 逐块 Consumer 化；workspace selection | 状态一致；拒绝、超时、旧回执不串；不再由 Shell 创建/dispose RunViewModel |
 | R4 性能与生命周期 | accumulator、增量 timeline、family/select、frame batching、cache pin/LRU | 对照测试、滚动和 profile 门槛；后台仍收事件，离屏不影响审批 |
 | R5 其余领域迁移 | ModelCatalog/Settings/Device/Security/Skills/RightSidebar 等 Notifiers；Repository 统一注入、清除直接单例访问 | Settings/Composer 共用目录；配对隔离；功能保持；无旧 feature ViewModel 写者 |
 | R6 收尾/发布 | 删除旧 ChangeNotifier/ValueNotifier bridge、兼容 UI 入口；文档、lint、最终回归、平台测试 | 所有应用/feature 共享状态使用 Riverpod；只有局部原生控制器例外；旧生产订阅路径为 0 |
 
-依赖：R0 → R1（Theme/connection 与 Runtime 契约为分开的 PR）→ R2 → R3 → R4；R5 可分小 PR 提前完成低耦合领域；模型/Skill 目录共用须先保证两端不重复订阅。每阶段可独立回滚，禁止 big bang。兼容层不运行第二条 reducer：R2 切换权威前由旧 ViewModel 单写，新层仅作只读桥；切换后停止旧订阅，旧组件由新快照适配。若需要切回旧版本，重新构建目标 scope 并 Replay，而不是混合两套 state。旧 Runtime 兼容路径单独标记 legacy/stale，数据库升级保留备份，不能自动删库。
+依赖：R0 → R1（Theme/connection 与 Runtime 契约为分开的 PR）→ R2 → R3 → R4；R5 可分小 PR 提前完成低耦合领域；模型/Skill 目录共用须先保证两端不重复订阅。每阶段可独立回滚，禁止 big bang。兼容层不运行第二条 reducer：R2 切换权威前由旧 ViewModel 单写，新层仅作只读桥；切换后停止旧订阅，旧组件由新快照适配。若需要切回旧版本，重新构建目标 scope 并 Replay，而不是混合两套 state。
 
 **首批可实施 PR：R0**（依赖锁定 + ProviderScope/DI + fake transport test + 事件 fixture）；第二批以主题为迁移试点（不改变业务协议），并独立增加 Replay V2 的最小纵向切片。先保证框架落地和 P0 正确性，再按运行链路迁移；禁止一个 PR 改所有 ViewModel。
 
 
 ### R0 验证记录（2026-12-24）
 
-- 根容器通过独立 transport、Repository、LegacyRunBinding 单写者接入；在 connect 前预启动 Runs 订阅，退出时先释放容器再关闭 transport。原 EventReducer、业务行为和 Runtime 协议未改变。英文接口契约、Provider 生命周期及项目 Skill 位于 `.agents/skills/zora-code-style/SKILL.md`。
+- 根容器通过独立 transport、Repository、RunBinding 单写者接入；在 connect 前预启动 Runs 订阅，退出时先释放容器再关闭 transport。原 EventReducer、业务行为和 Runtime 协议未改变。英文接口契约、Provider 生命周期及项目 Skill 位于 `.agents/skills/zora-code-style/SKILL.md`。
 - Flutter 3.50.4 / Dart 3.14.4：依赖解析和 Riverpod 代码生成通过，锁定 flutter_riverpod 3.5.0、riverpod_annotation 4.0.8、riverpod_generator 4.0.10、build_runner 2.17.2；启用 riverpod_lint 3.2.0。
 - 云端 Linux 全量 Flutter 单元与 Widget 测试：182 通过、1 平台相关用例跳过、0 失败。新增首事件、容器隔离、启动失败清理、根生命周期及命令参数转发测试。尚未验证 macOS/Windows/移动端 Native 集成和 profile 性能。
 
 ### R1.2 连接状态
 
-桌面顶栏、紧凑顶栏和设置页共享 [connectionProvider](../apps/zora_flutter/lib/app/connection_provider.dart)。它从应用注入的传输层读取当前地址与连接阶段，首次读取时订阅状态变化，随容器释放。它不创建 WebSocket，也不订阅业务事件。切换地址时立即显示连接中，握手成功后显示已连接，失败时根据是否安排自动重试显示重连中或未连接。已连接仅表示 WebSocket 已打开，不代表配对授权或历史同步已完成。
+桌面顶栏、紧凑顶栏和设置页共享 [connectionProvider](../apps/zora_flutter/lib/app/connection_provider.dart)。它从应用注入的传输层读取当前地址与连接阶段，首次读取时订阅状态变化，随容器释放。它不创建 WebSocket，也不订阅业务事件。启动或应用新地址时尝试连接一次。握手失败或连接断开后显示「未连接」，等待用户点击「重新连接」。新对话在连接成功后可发送首条消息。已有会话须等历史页面加载和事件回放完成，且没有活跃 Run，才能发送或重试消息。
 
 设置页保留未提交的地址草稿。应用地址后，保存成功只会触发连接尝试。重连后的模型列表由现有 RunViewModel 请求一次，安全页打开时额外刷新安全状态。旧布尔流继续服务 Runs、Skills 和插件，事件归约和 Runtime 协议保持不变。
+
+### R1.3 Thread、单轮执行与 Replay V2
+
+Flutter 用 `selectedThreadId` 选择会话并拉取历史。每次发送创建独立 Run，`activeRunId` 仅对应当前活跃执行。停止和恢复按 Run 寻址，审批还需匹配工具调用。消息按 `message_id` 汇合，事件按 `event_id` 去重。
+
+- [会话表](../core/zora_agent/src/database/db.ts) 使用外键级联删除。`uq_event_log_run_seq(run_id, seq)` 在每个 Run 内约束序号唯一。
+- `EventBus.publish` 在 SQLite 写事务中按 `MAX(seq) + 1` 分配序号，原子提交 `transition.persist()`、`event_log` 与 `audit_events`，提交后通知订阅者。`persist: false` 和 `run.create` 失败回执使用 `seq = 0`。
+- 新增能力协商（`system.capabilities` 建连推送与查询、`/health`、`device.paired`、`device.hello_ok`）与 Replay V2 分页回放（[replay.ts](../core/zora_agent/src/events/replay.ts)）：固定 `through_seq` 高水位快照、前缀连续性校验、`events.replay_response` 显式回执与 `INVALID_INPUT` / `UNSUPPORTED_REPLAY_VERSION` / `FORBIDDEN` / `RUN_NOT_FOUND` / `CURSOR_AHEAD` / `HISTORY_GAP` / `INTERNAL_ERROR` 错误码。
 
 ## 10. 测试与验收
 
@@ -538,7 +546,7 @@ class RunTimelineHost extends ConsumerWidget {
 - 新增 `apps/zora_flutter/test/features/runs/run_event_coordinator_test.dart`、`pending_run_operations_test.dart`、`timeline_accumulator_test.dart`、`timeline_cache_test.dart`。
 - 复用现有 `test/features/runs/event_reducer_test.dart`、`run_view_model_test.dart`、`timeline_builder_test.dart`、`turn_retry_test.dart`、`run_timeline_scroll_test.dart`，以及 `test/agent_client/agent_client_connect_test.dart`、`test/features/settings/settings_view_model_test.dart`。
 - 现有某些 run 测试用 seq=0 伪造事件；切换到严格同步前更新 fixture 为真实 seq>=1；管理响应和本地操作仍保持独立控制流。
-- Runtime 新增 replay 契约、持久化失败、权限隔离、分页/空历史、跨版本兼容测试；使用测试 SQLite，不触碰用户数据。
+- Runtime 新增 replay 契约、持久化失败、权限隔离、分页/空历史、拒绝旧协议测试；使用测试 SQLite，不触碰用户数据。
 - 增加基于 fake WebSocket/fake repository 的端到端断线测试（收 1/2 → 断 → 3/4 → 重连 → 5），再做双端集成运行。有输入/输出/事件 ID/状态断言，不能只看绿色单测或日志。
 
 建议运行命令（仓库已有 Makefile targets）：
@@ -569,7 +577,7 @@ flutter test test/features/runs test/agent_client test/features/settings
 
 ## 11. 风险和 Riverpod 迁移约束
 
-- **协议升级风险**：早期 event log 可能已有缺口或不完整索引。先检查与迁移，再启严格连续性；无法重建的旧历史必须提示，不偷偷填造。Replay 返回的结果必须与 live 属于同一授权 scope。
+- **部署版本**　Flutter 和 Runtime 需要同步更新。开发版会重建旧会话表，Replay 返回的数据必须与实时事件属于同一授权范围。
 - **缓存并发**：LRU 不能释放 active/waiting 或被选中的 run；重连/切换设备统一取消旧请求。回放不要引发 live-only UI side effects。
 - **命令幂等**：超时不等于未执行；涉及工具副作用的重复执行风险高。先做 correlation + unknown + reconcile，再考虑自动重发。
 - **性能假阳性**：只减少 rebuild 不代表减少历史复制；虚拟列表不代表增量投影；指标必须分层。不要为优化改掉可见信息。

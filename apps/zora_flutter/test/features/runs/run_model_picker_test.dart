@@ -1,7 +1,8 @@
-import 'package:zora_flutter/agent_client/agent_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:zora_flutter/agent_client/models.dart';
 import 'package:zora_flutter/features/runs/run_repository.dart';
 import 'package:zora_flutter/features/runs/run_view_model.dart';
 import 'package:zora_flutter/features/runs/widgets/run_composer.dart';
@@ -9,19 +10,23 @@ import 'package:zora_flutter/features/runs/widgets/run_detail_pane.dart';
 import 'package:zora_flutter/theme.dart';
 import 'package:zora_flutter/ui/components/fields.dart';
 
+import '../../support/fake_agent_transport.dart';
+
 class _Repository extends RunRepository {
-  _Repository() : super(client: AgentClient());
+  _Repository(FakeAgentTransport transport) : super(client: transport);
 
   String? sentModel;
   String? sentRun;
+  String? cancelledRun;
 
   @override
-  void replayRun(String runId) {}
+  void cancelRun(String runId) => cancelledRun = runId;
 
   @override
   Future<bool> createRun(
     String prompt, {
-    String? runId,
+    required String runId,
+    required String threadId,
     List<Map<String, dynamic>>? input,
     String? modelId,
     Map<String, dynamic>? skillSelection,
@@ -41,9 +46,9 @@ class _ModelPickerViewModel extends RunViewModel {
   bool get supportsSkillSelection => true;
 
   @override
-  List<dynamic> get runs => [
-    {'id': 'run', 'title': '测试', 'modelId': pinned},
-    ...super.runs,
+  List<Map<String, dynamic>> get threads => [
+    {'id': 'thread', 'active_run_id': 'run', 'title': '测试', 'model_id': pinned},
+    ...super.threads,
   ];
 
   @override
@@ -67,6 +72,10 @@ class _ModelPickerViewModel extends RunViewModel {
 }
 
 void main() {
+  late FakeAgentTransport transport;
+  setUp(() => transport = FakeAgentTransport()..connect());
+  tearDown(() => transport.dispose());
+
   Widget app(RunViewModel vm, {double width = 780}) => ShadApp(
     theme: ZoraTheme.lightTheme,
     home: Scaffold(
@@ -85,17 +94,53 @@ void main() {
 
   final picker = find.byType(ZoraSelect<String>);
 
+  testWidgets('send and Enter wait for history without losing the draft', (
+    tester,
+  ) async {
+    final vm = RunViewModel(repository: RunRepository(client: transport))
+      ..start()
+      ..selectThread('t');
+    addTearDown(vm.dispose);
+    await tester.pumpWidget(app(vm));
+    await tester.enterText(find.byType(TextField), '草稿');
+    expect(
+      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      isNull,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(find.text('草稿'), findsOneWidget);
+    expect(transport.lastCreate, isNull);
+    transport.emit(
+      ZoraEvent(
+        eventId: 'history',
+        type: 'thread.messages_response',
+        seq: 0,
+        createdAt: 1,
+        source: 'system',
+        scope: 'local',
+        payload: {'thread_id': 't', 'messages': []},
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(transport.lastCreate, isNull);
+    await tester.tap(find.text('发送'));
+    await tester.pumpAndSettle();
+    expect(transport.lastCreate?['prompt'], '草稿');
+    expect(transport.lastCreate?['threadId'], 't');
+  });
+
   testWidgets(
     'compact picker is left of Send and switches an existing run by endpoint ID',
     (tester) async {
-      final vm = _ModelPickerViewModel(repository: _Repository())
-        ..selectRun('run');
+      final vm = _ModelPickerViewModel(repository: _Repository(transport))
+        ..selectThread('thread');
       addTearDown(vm.dispose);
       await tester.pumpWidget(
         ShadApp(
           theme: ZoraTheme.lightTheme,
           home: Scaffold(
-            body: RunDetailPane(viewModel: vm, runId: 'run'),
+            body: RunDetailPane(viewModel: vm, threadId: 'thread'),
           ),
         ),
       );
@@ -135,7 +180,7 @@ void main() {
   testWidgets(
     'first send uses the draft model and leaves the next new chat on its default',
     (tester) async {
-      final repo = _Repository();
+      final repo = _Repository(transport);
       final vm = _ModelPickerViewModel(repository: repo);
       addTearDown(vm.dispose);
       await tester.pumpWidget(app(vm, width: 320));
@@ -144,16 +189,20 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('deepseek-reasoner'));
       await tester.pumpAndSettle();
-      expect(vm.selectedRunId, isNull);
+      expect(vm.activeRunId, isNull);
       expect(vm.pinned, isNull);
       expect(find.text('你好'), findsOneWidget);
       await tester.tap(find.text('发送'));
       await tester.pumpAndSettle();
       expect(repo.sentModel, 'endpoint-b');
       expect(repo.sentRun, isNotNull);
-      expect(repo.sentRun, vm.selectedRunId);
+      expect(repo.sentRun, vm.activeRunId);
+      expect(repo.sentRun, isNot(vm.selectedThreadId));
+      await tester.tap(find.text('停止'));
+      await tester.pump();
+      expect(repo.cancelledRun, repo.sentRun);
       expect(find.text('deepseek-reasoner'), findsOneWidget);
-      vm.selectRun(null);
+      vm.selectThread(null);
       await tester.pumpAndSettle();
       expect(find.text('deepseek-chat'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());

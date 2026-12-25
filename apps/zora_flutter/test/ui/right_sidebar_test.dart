@@ -38,7 +38,7 @@ Widget shell(
       child: SizedBox(
         width: 280,
         child: RightSidebarHost(
-          selectedRunId: id,
+          selectedThreadId: id,
           timelineState: timeline,
           onAttach: onAttach,
         ),
@@ -56,6 +56,8 @@ ZoraEvent event(
   eventId: 'e$n',
   type: type,
   runId: 'r',
+  runSeq: 1,
+  threadId: 't',
   createdAt: n,
   seq: n,
   source: 'agent',
@@ -78,8 +80,10 @@ void main() {
       replay: replay,
     );
     final events = [request(1)];
-    void observe() =>
-        controller.observeRun('r', RunTimelineState(events: List.of(events)));
+    void observe() => controller.observeThread(
+      'r',
+      RunTimelineState(events: List.of(events)),
+    );
     observe();
     events.add(request(2, replay: true));
     observe();
@@ -109,6 +113,7 @@ void main() {
     tester,
   ) async {
     final state = RunTimelineState(
+      displayRunId: 'r',
       events: [event(1, 'run.started', {}), event(2, 'run.completed', {})],
       isTerminal: true,
     );
@@ -219,11 +224,9 @@ void main() {
     'the desktop shell follows generation and reopens the same panel',
     (tester) async {
       SharedPreferences.setMockInitialValues({});
-      AgentClient.autoReconnect = false;
       AgentClient().debugReset();
       addTearDown(() {
         AgentClient().debugReset();
-        AgentClient.autoReconnect = true;
         tester.view.resetPhysicalSize();
         tester.view.resetDevicePixelRatio();
       });
@@ -317,8 +320,8 @@ void main() {
       fake.emit(event(1, 'run.started', {}));
       await tester.pump();
       expect(
-        boot.container.read(legacyRunBindingProvider).viewModel.selectedRunId,
-        'r',
+        boot.container.read(runBindingProvider).viewModel.selectedThreadId,
+        't',
       );
 
       tester.view.devicePixelRatio = 1;

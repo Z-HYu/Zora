@@ -17,7 +17,7 @@ export interface SecurityCommandDeps {
 function event(type: string, payload: unknown) {
   return {
     schema_version: "zora.event.v1",
-    event_id: `evt_sec_${Date.now()}`,
+    event_id: crypto.randomUUID(),
     type,
     seq: 0,
     created_at: Date.now(),

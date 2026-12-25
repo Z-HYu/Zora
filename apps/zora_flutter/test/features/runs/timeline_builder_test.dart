@@ -225,8 +225,8 @@ void main() {
       ZoraEvent(
         eventId: 's2',
         type: 'run.started',
-        runId: 'r',
-        seq: 4,
+        runId: 'next',
+        seq: 1,
         createdAt: 200,
         source: 'system',
         scope: 'local',
@@ -235,8 +235,8 @@ void main() {
       ZoraEvent(
         eventId: 'u2',
         type: 'message.delta',
-        runId: 'r',
-        seq: 5,
+        runId: 'next',
+        seq: 2,
         createdAt: 210,
         source: 'agent',
         scope: 'local',
@@ -259,7 +259,7 @@ void main() {
   });
 
   test('multi-turn keeps each completed with its own turn (screenshot bug)', () {
-    // Event order matches a real multi-turn run log
+    // Event order matches two executions in one thread
     final state = reduceAll([
       ZoraEvent(
         eventId: 's1',
@@ -308,8 +308,8 @@ void main() {
       ZoraEvent(
         eventId: 's2',
         type: 'run.started',
-        runId: 'r',
-        seq: 5,
+        runId: 'next',
+        seq: 1,
         createdAt: 200,
         source: 'system',
         scope: 'local',
@@ -318,8 +318,8 @@ void main() {
       ZoraEvent(
         eventId: 'u2',
         type: 'message.delta',
-        runId: 'r',
-        seq: 6,
+        runId: 'next',
+        seq: 2,
         createdAt: 210,
         source: 'agent',
         scope: 'local',
@@ -328,8 +328,8 @@ void main() {
       ZoraEvent(
         eventId: 'a2',
         type: 'message.delta',
-        runId: 'r',
-        seq: 7,
+        runId: 'next',
+        seq: 3,
         createdAt: 220,
         source: 'agent',
         scope: 'local',
@@ -342,8 +342,8 @@ void main() {
       ZoraEvent(
         eventId: 'c2',
         type: 'run.completed',
-        runId: 'r',
-        seq: 8,
+        runId: 'next',
+        seq: 4,
         createdAt: 241,
         source: 'system',
         scope: 'local',
@@ -530,7 +530,10 @@ void main() {
         scope: 'remote',
         payload: {
           'message_id': 'u1',
-          'delta': '检查生产环境\n\n【已上传文件】:\n- report.pdf (路径: /tmp/report.pdf)',
+          'delta': '检查生产环境',
+          'attachments': [
+            {'name': 'report.pdf', 'path': '/tmp/report.pdf', 'kind': 'file'},
+          ],
           'role': 'user',
         },
       ),

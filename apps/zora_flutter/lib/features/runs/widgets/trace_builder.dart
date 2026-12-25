@@ -4,7 +4,6 @@
 library;
 
 import '../../../agent_client/event_reducer.dart';
-import '../../../agent_client/models.dart';
 
 enum TraceSpanKind {
   run,
@@ -156,7 +155,10 @@ Map<String, dynamic> _asMap(dynamic v) =>
     v is Map ? Map<String, dynamic>.from(v) : const <String, dynamic>{};
 
 RunTraceSummary buildRunTrace(RunTimelineState state) {
-  if (state.events.isEmpty) {
+  final ordered = state.events
+      .where((e) => e.runId == state.displayRunId)
+      .toList();
+  if (ordered.isEmpty) {
     return const RunTraceSummary(
       traceId: null,
       totalDurationMs: null,
@@ -170,9 +172,6 @@ RunTraceSummary buildRunTrace(RunTimelineState state) {
     );
   }
 
-  final ordered = List<ZoraEvent>.from(state.events)
-    ..sort((a, b) => a.seq.compareTo(b.seq));
-
   String? latestTraceId;
   int? contextTokens;
   int? contextWindow;
@@ -183,7 +182,6 @@ RunTraceSummary buildRunTrace(RunTimelineState state) {
   final byKey = <String, _SpanAcc>{};
   final byEventId = <String, _SpanAcc>{};
   _SpanAcc? activeRunSpan;
-  int runCounter = 0;
 
   void register(String key, _SpanAcc acc, String eventId) {
     spans.add(acc);
@@ -199,13 +197,12 @@ RunTraceSummary buildRunTrace(RunTimelineState state) {
 
     switch (e.type) {
       case 'run.started':
-        runCounter += 1;
         final acc = _SpanAcc(
           id: e.eventId,
           parentId: e.parentEventId,
           traceId: e.traceId,
           kind: TraceSpanKind.run,
-          name: runCounter == 1 ? 'Run Turn' : 'Run Turn #$runCounter',
+          name: 'Run Turn',
           detail: e.traceId,
           status: TraceSpanStatus.running,
           startAt: e.createdAt,
@@ -283,7 +280,7 @@ RunTraceSummary buildRunTrace(RunTimelineState state) {
       case 'step.started':
         final stepName = p['step_name']?.toString() ?? 'step';
         final stepId = p['step_id']?.toString() ?? e.eventId;
-        final key = 'step_${runCounter}_$stepId';
+        final key = 'step_$stepId';
         final acc = _SpanAcc(
           id: e.eventId,
           parentId: e.parentEventId ?? activeRunSpan?.id,
@@ -302,7 +299,7 @@ RunTraceSummary buildRunTrace(RunTimelineState state) {
         final stepId = p['step_id']?.toString();
         final existing =
             (e.parentEventId != null ? byEventId[e.parentEventId!] : null) ??
-            (stepId != null ? byKey['step_${runCounter}_$stepId'] : null);
+            (stepId != null ? byKey['step_$stepId'] : null);
         final complexity = p['complexity']?.toString();
         final thinking = p['thinking']?.toString();
         final detailParts = <String>[

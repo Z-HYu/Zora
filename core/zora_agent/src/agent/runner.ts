@@ -13,7 +13,7 @@ import {
   approvalRepository,
   skillRepository,
   runRepository,
-  runSummaryRepository
+  threadSummaryRepository
 } from "../database/repository";
 import { modelRouter, validateEndpointPrivacy } from "../models/router";
 import { planHybridRoute, type RoutingPlan } from "./hybridRouter";
@@ -46,13 +46,8 @@ import {
   classifyFromMessages,
   type RouteResult
 } from "./task_router";
-import { runStore, type CreateRunInput } from "./store";
-import {
-  newId,
-  type AgentMessage,
-  type RunState,
-  type ToolCallRequest
-} from "./state";
+import { runStore, threadStore, type CreateRunInput } from "./store";
+import type { AgentMessage, RunState, ToolCallRequest } from "./state";
 
 export interface RunnerOptions {
   onHistoryRemoved?: (ids: string[]) => void;
@@ -67,12 +62,11 @@ class RunPausedError extends Error {}
 
 export class AgentRunner {
   private readonly imageCalls = new WeakMap<AgentMessage, string>();
-  private readonly managementTurns = new WeakMap<RunState, { traceId: string; turn: ManagementTurn }>();
+  private readonly managementTurns = new WeakMap<RunState, ManagementTurn>();
   private readonly approved = new WeakSet<ToolCallRequest>();
   private eventDelayMs: number;
-  private runAborts = new Map<string, AbortController>();
-  // RunState survives follow-up messages. traceId identifies just the current turn.
-  private readonly turnRoutes = new WeakMap<RunState, { traceId?: string; route: RouteResult }>();
+  private readonly runAborts = new Map<string, AbortController>();
+  private readonly turnRoutes = new WeakMap<RunState, RouteResult>();
 
   constructor(private options: RunnerOptions) {
     this.eventDelayMs = options.eventDelayMs ?? 0;
@@ -90,15 +84,15 @@ export class AgentRunner {
     parentEventId?: string,
     transition?: EventTransition
   ): Promise<ZoraEvent> {
-    const latest = runStore.get(state.id) ?? state;
+    if (runStore.get(state.id) !== state) throw new RunPausedError();
     const evt = await this.events.publish(type, payload, {
-      runId: latest.id,
-      threadId: latest.threadId,
+      runId: state.id,
+      threadId: state.threadId,
       source,
       transition,
-      traceId: latest.traceId,
+      traceId: state.traceId,
       parentEventId:
-        type === "run.started" ? undefined : (parentEventId ?? latest.rootEventId)
+        type === "run.started" ? undefined : (parentEventId ?? state.rootEventId)
     });
     if (this.eventDelayMs > 0) {
       await new Promise((r) => setTimeout(r, this.eventDelayMs));
@@ -106,68 +100,100 @@ export class AgentRunner {
     return evt;
   }
 
+  /** Creates a new execution even when a previous turn belongs to this thread. */
   createRun(input: CreateRunInput): RunState {
-    const prior = input.runId && runStore.get(input.runId);
-    if (prior && prior.skillActivationId) {
-      // Do not let a second turn reuse a still-running skill's mutable state.
-      if (prior.status === "running") throw new Error("当前技能仍在执行，请先停止或等待完成");
-      this.cancelRun(prior.id);
-    }
     return runStore.create(input);
+  }
+
+  /** Restores paused turns and outstanding approvals before accepting commands. */
+  recoverInterruptedRuns(): void {
+    for (const row of runRepository.getActiveRuns()) {
+      if (runStore.get(row.id)) continue;
+      const state = runStore.hydrateFromDb(row.id)!;
+      const user = state.messages.findLast(m => m.runId === row.id && m.role === "user");
+      const skill = skillRepository.getActiveForRun(row.id);
+      // Skill pins and in-flight tool side effects cannot be resumed after exit.
+      if (user && state.rootEventId && !skill && !user.directImage &&
+          (state.status === "paused" || (state.status === "waiting_for_approval" && state.pendingToolCall))) {
+        this.runAborts.set(row.id, new AbortController());
+        if (state.approvedToolCall) this.approved.add(state.approvedToolCall);
+        continue;
+      }
+      if (skill) skillRepository.completeSkillActivation(skill.id, "cancelled");
+      this.cancelRun(row.id, "interrupted");
+      runStore.delete(row.id);
+    }
   }
 
   getRun(runId: string): RunState | undefined {
     return runStore.get(runId);
   }
 
-  cancelRun(runId: string): RunState {
+  /** Stops the active execution and resolves any outstanding request exactly once. */
+  cancelRun(runId: string, reason?: string): RunState {
+    const state = runStore.require(runId);
+    if (["completed", "failed", "cancelled"].includes(state.status)) return state;
     this.runAborts.get(runId)?.abort();
     this.runAborts.delete(runId);
-    const existing = runStore.require(runId);
+    const approvalId = state.pendingApprovalId;
+    const toolCallId = state.pendingToolCall?.id;
     sqlite.transaction(() => {
-      if (existing.pendingApprovalId) {
-        approvalRepository.resolveApproval(existing.pendingApprovalId, "cancelled");
-      }
-      if (existing.pendingToolCall) {
-        toolCallRepository.completeToolCall(
-          existing.pendingToolCall.id,
-          { error: "Run cancelled." },
-          "cancelled"
-        );
-      }
-      if (existing.approvedToolCall) {
-        toolCallRepository.completeToolCall(
-          existing.approvedToolCall.id,
-          { error: "Run cancelled." },
-          "cancelled"
-        );
-      }
-      runRepository.updateRunStatus(runId, "cancelled");
+      if (approvalId) approvalRepository.resolveApproval(approvalId, "cancelled");
+      toolCallRepository.cancelOpenForRun(runId);
     })();
-    void this.completeSkill(existing, "cancelled");
-    return runStore.update(runId, {
+    runStore.update(runId, {
       status: "cancelled",
+      executingToolCallId: undefined,
       pendingApprovalId: undefined,
       pendingToolCall: undefined,
       approvedToolCall: undefined
     });
+    if (approvalId) {
+      void this.emit(state, "approval.resolved", {
+        approval_id: approvalId, tool_call_id: toolCallId, decision: "cancelled"
+      }, "system");
+    }
+    void this.completeSkill(state, "cancelled");
+    void this.emit(state, "run.cancelled", { status: "cancelled", reason }, "system", state.rootEventId, {
+      persist: () => runRepository.updateRunStatus(runId, "cancelled", { touchThread: reason !== "interrupted" })
+    });
+    return state;
   }
 
+  /** Suspends model work. Tools already in flight must finish or be cancelled. */
   pauseRun(runId: string): RunState {
     const state = runStore.require(runId);
     if (state.status !== "running") {
-      throw new Error(`Only a running session can be paused (current: ${state.status})`);
+      throw new Error(`Cannot pause a run in state ${state.status}`);
     }
-    return runStore.setStatus(runId, "paused");
+    if (state.executingToolCallId) throw new Error("Cannot pause while a tool is running");
+    void this.emit(state, "run.paused", { status: "paused" }, "system", state.rootEventId, {
+      persist: () => runRepository.updateRunStatus(runId, "paused"),
+      apply: () => {
+        // Finish publishing the immutable user input before suspending the agent loop.
+        if (state.rootEventId) {
+          this.runAborts.get(runId)?.abort();
+          this.runAborts.delete(runId);
+        }
+        runStore.update(runId, { status: "paused" });
+      }
+    });
+    return state;
   }
 
+  /** Continues the paused execution without replaying its input or creating a new ID. */
   async resumeRun(runId: string): Promise<RunState> {
     const state = runStore.require(runId);
     if (state.status !== "paused") {
-      throw new Error(`Only a paused session can be resumed (current: ${state.status})`);
+      throw new Error(`Cannot resume a run in state ${state.status}`);
     }
-    await this.executeRun(runId);
-    return runStore.require(runId);
+    if (!state.rootEventId) {
+      // The original loop is still publishing the user message.
+      await this.enterRunning(state);
+    } else {
+      await this.executeRun(runId);
+    }
+    return state;
   }
 
   setRunModel(runId: string, modelId: string): RunState {
@@ -177,28 +203,20 @@ export class AgentRunner {
     return runStore.setModelId(runId, modelId);
   }
 
-  /** Cancel in-memory run (if any) and remove from store + DB. */
-  deleteRun(runId: string): boolean {
-    try {
-      const existing = runStore.get(runId);
-      if (existing && existing.status === "running") {
-        runStore.setStatus(runId, "cancelled");
-      }
-    } catch {
-      // ignore
-    }
-    const active = runStore.get(runId);
-    if (active?.skillActivationId) this.cancelRun(runId);
-    runStore.delete(runId);
-    return runRepository.deleteRun(runId);
+  /** Cancels the active run before cascading deletion across every turn of this thread. */
+  deleteThread(threadId: string): boolean {
+    const thread = threadStore.get(threadId);
+    if (!thread) return false;
+    if (thread.activeRunId && runStore.get(thread.activeRunId)) this.cancelRun(thread.activeRunId);
+    runStore.deleteThread(threadId);
+    return threadStore.delete(threadId);
   }
 
+  /** Starts a pending run once. Resume and approval decisions use the same execution. */
   async startRun(runId: string): Promise<void> {
-    let state = runStore.require(runId);
-    if (!state.traceId) {
-      state = runStore.update(runId, { traceId: newId("tr") });
-    }
-    await this.emitInjectionHints(runId);
+    const state = runStore.require(runId);
+    if (state.status === "cancelled") return;
+    if (state.status !== "pending") throw new Error("RUN_ALREADY_STARTED");
     await this.executeRun(runId);
   }
 
@@ -218,7 +236,7 @@ export class AgentRunner {
     );
   }
 
-  private async bootstrapSkill(state: RunState, route: RouteResult): Promise<boolean> {
+  private async bootstrapSkill(state: RunState, route: RouteResult, signal: AbortSignal): Promise<boolean> {
     const selection = state.skillSelection ?? { mode: "auto" };
     if (route.localReply || selection.mode === "off" || state.skillActivationId) return true;
     const text = state.messages.findLast(m => m.role === "user")?.content ?? "";
@@ -245,18 +263,18 @@ export class AgentRunner {
       return true;
     }
     const id = match.skillId;
-    const activationId = newId("sk_act");
+    const activationId = crypto.randomUUID();
     const base = { skill_id: id, activation_id: activationId, selection: selection.mode,
       reason: match.reason, match_score: Math.round(match.score * 100) };
     await this.emit(state, "skill.matched", base, "system");
-    if (state.status !== "running") return false;
+    if (signal.aborted || state.status !== "running") return false;
     try {
       const pack = skillRegistry.load(id);
       const window = state.contextWindow ?? modelRouter.getContextWindow(state.modelId);
       if (estimateTokens(pack.instructions) > window / 2) throw new SkillError("TOO_LARGE", "技能正文过长，请精简后重试");
       const details = { ...base, skill_name: pack.metadata.name, version: pack.metadata.version, digest: pack.digest };
       await this.emit(state, "skill.loaded", details, "system");
-      if (state.status !== "running") return false;
+      if (signal.aborted || state.status !== "running") return false;
       if (!skillRegistry.valid(pack)) throw new SkillError("STALE","技能已变化，请重试");
       await this.emit(state, "skill.activated", details, "system", state.rootEventId, {
         persist: () => skillRepository.addSkillActivation(activationId, id, state.id, base.match_score, match.reason,
@@ -265,10 +283,7 @@ export class AgentRunner {
           runStore.update(state.id, { activeSkillId: id, skillActivationId: activationId, skill: pack });
           skillRegistry.pin(pack, () => {
             if (state.skillActivationId !== activationId) return;
-            const approval = state.pendingApprovalId;
-            this.cancelRun(state.id);
-            if (approval) void this.emit(state, "approval.resolved", { approval_id: approval, decision: "cancelled" }, "system");
-            void this.emit(state, "run.cancelled", { status: "cancelled", reason: "技能已停用，已发生的操作不会自动撤销" }, "system");
+            this.cancelRun(state.id, "技能已停用，已发生的操作不会自动撤销");
           });
         }
       });
@@ -281,96 +296,78 @@ export class AgentRunner {
     }
   }
 
-  async executeRun(runId: string): Promise<void> {
-    let state = runStore.require(runId);
-
-    if (state.status === "cancelled") {
-      this.runAborts.delete(runId);
-      await this.emit(state, "run.cancelled", { status: "cancelled" }, "system");
-      return;
+  private async executeRun(runId: string): Promise<void> {
+    const state = runStore.require(runId);
+    try {
+      await this.runLoop(state);
+    } catch (error) {
+      if (runStore.get(runId) !== state || state.status === "cancelled") return;
+      await this.failRun(runId, error instanceof Error ? error.message : String(error));
     }
+  }
 
-    if (!this.runAborts.has(runId)) {
-      this.runAborts.set(runId, new AbortController());
-    }
+  private enterRunning(state: RunState, persistInput?: () => void) {
+    const type = state.status === "pending" ? "run.started" : "run.status_changed";
+    return this.emit(state, type, { status: "running" }, "system", state.rootEventId, {
+      persist: () => {
+        runRepository.updateRunStatus(state.id, "running");
+        persistInput?.();
+      },
+      apply: () => runStore.update(state.id, { status: "running" })
+    });
+  }
 
-    const wasPending = state.status === "pending";
-    runStore.setStatus(runId, "running");
-    state = runStore.require(runId);
-
-    if (wasPending || !state.rootEventId) {
-      if (!state.traceId) {
-        state = runStore.update(runId, { traceId: newId("tr") });
+  private async runLoop(state: RunState): Promise<void> {
+    const runId = state.id;
+    const controller = this.runAborts.get(runId) ?? new AbortController();
+    this.runAborts.set(runId, controller);
+    // A resumed execution can be running again before an earlier await returns.
+    const { signal } = controller;
+    const running = () => !signal.aborted && state.status === "running";
+    if (state.status === "pending") {
+      state.traceId = crypto.randomUUID();
+      const user = state.messages.findLast(m => m.role === "user" && m.runId === runId);
+      if (!user) throw new Error("Run requires user input");
+      if (state.skillSelection?.mode !== "explicit" && isDirectImageRequest(user, state.input)) {
+        user.directImage = true;
       }
-      const startedEvt = await this.emit(
-        state,
-        "run.started",
-        { status: "running" },
-        "system"
-      );
-      state = runStore.update(runId, { rootEventId: startedEvt.event_id });
-      // Replay latest user message into timeline if needed
-      const lastUser = [...state.messages].reverse().find((m) => m.role === "user");
-      if (lastUser) {
-        if (state.skillSelection?.mode !== "explicit" && isDirectImageRequest(lastUser, state.input)) {
-          lastUser.directImage = true;
-        }
-        const attachmentPayload =
-          lastUser.attachments && lastUser.attachments.length > 0
-            ? { attachments: lastUser.attachments }
-            : {};
-        await this.emit(state, "message.started", {
-          message_id: lastUser.id,
-          role: "user",
-          privacy_mode: state.privacyMode,
-          ...(lastUser.directImage && { direct_image: true }),
-          ...(state.skillSelection && { skill_selection: state.skillSelection }),
-          ...((state.remote || state.browser) && { remote: true }),
-          ...attachmentPayload
-        });
-        await this.emit(state, "message.delta", {
-          message_id: lastUser.id,
-          role: "user",
-          delta: lastUser.content
-        });
-        await this.emit(state, "message.completed", {
-          message_id: lastUser.id,
-          role: "user",
-          ...attachmentPayload
-        });
-        messageRepository.addMessage(lastUser.id, runId, "user", {
-          text: lastUser.content,
-          ...(lastUser.directImage && { direct_image: true }),
-          ...attachmentPayload
-        });
-      }
+      const message = { message_id: user.id, role: "user" };
+      const attachments = user.attachments?.length ? { attachments: user.attachments } : {};
+      const metadata = {
+        privacy_mode: state.privacyMode,
+        ...(user.directImage && { direct_image: true }),
+        ...(state.skillSelection && { skill_selection: state.skillSelection }),
+        ...((state.remote || state.browser) && { remote: true }),
+        ...attachments
+      };
+      // Once the client can stop a started run, its submitted input must already be in history.
+      const started = await this.enterRunning(state, () => {
+        messageRepository.addMessage(user.id, runId, "user", { text: user.content, ...metadata });
+      });
+      if (signal.aborted) return;
+      await this.emit(state, "message.started", { ...message, ...metadata }, "agent", started.event_id);
+      if (signal.aborted) return;
+      await this.emit(state, "message.delta", { ...message, delta: user.content }, "agent", started.event_id);
+      if (signal.aborted) return;
+      await this.emit(state, "message.completed", { ...message, ...attachments }, "agent", started.event_id);
+      state.rootEventId = started.event_id;
+      if (!running()) return;
+      await this.emitInjectionHints(runId);
     } else {
-      await this.emit(state, "run.status_changed", { status: "running" }, "system");
+      await this.enterRunning(state);
     }
 
     // Resume any tool call approved right before a pause without re-requesting approval.
-    state = runStore.require(runId);
-    if (state.approvedToolCall && state.status === "running") {
-      const approvedCall = state.approvedToolCall;
-      runStore.update(runId, { approvedToolCall: undefined });
-      await this.executeToolAndRecord(runId, approvedCall);
-      state = runStore.require(runId);
-      if (state.status === "cancelled") {
-        await this.emit(state, "run.cancelled", { status: "cancelled" }, "system");
-        return;
-      }
-      if (state.status !== "running") return;
+    if (running() && state.approvedToolCall) {
+      await this.executeToolAndRecord(runId, state.approvedToolCall);
     }
-
-    state = runStore.require(runId);
-    if (state.status !== "running") return;
+    if (!running()) return;
     const user = state.messages.findLast(m => m.role === "user");
     if (user?.directImage) {
       await this.executeDirectImage(state, user);
       return;
     }
-    const prior = this.turnRoutes.get(state);
-    let route = prior && prior.traceId === state.traceId ? prior.route : undefined;
+    let route = this.turnRoutes.get(state);
     if (!route) {
       const routeStart = Date.now();
       const routeStartEvt = await this.emit(
@@ -379,13 +376,13 @@ export class AgentRunner {
         { step_name: "task_route", step_id: "route" },
         "system"
       );
-      const trace = state.traceId;
+      if (!running()) return;
       const plan = planHybridRoute(state, classifyFromMessages(state.messages), user?.content ?? "");
       route = plan.prompt ? await this.classifyTaskWithModel(state, plan, routeStartEvt.event_id) : plan.fallback;
-      if (state.status !== "running" || state.traceId !== trace) return;
+      if (!running()) return;
       const capability = modelRouter.getCapability(state.modelId);
-      if (!await this.bootstrapSkill(state, route)) return;
-      this.turnRoutes.set(state, { traceId: state.traceId, route });
+      if (!await this.bootstrapSkill(state, route, signal) || !running()) return;
+      this.turnRoutes.set(state, route);
       const policy = buildInferencePolicy(scopedRoute(state, route), capability);
       const localExecution = route.localReply || state.activeSkillId === SELF_MANAGEMENT ||
         route.reason === "self_management" || (route.reason === "history_help" && !state.activeSkillId);
@@ -417,7 +414,7 @@ export class AgentRunner {
       });
     }
 
-    if (state.status !== "running") return;
+    if (!running()) return;
     if (route.localReply) return this.localReply(state, route.localReply);
     if (route.source === "heuristic" && route.reason === "history_help" && !state.activeSkillId) {
       const skill = skillRegistry.getSkill(SELF_MANAGEMENT);
@@ -435,21 +432,7 @@ export class AgentRunner {
     }
 
     // A direct answer is one iteration of the same loop, with no callable tools.
-    while (true) {
-      state = runStore.require(runId);
-
-      if (state.status === "cancelled") {
-        await this.emit(state, "run.cancelled", { status: "cancelled" }, "system");
-        await this.completeSkill(state, "cancelled");
-        return;
-      }
-      if (state.status === "paused" || state.status === "waiting_for_approval") {
-        return;
-      }
-      if (state.status === "completed" || state.status === "failed") {
-        return;
-      }
-
+    while (running()) {
       const budget = checkBudgets(state);
       if (!budget.ok) {
         await this.failRun(runId, budget.reason ?? "Budget exceeded");
@@ -457,7 +440,6 @@ export class AgentRunner {
       }
 
       runStore.incrementSteps(runId);
-      state = runStore.require(runId);
 
       const backend = modelRouter.getBackend(state.modelId);
       const allowed = modelRouter.validatePrivacyPolicy(backend, state.privacyMode);
@@ -477,12 +459,12 @@ export class AgentRunner {
         await this.failRun(runId, "技能已停用或文件校验失败");
         return;
       }
-      const context = await this.assembleContextWithTelemetry(state, policy, backend);
-      if (!context || runStore.get(runId)?.status !== "running") return;
+      const context = await this.assembleContextWithTelemetry(state, policy, backend, signal);
+      if (!context || !running()) return;
       runStore.incrementModelCalls(runId);
 
       const modelResult = await this.streamAssistant(runId, context.messages, policy, backend);
-      if (modelResult.kind === "failed" || runStore.get(runId)?.status !== "running") return;
+      if (modelResult.kind === "failed" || !running()) return;
       if (modelResult.kind === "paused") return;
 
       if (modelResult.kind === "final") {
@@ -501,28 +483,29 @@ export class AgentRunner {
 
   // The image tool is the entire turn. Neither planning nor completion calls chat.
   private async executeDirectImage(state: RunState, user: AgentMessage) {
-    const trace = state.traceId;
+    const signal = this.runAborts.get(state.id)!.signal;
     let id = this.imageCalls.get(user);
     if (!id) {
       const budget = checkBudgets(state, false);
       if (!budget.ok) return this.failRun(state.id, budget.reason ?? "Budget exceeded");
       const routeStart = Date.now();
       const started = await this.emit(state, "step.started", { step_name: "task_route", step_id: "route" }, "system");
+      if (signal.aborted) return;
       await this.emit(state, "step.finished", {
         step_name: "task_route", step_id: "route", complexity: "simple", intent: "execution",
         source: "heuristic", reason: "image_direct", thinking: "off", tool_mode: "selective",
         tool_names: ["image.generate"], duration_ms: Date.now() - routeStart
       }, "system", started.event_id);
-      if (state.status !== "running" || state.traceId !== trace || this.imageCalls.has(user)) return;
+      if (signal.aborted || state.status !== "running" || this.imageCalls.has(user)) return;
       runStore.incrementSteps(state.id);
-      id = newId("tc");
+      id = crypto.randomUUID();
       this.imageCalls.set(user, id);
       const input = directImageInput(user.content, modelRouter.getActiveImageEndpoint());
       if (!await this.handleToolCall(state.id, {
         id, runId: state.id, toolName: "image.generate", input, createdAt: Date.now()
       }, true)) return;
     }
-    if (state.traceId !== trace || state.status !== "running") return;
+    if (signal.aborted || state.status !== "running") return;
     // Resuming an approved or paused request must never generate a second image.
     const outcome = state.messages.findLast(m => m.role === "tool" && m.toolCallId === id);
     if (!outcome) return;
@@ -532,19 +515,19 @@ export class AgentRunner {
 
   // These fixed operations never send history or a cleanup plan to a model.
   private async executeManagement(state: RunState, route: RouteResult) {
-    const traceId = state.traceId!;
     const request = route.management ?? managementRequest(state.messages.findLast(m => m.role === "user")?.content ?? "");
     if (!request || route.intent !== "execution" || route.reason !== "self_management") {
       await this.localReply(state, managementHelp);
       return;
     }
+    const signal = this.runAborts.get(state.id)!.signal;
     let session = this.managementTurns.get(state);
-    if (!session || session.traceId !== traceId) {
-      session = { traceId, turn: new ManagementTurn(state, request, this.options.onHistoryRemoved) };
+    if (!session) {
+      session = new ManagementTurn(state, request, this.options.onHistoryRemoved);
       this.managementTurns.set(state, session);
     }
-    while (state.status === "running" && state.traceId === traceId && state.activeSkillId === SELF_MANAGEMENT) {
-      const step = session.turn.next();
+    while (!signal.aborted && state.status === "running" && state.activeSkillId === SELF_MANAGEMENT) {
+      const step = session.next();
       if ("message" in step) {
         if (step.failed) await this.failRun(state.id, step.message);
         else await this.localReply(state, step.message);
@@ -561,18 +544,40 @@ export class AgentRunner {
     }
   }
 
+  /** Commit exactly the visible assistant text with its final event, including native calls. */
+  private async finishAssistant(
+    state: RunState,
+    id: string,
+    text: string,
+    parentId?: string,
+    call?: ToolCallRequest
+  ): Promise<void> {
+    const fields = call ? { tool_call_id: call.id, tool_name: call.toolName } : {};
+    await this.emit(state, "message.completed", {
+      message_id: id, role: "assistant", ...fields
+    }, "agent", parentId, {
+      persist: () => messageRepository.addMessage(id, state.id, "assistant", { text, ...fields }),
+      apply: () => runStore.addMessage(state.id, {
+        id,
+        role: "assistant",
+        content: text,
+        toolCallId: call?.id,
+        toolName: call?.toolName,
+        createdAt: Date.now()
+      })
+    });
+  }
+
   private async localReply(state: RunState, text: string) {
-    const id = newId("msg");
-    const trace = state.traceId;
+    const signal = this.runAborts.get(state.id)!.signal;
+    const id = crypto.randomUUID();
     const message = { message_id: id, role: "assistant" };
     await this.emit(state, "message.started", message);
-    if (state.status !== "running" || state.traceId !== trace) return;
+    if (signal.aborted || state.status !== "running") return;
     await this.emit(state, "message.delta", { ...message, delta: text });
-    if (state.status !== "running" || state.traceId !== trace) return;
-    messageRepository.addMessage(id,state.id,"assistant",{text});
-    runStore.addMessage(state.id,{id,role:"assistant",content:text,createdAt:Date.now()});
-    await this.emit(state,"message.completed",message);
-    if (state.status === "running" && state.traceId === trace) await this.completeRun(state.id,text);
+    if (signal.aborted || state.status !== "running") return;
+    await this.finishAssistant(state, id, text);
+    if (!signal.aborted && state.status === "running") await this.completeRun(state.id,text);
   }
 
   private async classifyTaskWithModel(state: RunState, plan: RoutingPlan, parentId: string): Promise<RouteResult> {
@@ -586,13 +591,13 @@ export class AgentRunner {
     const policy = buildInferencePolicy("simple", modelRouter.getCapability(state.modelId));
     policy.thinking = "off";
     policy.promptSuppressThinking = true;
-    const trace = state.traceId;
     const started = Date.now();
     const fields = { purpose: "routing", model_id: backend.id, model_name: backend.name };
+    const runSignal = this.runAborts.get(state.id)!.signal;
     const span = await this.emit(state, "model.started", fields, "model", parentId);
-    if (state.status !== "running" || trace !== state.traceId) return fallback;
+    if (runSignal.aborted || state.status !== "running") return fallback;
     const signal = AbortSignal.any([
-      this.runAborts.get(state.id)!.signal, getKillAbortSignal(),
+      runSignal, getKillAbortSignal(),
       AbortSignal.timeout(Math.max(1, Math.min(12000, state.budgets.maxRuntimeMs - (started - state.counters.startedAt))))
     ]);
     runStore.incrementModelCalls(state.id);
@@ -612,7 +617,7 @@ export class AgentRunner {
     } catch {
       // Never log classifier input or output, or execute a partial tool call.
     }
-    if (state.traceId !== trace || state.status !== "running") return fallback;
+    if (runSignal.aborted || state.status !== "running") return fallback;
     await this.emit(state, parsed ? "model.completed" : "model.failed",
       { ...fields, duration_ms: Date.now()-started, ...(parsed ? {} : {error:"路由解析失败，已回退"}) }, "model", span.event_id);
     return parsed ? { ...parsed, classifier: parsed.localReply ? "clarify" : "matched" }
@@ -630,15 +635,12 @@ export class AgentRunner {
     | { kind: "failed" }
     | { kind: "paused" }
   > {
-    let state = runStore.require(runId);
-    const traceId = state.traceId;
-    const interrupted = () => {
-      const current = runStore.get(runId);
-      return !current || current.traceId !== traceId || current.status === "cancelled" || current.status === "paused";
-    };
+    const state = runStore.require(runId);
+    const signal = this.runAborts.get(runId)!.signal;
+    const interrupted = () => signal.aborted || runStore.get(runId) !== state || state.status !== "running";
     if (interrupted()) return { kind: "paused" };
-    const assistantMsgId = newId("msg");
-    const reasoningMsgId = newId("reason");
+    const assistantMsgId = crypto.randomUUID();
+    const reasoningMsgId = crypto.randomUUID();
     const modelStart = Date.now();
     let firstTokenAt: number | undefined;
     const modelStartEvt = await this.emit(
@@ -651,6 +653,7 @@ export class AgentRunner {
       },
       "model"
     );
+    if (interrupted()) return { kind: "paused" };
     const modelSpanId = modelStartEvt.event_id;
     let reasoningOpen = false;
     let reasoningObserved = false;
@@ -708,6 +711,7 @@ export class AgentRunner {
         model: backend.id,
         messages,
         stream: true,
+        signal,
         onParameters: fields => { resolved = fields; },
         policy
       });
@@ -760,75 +764,24 @@ export class AgentRunner {
       const ttftMs =
         firstTokenAt !== undefined ? Math.max(0, firstTokenAt - modelStart) : undefined;
 
-      if (result.type === "tool_call") {
-        // The model can emit a native call or a text marker even on a no-tools turn.
-        if (!permitsTool(policy, result.toolCall.toolName)) {
-          throw new Error("Tool call outside the current turn's permitted scope");
-        }
-        // Keep the internal call/result pair for model history. The UI renders
-        // tool.* events, so it needs no synthetic "Calling tool" prose.
-        const planText = `Calling tool ${result.toolCall.toolName}…`;
-        await this.emit(
-          state,
-          "message.completed",
-          {
-            message_id: assistantMsgId,
-            role: "assistant"
-          },
-          "agent",
-          modelSpanId
-        );
-        await this.emit(
-          state,
-          "model.completed",
-          {
-            model_id: backend.id,
-            model_name: backend.name,
-            duration_ms: modelDurationMs,
-            ttft_ms: ttftMs,
-            parameters: parameters(),
-            outcome: result.type
-          },
-          "model",
-          modelSpanId
-        );
-        runStore.addMessage(runId, {
-          id: assistantMsgId,
-          role: "assistant",
-          content: planText,
-          createdAt: Date.now()
-        });
-        messageRepository.addMessage(assistantMsgId, runId, "assistant", {
-          text: planText
-        });
-        return { kind: "tool_call", toolCall: result.toolCall };
+      const call = result.type === "tool_call" ? result.toolCall : undefined;
+      if (call && !permitsTool(policy, call.toolName)) {
+        throw new Error("Tool call outside the current turn's permitted scope");
       }
-
-      const rawText = result.type === "final" ? result.text : result.delta;
-      const text = rawText?.trim() ? rawText : "（模型未返回文本）";
-      if (!rawText?.trim()) {
+      let text = result.type === "message_delta" ? result.delta : result.text;
+      if (!call && !text.trim()) {
+        text = "（模型未返回文本）";
         await this.emit(
           state,
           "message.delta",
-          {
-            message_id: assistantMsgId,
-            role: "assistant",
-            delta: text
-          },
+          { message_id: assistantMsgId, role: "assistant", delta: text },
           "agent",
           modelSpanId
         );
       }
-      await this.emit(
-        state,
-        "message.completed",
-        {
-          message_id: assistantMsgId,
-          role: "assistant"
-        },
-        "agent",
-        modelSpanId
-      );
+      if (interrupted()) return { kind: "paused" };
+      await this.finishAssistant(state, assistantMsgId, text, modelSpanId, call);
+      if (interrupted()) return { kind: "paused" };
       await this.emit(
         state,
         "model.completed",
@@ -843,14 +796,7 @@ export class AgentRunner {
         "model",
         modelSpanId
       );
-      runStore.addMessage(runId, {
-        id: assistantMsgId,
-        role: "assistant",
-        content: text,
-        createdAt: Date.now()
-      });
-      messageRepository.addMessage(assistantMsgId, runId, "assistant", { text });
-      return { kind: "final", text };
+      return call ? { kind: "tool_call", toolCall: call } : { kind: "final", text };
     } catch (err: unknown) {
       if (err instanceof RunPausedError || interrupted()) {
         return { kind: "paused" };
@@ -889,17 +835,21 @@ export class AgentRunner {
   private async handleToolCall(
     runId: string, toolCall: ToolCallRequest, advertised: boolean
   ): Promise<boolean> {
-    let state = runStore.require(runId);
+    const state = runStore.require(runId);
     runStore.incrementToolCalls(runId);
-    state = runStore.require(runId);
 
     toolCall.skillId = state.activeSkillId;
 
     const risk = effectiveRisk(state, toolCall);
 
+    const trigger = state.messages.findLast(m =>
+      m.runId === runId && (m.role === "assistant" || m.role === "user")
+    );
+    if (!trigger) throw new Error("A tool call requires a triggering message");
     toolCallRepository.addToolCall(
       toolCall.id,
       runId,
+      trigger.id,
       toolCall.toolName,
       toolCall.input,
       risk,
@@ -942,6 +892,7 @@ export class AgentRunner {
       ? "Zora 自管理 · " + (preview as {scope:string}).scope
       : (state.skill ? state.skill.metadata.name + " · " : "") + "Agent 计划执行工具 " + toolCall.toolName;
     const requestPayload = {
+      message_id: trigger.id,
       tool_call_id: toolCall.id,
       tool_name: toolCall.toolName,
       risk,
@@ -951,19 +902,19 @@ export class AgentRunner {
       preview
     };
     if (decision === "requires_approval") {
-      const approvalId = newId("appr");
-      approvalRepository.addApproval(
-        approvalId,
-        runId,
-        toolCall.id,
-        summary,
-        { toolName: toolCall.toolName, risk, ...((preview as object) ?? {}) }
-      );
-      runStore.setWaitingForApproval(runId, approvalId, toolCall);
-      runStore.setStatus(runId, "waiting_for_approval");
-
-      await this.emit(state, "tool.requested", requestPayload, "system");
+      const approvalId = crypto.randomUUID();
+      await this.emit(state, "tool.requested", requestPayload, "system", state.rootEventId, {
+        persist: () => {
+          approvalRepository.addApproval(approvalId, runId, toolCall.id, summary, {
+            toolName: toolCall.toolName, risk, ...preview
+          });
+          runRepository.updateRunStatus(runId, "waiting_for_approval");
+        },
+        apply: () => runStore.setWaitingForApproval(runId, approvalId, toolCall)
+      });
+      if (state.pendingApprovalId !== approvalId) return false;
       await this.emit(state, "run.status_changed", { status: "waiting_for_approval" }, "system");
+      if (state.pendingApprovalId !== approvalId) return false;
       await this.emit(
         state,
         "approval.requested",
@@ -979,9 +930,10 @@ export class AgentRunner {
       return false;
     }
 
-    // Auto-approved path
+    const signal = this.runAborts.get(runId)!.signal;
+    runStore.update(runId, { approvedToolCall: toolCall });
     await this.emit(state, "tool.requested", requestPayload, "system");
-
+    if (signal.aborted) return false;
     await this.executeToolAndRecord(runId, toolCall);
     return true;
   }
@@ -998,13 +950,13 @@ export class AgentRunner {
       ? "tool_failed" : userDenied ? "user_denied" : "tool_denied";
     const metadata = { toolCallId: call.id, toolName: call.toolName, createdAt: Date.now() };
     const fields = { tool_call_id: call.id, tool_name: call.toolName };
-    const messageId = newId("msg");
+    const messageId = crypto.randomUUID();
 
     try {
       await this.emit(
         state,
         `tool.${status}`,
-        { ...fields, duration_ms: durationMs, result, reason },
+        { ...fields, message_id: messageId, duration_ms: durationMs, result, reason },
         userDenied ? "system" : "tool",
         parentEventId,
         {
@@ -1013,13 +965,15 @@ export class AgentRunner {
             messageRepository.addMessage(messageId, state.id, "tool", {
               ...fields,
               text: summary,
+              ...(call.toolName === "image.generate" && { result }),
               tool_status: status
             });
           },
           apply: () => {
+            state.executingToolCallId = undefined;
             runStore.addObservation(state.id, {
               ...metadata,
-              id: newId("obs"),
+              id: crypto.randomUUID(),
               kind,
               summary,
               data: outcome.observationData ?? result
@@ -1047,19 +1001,9 @@ export class AgentRunner {
 
   private async executeToolAndRecord(runId: string, toolCall: ToolCallRequest): Promise<void> {
     const state = runStore.require(runId);
-    if (state.status !== "running") {
-      if (state.status === "paused") {
-        runStore.update(runId, { approvedToolCall: toolCall });
-      } else if (state.status === "cancelled") {
-        toolCallRepository.completeToolCall(
-          toolCall.id,
-          { error: "Run cancelled before tool dispatch." },
-          "cancelled"
-        );
-      }
-      return;
-    }
-
+    if (state.status !== "running") return;
+    const runSig = this.runAborts.get(runId)!.signal;
+    state.executingToolCallId = toolCall.id;
     const toolStart = Date.now();
     const toolStartEvt = await this.emit(
       state,
@@ -1068,19 +1012,8 @@ export class AgentRunner {
       "tool"
     );
 
-    const statusAfterStart = runStore.get(runId)?.status;
-    if (statusAfterStart !== "running") {
-      if (statusAfterStart === "cancelled") {
-        toolCallRepository.completeToolCall(
-          toolCall.id,
-          { error: "Run cancelled before tool dispatch." },
-          "cancelled"
-        );
-      } else if (statusAfterStart === "paused") {
-        runStore.update(runId, { approvedToolCall: toolCall });
-      }
-      return;
-    }
+    if (runSig.aborted || state.status !== "running") return;
+    runStore.update(runId, { approvedToolCall: undefined });
 
     if (isKillSwitchEngaged()) {
       await this.recordToolOutcome(state, toolCall, deniedOutcome("kill_switch_engaged"), toolStartEvt.event_id);
@@ -1103,34 +1036,17 @@ export class AgentRunner {
     // Persist 'running' before side-effectful dispatch so DB outcome failures never allow re-execution.
     toolCallRepository.markToolCallRunning(toolCall.id);
 
-    const combinedToolAbort = new AbortController();
-    const killSig = getKillAbortSignal();
-    const runSig = this.runAborts.get(runId)?.signal;
-    if (killSig.aborted || runSig?.aborted) {
-      combinedToolAbort.abort();
-    }
-    const onAbort = () => combinedToolAbort.abort();
-    killSig.addEventListener("abort", onAbort, { once: true });
-    runSig?.addEventListener("abort", onAbort, { once: true });
-
-    let dispatch;
-    try {
-      const user = state.messages.findLast(m => m.role === "user");
-      const direct = user && this.imageCalls.get(user) === toolCall.id;
-      dispatch = await dispatchTool(toolCall, {
-        imageAttachments: direct ? user.attachments : undefined,
-        allowLocalImages: !state.remote && !state.browser,
-        exactImageSize: toolCall.toolName === "image.generate"
-          ? requestedImageSize(state.messages.findLast(m => m.role === "user")?.content ?? "")
-          : undefined,
-        timeoutMs: state.budgets.toolTimeoutMs,
-        signal: combinedToolAbort.signal,
-        privacyMode: state.privacyMode
-      });
-    } finally {
-      killSig.removeEventListener("abort", onAbort);
-      runSig?.removeEventListener("abort", onAbort);
-    }
+    const user = state.messages.findLast(m => m.role === "user");
+    const direct = user && this.imageCalls.get(user) === toolCall.id;
+    const dispatch = await dispatchTool(toolCall, {
+      imageAttachments: direct ? user.attachments : undefined,
+      allowLocalImages: !state.remote && !state.browser,
+      exactImageSize: toolCall.toolName === "image.generate" ? requestedImageSize(user?.content ?? "") : undefined,
+      timeoutMs: state.budgets.toolTimeoutMs,
+      signal: AbortSignal.any([getKillAbortSignal(), runSig]),
+      privacyMode: state.privacyMode
+    });
+    if (runStore.get(runId) !== state || runStore.get(runId)?.status === "cancelled") return;
     const toolDurationMs = Math.max(0, Date.now() - toolStart);
 
     await this.recordToolOutcome(
@@ -1144,6 +1060,7 @@ export class AgentRunner {
       throw new Error(`No active run found for approval_id: ${approvalId}`);
     }
     const runId = state.id;
+    const signal = this.runAborts.get(runId)!.signal;
     const toolCall = state.pendingToolCall;
     if (!toolCall) {
       throw new Error(`No pending tool call for approval ${approvalId}`);
@@ -1151,12 +1068,12 @@ export class AgentRunner {
 
     if (decision === "denied") {
       const denied = deniedOutcome("User denied execution permission.", true);
-      const deniedMsgId = newId("msg");
+      const deniedMsgId = crypto.randomUUID();
       const now = Date.now();
       await this.emit(
         state,
         "approval.resolved",
-        { approval_id: approvalId, decision },
+        { approval_id: approvalId, tool_call_id: toolCall.id, decision },
         "system",
         state.rootEventId,
         {
@@ -1173,7 +1090,7 @@ export class AgentRunner {
           },
           apply: () => {
             runStore.addObservation(runId, {
-              id: newId("obs"),
+              id: crypto.randomUUID(),
               kind: "user_denied",
               toolCallId: toolCall.id,
               toolName: toolCall.toolName,
@@ -1201,10 +1118,12 @@ export class AgentRunner {
         }
       );
 
+      if (runStore.get(runId) !== state || runStore.get(runId)?.status === "cancelled") return;
       await this.emit(
         state,
         "tool.denied",
         {
+          message_id: deniedMsgId,
           tool_call_id: toolCall.id,
           tool_name: toolCall.toolName,
           result: denied.result,
@@ -1213,7 +1132,7 @@ export class AgentRunner {
         "system"
       );
 
-      if (runStore.get(runId)?.status !== "running") return;
+      if (signal.aborted || runStore.get(runId)?.status !== "running") return;
       await this.executeRun(runId);
       return;
     }
@@ -1221,7 +1140,7 @@ export class AgentRunner {
     await this.emit(
       state,
       "approval.resolved",
-      { approval_id: approvalId, decision },
+      { approval_id: approvalId, tool_call_id: toolCall.id, decision },
       "system",
       state.rootEventId,
       {
@@ -1242,21 +1161,15 @@ export class AgentRunner {
     );
 
     // If paused or cancelled during approval.resolved callback, preserve approvedToolCall for resume.
-    if (runStore.get(runId)?.status !== "running") return;
-    runStore.update(runId, { approvedToolCall: undefined });
-    await this.executeToolAndRecord(runId, toolCall);
-    if (runStore.get(runId)?.status === "cancelled") {
-      await this.emit(state, "run.cancelled", { status: "cancelled" }, "system");
-      return;
-    }
-    if (runStore.get(runId)?.status !== "running") return;
+    if (signal.aborted || runStore.get(runId)?.status !== "running") return;
     await this.executeRun(runId);
   }
 
   private async assembleContextWithTelemetry(
     state: RunState,
     policy: InferencePolicy,
-    backend: ModelBackend
+    backend: ModelBackend,
+    signal: AbortSignal
   ): Promise<ModelContext | null> {
     const contextWindow =
       state.contextWindow ?? modelRouter.getContextWindow(state.modelId);
@@ -1303,8 +1216,9 @@ export class AgentRunner {
         privacyMode: state.privacyMode,
         modelId: state.modelId,
         enabled: true,
-        signal: getKillAbortSignal()
+        signal: AbortSignal.any([getKillAbortSignal(), signal])
       });
+      if (signal.aborted) return null;
       if (semantic) {
         llmSummarized = true;
         const enriched = {
@@ -1343,9 +1257,9 @@ export class AgentRunner {
         : budget.compaction.droppedCount;
       if (summary) {
         runStore.update(state.id, { compactionSummary: summary });
-        runSummaryRepository.saveSummary({
-          id: newId("sum"),
-          runId: state.id,
+        threadSummaryRepository.saveSummary({
+          id: crypto.randomUUID(),
+          threadId: state.threadId,
           summary,
           compactedUpToMessageId: summary.compactedUpToMessageId,
           messageCount: summary.messageCount,
@@ -1374,6 +1288,7 @@ export class AgentRunner {
       });
     }
 
+    if (signal.aborted) return null;
     if (budget.injectedMemoryIds.length > 0 && state.counters.modelCalls === 0) {
       await this.emit(
         state,
@@ -1387,6 +1302,7 @@ export class AgentRunner {
       );
     }
 
+    if (signal.aborted) return null;
     await this.emit(
       state,
       "context.assembled",
@@ -1404,27 +1320,33 @@ export class AgentRunner {
   }
 
   private async completeRun(runId: string, finalText: string): Promise<void> {
-    this.runAborts.delete(runId);
-    const state = runStore.setStatus(runId, "completed");
+    const state = runStore.require(runId);
     const managed = state.activeSkillId === SELF_MANAGEMENT;
-    await this.completeSkill(state, "completed");
-    if (!managed) this.recordEpisodeIfWorthy(state, finalText);
-    await this.emit(
-      state,
-      "run.completed",
-      {
-        status: "completed",
-        duration_ms: Math.max(0, Date.now() - state.counters.startedAt)
-      },
-      "system"
-    );
+    await this.finishRun(state, "completed");
+    if (!managed && state.status === "completed") this.recordEpisodeIfWorthy(state, finalText);
+  }
+
+  /** Commit the terminal event before releasing this thread for its next execution. */
+  private async finishRun(state: RunState, status: "completed" | "failed", error?: string) {
+    const signal = this.runAborts.get(state.id)?.signal;
+    await this.completeSkill(state, status);
+    if (signal?.aborted || runStore.get(state.id) !== state) return;
+    await this.emit(state, `run.${status}`, {
+      status, error, duration_ms: Math.max(0, Date.now() - state.counters.startedAt)
+    }, "system", state.rootEventId, {
+      persist: () => runRepository.updateRunStatus(state.id, status),
+      apply: () => {
+        this.runAborts.delete(state.id);
+        runStore.update(state.id, { status, error, executingToolCallId: undefined });
+      }
+    });
   }
 
   private recordEpisodeIfWorthy(state: RunState, finalText: string): void {
     // Minimal-write principle: only write episodic summary when tools were executed
     if (state.counters.toolCalls === 0) return;
-    const firstUser = state.messages.find((m) => m.role === "user" && !m.directImage)?.content?.trim() ?? "";
-    if (!firstUser || !finalText.trim()) return;
+    const userText = state.messages.findLast((m) => m.role === "user" && !m.directImage)?.content?.trim() ?? "";
+    if (!userText || !finalText.trim()) return;
     try {
       const toolsUsed = Array.from(
         new Set(
@@ -1438,7 +1360,7 @@ export class AgentRunner {
         .replace(/\s+/g, " ")
         .trim()
         .slice(0, 180);
-      const episodeSummary = `任务「${firstUser.slice(0, 80)}」使用工具 [${toolsUsed.join(", ")}] 完成${cleanFinal ? `：${cleanFinal}` : ""}`;
+      const episodeSummary = `任务「${userText.slice(0, 80)}」使用工具 [${toolsUsed.join(", ")}] 完成${cleanFinal ? `：${cleanFinal}` : ""}`;
       memoryStore.write({
         kind: "episode",
         content: episodeSummary,
@@ -1454,20 +1376,8 @@ export class AgentRunner {
     }
   }
 
-  private async failRun(runId: string, error: string): Promise<void> {
-    this.runAborts.delete(runId);
-    const state = runStore.setStatus(runId, "failed", error);
-    await this.completeSkill(state, "failed");
-    await this.emit(
-      state,
-      "run.failed",
-      {
-        status: "failed",
-        error,
-        duration_ms: Math.max(0, Date.now() - state.counters.startedAt)
-      },
-      "system"
-    );
+  private failRun(runId: string, error: string): Promise<void> {
+    return this.finishRun(runStore.require(runId), "failed", error);
   }
 
   private async completeSkill(state: RunState, status: "completed" | "failed" | "cancelled") {

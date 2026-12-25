@@ -79,16 +79,23 @@ test("R4 checkpoint size is bounded when archiving huge inputs", () => {
   expect(json).not.toContain("甲".repeat(500));
 });
 
-test("R4 legacy compaction summary format renders safely within tight 1536 window", () => {
+test("R4 thread compaction summary renders safely within tight 1536 window", () => {
   const state = new RunStore().create({ input: [] });
   state.compactionSummary = normalizeCompactionSummary({
-    goal: "审核月报",
-    decisions: ["已检查目录结构"],
-    filesTouched: ["README.md"],
-    openIssues: [],
+    mode: "fallback",
+    semantic: {
+      currentTask: "审核月报",
+      constraints: ["必须参考以下材料" + "甲".repeat(1200), "不要发送给客户"],
+      progress: ["已检查目录结构"], requirements: [], pending: []
+    },
+    facts: {
+      filesTouched: ["README.md"],
+      openIssues: [], artifactRefs: [], completedActions: [], deniedActions: []
+    },
+    recentUserInputs: [],
+    initialRequest: "审核月报",
     messageCount: 3,
-    updatedAt: 1,
-    constraints: ["必须参考以下材料" + "甲".repeat(1200), "不要发送给客户"]
+    updatedAt: 1
   });
   state.messages = [msg("必须用中文。" + "分析数据".repeat(500)), longAnswer(), msg("请生成报告")];
   const ctx = contextBuilder.build(state, undefined, options);

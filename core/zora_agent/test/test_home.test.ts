@@ -44,3 +44,47 @@ test("R3-2 a non-preloaded process cannot clear a database even under a temporar
   `], { cwd: agent, env: { ...process.env, ZORA_HOME: path.join(process.env["ZORA_HOME"]!, "not-owned") } });
   expect(proc.exitCode).toBe(0);
 });
+
+test.each(["pre-thread", "pre-run_seq"])("opening a %s database rebuilds conversation tables only once", version => {
+  assertTestDatabase(sqlite.filename);
+  const home = fs.mkdtempSync(path.join(process.env["ZORA_HOME"]!, "rebuild-"));
+  const data = path.join(home, "users", "default", "data");
+  fs.mkdirSync(data, { recursive: true });
+  const filename = path.join(data, "zora.db");
+  const old = new Database(filename);
+  old.exec(version === "pre-thread" ? `
+    CREATE TABLE runs (id TEXT PRIMARY KEY, title TEXT);
+    CREATE TABLE messages (id TEXT PRIMARY KEY, run_id TEXT REFERENCES runs(id));
+    CREATE TABLE run_summaries (run_id TEXT REFERENCES runs(id));
+    INSERT INTO runs VALUES ('old', 'discard');
+    INSERT INTO messages VALUES ('msg', 'old');
+    INSERT INTO run_summaries VALUES ('old');
+  ` : `
+    CREATE TABLE threads (id TEXT PRIMARY KEY);
+    CREATE TABLE runs (id TEXT PRIMARY KEY, thread_id TEXT REFERENCES threads(id));
+    CREATE TABLE messages (id TEXT PRIMARY KEY, run_id TEXT REFERENCES runs(id));
+    CREATE TABLE thread_summaries (thread_id TEXT REFERENCES threads(id), boundary TEXT REFERENCES messages(id));
+    INSERT INTO threads VALUES ('old');
+    INSERT INTO runs VALUES ('run', 'old');
+    INSERT INTO messages VALUES ('msg', 'run');
+    INSERT INTO thread_summaries VALUES ('old', 'msg');
+  `);
+  old.close();
+
+  const env = { ...process.env, ZORA_HOME: home, ZORA_USER: "default" };
+  const start = (code: string) => Bun.spawnSync([process.execPath, "-e",
+    'import { sqlite } from "./src/database/db";' + code
+  ], { cwd: agent, env });
+
+  const threadId = crypto.randomUUID();
+  expect(start(`sqlite.run("INSERT INTO threads VALUES (?, 'new', 1, 1)", ["${threadId}"])`).exitCode).toBe(0);
+  expect(start("sqlite.close()").exitCode).toBe(0);
+  const db = new Database(filename, { readonly: true });
+  try {
+    expect(db.query("SELECT id FROM threads").all()).toEqual([{ id: threadId }]);
+    expect(db.query("SELECT thread_id, run_seq FROM runs").all()).toEqual([]);
+    expect(db.query("SELECT name FROM sqlite_schema WHERE name = 'run_summaries'").all()).toEqual([]);
+  } finally {
+    db.close();
+  }
+});

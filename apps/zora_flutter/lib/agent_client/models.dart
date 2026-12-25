@@ -19,6 +19,9 @@ class ZoraEvent {
   /// Conversation thread identifier, when supplied.
   final String? threadId;
 
+  /// One-based position of the run in its thread. Local echoes have no position.
+  final int? runSeq;
+
   /// Sequence within a run; zero is used for management responses.
   final int seq;
 
@@ -40,6 +43,9 @@ class ZoraEvent {
   /// Type-specific data; may contain sensitive content.
   final dynamic payload;
 
+  /// V2 replay page correlation, separate from the persistent event identity.
+  final String? commandId;
+
   /// Historical replay flag, not an indication that replay is complete.
   final bool isReplay;
 
@@ -48,6 +54,7 @@ class ZoraEvent {
     required this.type,
     this.runId,
     this.threadId,
+    this.runSeq,
     required this.seq,
     required this.createdAt,
     required this.source,
@@ -55,23 +62,31 @@ class ZoraEvent {
     this.traceId,
     this.parentEventId,
     required this.payload,
+    this.commandId,
     this.isReplay = false,
   });
 
   /// Decodes wire keys; invalid required types may throw.
   factory ZoraEvent.fromJson(Map<String, dynamic> json) {
+    final seq = json['seq'] as int;
+    final runSeq = json['run_seq'] as int?;
+    if (json['run_id'] != null && seq > 0 && (runSeq == null || runSeq < 1)) {
+      throw const FormatException('Run events require a positive run_seq');
+    }
     return ZoraEvent(
       eventId: json['event_id'] as String,
       type: json['type'] as String,
       runId: json['run_id'] as String?,
       threadId: json['thread_id'] as String?,
-      seq: json['seq'] as int,
+      runSeq: runSeq,
+      seq: seq,
       createdAt: json['created_at'] as int,
       source: json['source'] as String,
       scope: json['scope'] as String,
       traceId: json['trace_id'] as String?,
       parentEventId: json['parent_event_id'] as String?,
       payload: json['payload'],
+      commandId: json['command_id'] as String?,
       isReplay: json['is_replay'] as bool? ?? false,
     );
   }
@@ -82,6 +97,7 @@ class ZoraEvent {
     'type': type,
     if (runId != null) 'run_id': runId,
     if (threadId != null) 'thread_id': threadId,
+    'run_seq': ?runSeq,
     'seq': seq,
     'created_at': createdAt,
     'source': source,
@@ -89,6 +105,7 @@ class ZoraEvent {
     if (traceId != null) 'trace_id': traceId,
     if (parentEventId != null) 'parent_event_id': parentEventId,
     'payload': payload,
+    'command_id': ?commandId,
     'is_replay': isReplay,
   };
 }

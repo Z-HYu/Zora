@@ -55,8 +55,10 @@ Bun/TS Agent Runtime
 
 ```text
 User Input
-  -> run.create
-  -> context build
+  -> run.create (thread_id, new run_id)
+  -> run.started (seq 1)
+  -> message.started / message.delta / message.completed (user)
+  -> context build (thread summary + recent messages)
   -> model infer
   -> text delta 或 tool call
   -> policy check
@@ -118,6 +120,8 @@ core/zora_agent/test/
 
 ## 4. 核心状态模型
 
+会话通过 `threadId` 跨轮保留上下文。每次输入生成新的 `runId`，只有暂停恢复与审批操作沿用当前执行。SQLite 约束每个会话最多同时存在一个活跃 Run。重启后，Runtime 恢复可继续的暂停状态和待审批操作，中断的执行会标记为取消。
+
 ### 4.1 RunStatus
 
 ```ts
@@ -137,7 +141,7 @@ export type RunStatus =
 ```ts
 export interface RunState {
   id: string;
-  threadId?: string;
+  threadId: string;
   userId: string;
   deviceId: string;
   status: RunStatus;
@@ -630,7 +634,7 @@ Agent prompt：
 Agent prompt：
 
 ```text
-请实现 Zora Agent Loop Phase L6。将 runs/messages/observations/tool_calls/approvals 持久化到 SQLite。实现 resumeRun(runId)，waiting_for_approval 状态可跨重启保留。进程启动时不要自动执行 running run，只标记为 paused/recoverable 并等待用户 resume。
+请实现 Zora Agent Loop Phase L6。将 runs/messages/observations/tool_calls/approvals 持久化到 SQLite。实现 resumeRun(runId)，waiting_for_approval 状态可跨重启保留。进程启动时取消执行中断的 Run，保留可恢复的暂停和待审批状态。
 ```
 
 ### Phase L7：Real Model Router
