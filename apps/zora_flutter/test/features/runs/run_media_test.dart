@@ -324,6 +324,58 @@ void main() {
       expect(vm.sent, isNull);
     });
 
+    testWidgets('undo cannot restore text from a different conversation', (
+      tester,
+    ) async {
+      final key = GlobalKey<RunComposerState>();
+      Widget composer() => _wrap(RunComposer(key: key, viewModel: vm));
+      vm.currentRun = 'a';
+      await tester.pumpWidget(composer());
+      await tester.enterText(find.byType(TextField), 'private A');
+      await tester.pump(const Duration(milliseconds: 600));
+      vm.currentRun = 'b';
+      await tester.pumpWidget(composer());
+      await tester.pump(const Duration(milliseconds: 600));
+      final modifier = defaultTargetPlatform == TargetPlatform.macOS
+          ? LogicalKeyboardKey.metaLeft
+          : LogicalKeyboardKey.controlLeft;
+      await tester.tap(find.byType(TextField));
+      await tester.sendKeyDownEvent(modifier);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+      await tester.sendKeyUpEvent(modifier);
+      await tester.pump();
+      expect(find.text('private A'), findsNothing);
+    });
+
+    testWidgets('a delayed text paste cannot edit the next conversation', (
+      tester,
+    ) async {
+      final text = Completer<Map<String, String>>();
+      messenger.setMockMethodCallHandler(
+        pasteboard,
+        (call) async => call.method == 'files' ? [] : null,
+      );
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async => call.method == 'Clipboard.getData' ? text.future : null,
+      );
+      final key = GlobalKey<RunComposerState>();
+      Widget composer() => _wrap(RunComposer(key: key, viewModel: vm));
+      vm.currentRun = 'a';
+      await tester.pumpWidget(composer());
+      await tester.enterText(find.byType(TextField), 'draft A');
+      await shortcut(tester);
+      vm.currentRun = 'b';
+      await tester.pumpWidget(composer());
+      await tester.enterText(find.byType(TextField), 'draft B');
+      text.complete({'text': 'private'});
+      await tester.pump();
+      expect(find.text('draft B'), findsOneWidget);
+      vm.currentRun = 'a';
+      await tester.pumpWidget(composer());
+      expect(find.text('draft A'), findsOneWidget);
+    });
+
     testWidgets(
       'a reused thread ID cannot inherit a draft from another agent',
       (tester) async {
@@ -332,9 +384,14 @@ void main() {
           pasteboard,
           (call) => pending.future,
         );
-        vm.currentRun = 'same-id';
         final key = GlobalKey<RunComposerState>();
         Widget composer() => _wrap(RunComposer(key: key, viewModel: vm));
+        await tester.pumpWidget(composer());
+        await tester.enterText(find.byType(TextField), 'new chat draft');
+        vm.currentRun = 'parked';
+        await tester.pumpWidget(composer());
+        await tester.enterText(find.byType(TextField), 'parked draft');
+        vm.currentRun = 'same-id';
         await tester.pumpWidget(composer());
         await tester.enterText(find.byType(TextField), 'private draft');
         await shortcut(tester);
@@ -344,6 +401,12 @@ void main() {
         await tester.pump();
         expect(find.text('private draft'), findsNothing);
         expect(find.byType(ComposerAttachments), findsNothing);
+        vm.currentRun = 'parked';
+        await tester.pumpWidget(composer());
+        expect(find.text('parked draft'), findsNothing);
+        vm.currentRun = null;
+        await tester.pumpWidget(composer());
+        expect(find.text('new chat draft'), findsNothing);
         expect(vm.sent, isNull);
       },
     );

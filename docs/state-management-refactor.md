@@ -522,10 +522,11 @@ Flutter 用 `selectedThreadId` 选择会话并拉取历史。每次发送创建�
 ### R3 命令确认与工作区订阅（2026-12-25）
 
 - [RunCommands](../apps/zora_flutter/lib/features/runs/state/run_commands.dart) 在发出写命令前分配唯一 ID。[RunOperationTracker](../apps/zora_flutter/lib/features/runs/state/run_operation_tracker.dart) 跟踪本地派发、等待回执、受理、确认、拒绝和结果未知。配对创建保留签名内外一致的 ID。[命令回执协议](event-protocol.md#71-命令回执与状态确认) 允许业务事件先到。超过 30 秒未确认、断线或收到 `COMMAND_OUTCOME_UNKNOWN` 时只做读取校准。只有用户再次操作才会创建新的写请求。
-- 发送中的用户消息独立于 Runtime 事件和历史正文。确认前后按本轮 `run_id` 保持气泡标识稳定。发送失败保留上一轮的真实状态，用户可在失败提示旁重试。启动后立即停止导致用户正文事件缺失时，客户端重新读取已保存的消息。重连发现其他设备已完成新一轮时也会读取最新历史。
+- 发送中的用户消息独立于 Runtime 事件和历史正文。确认前后按本轮 `run_id` 保持气泡标识稳定。发送失败保留上一轮的真实状态，用户可在失败提示旁重试。启动后立即停止导致用户正文事件缺失时，客户端重新读取已保存的消息。重连时单独核对本机待确认的执行和服务端当前执行。若与断线前相比有跨轮缺口，或者有新完成的任务，客户端会补读最新历史，保留较早消息的分页游标。
 - 会话摘要按 `latest_run_seq` 和 `latest_event_seq` 比较版本。暂停、恢复、切换模型等命令记录发出时已知的事件序号，旧回放不能确认新请求。审批面板和时间线按同一个审批 ID 禁止重复提交，已解决或过期的审批不会被旧列表恢复。
-- [工作区选择器](../apps/zora_flutter/lib/features/runs/workspace_providers.dart) 和按会话读取的时间线驱动桌面与紧凑布局。Shell 借用根容器的命令适配器。会话选择、草稿模型和数据源代次在同一投影中，选择文件、粘贴或校验技能的异步结果须匹配原会话与代次。
-- [命令测试](../apps/zora_flutter/test/features/runs/pending_run_operations_test.dart) 和 [布局测试](../apps/zora_flutter/test/ui/workspace_rebuild_test.dart) 覆盖命令乱序、连续相同输入、双击重试、审批、断线和后台输出。安装 Bun 及 Runtime 依赖后，在 `apps/zora_flutter` 运行 `flutter test --no-pub tool/run_commands_smoke_test.dart`，可用独立的本地 Runtime 和模拟模型验证两轮发送、拒绝与删除。该测试使用临时用户目录和回环端口，独立于 Flutter 常规套件。
+- [工作区选择器](../apps/zora_flutter/lib/features/runs/workspace_providers.dart) 和按会话读取的时间线驱动桌面与紧凑布局。Shell 借用根容器的命令适配器。会话选择、草稿模型和数据源代次在同一投影中，选择文件、粘贴或校验技能的异步结果须匹配原会话与代次。当前会话被删除后，未发送的文字保留在新会话输入框。后台任务不会接管已编辑的草稿。收到 `THREAD_DELETED` 后，客户端清除原会话的待处理命令和回放游标。
+- 设备页从客户端读取当前配对凭据，连接状态另行显示。解除配对会关闭已认证的连接，用户在设备页手动重连后可以重新输入配对码。连接或身份变化后不会自动转发原先的配对码。
+- [命令测试](../apps/zora_flutter/test/features/runs/pending_run_operations_test.dart) 和 [布局测试](../apps/zora_flutter/test/ui/workspace_rebuild_test.dart) 覆盖命令乱序、连续相同输入、双击重试、审批、断线和后台输出。安装 Bun 及 Runtime 依赖后，在 `apps/zora_flutter` 运行 `flutter test --no-pub tool/run_commands_smoke_test.dart`，可用独立的本地 Runtime 和模拟模型验证两轮发送、拒绝、删除以及删除后迟到的发送请求。该测试使用临时用户目录和回环端口，独立于 Flutter 常规套件。
 - R3 保留 `RunViewModel` 兼容接口和现有传输层的布尔派发结果。客户端在命令层区分派发和执行。运行中消息的增量计算、缓存回收、实机性能测试与其他领域迁移仍按 R4–R6 计划推进。
 
 ## 10. 测试与验收

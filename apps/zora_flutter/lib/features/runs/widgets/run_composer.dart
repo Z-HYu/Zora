@@ -65,11 +65,57 @@ class RunComposerState extends State<RunComposer>
 
   // Scope prevents two agents with the same thread ID from sharing a draft.
   late (int, String?) _owner;
+  final _drafts = <String?, TextEditingValue>{};
+  // An interrupted recovery must not overwrite the original new-chat draft.
+  TextEditingValue? _recoveredDraft;
   int _revision = 0;
   (int, String?) get _target =>
       (widget.viewModel.scope, widget.viewModel.selectedThreadId);
 
   bool _current(int revision) => revision == _revision && _target == _owner;
+
+  void _claimDraft() {
+    if (_owner.$2 == null && _target == _owner) widget.viewModel.claimDraft();
+  }
+
+  void _onEdit() {
+    if (_controller.text.isNotEmpty) _claimDraft();
+  }
+
+  void _switchDraft((int, String?) next) {
+    if (next.$1 != _owner.$1) {
+      _drafts.clear();
+      _recoveredDraft = null;
+      _controller.clear();
+      return;
+    }
+
+    final vm = widget.viewModel;
+    _drafts.removeWhere((id, _) => id != null && vm.wasThreadRemoved(id));
+    final previous = _owner.$2;
+    if (_controller.text.isNotEmpty) {
+      final draft = _controller.value.copyWith(composing: TextRange.empty);
+      final removed = previous != null && vm.wasThreadRemoved(previous);
+      if (removed && next.$2 == null) {
+        _controller.value = draft;
+        return;
+      }
+      if (removed || (previous == null && _drafts.containsKey(null))) {
+        _recoveredDraft = draft;
+      } else {
+        _drafts[previous] = draft;
+      }
+    }
+
+    // Only parked drafts are cached. A send clears the live controller, so
+    // revisiting that conversation cannot restore a previously sent message.
+    if (next.$2 == null && _recoveredDraft != null) {
+      _controller.value = _recoveredDraft!;
+      _recoveredDraft = null;
+    } else {
+      _controller.value = _drafts.remove(next.$2) ?? TextEditingValue.empty;
+    }
+  }
 
   @override
   void didUpdateWidget(RunComposer oldWidget) {
@@ -77,7 +123,7 @@ class RunComposerState extends State<RunComposer>
     final next = _target;
     if (next == _owner) return;
     _revision++;
-    if (next.$1 != _owner.$1) _controller.clear();
+    _switchDraft(next);
     _owner = next;
     _choice = null;
     _skills?.dispose();
@@ -89,6 +135,7 @@ class RunComposerState extends State<RunComposer>
   }
 
   Future<void> _pickSkill() async {
+    _claimDraft();
     final revision = _revision;
     final vm = _skills ??= SkillsViewModel(summaryOnly: true);
     vm.refresh();
@@ -101,6 +148,8 @@ class RunComposerState extends State<RunComposer>
   }
 
   void useSkill(SkillChoice choice) {
+    if (_target != _owner) return;
+    _claimDraft();
     _skills ??= SkillsViewModel(summaryOnly: true);
     setState(() {
       _choice = choice.id == '' ? null : choice;
@@ -116,6 +165,8 @@ class RunComposerState extends State<RunComposer>
     _focus.addListener(_onFocusChanged);
     _ownsController = widget.controller == null;
     _controller = widget.controller ?? TextEditingController();
+    _controller.addListener(_onEdit);
+    _onEdit();
     _sendPulse = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 420),
@@ -129,6 +180,7 @@ class RunComposerState extends State<RunComposer>
     _skills?.dispose();
     _focus.dispose();
     _sendPulse.dispose();
+    _controller.removeListener(_onEdit);
     if (_ownsController) {
       _controller.dispose();
     }
@@ -143,6 +195,7 @@ class RunComposerState extends State<RunComposer>
   }
 
   Future<void> _pickFiles({bool imagesOnly = false}) async {
+    _claimDraft();
     final revision = _revision;
     try {
       final result = await FilePicker.pickFiles(
@@ -163,31 +216,44 @@ class RunComposerState extends State<RunComposer>
   }
 
   Future<void> addFiles(List<PlatformFile> files) async {
-    if (_target != _owner) return;
+    if (_target != _owner || files.isEmpty) return;
+    _claimDraft();
     final added = files.map(ComposerAttachment.new).toList();
     setState(() => _selectedFiles.addAll(added));
     await Future.wait(added.map(_prepare));
   }
 
-  Future<void> _paste(VoidCallback pasteText) async {
-    if (_pasting) return;
+  Future<List<PlatformFile>> _clipboardFiles() async {
+    try {
+      return await MediaInput.paste();
+    } on MissingPluginException {
+      return const [];
+    } on PlatformException {
+      return const [];
+    }
+  }
+
+  Future<void> _paste(ValueChanged<String> insert) async {
+    if (_pasting || _target != _owner) return;
+    _claimDraft();
     final revision = _revision;
     setState(() => _pasting = true);
     try {
-      final files = await MediaInput.paste();
+      final files = await _clipboardFiles();
       if (!mounted || !_current(revision)) return;
       final images = files.where((f) => ComposerAttachment(f).isImage).toList();
-      if (images.isEmpty) {
-        pasteText();
-      } else {
+      if (images.isNotEmpty) {
         await addFiles(images);
+        return;
       }
-    } catch (error) {
+      // Check ownership after the asynchronous clipboard read, before editing
+      // the controller. A native paste action would do this read internally.
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
       if (!mounted || !_current(revision)) return;
-      if (error is MissingPluginException || error is PlatformException) {
-        pasteText();
-      } else {
-        AppToast.error(context, '无法粘贴图片，请重试');
+      if (data?.text case final text?) insert(text);
+    } catch (_) {
+      if (mounted && _current(revision)) {
+        AppToast.error(context, '无法粘贴，请重试');
       }
     } finally {
       if (mounted && revision == _revision) setState(() => _pasting = false);
@@ -209,6 +275,7 @@ class RunComposerState extends State<RunComposer>
       _selectedFiles.every((item) => item.status == AttachmentStatus.ready);
 
   void _generateImage() {
+    _claimDraft();
     setState(() {
       _choice = null;
       _imageMode = true;
@@ -397,6 +464,8 @@ class RunComposerState extends State<RunComposer>
                     ),
                   ),
                 ComposerTextField(
+                  // The editor owns undo history independently of controller text.
+                  key: ValueKey(_owner),
                   controller: _controller,
                   focusNode: _focus,
                   onSubmit: _submit,
