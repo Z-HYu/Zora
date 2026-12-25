@@ -17,30 +17,35 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:zora_flutter/ui/components/components.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 
 import '../../agent_client/agent_endpoint.dart';
-import '../../main.dart';
+import '../../agent_client/agent_transport.dart';
+import '../../app/connection_provider.dart';
+import '../../app/theme_provider.dart';
 import '../../ui/shell_layout.dart';
 import '../../ui/widgets/app_toast.dart';
+import '../../ui/widgets/connection_status_label.dart';
 import '../devices/widgets/devices_panel.dart';
 import '../security/security_panel.dart';
+import 'settings_providers.dart';
 import 'settings_view_model.dart';
 import 'widgets/models_settings_panel.dart';
 import 'widgets/settings_surfaces.dart';
 
-class SettingsPage extends StatefulWidget {
+class SettingsPage extends ConsumerStatefulWidget {
   final VoidCallback? onClose;
   final SettingsViewModel? viewModel;
 
   const SettingsPage({super.key, this.onClose, this.viewModel});
 
   @override
-  State<SettingsPage> createState() => _SettingsPageState();
+  ConsumerState<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _SettingsPageState extends State<SettingsPage> {
+class _SettingsPageState extends ConsumerState<SettingsPage> {
   late final SettingsViewModel _viewModel;
   final _scrollController = ScrollController();
   String? _hoveredTab;
@@ -50,13 +55,23 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
-    _viewModel = widget.viewModel ?? SettingsViewModel();
-    _agentUrlController = TextEditingController(text: _viewModel.agentUrl);
+    _viewModel =
+        widget.viewModel ??
+        SettingsViewModel(repository: ref.read(settingsRepositoryProvider));
+    _agentUrlController = TextEditingController(
+      text: ref.read(connectionProvider).url,
+    );
     _viewModel.addListener(_onViewModelChanged);
-    _viewModel.loadLocalSettings().then((_) {
-      if (!mounted) return;
-      _agentUrlController.text = _viewModel.agentUrl;
-    });
+    ref.listenManual(connectionProvider, (previous, current) {
+      // Keep an unsaved draft intact if another feature switches endpoints.
+      if (previous?.url != current.url &&
+          _agentUrlController.text == previous?.url) {
+        _agentUrlController.text = current.url;
+      }
+      if (current.phase == ConnectionPhase.connected) {
+        _viewModel.onConnected(initial: previous == null);
+      }
+    }, fireImmediately: true);
   }
 
   @override
@@ -102,10 +117,15 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _applyAgentUrl() async {
-    await _viewModel.applyAgentUrl(_agentUrlController.text);
-    if (!mounted) return;
-    _agentUrlController.text = _viewModel.agentUrl;
-    AppToast.success(context, '已连接到 ${_viewModel.agentUrl}');
+    final draft = _agentUrlController.text;
+    try {
+      final url = await _viewModel.applyAgentUrl(draft);
+      if (mounted && _agentUrlController.text == draft) {
+        _agentUrlController.text = url;
+      }
+    } catch (_) {
+      if (mounted) AppToast.error(context, '无法应用连接地址，请重试');
+    }
   }
 
   bool get _compact => ShellLayout.isCompact(MediaQuery.sizeOf(context).width);
@@ -462,13 +482,16 @@ class _SettingsPageState extends State<SettingsPage> {
           hint: AgentEndpoint.defaultUrl(),
         ),
         const SizedBox(height: 12),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: ZoraButton(
-            small: true,
-            onPressed: _applyAgentUrl,
-            child: const Text('应用并重连'),
-          ),
+        Row(
+          children: [
+            ZoraButton(
+              small: true,
+              onPressed: _applyAgentUrl,
+              child: const Text('应用并重连'),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(child: ConnectionStatusLabel()),
+          ],
         ),
         const SizedBox(height: 24),
         Row(
@@ -494,13 +517,17 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
               ),
             ),
-            ValueListenableBuilder<bool>(
-              valueListenable: useMaterialYouNotifier,
-              builder: (context, enabled, child) {
+            Consumer(
+              builder: (context, ref, child) {
+                final enabled = ref.watch(
+                  themeSettingsProvider.select((theme) => theme.useMaterialYou),
+                );
                 return ZoraSwitch(
                   label: 'Material You 动态主题取色',
                   value: enabled,
-                  onChanged: (val) => useMaterialYouNotifier.value = val,
+                  onChanged: (value) => ref
+                      .read(themeSettingsProvider.notifier)
+                      .setMaterialYou(value),
                 );
               },
             ),
@@ -521,9 +548,11 @@ class _SettingsPageState extends State<SettingsPage> {
           style: TextStyle(fontSize: 11, color: mutedTextColor),
         ),
         const SizedBox(height: 12),
-        ValueListenableBuilder<String?>(
-          valueListenable: userSelectedImagePathNotifier,
-          builder: (context, imagePath, child) {
+        Consumer(
+          builder: (context, ref, child) {
+            final imagePath = ref.watch(
+              themeSettingsProvider.select((theme) => theme.image?.path),
+            );
             final hasImage = imagePath != null && imagePath.isNotEmpty;
             return Container(
               padding: const EdgeInsets.all(12),
@@ -552,7 +581,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       small: true,
                       variant: ZoraButtonVariant.outline,
                       onPressed: () {
-                        clearMaterialYouImage();
+                        ref.read(themeSettingsProvider.notifier).clearImage();
                       },
                       child: const Text('清除'),
                     ),
@@ -566,14 +595,16 @@ class _SettingsPageState extends State<SettingsPage> {
                           type: FileType.image,
                         );
                         final path = result?.files.single.path;
-                        if (path == null) return;
+                        if (path == null || !context.mounted) return;
 
-                        final ok = await applyMaterialYouFromImagePath(path);
-                        if (!context.mounted) return;
-                        if (ok) {
-                          if (!useMaterialYouNotifier.value) {
-                            useMaterialYouNotifier.value = true;
-                          }
+                        final outcome = await ref
+                            .read(themeSettingsProvider.notifier)
+                            .selectImage(path);
+                        if (!context.mounted ||
+                            outcome == ThemeImageResult.superseded) {
+                          return;
+                        }
+                        if (outcome == ThemeImageResult.applied) {
                           AppToast.success(context, '已根据图片更新主题配色');
                         } else {
                           AppToast.error(context, '无法从该图片提取配色，请换一张试试');

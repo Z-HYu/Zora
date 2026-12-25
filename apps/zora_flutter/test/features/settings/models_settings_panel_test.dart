@@ -1,15 +1,19 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
+import 'package:zora_flutter/app/app_providers.dart';
 import 'package:zora_flutter/features/settings/settings_page.dart';
 import 'package:zora_flutter/features/settings/settings_repository.dart';
 import 'package:zora_flutter/features/settings/settings_view_model.dart';
 import 'package:zora_flutter/features/settings/widgets/models_settings_panel.dart';
 import 'package:zora_flutter/theme.dart';
+
+import '../../support/fake_agent_transport.dart';
 
 class _FakeSettingsRepository extends SettingsRepository {
   final _modelsController = StreamController<List<dynamic>>.broadcast();
@@ -606,12 +610,22 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
+      final transport = FakeAgentTransport();
+      addTearDown(transport.dispose);
       await tester.pumpWidget(
-        ShadApp(
-          theme: ZoraTheme.lightTheme,
-          darkTheme: ZoraTheme.darkTheme,
-          themeMode: ThemeMode.dark,
-          home: Scaffold(body: SettingsPage(viewModel: viewModel)),
+        ProviderScope(
+          overrides: [
+            agentTransportProvider.overrideWithValue(transport),
+            sharedPreferencesProvider.overrideWithValue(
+              await SharedPreferences.getInstance(),
+            ),
+          ],
+          child: ShadApp(
+            theme: ZoraTheme.lightTheme,
+            darkTheme: ZoraTheme.darkTheme,
+            themeMode: ThemeMode.dark,
+            home: Scaffold(body: SettingsPage(viewModel: viewModel)),
+          ),
         ),
       );
       await tester.pump();

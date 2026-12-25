@@ -7,8 +7,12 @@ import 'package:pasteboard/pasteboard.dart';
 
 import 'run_media.dart';
 
-/// Translate desktop file selections to the same local inputs as RunComposer.
+/// Adapts explicitly user-selected local paths or clipboard media for Composer.
+/// Does not dispatch a run, upload content, or perform Agent tool execution.
 abstract final class MediaInput {
+  /// Normalizes and deduplicates [paths], skips non-files, and returns name,
+  /// path, and size. File metadata access can fail; no source file is copied,
+  /// uploaded, or deleted.
   static Future<List<PlatformFile>> fromPaths(Iterable<String> paths) async {
     final files = <PlatformFile>[];
     for (final path in paths.map(localMediaPath).nonNulls.toSet()) {
@@ -25,6 +29,12 @@ abstract final class MediaInput {
     return files;
   }
 
+  /// Reads clipboard media. Desktop file paths take precedence over images.
+  /// Preserves known image encodings or converts to PNG; empty clipboard yields
+  /// an empty list. Clipboard, decode, or I/O errors can propagate.
+  ///
+  /// Stages images in a private temporary directory for asynchronous Runtime
+  /// consumption. Do not remove the staged file before its consumer finishes.
   static Future<List<PlatformFile>> paste() async {
     // Android clipboard URIs need the plugin's content resolver, not FileStat.
     if (!Platform.isAndroid && !Platform.isIOS) {

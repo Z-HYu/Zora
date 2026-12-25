@@ -2,15 +2,15 @@
 library;
 
 import 'dart:async';
+
 import 'package:flutter/foundation.dart';
-import '../../agent_client/agent_client.dart';
+
 import 'model_parameters.dart';
 import 'settings_repository.dart';
 
 class SettingsViewModel extends ChangeNotifier {
   final SettingsRepository _repository;
   StreamSubscription<List<dynamic>>? _modelsSubscription;
-  StreamSubscription<bool>? _connectionSubscription;
   StreamSubscription? _testSubscription;
   StreamSubscription? _addErrorSubscription;
   StreamSubscription? _securitySubscription;
@@ -20,7 +20,6 @@ class SettingsViewModel extends ChangeNotifier {
   String _activeTab = 'general';
   List<dynamic> _models = [];
   bool _isLoadingModels = true;
-  String _agentUrl = AgentEndpoint.defaultUrl();
 
   bool _isTesting = false;
   String? _probeId;
@@ -47,13 +46,19 @@ class SettingsViewModel extends ChangeNotifier {
   String get activeTab => _activeTab;
   List<dynamic> get models => _models;
   List<dynamic> get chatModels => _models
-      .where((m) => (m is Map ? (m['purpose']?.toString() ?? 'chat') : 'chat') == 'chat')
+      .where(
+        (m) =>
+            (m is Map ? (m['purpose']?.toString() ?? 'chat') : 'chat') ==
+            'chat',
+      )
       .toList(growable: false);
   List<dynamic> get imageModels => _models
-      .where((m) => (m is Map ? m['purpose']?.toString() : null) == 'image_generation')
+      .where(
+        (m) =>
+            (m is Map ? m['purpose']?.toString() : null) == 'image_generation',
+      )
       .toList(growable: false);
   bool get isLoadingModels => _isLoadingModels;
-  String get agentUrl => _agentUrl;
   bool get isTesting => _isTesting;
   bool get testPassed => _testPassed;
   String? get probeId => _probeId;
@@ -153,17 +158,6 @@ class SettingsViewModel extends ChangeNotifier {
       }
     });
 
-    _connectionSubscription = AgentClient().connectionStatus.listen((
-      connected,
-    ) {
-      if (connected) {
-        _repository.fetchModels();
-        if (_activeTab == 'security') {
-          _repository.fetchSecurityStatus();
-        }
-      }
-    });
-
     _securitySubscription = _repository.securityStatusStream.listen((event) {
       _applySecurityPayload(event.payload);
       _securityLoading = false;
@@ -189,10 +183,13 @@ class SettingsViewModel extends ChangeNotifier {
       _exporting = false;
       notifyListeners();
     });
+  }
 
-    if (AgentClient().isConnected) {
-      _repository.fetchModels();
-    }
+  /// Runs already requests the model list on every new connection. A settings
+  /// page opened later needs its own snapshot because events are not replayed.
+  void onConnected({required bool initial}) {
+    if (initial) _repository.fetchModels();
+    if (_activeTab == 'security') _repository.fetchSecurityStatus();
   }
 
   void _applySecurityPayload(dynamic raw) {
@@ -208,7 +205,9 @@ class SettingsViewModel extends ChangeNotifier {
         ? Map<String, dynamic>.from(p['policy'] as Map)
         : p;
     if (policy.containsKey('denylist') && policy['denylist'] is List) {
-      _denylist = (policy['denylist'] as List).map((e) => e.toString()).toList();
+      _denylist = (policy['denylist'] as List)
+          .map((e) => e.toString())
+          .toList();
     }
     if (policy.containsKey('allowlist')) {
       final allow = policy['allowlist'];
@@ -218,16 +217,12 @@ class SettingsViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> loadLocalSettings() async {
-    _agentUrl = await _repository.loadAgentUrl();
-    notifyListeners();
-  }
-
-  Future<void> applyAgentUrl(String raw) async {
+  /// Saves the endpoint and requests a handshake. The returned URL confirms
+  /// local persistence only. The shared connection provider reports progress.
+  Future<String> applyAgentUrl(String raw) async {
     final url = await _repository.saveAgentUrl(raw);
     _repository.reconnectAgent(url);
-    _agentUrl = url;
-    notifyListeners();
+    return url;
   }
 
   void changeTab(String tab) {
@@ -381,7 +376,6 @@ class SettingsViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _modelsSubscription?.cancel();
-    _connectionSubscription?.cancel();
     _testSubscription?.cancel();
     _addErrorSubscription?.cancel();
     _securitySubscription?.cancel();

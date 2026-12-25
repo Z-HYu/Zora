@@ -1,0 +1,5 @@
+# Standalone WebView host package, not an application using Riverpod.
+analyzer:
+  exclude:
+    - build/**
+include: package:flutter_lints/flutter.yaml

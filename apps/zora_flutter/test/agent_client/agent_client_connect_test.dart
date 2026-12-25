@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
+import 'package:zora_flutter/agent_client/agent_transport.dart';
 import 'package:zora_flutter/agent_client/command_envelope.dart';
 
 void main() {
@@ -18,7 +19,10 @@ void main() {
     AgentClient.autoReconnect = true;
   });
 
-  Future<void> waitUntil(bool Function() ok, {Duration timeout = const Duration(seconds: 3)}) async {
+  Future<void> waitUntil(
+    bool Function() ok, {
+    Duration timeout = const Duration(seconds: 3),
+  }) async {
     final end = DateTime.now().add(timeout);
     while (!ok()) {
       if (DateTime.now().isAfter(end)) {
@@ -52,6 +56,13 @@ void main() {
       await fast.close(force: true);
     });
 
+    final snapshots = <AgentConnection>[];
+    final statuses = <bool>[];
+    final changes = AgentClient().connectionChanges.listen(snapshots.add);
+    final legacy = AgentClient().connectionStatus.listen(statuses.add);
+    addTearDown(changes.cancel);
+    addTearDown(legacy.cancel);
+
     AgentClient().connect(url: 'ws://127.0.0.1:${slow.port}');
     final held = await slowReady.future.timeout(const Duration(seconds: 2));
 
@@ -67,6 +78,13 @@ void main() {
     expect(AgentClient().isConnected, isTrue);
     expect(AgentClient().serverUrl, contains('${fast.port}'));
 
+    expect(snapshots, [
+      (url: 'ws://127.0.0.1:${slow.port}', phase: ConnectionPhase.connecting),
+      (url: 'ws://127.0.0.1:${fast.port}', phase: ConnectionPhase.connecting),
+      (url: 'ws://127.0.0.1:${fast.port}', phase: ConnectionPhase.connected),
+    ]);
+    expect(statuses, [true]);
+
     final sent = AgentClient().sendCommand(
       type: 'ping',
       actorId: 'a',
@@ -76,6 +94,29 @@ void main() {
     expect(sent, isTrue);
     await waitUntil(() => fastMessages.isNotEmpty);
     expect(fastMessages.single, contains('"type":"ping"'));
+  });
+
+  test('failed handshakes report whether a retry is scheduled', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) {
+      request.response.statusCode = HttpStatus.forbidden;
+      request.response.close();
+    });
+    addTearDown(() => server.close(force: true));
+    final client = AgentClient();
+    final url = 'ws://127.0.0.1:${server.port}';
+    for (final retry in [false, true]) {
+      AgentClient.autoReconnect = retry;
+      final failed = client.connectionStatus.first;
+      client.connect(url: url);
+      expect(client.connection, (url: url, phase: ConnectionPhase.connecting));
+      expect(await failed.timeout(const Duration(seconds: 3)), isFalse);
+      expect(
+        client.connection.phase,
+        retry ? ConnectionPhase.reconnecting : ConnectionPhase.disconnected,
+      );
+      expect(client.isConnected, isFalse);
+    }
   });
 
   test('createRun returns false when the socket is down', () async {

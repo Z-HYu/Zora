@@ -101,6 +101,11 @@ M0-M4 按依赖推进；首版不建设独立 IDE、默认文件树/终端、插
 
 ## 运行应用程序
 
+Run `pnpm dev` or `make dev` to start Flutter and the Agent together. Use
+`pnpm dev DEVICE=macos` to skip the device picker on macOS. The launcher
+reuses a healthy Agent on the configured host and port. Otherwise, if no
+Agent is running, it starts a Bun watcher and stops it when Flutter exits.
+
 桌面端 Flutter 会在本机没有 Agent 时自动拉起 Bun sidecar。也可以继续手动启动以便热重载 TypeScript：
 
 ```bash

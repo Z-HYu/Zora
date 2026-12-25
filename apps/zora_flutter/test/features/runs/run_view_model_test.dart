@@ -1,10 +1,13 @@
 import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
 import 'package:zora_flutter/features/runs/run_repository.dart';
 import 'package:zora_flutter/features/runs/run_view_model.dart';
 
 class _Repository extends RunRepository {
+  _Repository() : super(client: AgentClient());
+
   final controller = StreamController<ZoraEvent>.broadcast(sync: true);
   @override
   Stream<ZoraEvent> get events => controller.stream;

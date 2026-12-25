@@ -1,13 +1,30 @@
 import 'package:flutter/material.dart';
-import 'package:widgetbook/widgetbook.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:widgetbook/widgetbook.dart';
+
+import 'agent_client/agent_client.dart';
+import 'app/app_providers.dart';
 import 'ui/widgets/voice_input.dart';
 import 'ui/app_shell.dart';
 import 'theme.dart';
 import 'ui/components/gallery.dart';
 
-void main() {
-  runApp(const WidgetbookApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // Keep preview interactions from overwriting application preferences.
+  SharedPreferences.setPrefix('zora_widgetbook.');
+  final prefs = await SharedPreferences.getInstance();
+  runApp(
+    ProviderScope(
+      overrides: [
+        agentTransportProvider.overrideWithValue(AgentClient()),
+        sharedPreferencesProvider.overrideWithValue(prefs),
+      ],
+      child: const WidgetbookApp(),
+    ),
+  );
 }
 
 class WidgetbookApp extends StatelessWidget {

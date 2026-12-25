@@ -1,9 +1,11 @@
+import 'package:zora_flutter/agent_client/agent_client.dart';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:zora_flutter/features/runs/run_repository.dart';
 import 'package:zora_flutter/features/runs/run_view_model.dart';
 import 'package:zora_flutter/features/runs/widgets/agui_stream_widgets.dart';
 import 'package:zora_flutter/features/runs/widgets/run_detail_pane.dart';
@@ -247,7 +249,7 @@ void main() {
 
   testWidgets('RunDetailPane header does not overflow on narrow desktop panes',
       (WidgetTester tester) async {
-    final vm = RunViewModel();
+    final vm = RunViewModel(repository: RunRepository(client: AgentClient()));
     for (final width in [360.0, 480.0, 620.0, 900.0]) {
       await tester.pumpWidget(
         ShadApp(

@@ -1,3 +1,5 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zora_flutter/app/app_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -20,7 +22,18 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpWidget(
-        ShadApp(theme: ZoraTheme.lightTheme, home: const ZoraAppShell()),
+        ProviderScope(
+          overrides: [
+            agentTransportProvider.overrideWithValue(AgentClient()),
+            sharedPreferencesProvider.overrideWithValue(
+              await SharedPreferences.getInstance(),
+            ),
+          ],
+          child: ShadApp(
+            theme: ZoraTheme.lightTheme,
+            home: const ZoraAppShell(),
+          ),
+        ),
       );
       await tester.pumpAndSettle();
       expect(find.text('链路追踪'), findsOneWidget);
@@ -79,7 +92,18 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(400, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(
-        ShadApp(theme: ZoraTheme.lightTheme, home: const ZoraAppShell()),
+        ProviderScope(
+          overrides: [
+            agentTransportProvider.overrideWithValue(AgentClient()),
+            sharedPreferencesProvider.overrideWithValue(
+              await SharedPreferences.getInstance(),
+            ),
+          ],
+          child: ShadApp(
+            theme: ZoraTheme.lightTheme,
+            home: const ZoraAppShell(),
+          ),
+        ),
       );
       await tester.pumpAndSettle();
       final field = find.descendant(

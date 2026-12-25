@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
 import 'package:zora_flutter/features/runs/media_input.dart';
+import 'package:zora_flutter/features/runs/run_repository.dart';
 import 'package:zora_flutter/features/runs/run_view_model.dart';
 import 'package:zora_flutter/features/runs/widgets/agui_stream_widgets.dart';
 import 'package:zora_flutter/features/runs/widgets/composer_attachments.dart';
@@ -20,6 +21,8 @@ import 'package:zora_flutter/features/runs/widgets/timeline_builder.dart';
 import 'package:zora_flutter/theme.dart';
 
 class _RunModel extends RunViewModel {
+  _RunModel() : super(repository: RunRepository(client: AgentClient()));
+
   List<Map<String, dynamic>>? sent;
   String? currentRun;
 
@@ -242,23 +245,29 @@ void main() {
       },
     );
 
-    test('converts Windows clipboard bitmaps to real PNG attachments', () async {
-      final bitmap = base64Decode(
-        'Qk06AAAAAAAAADYAAAAoAAAAAQAAAAEAAAABABgAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAA/wAAAA==',
-      );
-      messenger.setMockMethodCallHandler(pasteboard, (call) async {
-        if (call.method == 'files') return [];
-        if (!Platform.isWindows) return bitmap;
-        return (await File('${dir.path}/image.bmp').writeAsBytes(bitmap)).path;
-      });
-      final attachment = ComposerAttachment((await MediaInput.paste()).single);
-      final staged = File(attachment.file.path!);
-      addTearDown(() => staged.parent.deleteSync(recursive: true));
-      await attachment.prepare();
-      expect(attachment.dimensions, '1×1');
-      expect(attachment.mime, 'image/png');
-      expect(staged.readAsBytesSync().take(4), [0x89, 0x50, 0x4e, 0x47]);
-    });
+    test(
+      'converts Windows clipboard bitmaps to real PNG attachments',
+      () async {
+        final bitmap = base64Decode(
+          'Qk06AAAAAAAAADYAAAAoAAAAAQAAAAEAAAABABgAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAA/wAAAA==',
+        );
+        messenger.setMockMethodCallHandler(pasteboard, (call) async {
+          if (call.method == 'files') return [];
+          if (!Platform.isWindows) return bitmap;
+          return (await File('${dir.path}/image.bmp').writeAsBytes(bitmap))
+              .path;
+        });
+        final attachment = ComposerAttachment(
+          (await MediaInput.paste()).single,
+        );
+        final staged = File(attachment.file.path!);
+        addTearDown(() => staged.parent.deleteSync(recursive: true));
+        await attachment.prepare();
+        expect(attachment.dimensions, '1×1');
+        expect(attachment.mime, 'image/png');
+        expect(staged.readAsBytesSync().take(4), [0x89, 0x50, 0x4e, 0x47]);
+      },
+    );
 
     testWidgets('plain text keeps native replacement, cursor and line breaks', (
       tester,

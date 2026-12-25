@@ -1,55 +1,53 @@
-/// Agent 连接状态短标签（点 + host），给 compact 顶栏用。
-///
-/// 订阅 [AgentClient.connectionStatus]，首帧用 [AgentClient.isConnected]。
-library;
-
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
-import '../../agent_client/agent_client.dart';
+import '../../agent_client/agent_endpoint.dart';
+import '../../agent_client/agent_transport.dart';
+import '../../app/connection_provider.dart';
 
-class ConnectionStatusLabel extends StatelessWidget {
-  const ConnectionStatusLabel({super.key});
+/// Displays the actual WebSocket phase and host in both shell layouts.
+class ConnectionStatusLabel extends ConsumerWidget {
+  const ConnectionStatusLabel({super.key, this.desktop = false});
+
+  final bool desktop;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final muted = theme.colorScheme.mutedForeground;
-
-    return StreamBuilder<bool>(
-      stream: AgentClient().connectionStatus,
-      initialData: AgentClient().isConnected,
-      builder: (context, snap) {
-        final on = snap.data ?? false;
-        final host = AgentEndpoint.displayHost(AgentClient().serverUrl);
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(
-                color: on
-                    ? const Color(0xFF10B981)
-                    : theme.colorScheme.destructive,
-                shape: BoxShape.circle,
+  Widget build(BuildContext context, WidgetRef ref) {
+    final connection = ref.watch(connectionProvider);
+    final scheme = ShadTheme.of(context).colorScheme;
+    final host = AgentEndpoint.displayHost(connection.url);
+    final (label, color) = switch (connection.phase) {
+      ConnectionPhase.connected => ('已连接', const Color(0xFF10B981)),
+      ConnectionPhase.connecting => ('连接中', scheme.mutedForeground),
+      ConnectionPhase.reconnecting => ('重连中', const Color(0xFFD97706)),
+      ConnectionPhase.disconnected => ('未连接', scheme.destructive),
+    };
+    final size = desktop ? 7.0 : 8.0;
+    return Tooltip(
+      message: connection.url,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              desktop ? 'Zora Desktop · $label ($host)' : '$label · $host',
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: desktop ? 11.5 : 12,
+                color: scheme.mutedForeground,
+                fontWeight: FontWeight.w500,
               ),
             ),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                on ? '已连接 · $host' : '未连接 · $host',
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: muted,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-          ],
-        );
-      },
+          ),
+        ],
+      ),
     );
   }
 }

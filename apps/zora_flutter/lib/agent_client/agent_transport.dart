@@ -1,0 +1,268 @@
+/// Client-side transport boundary for the Agent Runtime.
+library;
+
+import 'models.dart';
+
+/// WebSocket lifecycle only. An open socket does not imply authorization
+/// or replay completion.
+enum ConnectionPhase {
+  /// No socket is open and no retry is scheduled.
+  disconnected,
+
+  /// A new endpoint or explicit connection attempt is awaiting a handshake.
+  connecting,
+
+  /// The current endpoint completed the WebSocket handshake.
+  connected,
+
+  /// The connection failed or closed and the transport is retrying.
+  reconnecting,
+}
+
+/// Atomic snapshot of the selected Runtime URL and its WebSocket phase.
+typedef AgentConnection = ({String url, ConnectionPhase phase});
+
+/// Communication contract between Flutter and the Agent Runtime.
+///
+/// The production implementation uses WebSocket; tests may supply an
+/// independent in-memory transport. This interface manages connections,
+/// publishes decoded [ZoraEvent] envelopes, and dispatches requests.
+///
+/// ## Boundaries and lifecycle
+///
+/// Repositories adapt commands; the application reducer owns ordering,
+/// deduplication, reconciliation, and presentation state. Model/tool execution,
+/// approval enforcement, and authorization remain Runtime responsibilities.
+/// The composition root restores identity, establishes one event consumer
+/// before [connect], and calls [dispose] on application teardown. Widgets and
+/// repositories borrow this transport and never dispose it. Explicit endpoint
+/// changes replace the connection through the same transport.
+///
+/// ## Command semantics
+///
+/// Dispatch is distinct from Runtime acceptance, persistence, and completion.
+/// Void command methods provide no receipt; a disconnected production client
+/// can discard a request, and some failures are only logged. Observe [events]
+/// and reconcile unknown outcomes. Never blindly retry side-effectful commands.
+abstract interface class AgentTransport {
+  /// Broadcast stream of decoded Runtime events: lifecycle, messages, tools,
+  /// approvals, replay, and management responses.
+  ///
+  /// Supports multiple listeners; it does not buffer pre-subscription events.
+  /// Subscribe before [connect]. Live and historical events may interleave;
+  /// [ZoraEvent.isReplay] marks replay, not completion. Arrival order is not a
+  /// completeness guarantee, and duplicates are possible. A single application
+  /// reducer must reconcile them. The stream persists through disconnects and
+  /// closes on disposal. Generic error envelopes are currently logged rather
+  /// than forwarded by the production client; silence is not success.
+  Stream<ZoraEvent> get events;
+
+  /// Current endpoint and phase, also available before the first handshake.
+  AgentConnection get connection;
+
+  /// Broadcast snapshots for endpoint changes, attempts, failures and opens.
+  /// Subscribe once and read [connection] for initial state. The stream spans
+  /// reconnects, closes on disposal and never initiates a connection.
+  Stream<AgentConnection> get connectionChanges;
+
+  /// Broadcast connection transitions: true when opened and false on failure,
+  /// disconnect, or replacement. A new listener is not guaranteed an initial
+  /// value; read [isConnected] for a snapshot. It survives reconnects and closes
+  /// on disposal. Connected does not mean authenticated or replay complete.
+  Stream<bool> get connectionStatus;
+
+  /// Snapshot of whether the underlying communication channel is open.
+  ///
+  /// It does not guarantee the next write, identity acceptance or history sync.
+  bool get isConnected;
+
+  /// Presentation capability for local Skill management.
+  ///
+  /// Production enables this for unpaired desktop clients (macOS/Linux/Windows).
+  /// This is not authorization; the Runtime enforces policy.
+  bool get supportsSkillManagement;
+
+  /// Selected Runtime endpoint including scheme and port, independent of
+  /// whether a connection to that endpoint succeeded.
+  String get serverUrl;
+
+  /// Starts/replaces the connection, optionally normalizing [url]; omission
+  /// reuses [serverUrl]. Cancels prior reconnect work and invalidates callbacks
+  /// from replaced connections. Connection establishment is asynchronous;
+  /// observe [connectionStatus]. Failures can trigger reconnect, not automatic
+  /// command retransmission. Repeated calls replace the attempt. Calling after
+  /// [dispose] is invalid and the production client throws [StateError].
+  void connect({String? url});
+
+  /// Permanently releases transport resources, cancels reconnect timers,
+  /// invalidates old callbacks, closes the socket and initiates stream closure.
+  ///
+  /// The root owner calls this after disposing consumers. Repeated production
+  /// disposal is safe; use after disposal is invalid. This void method does
+  /// not await asynchronous closure.
+  void dispose();
+
+  /// Requests run summaries (`run.list`); results arrive as
+  /// `run.list_response`. Returning does not confirm refresh or history sync.
+  void fetchRuns();
+
+  /// Requests deletion of [runId], which can cancel active work and remove
+  /// persisted run history. Observe `run.delete_response` and the updated
+  /// `run.list_response` before removing confirmed state. Do not blindly
+  /// repeat an uncertain destructive request.
+  void deleteRun(String runId);
+
+  /// Requests pending approvals; results arrive as `approval.list_response`.
+  /// Missing response is not an empty list. Does not resolve any approval.
+  void fetchPendingApprovals();
+
+  /// Requests history for [runId] using `events.replay` from sequence zero.
+  ///
+  /// Events marked [ZoraEvent.isReplay] can interleave with live events. There
+  /// is no explicit completion acknowledgment, watermark, or pagination in
+  /// the current protocol. Neither an empty nor a non-empty timeline proves
+  /// completeness. Reconcile gaps/duplicates in the reducer. This is not tool
+  /// re-execution.
+  void replayRun(String runId);
+
+  /// Requests configured model metadata; results arrive as
+  /// `model.list_response`. Does not activate or select a model. Missing
+  /// response does not invalidate the last confirmed catalogue.
+  void fetchModels();
+
+  /// Refreshes security state after reconnect when its panel is visible.
+  /// Await a `security.status_response` event before displaying a new policy.
+  void fetchSecurityStatus();
+
+  /// Requests a pause for [runId]. Current Runtime accepts a running run only.
+  /// On success it emits `run.status_changed` with status `paused`. Void return
+  /// is not confirmation that work stopped; avoid uncertain duplicate dispatch.
+  void pauseRun(String runId);
+
+  /// Requests resume of a paused [runId], potentially continuing inference and
+  /// tool execution. Observe lifecycle/status events; void return is not
+  /// confirmation. Do not automatically duplicate.
+  void resumeRun(String runId);
+
+  /// Requests configured endpoint [modelId] for [runId]. Runtime validates it
+  /// and emits `run.model_changed` on success. Void return does not update
+  /// confirmed model state or prove the next inference used the requested model.
+  void setRunModel(String runId, String modelId);
+
+  /// Submits a create/continue request.
+  ///
+  /// [prompt] supplies fallback text when [input] is omitted. [input] is an
+  /// ordered list of protocol content parts and takes precedence when supplied.
+  /// [runId] identifies a requested run; omission requests a new run. [modelId]
+  /// optionally selects a configured model endpoint.
+  ///
+  /// [skillSelection] is local structured Skill metadata. Current paired-device
+  /// dispatch does not forward it; remote selection cannot be assumed.
+  /// [privacyMode] requests `local_only`, `allow_lan`, or `allow_cloud` (default)
+  /// and does not bypass Runtime policy.
+  ///
+  /// True means local submission succeeded, false indicates submission was not
+  /// possible (e.g. disconnected/missing pairing). Encoding, signing, or
+  /// transport failures may throw or complete the Future with an error.
+  /// Neither true nor Future completion confirms Runtime acceptance, creation,
+  /// inference start, or task completion. Observe [events] for actual outcomes.
+  /// An uncertain retry may execute tools twice; do not automatically resend.
+  Future<bool> createRun(
+    String prompt, {
+    String? runId,
+    List<Map<String, dynamic>>? input,
+    String? modelId,
+    Map<String, dynamic>? skillSelection,
+    String privacyMode = 'allow_cloud',
+  });
+
+  /// Submits explicit [decision] (`approved` or `denied`) for [approvalId].
+  /// The Runtime validates authorization and may continue tool execution.
+  /// Observe `approval.resolved` and lifecycle events. Void return does not
+  /// confirm resolution. Do not reuse or blindly retransmit a decision.
+  void resolveApproval(String approvalId, String decision);
+
+  /// Requests that the Runtime host reveal its managed artifact at [path].
+  /// The Runtime validates the path and may reject it. This visible host-side
+  /// effect has no completion receipt; return does not prove a window opened.
+  /// It is not a file read or transfer.
+  void revealArtifact(String path);
+
+  /// Dispatches `security.kill` when [engaged] is true, or `security.resume`
+  /// when false. Optional [reason] is forwarded only when engaging the switch.
+  ///
+  /// The Runtime enforces local-admin authorization and emits
+  /// `security.kill_changed` or `security.error`. Void return does not confirm
+  /// enforcement; do not blindly retry an uncertain state change.
+  void setKillSwitch(bool engaged, {String? reason});
+
+  /// Dispatches `audit.export` with optional epoch-millisecond [since]/[until]
+  /// bounds and entry [limit].
+  ///
+  /// The Runtime enforces local-admin authorization and emits
+  /// `audit.export_response` or `security.error`. Void return does not confirm
+  /// delivery.
+  void exportAudit({int? since, int? until, int? limit});
+
+  /// Dispatches `model.test` to probe a candidate endpoint or re-probe
+  /// [existingId].
+  ///
+  /// Results arrive on `model.test_response` (`ok: true` with `probe_id` and
+  /// capability metadata, or `ok: false` with error details). Void return does
+  /// not confirm acceptance or completion; never log [apiKey].
+  void testModel({
+    required String name,
+    required String endpoint,
+    required String apiKey,
+    required String modelId,
+    String? provider,
+    String purpose = 'chat',
+    bool generateSample = false,
+    String? existingId,
+  });
+
+  /// Dispatches `model.add` gated by [probeId].
+  ///
+  /// On success the Runtime emits `model.list_response` with `added_id`; on
+  /// rejection it emits `model.add_response` with `ok: false`. Void return does
+  /// not confirm persistence; never log [apiKey].
+  void addModel({
+    required String name,
+    required String endpoint,
+    required String apiKey,
+    required String modelId,
+    required String probeId,
+    String? provider,
+    String purpose = 'chat',
+    Map<String, dynamic>? capability,
+  });
+
+  /// Dispatches `model.update` for endpoint [id] gated by [probeId].
+  ///
+  /// On success the Runtime emits `model.list_response` with `updated_id`; on
+  /// validation or probe failure it emits `model.add_response` with
+  /// `ok: false`. Void return does not confirm persistence; never log [apiKey].
+  void updateModel({
+    required String id,
+    required String name,
+    required String endpoint,
+    required String apiKey,
+    required String modelId,
+    required String probeId,
+    String? provider,
+    String purpose = 'chat',
+    Map<String, dynamic>? capability,
+  });
+
+  /// Dispatches `model.activate` for endpoint [id].
+  ///
+  /// Observe `model.list_response` for confirmed active flags. Void return does
+  /// not update confirmed state.
+  void activateModel(String id);
+
+  /// Dispatches `model.delete` for endpoint [id].
+  ///
+  /// Observe `model.list_response` for confirmed removal. Do not blindly repeat
+  /// an uncertain destructive request.
+  void deleteModel(String id);
+}

@@ -23,8 +23,7 @@ run: check-flutter-env
 	cd $(DART_ROOT) && $(FLUTTER) run $(if $(DEVICE),-d $(DEVICE),)
 
 dev: check-agent-env check-flutter-env
-	@echo "Starting Zora Agent Runtime and Flutter App..."
-	cd $(AGENT_ROOT) && $(BUN) run dev & cd $(DART_ROOT) && $(FLUTTER) run $(if $(DEVICE),-d $(DEVICE),)
+	cd $(AGENT_ROOT) && $(BUN) dev.ts "$(abspath $(DART_ROOT))" "$(FLUTTER)" run $(if $(DEVICE),-d $(DEVICE),)
 
 dev-agent: check-agent-env
 	cd $(AGENT_ROOT) && $(BUN) run dev
