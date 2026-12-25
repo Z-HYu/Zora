@@ -1,4 +1,4 @@
-import db from "./db";
+import db, { sqlite } from "./db";
 import { eq, and, gte, asc, desc } from "drizzle-orm";
 import {
   runs,
@@ -246,10 +246,36 @@ export const runSummaryRepository = {
 };
 
 export const eventRepository = {
+  /**
+   * Returns the next candidate sequence number for [runId] (`MAX(seq) + 1`, or
+   * `1` when no events are persisted yet).
+   */
+  getNextSeq(runId: string): number {
+    const row = sqlite
+      .query<{ next_seq: number }, [string]>(
+        "SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM event_log WHERE run_id = ?"
+      )
+      .get(runId);
+    return row?.next_seq ?? 1;
+  },
+
+  /**
+   * Inserts a persisted run event into `event_log`.
+   *
+   * Rejects blank `run_id` values or non-positive/non-integer `seq` values so
+   * management frames (`seq = 0`) never enter persisted run history.
+   */
   addEvent(event: ZoraEvent) {
+    if (typeof event.run_id !== "string" || event.run_id.trim().length === 0) {
+      throw new Error("Persisted event requires a non-empty run_id");
+    }
+    if (!Number.isSafeInteger(event.seq) || event.seq < 1) {
+      throw new Error(`Persisted event requires integer seq >= 1 (received ${event.seq})`);
+    }
     db.insert(eventLog).values({
       id: event.event_id,
-      runId: event.run_id || "",
+      runId: event.run_id,
+      threadId: event.thread_id ?? null,
       seq: event.seq,
       type: event.type,
       source: event.source,
@@ -261,6 +287,7 @@ export const eventRepository = {
     }).run();
   },
 
+  /** Reads persisted events for [runId] with `seq >= fromSeq`, ordered ascending. */
   getEventsForRun(runId: string, fromSeq: number = 0): ZoraEvent[] {
     const rows = db.select()
       .from(eventLog)
@@ -278,6 +305,7 @@ export const eventRepository = {
       event_id: r.id,
       type: ZoraEventTypeSchema.parse(r.type),
       run_id: r.runId || undefined,
+      ...(r.threadId ? { thread_id: r.threadId } : {}),
       seq: r.seq,
       created_at: r.createdAt,
       source: EventSourceSchema.parse(r.source),

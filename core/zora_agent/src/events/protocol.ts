@@ -123,6 +123,9 @@ export const ZoraEventTypeSchema = z.enum([
   "device.command_accepted",
   "device.command_rejected",
   "device.error",
+  // System & replay control
+  "system.capabilities",
+  "events.replay_response",
   // Generic error
   "error",
 ]);
@@ -140,9 +143,73 @@ export const ZoraEventSchema = z.object({
   scope: EventScopeSchema,
   trace_id: z.string().optional(),
   parent_event_id: z.string().optional(),
+  is_replay: z.boolean().optional(),
+  command_id: z.string().optional(),
   payload: z.any(),
 });
 export type ZoraEvent = z.infer<typeof ZoraEventSchema>;
+
+/** Default page size for Replay V2 requests when `limit` is omitted. */
+export const DEFAULT_REPLAY_LIMIT = 500;
+/** Hard upper bound enforced by the Runtime for Replay V2 page sizes. */
+export const MAX_REPLAY_LIMIT = 1000;
+
+export const RuntimeCapabilitiesSchema = z.object({
+  replay_versions: z.array(z.number().int().positive()),
+  default_replay_limit: z.number().int().positive(),
+  max_replay_limit: z.number().int().positive(),
+});
+export type RuntimeCapabilities = z.infer<typeof RuntimeCapabilitiesSchema>;
+
+/** Advertised Runtime sync/replay capabilities sent on connect and `/health`. */
+export const RUNTIME_CAPABILITIES = {
+  replay_versions: [1, 2],
+  default_replay_limit: DEFAULT_REPLAY_LIMIT,
+  max_replay_limit: MAX_REPLAY_LIMIT,
+} as const;
+
+export const ReplayErrorCodeSchema = z.enum([
+  "INVALID_INPUT",
+  "UNSUPPORTED_REPLAY_VERSION",
+  "FORBIDDEN",
+  "RUN_NOT_FOUND",
+  "CURSOR_AHEAD",
+  "HISTORY_GAP",
+]);
+export type ReplayErrorCode = z.infer<typeof ReplayErrorCodeSchema>;
+
+export const EventsReplayV2RequestSchema = z.object({
+  run_id: z.string().min(1),
+  from_seq: z.number().int().min(1).optional(),
+  limit: z.number().int().min(1).optional(),
+  through_seq: z.number().int().min(0).nullable().optional(),
+  replay_version: z.literal(2),
+});
+export type EventsReplayV2Request = z.infer<typeof EventsReplayV2RequestSchema>;
+
+export const EventsReplayResponsePayloadSchema = z.object({
+  command_id: z.string(),
+  run_id: z.string(),
+  from_seq: z.number().int().nullable(),
+  through_seq: z.number().int().nullable(),
+  high_watermark: z.number().int().nullable(),
+  last_returned_seq: z.number().int().nullable(),
+  next_from_seq: z.number().int().nullable(),
+  returned_count: z.number().int().nonnegative(),
+  has_more: z.boolean(),
+  ok: z.boolean(),
+  error: z
+    .object({
+      code: ReplayErrorCodeSchema,
+      message: z.string(),
+      expected_seq: z.number().int().optional(),
+      actual_seq: z.number().int().nullable().optional(),
+    })
+    .optional(),
+});
+export type EventsReplayResponsePayload = z.infer<
+  typeof EventsReplayResponsePayloadSchema
+>;
 
 export const ZoraCommandTypeSchema = z.enum([
   "plugin.open", "plugin.start", "plugin.cancel",
@@ -167,6 +234,7 @@ export const ZoraCommandTypeSchema = z.enum([
   "skill.import.preview", "skill.import.cancel", "skill.import.commit", "skill.rollback", "skill.uninstall",
   "artifact.reveal",
   "ui.action",
+  "system.capabilities",
   "events.subscribe",
   "events.replay",
   "device.list",

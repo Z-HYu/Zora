@@ -1,4 +1,5 @@
 import { migrateSkills } from "../skills/storage";
+import { migrateEventLog } from "./eventLogMigration";
 import { Database } from "bun:sqlite";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import * as schema from "./schema";
@@ -94,6 +95,7 @@ export function initDatabase() {
     CREATE TABLE IF NOT EXISTS event_log (
       id TEXT PRIMARY KEY,
       run_id TEXT NOT NULL,
+      thread_id TEXT,
       seq INTEGER NOT NULL,
       type TEXT NOT NULL,
       source TEXT NOT NULL,
@@ -104,10 +106,6 @@ export function initDatabase() {
       created_at INTEGER NOT NULL,
       FOREIGN KEY (run_id) REFERENCES runs(id)
     );
-  `);
-
-  sqlite.run(`
-    CREATE INDEX IF NOT EXISTS idx_event_log_run_seq ON event_log(run_id, seq);
   `);
 
   sqlite.run(`
@@ -270,6 +268,7 @@ export function initDatabase() {
     }
   }
 
+  migrateEventLog(sqlite, { dbPath });
   migrateSkills(sqlite);
   logger.info("db", "SQLite database initialized successfully.");
 }

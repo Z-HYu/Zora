@@ -7,7 +7,13 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { resolveArtifactPath } from "./agent/artifacts";
-import { ZoraCommandSchema, type ZoraEvent } from "./events/protocol";
+import { RUNTIME_CAPABILITIES, ZoraCommandSchema, type ZoraEvent } from "./events/protocol";
+import {
+  createCapabilitiesEvent,
+  createReplayErrorEvent,
+  handleEventsReplay,
+  isReplayV2Candidate
+} from "./events/replay";
 import {
   runRepository,
   eventRepository,
@@ -18,9 +24,6 @@ import { skillRegistry } from "./skills/registry";
 import { AgentRunner } from "./agent/runner";
 import { EventBus } from "./agent/events";
 import { runStore } from "./agent/store";
-import db from "./database/db";
-import { eventLog } from "./database/schema";
-import { eq, desc } from "drizzle-orm";
 import type { ContentPart, PrivacyMode } from "./events/protocol";
 import {
   assertLockAvailable,
@@ -35,6 +38,7 @@ import {
 } from "./host";
 import {
   authorizeWsCommand,
+  isAuthorizedSubscriber,
   isLocalAdmin,
   forEachAuthorizedSocket,
   handleDeviceCommand,
@@ -59,7 +63,10 @@ const runner = new AgentRunner({
   events: eventBus,
   eventDelayMs: 50,
   onHistoryRemoved(ids) {
-    for (const id of ids) runSockets.delete(id);
+    for (const id of ids) {
+      runSockets.delete(id);
+      eventBus.clearSeq(id);
+    }
     broadcastJson({
       schema_version: "zora.event.v1", event_id: crypto.randomUUID(), type: "run.history_removed",
       seq: 0, created_at: Date.now(), source: "system", scope: "local", payload: { ids }
@@ -107,15 +114,7 @@ function bindSocket(runId: string, ws: any): void {
 }
 
 function getNextSeqForRun(runId: string): number {
-  const rows = db
-    .select({ seq: eventLog.seq })
-    .from(eventLog)
-    .where(eq(eventLog.runId, runId))
-    .orderBy(desc(eventLog.seq))
-    .limit(1)
-    .all();
-  if (rows.length === 0) return 1;
-  return (rows[0]?.seq ?? 0) + 1;
+  return eventRepository.getNextSeq(runId);
 }
 
 if (import.meta.main) {
@@ -166,6 +165,9 @@ if (import.meta.main) {
       open(ws) {
         allSockets.add(ws);
         noteSocketOpen(ws);
+        if (isAuthorizedSubscriber(ws)) {
+          sendJson(ws, createCapabilitiesEvent() as unknown as Record<string, unknown>);
+        }
         logger.info("ws", "Flutter UI Client connected", { clients: allSockets.size });
       },
       message(ws, rawMessage) {
@@ -350,6 +352,19 @@ async function handleCommand(ws: any, cmd: { command_id: string; type: string; p
 
   const auth = authorizeWsCommand(ws, type);
   if (!auth.ok) {
+    if (type === "events.replay" && isReplayV2Candidate(payload)) {
+      sendJson(
+        ws,
+        createReplayErrorEvent({
+          commandId: cmd.command_id,
+          rawPayload: payload,
+          code: "FORBIDDEN",
+          message: auth.error,
+          scope: "remote"
+        }) as unknown as Record<string, unknown>
+      );
+      return;
+    }
     sendJson(ws, {
       schema_version: "zora.event.v1",
       event_id: `evt_auth_${Date.now()}`,
@@ -494,12 +509,22 @@ async function handleCommand(ws: any, cmd: { command_id: string; type: string; p
       break;
     }
 
+    case "system.capabilities": {
+      sendJson(
+        ws,
+        createCapabilitiesEvent({
+          commandId: cmd.command_id,
+          scope: isLocalAdmin(ws) ? "local" : "remote"
+        }) as unknown as Record<string, unknown>
+      );
+      break;
+    }
+
     case "events.replay": {
-      const { run_id, from_seq } = payload;
-      const events = eventRepository.getEventsForRun(run_id, from_seq || 0);
-      for (const evt of events) {
-        ws.send(JSON.stringify({ ...evt, is_replay: true }));
-      }
+      handleEventsReplay(ws, cmd, {
+        send: sendJson,
+        scope: isLocalAdmin(ws) ? "local" : "remote"
+      });
       break;
     }
 
@@ -539,7 +564,7 @@ async function handleCommand(ws: any, cmd: { command_id: string; type: string; p
             event_id: `evt_err_${Date.now()}`,
             type: "run.failed",
             run_id: failRunId,
-            seq: 1,
+            seq: 0,
             created_at: Date.now(),
             source: "system",
             scope: "local",
@@ -921,7 +946,8 @@ export function getHealthStatus() {
     runtime: "bun",
     pid: process.pid,
     port: getListenPort(),
-    hostname: getListenHostname()
+    hostname: getListenHostname(),
+    capabilities: RUNTIME_CAPABILITIES
   };
 }
 

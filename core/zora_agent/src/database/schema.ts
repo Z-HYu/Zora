@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, real, index } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, real, index, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const runs = sqliteTable('runs', {
   id: text('id').primaryKey(),
@@ -48,6 +48,7 @@ export const approvals = sqliteTable('approvals', {
 export const eventLog = sqliteTable('event_log', {
   id: text('id').primaryKey(),
   runId: text('run_id').notNull().references(() => runs.id),
+  threadId: text('thread_id'),
   seq: integer('seq').notNull(),
   type: text('type').notNull(),
   source: text('source').notNull(),
@@ -57,7 +58,7 @@ export const eventLog = sqliteTable('event_log', {
   payloadJson: text('payload_json').notNull(),
   createdAt: integer('created_at').notNull(),
 }, (table) => [
-  index('idx_event_log_run_seq').on(table.runId, table.seq)
+  uniqueIndex('uq_event_log_run_seq').on(table.runId, table.seq)
 ]);
 
 export const auditEvents = sqliteTable('audit_events', {

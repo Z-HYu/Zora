@@ -6,7 +6,7 @@
 - **建议落盘路径**：`docs/state-management-refactor.md`
 - **范围**：Flutter 客户端应用级状态（Runs / Timeline / Models / Settings / Devices / Skills / Theme / Workspace）及 Bun Runtime 事件同步契约。
 - **来源**：用户提供的《Zora 当前状态管理方案分析》（基于 761a514），v1.0 已在云端更新到 c4e68f1，v2.0 在同一固定源码基线重新核对迁移路径。两提交之间的改动为 Skill 格式标准化，未改变本 RFC 所分析的状态管理路径。
-- **验证口径**：R0 已落地根容器、DI、注解生成、lint 和旧 ViewModel 单写者桥接。R1.1 已迁移主题，R1.2 已统一连接状态展示。Runtime 契约仍待实施。R2–R6 仍为方案设计，性能指标尚未实测。
+- **验证口径**：R0 已落地根容器、DI、注解生成、lint 和旧 ViewModel 单写者桥接。R1.1 已迁移主题，R1.2 已统一连接状态展示，R1.3 已落地 Runtime 持久化序号约束、能力协商与 Replay V2 契约。R2–R6 仍为方案设计，性能指标尚未实测。
 
 ## 1. 结论与决策
 
@@ -501,6 +501,12 @@ class RunTimelineHost extends ConsumerWidget {
 桌面顶栏、紧凑顶栏和设置页共享 [connectionProvider](../apps/zora_flutter/lib/app/connection_provider.dart)。它从应用注入的传输层读取当前地址与连接阶段，首次读取时订阅状态变化，随容器释放。它不创建 WebSocket，也不订阅业务事件。切换地址时立即显示连接中，握手成功后显示已连接，失败时根据是否安排自动重试显示重连中或未连接。已连接仅表示 WebSocket 已打开，不代表配对授权或历史同步已完成。
 
 设置页保留未提交的地址草稿。应用地址后，保存成功只会触发连接尝试。重连后的模型列表由现有 RunViewModel 请求一次，安全页打开时额外刷新安全状态。旧布尔流继续服务 Runs、Skills 和插件，事件归约和 Runtime 协议保持不变。
+
+### R1.3 Runtime 序号与 Replay V2 契约
+
+- `event_log` 新增 `thread_id` 与唯一索引 `uq_event_log_run_seq(run_id, seq)`；[eventLogMigration.ts](../core/zora_agent/src/database/eventLogMigration.ts) 在迁移前执行重复/非法行/缺口预检，并对非空文件库无损备份至 `<dbPath>.pre-replay-v2.bak`；存在历史缺口时保留原状不伪造，存在重复或非法行时默认抛 `EventLogMigrationError`（仅显式设置 `ZORA_ALLOW_LEGACY_EVENT_LOG=1` 降级启动）。
+- `EventBus.publish` 统一走 SQLite `immediate` 事务原子提交序号分配、`transition.persist()`、`event_log` 与 `audit_events`，提交成功后才推进内存游标并通知订阅者；`persist: false` 固定使用 `seq = 0`，不写入 `event_log` 且不推进持久化序号；`run.create` 失败兜底改为 `seq = 0`。
+- 新增能力协商（`system.capabilities` 建连推送与查询、`/health`、`device.paired`、`device.hello_ok`）与 Replay V2 分页回放（[replay.ts](../core/zora_agent/src/events/replay.ts)）：固定 `through_seq` 高水位快照、前缀连续性校验、`events.replay_response` 显式回执与 `INVALID_INPUT` / `UNSUPPORTED_REPLAY_VERSION` / `FORBIDDEN` / `RUN_NOT_FOUND` / `CURSOR_AHEAD` / `HISTORY_GAP` 错误码，同时保持旧 V1 回放兼容。
 
 ## 10. 测试与验收
 

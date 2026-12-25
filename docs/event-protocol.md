@@ -583,31 +583,73 @@ provider SSE
 
 Event Store 规则：
 
-- 每个 run 的事件按 `seq` 持久化。
-- 前端可以从 `fromSeq` 订阅或回放。
-- 断线重连后，前端先调用 `events.replay`，再恢复 live subscribe。
-- 重复事件通过 `event_id` 去重。
-- 命令通过 `command_id` 保证幂等。
+- 每个 run 的持久化事件按 `(run_id, seq)` 唯一且连续递增（`seq >= 1`），`event_log` 通过唯一索引 `uq_event_log_run_seq` 强制约束。
+- 非持久化事件（`persist: false`）与管理响应（如 `system.capabilities`、`events.replay_response`）固定使用 `seq = 0`，不写入 `event_log`，不推进持久化序列。
+- `EventBus.publish` 在单个 SQLite `immediate` 事务内分配 `seq` 并原子提交 `transition.persist()`、`event_log` 与 `audit_events`；只有提交成功后才更新内存游标和通知订阅者。
+- 断线重连后，客户端可通过 `/health`、`device.paired`、`device.hello_ok`、建连推送的 `system.capabilities` 或显式 `system.capabilities` 命令协商回放能力：
+  ```json
+  {
+    "replay_versions": [1, 2],
+    "default_replay_limit": 500,
+    "max_replay_limit": 1000
+  }
+  ```
+- 重复事件通过 `event_id` 去重；命令通过 `command_id` 关联/幂等。
+
+### 11.1 Replay V1（兼容）与 V2（分页高水位确认）
+
+- **V1（`replay_version` 省略或为 `1`）**：保持旧行为，逐条返回 `is_replay: true` 事件，不发送 `events.replay_response`。
+- **V2（`replay_version: 2`）**：
+  - 请求 payload：`{ run_id, from_seq?: >=1 (默认 1), limit?: >=1 (默认 500，上限 1000), through_seq?: >=0 | null, replay_version: 2 }`。
+  - 服务端在单个 SQLite 读快照内确定 `high_watermark`；首段 `through_seq` 为 `null` 时固定为当前 `high_watermark`，后续分页携带同一 `through_seq` 以避免无限追赶实时尾部。
+  - 先按 `seq ASC, id ASC` 逐条下发连续事件（附带 `is_replay: true` 与 `command_id`），最后发送一条无顶层 `run_id`、`seq = 0` 的 `events.replay_response`：
+    ```json
+    {
+      "schema_version": "zora.event.v1",
+      "event_id": "evt_...",
+      "type": "events.replay_response",
+      "seq": 0,
+      "created_at": 1780000000000,
+      "source": "system",
+      "scope": "local",
+      "payload": {
+        "command_id": "cmd_replay_01",
+        "run_id": "run_001",
+        "from_seq": 1,
+        "through_seq": 150,
+        "high_watermark": 150,
+        "last_returned_seq": 150,
+        "next_from_seq": 151,
+        "returned_count": 150,
+        "has_more": false,
+        "ok": true
+      }
+    }
+    ```
+  - 空历史返回 `ok: true`、`high_watermark: 0`、`through_seq: 0`、`last_returned_seq: null`、`next_from_seq: 1`、`returned_count: 0`、`has_more: false`。
+  - 错误码（`ok: false`）：`INVALID_INPUT`、`UNSUPPORTED_REPLAY_VERSION`、`FORBIDDEN`、`RUN_NOT_FOUND`、`CURSOR_AHEAD`、`HISTORY_GAP`（含可选 `expected_seq` / `actual_seq`；遇页内缺口或降级库重复 `seq` 时不伪造事件、不下发存在歧义的重复序号）。
 
 推荐表：
 
 ```sql
 CREATE TABLE event_log (
   id TEXT PRIMARY KEY,
-  run_id TEXT,
+  run_id TEXT NOT NULL,
   thread_id TEXT,
   seq INTEGER NOT NULL,
   type TEXT NOT NULL,
   source TEXT NOT NULL,
   scope TEXT NOT NULL,
-  payload_json TEXT NOT NULL,
   trace_id TEXT,
   parent_event_id TEXT,
+  payload_json TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
 
-CREATE INDEX idx_event_log_run_seq ON event_log(run_id, seq);
+CREATE UNIQUE INDEX uq_event_log_run_seq ON event_log(run_id, seq);
 ```
+
+旧库升级前会先检测重复 `(run_id, seq)`、非法行（`seq <= 0` 或空 `run_id`）及历史缺口，并对非空文件库无损备份至 `<dbPath>.pre-replay-v2.bak`；存在历史缺口时保留原状并由 Replay V2 返回 `HISTORY_GAP`，存在重复或非法行时默认拒绝创建唯一索引并抛出 `EventLogMigrationError`（仅在显式设置 `ZORA_ALLOW_LEGACY_EVENT_LOG=1` 时以降级模式启动）。
 
 `event_log` 和 `audit_events` 的区别：
 

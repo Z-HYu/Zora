@@ -1,4 +1,4 @@
-import type { ContentPart, PrivacyMode, ZoraCommand } from "../events/protocol";
+import { RUNTIME_CAPABILITIES, type ContentPart, type PrivacyMode, type ZoraCommand } from "../events/protocol";
 import { isLocalAdmin } from "./access";
 import { openEnvelope, parseEnvelope } from "./envelope";
 import { loadOrCreateIdentity } from "./identity";
@@ -115,7 +115,8 @@ export function handleDeviceCommand(
             url: result.url,
             node_public_key: node.publicKey,
             node_ecdh_public_key: node.ecdhPublicKey,
-            envelope_version: envelopeVersion
+            envelope_version: envelopeVersion,
+            capabilities: RUNTIME_CAPABILITIES
           })
         );
         deps.broadcast?.(event("device.list_response", listDevices()));
@@ -143,7 +144,8 @@ export function handleDeviceCommand(
             ok: true,
             client_id: client.clientId,
             device_id: node.deviceId,
-            name: node.name
+            name: node.name,
+            capabilities: RUNTIME_CAPABILITIES
           })
         );
         deps.broadcast?.(event("device.list_response", listDevices()));
