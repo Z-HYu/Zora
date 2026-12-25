@@ -3,9 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
 import 'package:zora_flutter/agent_client/agent_transport.dart';
 import 'package:zora_flutter/agent_client/command_envelope.dart';
+import 'package:zora_flutter/features/devices/devices_repository.dart';
+import 'package:zora_flutter/features/devices/devices_view_model.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -237,6 +240,7 @@ void main() {
         clientId: 'phone',
         token: 'private-token',
         deviceId: 'node',
+        pairedOn: client.connectionOrigin,
       );
       expect(await status, isTrue);
       final paired = client.runScope;
@@ -259,6 +263,83 @@ void main() {
       expect(client.runScope, isNot(unpaired));
     },
   );
+
+  test('renewing a pairing keeps the socket that confirmed it', () async {
+    SharedPreferences.setMockInitialValues({
+      DevicesRepository.clientIdKey: 'phone',
+    });
+    final client = AgentClient();
+    client.setPairing(clientId: 'phone', token: 'old', deviceId: 'node');
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final url = 'ws://127.0.0.1:${server.port}';
+    final peers = <WebSocket>[];
+    final tokens = <String>[];
+    server.listen((request) async {
+      final peer = await WebSocketTransformer.upgrade(request);
+      peers.add(peer);
+      peer.listen((frame) {
+        final command = jsonDecode(frame as String);
+        if (command['type'] == 'device.hello') {
+          tokens.add(command['payload']['token'] as String);
+        }
+      });
+    });
+    client.connect(url: url);
+    await waitUntil(() => tokens.isNotEmpty);
+    final vm = DevicesViewModel();
+    addTearDown(vm.dispose);
+    final previous = client.runScope;
+    peers.single.add(
+      jsonEncode({
+        'event_id': 'renewed',
+        'type': 'device.paired',
+        'seq': 0,
+        'created_at': 1,
+        'source': 'system',
+        'scope': 'remote',
+        'payload': {
+          'ok': true,
+          'client_id': 'phone',
+          'device_id': 'node',
+          'token': 'new',
+          'url': url,
+        },
+      }),
+    );
+    await waitUntil(() => client.runScope != previous);
+    expect(client.isConnected, isTrue);
+    await waitUntil(() => tokens.length == 2);
+    expect(tokens, ['old', 'new']);
+    expect(peers, hasLength(1));
+    await vm.forgetPairing();
+    expect(client.isConnected, isFalse);
+  });
+
+  test('a pending pairing cannot adopt a replacement socket', () async {
+    SharedPreferences.setMockInitialValues({
+      DevicesRepository.clientIdKey: 'phone',
+    });
+    final client = AgentClient();
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      final peer = await WebSocketTransformer.upgrade(request);
+      peer.listen((_) {});
+    });
+    client.connect(url: 'ws://127.0.0.1:${server.port}');
+    await waitUntil(() => client.isConnected);
+    final scope = client.runScope;
+    final save = DevicesRepository(client: client)
+        .savePairing(token: 'stale', deviceId: 'node');
+    client.connect();
+    await save;
+    await waitUntil(() => client.isConnected);
+    expect(client.runScope, scope);
+    expect(client.isPaired, isFalse);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString(DevicesRepository.tokenKey), isNull);
+  });
 
   test('a paused listener drops queued frames from an old socket', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

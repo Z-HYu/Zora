@@ -109,6 +109,10 @@ class AgentClient implements AgentTransport {
   @override
   Object get runScope => _runScope;
 
+  /// Opaque identity of the current socket generation and pairing scope.
+  /// Capture it when handling `device.paired`, before awaiting local storage.
+  Object get connectionOrigin => _origin;
+
   String _serverUrl = AgentEndpoint.defaultUrl();
   String _actorId = 'user_local';
   String _targetDeviceId = 'device_local';
@@ -163,26 +167,31 @@ class AgentClient implements AgentTransport {
     _publishConnection(_phase, status: isConnected);
   }
 
-  void setPairing({
+  /// Installs restored credentials or a pairing confirmed by [pairedOn].
+  /// A stale confirmation returns false without changing the current identity.
+  /// Only a confirmation from the current socket can keep that socket open.
+  bool setPairing({
     required String clientId,
     required String token,
     required String deviceId,
+    Object? pairedOn,
     List<int>? signingSeed,
     List<int>? ecdhSeed,
     List<int>? nodeEcdhPublicKey,
   }) {
+    if (_disposed || (pairedOn != null && pairedOn != _origin)) return false;
     final changed =
         _actorId != clientId ||
         _pairingToken != token ||
         _targetDeviceId != deviceId;
-    final newlyPaired = !isPaired && token.isNotEmpty;
     _actorId = clientId;
     _pairingToken = token;
     _targetDeviceId = deviceId;
     if (signingSeed != null) _signingSeed = signingSeed;
     if (ecdhSeed != null) _ecdhSeed = ecdhSeed;
     if (nodeEcdhPublicKey != null) _nodeEcdhPublicKey = nodeEcdhPublicKey;
-    if (changed) _changeIdentity(pairedOnSocket: newlyPaired);
+    if (changed) _changeIdentity(pairedOnSocket: pairedOn != null);
+    return true;
   }
 
   void clearPairing({String? clientId}) {
