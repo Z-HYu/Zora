@@ -289,6 +289,14 @@ export const WorkspaceCommandTypeSchema = z.enum([
   "run.pause", "run.resume", "run.model.set", "approval.resolve"
 ]);
 
+/** Only these failures guarantee that run creation stopped before execution. */
+export function runCreationRejection(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const code = error.message;
+  return code === "THREAD_BUSY" || code === "RUN_ALREADY_EXISTS" || code === "THREAD_DELETED"
+    ? code : undefined;
+}
+
 /** Caller-only, transient correlation fields. Replay uses a separate envelope ID. */
 export const CommandAckPayloadSchema = z.object({
   command_id: z.string(),

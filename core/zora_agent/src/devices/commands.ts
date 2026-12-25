@@ -3,6 +3,7 @@ import {
   ContentPartSchema,
   DomainIdSchema,
   PrivacyModeSchema,
+  runCreationRejection,
   RUNTIME_CAPABILITIES,
   type ContentPart,
   type PrivacyMode,
@@ -241,8 +242,8 @@ export function handleDeviceCommand(
             ws
           });
         } catch (err) {
-          const message = err instanceof Error ? err.message : "";
-          if (message === "THREAD_BUSY" || message === "RUN_ALREADY_EXISTS") return reject(message);
+          const code = runCreationRejection(err);
+          if (code) return reject(code);
           throw err;
         }
         const receipt = event("device.command_accepted", {

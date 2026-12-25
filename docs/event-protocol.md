@@ -243,6 +243,8 @@ Thread 保存会话标题、历史消息和上下文摘要。每次输入在同�
 
 同一会话只允许一个活跃 Run，暂停和等待审批也占用该位置。重复的执行 ID 返回 `RUN_ALREADY_EXISTS`，并发输入返回 `THREAD_BUSY`。拒绝命令时发送带 `command_id` 和 `command_type` 的 `error` 回执，序号为 0。已开始执行的 Run 通过事件流报告进度和结果。
 
+`thread.delete` 或历史清理成功后，Runtime 在当前用户的本地数据库中记录删除标记。标记仅包含 `thread_id`，与会话删除在同一事务提交，重启后仍生效。迟到的本地或配对 `run.create` 和显式 `thread.create` 不能复用已标记的 ID，Runtime 返回 `THREAD_DELETED`，不会启动执行。客户端应同步会话列表，用户主动新建会话时使用新 ID。删除不存在的会话返回 `THREAD_NOT_FOUND`，不占用新 ID。升级前已删除的 ID 无法补记。
+
 `thread.messages_response` 返回 `thread_id`、`messages`、`has_more` 和 `next_before_id`。首屏取最新一页，页内按 `run_seq` 升序排列，同轮消息按写入顺序排列。向前翻页时把 `next_before_id` 传给 `before_id`，游标对应的消息不重复返回。每条消息含 `id`、`thread_id`、`run_id`、`run_seq`、`role`、`content_json` 和 `created_at`。
 
 客户端按消息行的 `id` 匹配事件中的 `message_id`。已持久化的消息以数据库正文为准，即使回放尚未到达该消息的完成事件。未持久化的消息继续累积实时增量。历史快照和本地回显都不推进回放游标。当前执行由 `active_run_id` 确定，旧轮次的迟到事件只更新对应轮次。

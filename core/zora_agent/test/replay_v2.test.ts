@@ -803,7 +803,17 @@ describe("Replay V2 WebSocket and /health E2E", () => {
       const deleted = await request("thread.delete", { thread_id });
       expect(deleted.type).toBe("thread.deleted");
       await expectAck(deleted.payload.command_id, "thread.delete", { thread_id });
+      const lateId = crypto.randomUUID();
+      const late = await request("run.create", { thread_id, run_id: lateId, input });
+      expect(late).toMatchObject({
+        type: "error", seq: 0,
+        payload: { command_type: "run.create", thread_id, run_id: lateId, code: "THREAD_DELETED" }
+      });
+      expect(await request("thread.create", { thread_id })).toMatchObject({
+        type: "error", seq: 0, payload: { command_type: "thread.create", thread_id, code: "THREAD_DELETED" }
+      });
       expect((await request("thread.list")).payload.threads).toEqual([]);
+      expect(frames.some(evt => evt.run_id === lateId && evt.seq > 0)).toBe(false);
       const missing = await request("events.replay", { run_id: second, replay_version: 2 });
       expect(missing.payload.error.code).toBe("RUN_NOT_FOUND");
 

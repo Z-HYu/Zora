@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:uuid/uuid.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
 import 'package:zora_flutter/app/app_providers.dart';
 import 'package:zora_flutter/features/runs/run_providers.dart';
@@ -158,6 +159,32 @@ void main() {
             read().workspace.threads.isEmpty &&
             read().byThread.isEmpty,
       );
+
+      // Model the ordering where a second device's in-flight send
+      // reaches the Runtime after the delete transaction has committed.
+      final command = const Uuid().v4();
+      final run = const Uuid().v4();
+      final reply = client.events.firstWhere(
+        (e) => e.seq == 0 && e.payload['command_id'] == command,
+      );
+      expect(
+        await client.createRun(
+          'stale send',
+          commandId: command,
+          threadId: id,
+          runId: run,
+          modelId: 'mock-backend',
+          privacyMode: 'local_only',
+        ),
+        isTrue,
+      );
+      final rejection = await reply.timeout(const Duration(seconds: 5));
+      expect(rejection.type, 'error');
+      expect(rejection.payload['code'], 'THREAD_DELETED');
+      expect(rejection.payload['thread_id'], id);
+      expect(rejection.payload['run_id'], run);
+      expect(accepted, hasLength(2));
+      expect(read().workspace.threads, isEmpty);
     },
   );
 }

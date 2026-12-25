@@ -13,6 +13,7 @@ import {
   createZoraEvent,
   DomainIdSchema,
   PrivacyModeSchema,
+  runCreationRejection,
   RUNTIME_CAPABILITIES,
   WorkspaceCommandTypeSchema,
   ZoraCommandSchema,
@@ -479,7 +480,13 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
         return reject("Invalid thread_id or title");
       }
       if (threadStore.get(id)) return reject("Thread already exists", "THREAD_ALREADY_EXISTS");
-      const row = threadStore.create(id, title.trim());
+      let row;
+      try {
+        row = threadStore.create(id, title.trim());
+      } catch (err) {
+        if (err instanceof Error && err.message === "THREAD_DELETED") return reject(err.message, err.message);
+        throw err;
+      }
       broadcastJson(response("thread.created", { thread_id: id, title: row.title, thread: threadRow(row) }));
       acknowledge({ thread_id: id });
       break;
@@ -563,8 +570,8 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
         });
         acknowledge({ run_id: runId, thread_id: request.thread_id });
       } catch (err) {
-        const code = err instanceof Error ? err.message : "";
-        if (code === "THREAD_BUSY" || code === "RUN_ALREADY_EXISTS") return reject(code, code);
+        const code = runCreationRejection(err);
+        if (code) return reject(code, code);
         throw err;
       }
       break;

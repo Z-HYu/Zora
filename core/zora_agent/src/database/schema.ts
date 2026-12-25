@@ -12,6 +12,11 @@ export const threads = sqliteTable('threads', {
   updatedAt: integer('updated_at').notNull(),
 });
 
+/** A deleted thread ID cannot be reused by a delayed first-turn request. */
+export const deletedThreads = sqliteTable('deleted_threads', {
+  id: text('id').primaryKey(),
+});
+
 export const runs = sqliteTable('runs', {
   id: text('id').primaryKey(),
   threadId: text('thread_id').notNull().references(() => threads.id, { onDelete: 'cascade' }),

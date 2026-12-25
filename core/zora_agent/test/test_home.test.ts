@@ -45,6 +45,36 @@ test("R3-2 a non-preloaded process cannot clear a database even under a temporar
   expect(proc.exitCode).toBe(0);
 });
 
+test("an existing run_seq database remembers deleted IDs across restarts", () => {
+  assertTestDatabase(sqlite.filename);
+  const home = fs.mkdtempSync(path.join(process.env["ZORA_HOME"]!, "thread-deletion-"));
+  const data = path.join(home, "users", "default", "data");
+  fs.mkdirSync(data, { recursive: true });
+  const db = new Database(path.join(data, "zora.db"));
+  db.exec(`
+    CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT);
+    CREATE TABLE runs (id TEXT PRIMARY KEY, run_seq INTEGER);
+    INSERT INTO threads VALUES ('old', 'private title'), ('kept', 'other');
+  `);
+  db.close();
+  const start = (code: string) => Bun.spawnSync([process.execPath, "-e",
+    'import { sqlite } from "./src/database/db";' + code
+  ], { cwd: agent, env: { ...process.env, ZORA_HOME: home, ZORA_USER: "default" } });
+  expect(start(`sqlite.run("DELETE FROM threads WHERE id = 'old'")`).exitCode).toBe(0);
+  const reopened = start(`
+    console.log(JSON.stringify({
+      deleted: sqlite.query("SELECT * FROM deleted_threads").all(),
+      remaining: sqlite.query("SELECT id FROM threads").all()
+    }));
+    sqlite.run("INSERT INTO threads VALUES ('old', 'late')");
+  `);
+  expect(JSON.parse(reopened.stdout.toString())).toEqual({
+    deleted: [{ id: "old" }], remaining: [{ id: "kept" }]
+  });
+  expect(reopened.exitCode).not.toBe(0);
+  expect(reopened.stderr.toString()).toContain("THREAD_DELETED");
+});
+
 test.each(["pre-thread", "pre-run_seq"])("opening a %s database rebuilds conversation tables only once", version => {
   assertTestDatabase(sqlite.filename);
   const home = fs.mkdtempSync(path.join(process.env["ZORA_HOME"]!, "rebuild-"));

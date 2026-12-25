@@ -82,6 +82,28 @@ describe("thread persistence", () => {
     expect(runRepository.getRun(createRun(threadId))?.runSeq).toBe(3);
   });
 
+  test("a late turn cannot implicitly recreate a deleted conversation", () => {
+    const threadId = createThread();
+    const previous = createRun(threadId);
+    runRepository.updateRunStatus(previous, "completed");
+    const queued = { threadId, runId: crypto.randomUUID(), input: [{ type: "text" as const, text: "late" }] };
+    expect(threadRepository.deleteThread(threadId)).toBe(true);
+    initDatabase();
+
+    const store = new RunStore();
+    expect(() => store.create(queued)).toThrow("THREAD_DELETED");
+    expect(() => threadRepository.createThread(threadId, "reuse")).toThrow("THREAD_DELETED");
+    expect(store.get(queued.runId)).toBeUndefined();
+    expect(threadRepository.getThread(threadId)).toBeNull();
+    expect(runRepository.getRuns(threadId)).toEqual([]);
+    expect(eventRepository.getEventsForRun(queued.runId)).toEqual([]);
+
+    const fresh = crypto.randomUUID();
+    threadIds.push(fresh);
+    expect(threadRepository.deleteThread(fresh)).toBe(false);
+    expect(store.create({ ...queued, threadId: fresh }).runSeq).toBe(1);
+  });
+
   test("message pages use an exclusive thread-local cursor across turns", () => {
     const threadId = createThread();
     const first = createRun(threadId);

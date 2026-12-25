@@ -22,15 +22,13 @@ sqlite.exec("PRAGMA foreign_keys = ON");
 const db = drizzle(sqlite, { schema });
 
 /**
- * Installs the thread schema atomically. Databases predating run_seq have
- * their conversation tables rebuilt from scratch, leaving settings intact.
+ * Installs the thread schema and deletion guards atomically. Only databases
+ * predating run_seq have their conversation tables rebuilt from scratch.
  */
 export function initDatabase() {
   sqlite.transaction(() => {
-    if (sqlite.query("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'run_seq'").get()) {
-      return;
-    }
-    sqlite.exec(`
+    const hasRunSeq = sqlite.query("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'run_seq'").get();
+    if (!hasRunSeq) sqlite.exec(`
       DROP TABLE IF EXISTS approvals;
       DROP TABLE IF EXISTS tool_calls;
       DROP TABLE IF EXISTS skill_activations;
@@ -235,6 +233,23 @@ export function initDatabase() {
       CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
         memory_id UNINDEXED, tokens, tags, path
       );
+    `);
+
+    // Install on existing databases too. Deleting a thread and retiring its
+    // ID must commit or roll back together, including bulk history cleanup.
+    sqlite.exec(`
+      CREATE TABLE IF NOT EXISTS deleted_threads (
+        id TEXT PRIMARY KEY NOT NULL
+      ) WITHOUT ROWID;
+      CREATE TRIGGER IF NOT EXISTS remember_thread_deletion AFTER DELETE ON threads
+      BEGIN
+        INSERT INTO deleted_threads (id) VALUES (OLD.id);
+      END;
+      CREATE TRIGGER IF NOT EXISTS reject_deleted_thread BEFORE INSERT ON threads
+      WHEN EXISTS (SELECT 1 FROM deleted_threads WHERE id = NEW.id)
+      BEGIN
+        SELECT RAISE(ABORT, 'THREAD_DELETED');
+      END;
     `);
   }).immediate();
 }

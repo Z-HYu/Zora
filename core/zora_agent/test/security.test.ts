@@ -5,6 +5,7 @@ import os from "os";
 import path from "path";
 import { EventBus } from "../src/agent/events";
 import { AgentRunner } from "../src/agent/runner";
+import { RunStore } from "../src/agent/store";
 import {
   forgetClientSockets,
   handleDeviceCommand,
@@ -246,7 +247,7 @@ describe("P4 security", () => {
     ).toEqual({ ok: false, error: "bad_signature" });
   });
 
-  test("device.command v2 decrypts into a remote run", () => {
+  test("device.command v2 accepts a remote run but rejects a thread deleted after sealing", () => {
     const sent: Array<Record<string, unknown>> = [];
     const runs: Array<Record<string, unknown>> = [];
     const ws = { id: "phone" };
@@ -285,13 +286,13 @@ describe("P4 security", () => {
     expect(paired.payload.node_public_key.length).toBe(64);
     expect(paired.payload.node_ecdh_public_key.length).toBe(64);
 
-    const sealed = sealEnvelope(
+    const seal = (commandId: string, threadId: string) => sealEnvelope(
       {
-        commandId: "cmd_remote",
+        commandId,
         actorId: "phone_1",
         targetDeviceId: paired.payload.device_id,
         intent: "run.create",
-        threadId: crypto.randomUUID(),
+        threadId,
         runId: crypto.randomUUID(),
         content: [{ type: "text", text: "do not leak" }],
         requestedPrivacy: "allow_cloud",
@@ -303,6 +304,7 @@ describe("P4 security", () => {
         peerEcdhPublicKey: paired.payload.node_ecdh_public_key
       }
     );
+    const sealed = seal("cmd_remote", crypto.randomUUID());
     sent.length = 0;
     handleDeviceCommand(ws, cmd("device.command", sealed), deps);
     expect(runs).toHaveLength(1);
@@ -316,6 +318,26 @@ describe("P4 security", () => {
     });
     expect(JSON.stringify(sent)).not.toContain("do not leak");
     expect(sent.some((e) => e["type"] === "device.command_accepted")).toBe(true);
+
+    const threadId = crypto.randomUUID();
+    threadRepository.createThread(threadId, "Retired");
+    const late = seal(crypto.randomUUID(), threadId);
+    threadRepository.deleteThread(threadId);
+    sent.length = 0;
+    handleDeviceCommand(ws, { ...cmd("device.command", late), command_id: late.commandId }, {
+      send: deps.send,
+      createRemoteRun: args => new RunStore().create({ ...args, remote: true })
+    });
+    expect(sent[0]).toMatchObject({
+      type: "error", seq: 0, scope: "remote",
+      payload: {
+        command_id: late.commandId, command_type: "run.create", code: "THREAD_DELETED",
+        run_id: late.runId, thread_id: threadId
+      }
+    });
+    expect(sent[1]).toMatchObject({ type: "device.command_rejected", payload: { error: "THREAD_DELETED" } });
+    expect(threadRepository.getThread(threadId)).toBeNull();
+    expect(JSON.stringify(sent)).not.toContain("do not leak");
   });
 
   test("kill switch persists and blocks tools", async () => {
