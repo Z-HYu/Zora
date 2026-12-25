@@ -117,9 +117,11 @@ describe("thread persistence", () => {
       const runSeq = i + 1;
       const start = createZoraEvent("run.started", 1, {}, { runId, threadId, runSeq, traceId: "trace" });
       const end = createZoraEvent("run.completed", 2, {}, { runId, threadId, runSeq });
+      expect(threadRepository.getThread(threadId)?.latestEventSeq).toBe(0);
       expect(eventRepository.getNextPosition(runId)).toEqual({ threadId, runSeq, seq: 1 });
       eventRepository.addEvent(start);
       eventRepository.addEvent(end);
+      expect(threadRepository.getThread(threadId)?.latestEventSeq).toBe(2);
       expect(() => eventRepository.addEvent({ ...end, event_id: crypto.randomUUID() })).toThrow();
       expect(eventRepository.getNextPosition(runId)).toEqual({ threadId, runSeq, seq: 3 });
       expect(eventRepository.getRunStart(runId)).toEqual({ event_id: start.event_id, trace_id: "trace" });

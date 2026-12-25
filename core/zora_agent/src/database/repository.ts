@@ -34,6 +34,7 @@ type ThreadRow = typeof threads.$inferSelect & {
   activeRunId: string | null;
   latestRunId: string | null;
   latestRunSeq: number | null;
+  latestEventSeq: number;
   status: string | null;
   modelId: string | null;
 };
@@ -41,7 +42,8 @@ type ThreadRow = typeof threads.$inferSelect & {
 const threadQuery = `
   SELECT t.id, t.title, t.created_at AS createdAt, t.updated_at AS updatedAt,
          (SELECT id FROM runs WHERE thread_id = t.id AND ${activeRunCondition}) AS activeRunId,
-         r.id AS latestRunId, r.run_seq AS latestRunSeq, r.status, r.model_id AS modelId
+         r.id AS latestRunId, r.run_seq AS latestRunSeq, r.status, r.model_id AS modelId,
+         COALESCE((SELECT MAX(seq) FROM event_log WHERE run_id = r.id), 0) AS latestEventSeq
   FROM threads t
   LEFT JOIN runs r ON r.id = (
     SELECT id FROM runs WHERE thread_id = t.id ORDER BY run_seq DESC LIMIT 1

@@ -19,6 +19,7 @@ import {
   startPairing
 } from "../src/devices";
 import {
+  CommandAckPayloadSchema,
   EventsReplayResponsePayloadSchema,
   DomainIdSchema,
   MAX_REPLAY_LIMIT,
@@ -595,13 +596,26 @@ describe("Replay V2 WebSocket and /health E2E", () => {
         ws.send(JSON.stringify({ ...local, command_id, type, payload }));
         return waitFor(evt => evt.payload?.command_id === command_id);
       };
+      const expectAck = async (commandId: string, type: string, ids: Record<string, string>) => {
+        const ack = await waitFor(evt => evt.type === "command.ack" && evt.payload.command_id === commandId);
+        expect(ack).toMatchObject({
+          seq: 0, scope: "local", source: "system",
+          payload: { command_id: commandId, command_type: type, ...ids }
+        });
+        expect(ack.command_id).toBeUndefined();
+        expect(CommandAckPayloadSchema.parse(ack.payload)).toEqual(ack.payload);
+      };
       expect((await request("thread.list")).payload.threads).toEqual([]);
       expect(initialCaps.payload.capabilities.replay_versions).toEqual([2]);
       const thread_id = crypto.randomUUID();
-      expect(await request("thread.create", { thread_id, title: "First" })).toMatchObject({
-        type: "thread.created", payload: { thread: { latest_run_seq: null } }
+      const created = await request("thread.create", { thread_id, title: "First" });
+      expect(created).toMatchObject({
+        type: "thread.created", payload: { thread: { latest_run_seq: null, latest_event_seq: 0 } }
       });
-      expect((await request("thread.rename", { thread_id, title: "Renamed" })).payload.title).toBe("Renamed");
+      await expectAck(created.payload.command_id, "thread.create", { thread_id });
+      const renamed = await request("thread.rename", { thread_id, title: "Renamed" });
+      expect(renamed.payload.title).toBe("Renamed");
+      await expectAck(renamed.payload.command_id, "thread.rename", { thread_id });
       expect((await request("run.list", { thread_id })).payload.runs).toEqual([]);
       const runId = crypto.randomUUID();
       const runStart = frames.length;
@@ -620,6 +634,7 @@ describe("Replay V2 WebSocket and /health E2E", () => {
         }
       }));
       const input = [{ type: "text", text: "第二轮" }];
+      await expectAck("cmd_run", "run.create", { thread_id, run_id: runId });
       const busy = await request("run.create", { thread_id, run_id: crypto.randomUUID(), input });
       expect(busy.payload.code).toBe("THREAD_BUSY");
       await waitFor((evt) => evt.type === "run.completed" && evt.run_id === runId, runStart);
@@ -709,22 +724,51 @@ describe("Replay V2 WebSocket and /health E2E", () => {
 
       // A paused execution owns the thread until it resumes or is cancelled.
       const third = crypto.randomUUID();
-      const control = (type: string) => ws.send(JSON.stringify({
-        ...local, command_id: crypto.randomUUID(), type, payload: { run_id: third }
-      }));
+      const control = async (type: string, model_id?: string) => {
+        const commandId = crypto.randomUUID();
+        ws.send(JSON.stringify({
+          ...local, command_id: commandId, type, payload: { run_id: third, model_id }
+        }));
+        await expectAck(commandId, type, { thread_id, run_id: third });
+      };
       ws.send(JSON.stringify({
         ...local, command_id: "cmd_run_3", type: "run.create",
         payload: { thread_id, run_id: third, input, model_id: "mock-backend" }
       }));
       await waitFor(evt => evt.run_id === third && evt.type === "message.completed");
-      control("run.pause");
-      await waitFor(evt => evt.run_id === third && evt.type === "run.paused");
+      await control("run.pause");
+      const pauseEvent = await waitFor(evt => evt.run_id === third && evt.type === "run.paused");
       const paused = (await request("thread.list")).payload.threads[0];
-      expect(paused).toMatchObject({ active_run_id: third, latest_run_seq: 3, status: "paused" });
+      expect(paused).toMatchObject({
+        active_run_id: third, latest_run_seq: 3, latest_event_seq: pauseEvent.seq, status: "paused"
+      });
+      expect(await request("run.pause", { run_id: third })).toMatchObject({
+        type: "error", seq: 0,
+        payload: { command_type: "run.pause", code: "INVALID_RUN_STATE", run_id: third, thread_id }
+      });
+      const dbPath = path.join(tmpHome, ".zora/users/default/data/zora.db");
+      const fault = new Database(dbPath, { readwrite: true, create: false });
+      try {
+        fault.run(`CREATE TRIGGER reject_change BEFORE INSERT ON event_log
+          WHEN NEW.type = 'run.model_changed'
+          BEGIN SELECT RAISE(ABORT, 'simulated publication failure'); END`);
+        const uncertain = await request("run.model.set", { run_id: third, model_id: "mock-backend" });
+        expect(uncertain).toMatchObject({
+          type: "error", seq: 0,
+          payload: {
+            command_type: "run.model.set", run_id: third, thread_id, code: "COMMAND_OUTCOME_UNKNOWN"
+          }
+        });
+        expect(frames.filter(evt => evt.payload?.command_id === uncertain.payload.command_id)).toHaveLength(1);
+      } finally {
+        fault.run("DROP TRIGGER IF EXISTS reject_change");
+        fault.close();
+      }
+      await control("run.model.set", "mock-backend");
       expect((await request("run.create", { thread_id, input })).payload.code).toBe("THREAD_BUSY");
-      control("run.resume");
+      await control("run.resume");
       await waitFor(evt => evt.run_id === third && evt.type === "run.status_changed" && evt.payload.status === "running");
-      control("run.cancel");
+      await control("run.cancel");
       await waitFor(evt => evt.run_id === third && evt.type === "run.cancelled");
       const stopped = (await request("run.list", { thread_id })).payload.runs[0];
       expect(stopped).toMatchObject({ id: third, run_seq: 3, status: "cancelled" });
@@ -737,13 +781,34 @@ describe("Replay V2 WebSocket and /health E2E", () => {
       expect(thirdEvents.filter(evt => evt.type === "run.paused")).toHaveLength(1);
       expect(thirdEvents.at(-1)?.type).toBe("run.cancelled");
 
-      expect((await request("thread.delete", { thread_id })).type).toBe("thread.deleted");
+      const pending = await request("run.create", {
+        thread_id, model_id: "mock-backend", input: [{ type: "text", text: "run echo approval-recovery" }]
+      });
+      const run_id = DomainIdSchema.parse(pending.payload.run_id);
+      await waitFor(evt => evt.run_id === run_id && evt.type === "approval.requested");
+      const approval = (await request("approval.list")).payload.approvals[0];
+      const approval_id = approval.id;
+      const tool_call_id = approval.tool_call_id;
+      const resolution = { run_id, tool_call_id, approval_id, decision: "denied" };
+      const decision = await request("approval.resolve", resolution);
+      await expectAck(decision.payload.command_id, "approval.resolve", {
+        thread_id, run_id, tool_call_id, approval_id
+      });
+      expect(frames.some(evt => evt.run_id === run_id && evt.type === "run.completed")).toBe(false);
+      expect(await request("approval.resolve", resolution)).toMatchObject({
+        type: "error", seq: 0,
+        payload: { command_type: "approval.resolve", code: "APPROVAL_NOT_FOUND", run_id, tool_call_id, approval_id }
+      });
+      await waitFor(evt => evt.run_id === run_id && evt.type === "run.completed");
+      const deleted = await request("thread.delete", { thread_id });
+      expect(deleted.type).toBe("thread.deleted");
+      await expectAck(deleted.payload.command_id, "thread.delete", { thread_id });
       expect((await request("thread.list")).payload.threads).toEqual([]);
       const missing = await request("events.replay", { run_id: second, replay_version: 2 });
       expect(missing.payload.error.code).toBe("RUN_NOT_FOUND");
 
       // Simulate a query failure in the isolated child process after normal replay.
-      const childDb = new Database(path.join(tmpHome, ".zora/users/default/data/zora.db"), {
+      const childDb = new Database(dbPath, {
         readwrite: true, create: false
       });
       try {

@@ -60,6 +60,9 @@ export interface RunnerOptions {
 
 class RunPausedError extends Error {}
 
+/** A command guard failed before this request could produce side effects. */
+export class InvalidRunCommand extends Error {}
+
 export class AgentRunner {
   private readonly imageCalls = new WeakMap<AgentMessage, string>();
   private readonly managementTurns = new WeakMap<RunState, ManagementTurn>();
@@ -129,10 +132,10 @@ export class AgentRunner {
     return runStore.get(runId);
   }
 
-  /** Stops the active execution and resolves any outstanding request exactly once. */
-  cancelRun(runId: string, reason?: string): RunState {
+  /** Stops execution synchronously. The returned promise tracks cancellation publication. */
+  cancelRun(runId: string, reason?: string): Promise<RunState> {
     const state = runStore.require(runId);
-    if (["completed", "failed", "cancelled"].includes(state.status)) return state;
+    if (["completed", "failed", "cancelled"].includes(state.status)) return Promise.resolve(state);
     this.runAborts.get(runId)?.abort();
     this.runAborts.delete(runId);
     const approvalId = state.pendingApprovalId;
@@ -154,20 +157,19 @@ export class AgentRunner {
       }, "system");
     }
     void this.completeSkill(state, "cancelled");
-    void this.emit(state, "run.cancelled", { status: "cancelled", reason }, "system", state.rootEventId, {
+    return this.emit(state, "run.cancelled", { status: "cancelled", reason }, "system", state.rootEventId, {
       persist: () => runRepository.updateRunStatus(runId, "cancelled", { touchThread: reason !== "interrupted" })
-    });
-    return state;
+    }).then(() => state);
   }
 
-  /** Suspends model work. Tools already in flight must finish or be cancelled. */
-  pauseRun(runId: string): RunState {
+  /** Suspends model work and resolves after the pause event has been published. */
+  pauseRun(runId: string): Promise<RunState> {
     const state = runStore.require(runId);
     if (state.status !== "running") {
-      throw new Error(`Cannot pause a run in state ${state.status}`);
+      throw new InvalidRunCommand(`Cannot pause a run in state ${state.status}`);
     }
-    if (state.executingToolCallId) throw new Error("Cannot pause while a tool is running");
-    void this.emit(state, "run.paused", { status: "paused" }, "system", state.rootEventId, {
+    if (state.executingToolCallId) throw new InvalidRunCommand("Cannot pause while a tool is running");
+    return this.emit(state, "run.paused", { status: "paused" }, "system", state.rootEventId, {
       persist: () => runRepository.updateRunStatus(runId, "paused"),
       apply: () => {
         // Finish publishing the immutable user input before suspending the agent loop.
@@ -177,28 +179,27 @@ export class AgentRunner {
         }
         runStore.update(runId, { status: "paused" });
       }
-    });
-    return state;
+    }).then(() => state);
   }
 
-  /** Continues the paused execution without replaying its input or creating a new ID. */
-  async resumeRun(runId: string): Promise<RunState> {
+  /** Calls onResumed when the running transition commits, before the turn finishes. */
+  async resumeRun(runId: string, onResumed?: () => void): Promise<RunState> {
     const state = runStore.require(runId);
     if (state.status !== "paused") {
-      throw new Error(`Cannot resume a run in state ${state.status}`);
+      throw new InvalidRunCommand(`Cannot resume a run in state ${state.status}`);
     }
     if (!state.rootEventId) {
       // The original loop is still publishing the user message.
-      await this.enterRunning(state);
+      await this.enterRunning(state, undefined, onResumed);
     } else {
-      await this.executeRun(runId);
+      await this.executeRun(runId, onResumed);
     }
     return state;
   }
 
   setRunModel(runId: string, modelId: string): RunState {
     if (!modelRouter.hasBackend(modelId)) {
-      throw new Error(`Model ${modelId} was not found`);
+      throw new InvalidRunCommand(`Model ${modelId} was not found`);
     }
     return runStore.setModelId(runId, modelId);
   }
@@ -296,28 +297,31 @@ export class AgentRunner {
     }
   }
 
-  private async executeRun(runId: string): Promise<void> {
+  private async executeRun(runId: string, onResumed?: () => void): Promise<void> {
     const state = runStore.require(runId);
     try {
-      await this.runLoop(state);
+      await this.runLoop(state, onResumed);
     } catch (error) {
       if (runStore.get(runId) !== state || state.status === "cancelled") return;
       await this.failRun(runId, error instanceof Error ? error.message : String(error));
     }
   }
 
-  private enterRunning(state: RunState, persistInput?: () => void) {
+  private enterRunning(state: RunState, persistInput?: () => void, onResumed?: () => void) {
     const type = state.status === "pending" ? "run.started" : "run.status_changed";
     return this.emit(state, type, { status: "running" }, "system", state.rootEventId, {
       persist: () => {
         runRepository.updateRunStatus(state.id, "running");
         persistInput?.();
       },
-      apply: () => runStore.update(state.id, { status: "running" })
+      apply: () => {
+        runStore.update(state.id, { status: "running" });
+        onResumed?.();
+      }
     });
   }
 
-  private async runLoop(state: RunState): Promise<void> {
+  private async runLoop(state: RunState, onResumed?: () => void): Promise<void> {
     const runId = state.id;
     const controller = this.runAborts.get(runId) ?? new AbortController();
     this.runAborts.set(runId, controller);
@@ -354,7 +358,7 @@ export class AgentRunner {
       if (!running()) return;
       await this.emitInjectionHints(runId);
     } else {
-      await this.enterRunning(state);
+      await this.enterRunning(state, undefined, onResumed);
     }
 
     // Resume any tool call approved right before a pause without re-requesting approval.
@@ -1054,16 +1058,19 @@ export class AgentRunner {
     );
   }
 
-  async resolveApproval(approvalId: string, decision: "approved" | "denied"): Promise<void> {
+  /** Calls onResolved once after committing the decision, before any continued execution. */
+  async resolveApproval(
+    approvalId: string, decision: "approved" | "denied", onResolved?: () => void
+  ): Promise<void> {
     const state = runStore.findByApprovalId(approvalId);
     if (!state || state.status !== "waiting_for_approval") {
-      throw new Error(`No active run found for approval_id: ${approvalId}`);
+      throw new InvalidRunCommand(`No active run found for approval_id: ${approvalId}`);
     }
     const runId = state.id;
     const signal = this.runAborts.get(runId)!.signal;
     const toolCall = state.pendingToolCall;
     if (!toolCall) {
-      throw new Error(`No pending tool call for approval ${approvalId}`);
+      throw new InvalidRunCommand(`No pending tool call for approval ${approvalId}`);
     }
 
     if (decision === "denied") {
@@ -1114,6 +1121,7 @@ export class AgentRunner {
               pendingToolCall: undefined,
               approvedToolCall: undefined
             });
+            onResolved?.();
           }
         }
       );
@@ -1156,6 +1164,7 @@ export class AgentRunner {
             pendingToolCall: undefined,
             approvedToolCall: toolCall
           });
+          onResolved?.();
         }
       }
     );

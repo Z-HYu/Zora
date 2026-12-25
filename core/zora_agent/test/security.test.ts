@@ -307,6 +307,14 @@ describe("P4 security", () => {
     handleDeviceCommand(ws, cmd("device.command", sealed), deps);
     expect(runs).toHaveLength(1);
     expect(runs[0]?.["input"]).toEqual([{ type: "text", text: "do not leak" }]);
+    expect(sent[0]).toMatchObject({
+      type: "command.ack", seq: 0, scope: "remote",
+      payload: {
+        command_id: sealed.commandId, command_type: "run.create",
+        run_id: sealed.runId, thread_id: sealed.threadId
+      }
+    });
+    expect(JSON.stringify(sent)).not.toContain("do not leak");
     expect(sent.some((e) => e["type"] === "device.command_accepted")).toBe(true);
   });
 

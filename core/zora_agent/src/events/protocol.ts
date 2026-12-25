@@ -133,6 +133,7 @@ export const ZoraEventTypeSchema = z.enum([
   "device.command_rejected",
   "device.error",
   // System & replay control
+  "command.ack",
   "system.capabilities",
   "events.replay_response",
   // Generic error
@@ -281,6 +282,28 @@ export const ZoraCommandSchema = z.object({
   payload: z.any(),
 });
 export type ZoraCommand = z.infer<typeof ZoraCommandSchema>;
+
+/** UI mutations whose errors must distinguish rejection from an uncertain outcome. */
+export const WorkspaceCommandTypeSchema = z.enum([
+  "thread.create", "thread.rename", "thread.delete", "run.create", "run.cancel",
+  "run.pause", "run.resume", "run.model.set", "approval.resolve"
+]);
+
+/** Caller-only, transient correlation fields. Replay uses a separate envelope ID. */
+export const CommandAckPayloadSchema = z.object({
+  command_id: z.string(),
+  command_type: WorkspaceCommandTypeSchema,
+  thread_id: DomainIdSchema,
+  run_id: DomainIdSchema.optional(),
+  approval_id: DomainIdSchema.optional(),
+  tool_call_id: DomainIdSchema.optional()
+});
+export type CommandAckPayload = z.infer<typeof CommandAckPayloadSchema>;
+
+/** Acknowledges acceptance without consuming a persisted sequence or claiming completion. */
+export function commandAck(payload: CommandAckPayload, scope: EventScope): ZoraEvent {
+  return createZoraEvent("command.ack", 0, payload, { source: "system", scope });
+}
 
 // Helper functions to create events
 export function createZoraEvent(

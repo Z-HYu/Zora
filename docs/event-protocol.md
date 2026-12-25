@@ -226,7 +226,7 @@ Thread 保存会话标题、历史消息和上下文摘要。每次输入在同�
 | Command | 用途 |
 |---|---|
 | `thread.create` | 接受可选的 `thread_id` 和 `title`，广播 `thread.created` |
-| `thread.list` | 返回 `thread.list_response`，按更新时间倒序排列，包含 `active_run_id`、`latest_run_id` 和 `latest_run_seq` |
+| `thread.list` | 返回 `thread.list_response`，按更新时间倒序排列，包含 `active_run_id`、`latest_run_id`、`latest_run_seq` 和 `latest_event_seq` |
 | `thread.rename` | 按 `thread_id` 设置 `title`，广播 `thread.renamed` |
 | `thread.delete` | 取消当前执行，级联删除会话记录并广播 `thread.deleted` |
 | `thread.messages` | 按 `thread_id` 分页读取消息，可传 `before_id` 和 `limit`，默认 50 条，上限 500 条 |
@@ -235,6 +235,7 @@ Thread 保存会话标题、历史消息和上下文摘要。每次输入在同�
 | `run.cancel` | 按 `run_id` 取消执行 |
 | `run.pause` | 按 `run_id` 暂停执行。工具执行期间只允许取消，避免重复调用 |
 | `run.resume` | 按 `run_id` 恢复已暂停的执行，沿用原序列 |
+| `run.model.set` | 按 `run_id` 设置当前执行的 `model_id` |
 | `approval.resolve` | 一起校验 `run_id`、`tool_call_id`、`approval_id`，提交 `approved` 或 `denied` |
 | `events.replay` | 按 `run_id` 和 `from_seq` 回放，必须指定 `replay_version: 2` |
 | `device.list` | 列设备 |
@@ -245,6 +246,35 @@ Thread 保存会话标题、历史消息和上下文摘要。每次输入在同�
 `thread.messages_response` 返回 `thread_id`、`messages`、`has_more` 和 `next_before_id`。首屏取最新一页，页内按 `run_seq` 升序排列，同轮消息按写入顺序排列。向前翻页时把 `next_before_id` 传给 `before_id`，游标对应的消息不重复返回。每条消息含 `id`、`thread_id`、`run_id`、`run_seq`、`role`、`content_json` 和 `created_at`。
 
 客户端按消息行的 `id` 匹配事件中的 `message_id`。已持久化的消息以数据库正文为准，即使回放尚未到达该消息的完成事件。未持久化的消息继续累积实时增量。历史快照和本地回显都不推进回放游标。当前执行由 `active_run_id` 确定，旧轮次的迟到事件只更新对应轮次。
+
+### 7.1 命令回执与状态确认
+
+以下写操作通过 `command.ack` 或 `error` 报告受理结果。回执使用 `seq = 0`，只发给请求连接，不写入 `event_log`，也不会被 Replay V2 回放。业务事件可能先于回执到达。迟到或重复的回执不能覆盖已确认状态。
+
+| 命令 | 业务确认依据 |
+|---|---|
+| `thread.create`、`thread.rename`、`thread.delete` | 对应的 `thread.created`、`thread.renamed`、`thread.deleted` 或重新查询的会话快照 |
+| `run.create` | `run.started` 和同一 Run 的用户消息事件。每次提交使用新的 `run_id`，相同文本也按不同轮次处理 |
+| `run.pause`、`run.resume`、`run.cancel` | `run.paused`、状态为 `running` 的 `run.status_changed`、`run.cancelled` |
+| `run.model.set` | 同一 Run 且 `model_id` 匹配的 `run.model_changed` |
+| `approval.resolve` | 按 `run_id`、`approval_id` 和 `tool_call_id` 核对 `approval.resolved` 及其决定 |
+
+以下是创建请求受理后的 `command.ack` 载荷示例。后续执行仍可能失败或等待审批。
+
+```json
+{
+  "command_id": "cmd_001",
+  "command_type": "run.create",
+  "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
+  "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f"
+}
+```
+
+- 请求方在发送前分配 `command_id`，按当前数据源、命令 ID、命令类型和目标对象关联回执。审批回执额外携带 `approval_id`、`tool_call_id`。回放事件顶层的 `command_id` 专供分页请求使用。
+- 配对创建使用外层 `device.command`，客户端使外层 ID 与签名内的 `commandId` 一致。Runtime 使用信封中的 ID 和 `command_type = run.create`，并保留 `device.command_accepted` 或 `device.command_rejected` 兼容响应。授权检查在信封解析之前失败时，`error` 对应外层命令。已缓存的配对成功响应按签名主体与命令 ID 返回原始目标，避免再次执行。
+- 明确拒绝时，`error.payload` 带有可用关联字段、`code` 和 `message`。例如 `INVALID_RUN_STATE`、`APPROVAL_NOT_FOUND`、`FORBIDDEN`。命令被拒绝不会自行将已有 Run 标为执行失败。
+- `COMMAND_OUTCOME_UNKNOWN`、超时或断线表示结果尚未核实。客户端先重新查询会话、审批或按原 Run 回放，不自动重发写命令。`thread.list_response`、`approval.list_response`、`thread.messages_response` 均带有请求的 `payload.command_id`。
+- 会话摘要的 `latest_event_seq` 表示快照中 `latest_run_id` 的最大持久化事件序号，无事件或无 Run 时为 0。先比较轮次 `latest_run_seq`，再在同一 Run 内比较事件序号。旧摘要不能逆转更新的执行状态。摘要不推进回放游标。
 
 ## 8. Event 类型
 
@@ -621,7 +651,7 @@ Event Store 规则：
     "max_replay_limit": 1000
   }
   ```
-- 重复事件通过 `event_id` 去重；命令通过 `command_id` 关联/幂等。
+- 重复事件通过 `event_id` 去重。命令按 `command_id` 关联回执，普通写操作不保证可重复执行。
 
 ### 11.1 Replay V2 分页与高水位确认
 

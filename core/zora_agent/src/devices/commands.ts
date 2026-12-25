@@ -1,4 +1,5 @@
 import {
+  commandAck,
   ContentPartSchema,
   DomainIdSchema,
   PrivacyModeSchema,
@@ -171,9 +172,17 @@ export function handleDeviceCommand(
         return true;
       }
       case "device.command": {
-        const raw = payload.envelope ?? payload;
+        const raw = payload?.envelope ?? payload;
         const preview = parseEnvelope(raw);
+        const target = {
+          command_id: preview?.commandId ?? cmd.command_id,
+          command_type: "run.create",
+          run_id: DomainIdSchema.safeParse(preview?.runId).data,
+          thread_id: DomainIdSchema.safeParse(preview?.threadId).data
+        };
         const reject = (error: string) => {
+          deps.send(ws, event("error", { ...target, code: error.toUpperCase(), message: error }));
+          // Retain the existing wire response for clients predating command.ack.
           deps.send(ws, event("device.command_rejected", {
             command_id: preview?.commandId ?? cmd.command_id,
             command_type: type,
@@ -181,6 +190,18 @@ export function handleDeviceCommand(
             thread_id: preview?.threadId,
             error
           }));
+          return true;
+        };
+        const accepted = (legacy: Record<string, unknown>) => {
+          // A cached acceptance belongs to the original signed request. Never
+          // copy IDs from a second envelope that reused the same command ID.
+          const body = legacy["payload"] as Record<string, unknown>;
+          deps.send(ws, commandAck({
+            command_id: preview!.commandId, command_type: "run.create",
+            run_id: DomainIdSchema.parse(body["run_id"]),
+            thread_id: DomainIdSchema.parse(body["thread_id"])
+          }, "remote"));
+          deps.send(ws, legacy);
           return true;
         };
         if (!preview) return reject("invalid_envelope");
@@ -196,8 +217,7 @@ export function handleDeviceCommand(
         });
         const prior = recallCommand(preview.actorId, preview.commandId);
         if (prior && (opened.ok || opened.error === "envelope_expired")) {
-          deps.send(ws, prior);
-          return true;
+          return accepted(prior);
         }
         if (!opened.ok) return reject(opened.error);
         const env = opened.envelope;
@@ -222,24 +242,34 @@ export function handleDeviceCommand(
           });
         } catch (err) {
           const message = err instanceof Error ? err.message : "";
-          return reject(message === "THREAD_BUSY" || message === "RUN_ALREADY_EXISTS" ? message : "run_create_failed");
+          if (message === "THREAD_BUSY" || message === "RUN_ALREADY_EXISTS") return reject(message);
+          throw err;
         }
-        const accepted = event("device.command_accepted", {
+        const receipt = event("device.command_accepted", {
           command_id: env.commandId,
           intent: env.intent,
           run_id: env.runId,
           thread_id: env.threadId,
           model_id: env.modelId
         });
-        rememberCommand(env.actorId, env.commandId, env.expiresAt, accepted);
-        deps.send(ws, accepted);
-        return true;
+        rememberCommand(env.actorId, env.commandId, env.expiresAt, receipt);
+        return accepted(receipt);
       }
       default:
         deps.send(ws, event("error", { code: "UNKNOWN_DEVICE_COMMAND", type }));
         return true;
     }
   } catch (err) {
+    if (type === "device.command") {
+      const env = parseEnvelope(payload?.envelope ?? payload);
+      deps.send(ws, event("error", {
+        command_id: env?.commandId ?? cmd.command_id, command_type: "run.create",
+        run_id: DomainIdSchema.safeParse(env?.runId).data,
+        thread_id: DomainIdSchema.safeParse(env?.threadId).data,
+        code: "COMMAND_OUTCOME_UNKNOWN", message: "Could not verify command outcome"
+      }));
+      return true;
+    }
     const message = err instanceof Error ? err.message : String(err);
     deps.send(ws, event("device.error", { error: message }));
     return true;
