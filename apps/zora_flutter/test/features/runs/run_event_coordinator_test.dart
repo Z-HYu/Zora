@@ -231,6 +231,7 @@ void main() {
           {'id': 't'},
         ],
       });
+      s.history(s.historyId);
       expect(s.thread.runs[runId]?.phase, RunSyncPhase.replaying);
       expect(s.vm.canSend, isFalse);
 
@@ -279,6 +280,7 @@ void main() {
           },
         ],
       });
+      s.history(s.historyId);
       if (receiptFirst) s.missingRun(request, pending);
       dispatch.complete(false);
       await tester.pump();
@@ -314,6 +316,7 @@ void main() {
         {'id': 't', 'active_run_id': runId},
       ],
     });
+    s.history(s.historyId);
     s.lifecycle(runId, 'run.cancelled', commandId: request);
     expect(s.vm.activeRunId, isNull);
     expect(s.vm.canSend, isFalse);
@@ -332,6 +335,7 @@ void main() {
     final dispatch = s.reconnectDuringCreate();
     final pendingRequest = s.replayId;
     s.openActive();
+    s.history(s.historyId);
     final activeRequest = s.replayId;
     expect(activeRequest, isNot(pendingRequest));
     s.lifecycle('r', 'run.started', commandId: activeRequest);
@@ -443,8 +447,68 @@ void main() {
         {'id': 't'},
       ],
     });
+    expect(s.vm.canSend, isFalse);
+    s.history(s.historyId);
     expect(s.vm.canSend, isTrue);
     expect(s.vm.canRetrySync('t'), isFalse);
+  });
+
+  scenario('only the latest valid reconnect page replaces cached rows', (
+    tester,
+    s,
+  ) async {
+    void page(String id, List<Map<String, Object>> rows) => s.control(
+      'thread.messages_response',
+      {'command_id': id, 'thread_id': 't', 'messages': rows, 'has_more': false},
+    );
+    void reconnect() {
+      s.transport.connect();
+      s.control('thread.list_response', {
+        'command_id': s.transport.lastThreadsCommandId,
+        'threads': [
+          {
+            'id': 't',
+            'latest_run_id': 'r',
+            'latest_run_seq': 1,
+            'status': 'completed',
+          },
+        ],
+      });
+    }
+
+    const row = {
+      'thread_id': 't',
+      'run_id': 'r',
+      'run_seq': 1,
+      'id': 'm',
+      'created_at': 1,
+      'role': 'user',
+      'content_json': '{"text":"saved"}',
+    };
+    s.vm.selectThread('t');
+    page(s.historyId, [row]);
+    reconnect();
+    final old = s.historyId;
+    reconnect();
+    final current = s.historyId;
+    expect(current, isNot(old));
+    page(old, []);
+    expect(s.thread.history, HistoryPageState.loading);
+    page(current, [
+      row,
+      {...row, 'id': 'bad', 'content_json': '{'},
+    ]);
+    expect(s.thread.timeline.messages, {'m': 'saved'});
+    expect(s.thread.canRetry, isTrue);
+    s.vm.retrySync('t');
+    expect(s.transport.commands.last, 'messages:t:null');
+    page(current, [row]);
+    expect(s.vm.canSend, isFalse);
+    page(s.historyId, []);
+    expect(s.thread.timeline.messages, isEmpty);
+    expect(s.vm.canSend, isTrue);
+    await tester.pump(timeout);
+    expect(s.thread.canRetry, isFalse);
   });
 
   scenario('offline deletion retires an existing thread with a pending run', (

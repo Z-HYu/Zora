@@ -152,6 +152,82 @@ void main() {
     });
   }
 
+  test('a new live turn after the history request survives replacement', () {
+    existing(withHistory: true);
+    transport.connect();
+    emit('thread.list_response', {
+      'command_id': transport.lastThreadsCommandId,
+      'threads': [
+        {
+          'id': 't',
+          'latest_run_id': 'first',
+          'latest_run_seq': 1,
+          'status': 'completed',
+        },
+      ],
+    });
+    final page = transport.lastMessagesCommandId;
+    emit('run.started', {}, run: 'new', seq: 1, turn: 2);
+    emit(
+      'message.delta',
+      {'message_id': 'm2', 'role': 'user', 'delta': 'new input'},
+      run: 'new',
+      seq: 2,
+      turn: 2,
+    );
+    emit('run.completed', {}, run: 'new', seq: 3, turn: 2);
+    emit('thread.messages_response', {
+      'command_id': page,
+      'thread_id': 't',
+      'has_more': false,
+      'messages': [saved('first', 1)],
+    });
+    final thread = snapshot().byThread['t']!;
+    expect(thread.timeline.messages.values, ['turn 1', 'new input']);
+    expect(thread.runs['new']?.cursor, 3);
+    expect(thread.canSend, isTrue);
+  });
+
+  test('reconnect retries a failed turn with the saved input only', () {
+    existing();
+    final vm = container.read(runBindingProvider).viewModel;
+    emit('run.started', {}, run: 'failed', turn: 2, seq: 1);
+    emit(
+      'message.delta',
+      {'message_id': 'm2', 'role': 'user', 'delta': 'turn 2'},
+      run: 'failed',
+      turn: 2,
+      seq: 2,
+    );
+    emit('run.failed', {'error': 'failure'}, run: 'failed', turn: 2, seq: 3);
+    transport.connect();
+    emit('thread.list_response', {
+      'command_id': transport.lastThreadsCommandId,
+      'threads': [
+        {
+          'id': 't',
+          'latest_run_id': 'failed',
+          'latest_run_seq': 2,
+          'status': 'failed',
+        },
+      ],
+    });
+    emit('thread.messages_response', {
+      'command_id': transport.lastMessagesCommandId,
+      'thread_id': 't',
+      'has_more': false,
+      'messages': [saved('failed', 2)],
+    });
+    final items = buildTimelineItems(vm.timelineFor('t'));
+    final input = items.whereType<TimelineUserMessage>().single;
+    expect(
+      items.whereType<TimelineMetaFailed>().single.retryMessage?.messageId,
+      input.messageId,
+    );
+    expect(vm.canRetryTurn('t', input), isTrue);
+    expect(transport.lastCreate, isNull);
+  });
+
   void replayTurn(String request, String run, int turn, String last) {
     void event(
       int seq,
@@ -719,7 +795,12 @@ void main() {
     });
     expect(transport.lastMessagesCommandId, isNot(previous));
     newest('remote', 'committed input');
-    expect(vm.timelineFor('t').messages.values, ['turn 1', 'committed input']);
+    expect(vm.timelineFor('t').messages.values, ['committed input']);
+    expect(
+      buildTimelineItems(vm.timelineFor('t'))
+          .whereType<TimelineMetaCancelled>(),
+      hasLength(1),
+    );
     expect(vm.canSend, isTrue);
   });
 

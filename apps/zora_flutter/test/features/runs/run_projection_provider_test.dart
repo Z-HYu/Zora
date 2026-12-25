@@ -235,6 +235,13 @@ void main() {
     delta('a', 2);
     expect(snapshot().byThread.keys, ['b']);
     notifier.selectThread('b');
+    expect(vm.canSend, isFalse);
+    event('thread.messages_response', {
+      'command_id': transport.messageCommandIds['b'],
+      'thread_id': 'b',
+      'messages': [],
+      'has_more': false,
+    });
     expect(vm.canSend, isTrue);
   });
 
@@ -271,6 +278,13 @@ void main() {
       'threads': [
         {'id': 'a'},
       ],
+    });
+    expect(snapshot().canSend, isFalse);
+    event('thread.messages_response', {
+      'command_id': transport.messageCommandIds['a'],
+      'thread_id': 'a',
+      'messages': [],
+      'has_more': false,
     });
     expect(snapshot().canSend, isTrue);
   });

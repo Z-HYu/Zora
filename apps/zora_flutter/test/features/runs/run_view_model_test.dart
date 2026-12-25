@@ -400,6 +400,19 @@ void main() {
       },
     );
     expect(vm.activeRunId, isNull);
+    expect(vm.canSend, isFalse);
+    emit(
+      'thread.messages_response',
+      payload: {
+        'thread_id': 't',
+        'messages': [
+          messageRow('m1', 'prior', 1, 'original', role: 'user'),
+          messageRow('m2', 'prior', 1, 'reply'),
+          messageRow('m3', 'current', 2, 'new', role: 'user'),
+          messageRow('m4', 'current', 2, 'completed offline'),
+        ],
+      },
+    );
     expect(vm.canSend, isTrue);
     expect(vm.timelineFor('t').isTerminal, isTrue);
     expect(vm.hasOlderMessages('t'), isFalse);
@@ -426,7 +439,189 @@ void main() {
     ]);
   });
 
-  test('interrupted pagination keeps its cursor until a manual retry', () {
+  for (final (cached, latest) in [(1, 50), (25, 49)]) {
+    test(
+      'reconnect replaces cached and live rows from $cached to $latest turns',
+      () {
+        final start = latest - 24;
+        List<Map<String, dynamic>> turns(int start, int end) => [
+          for (var i = start; i <= end; i++) ...[
+            messageRow('u$i', 'r$i', i, 'question $i', role: 'user'),
+            messageRow('a$i', 'r$i', i, 'answer $i'),
+          ],
+        ];
+        void list(int last) => emit(
+          'thread.list_response',
+          payload: {
+            'command_id': transport.lastThreadsCommandId,
+            'threads': [
+              {
+                'id': 't',
+                'latest_run_id': 'r$last',
+                'latest_run_seq': last,
+                'status': 'completed',
+              },
+            ],
+          },
+        );
+        vm.selectThread('t');
+        emit('run.started', thread: 't', run: 'r1', seq: 1);
+        emit(
+          'message.delta',
+          thread: 't',
+          run: 'r1',
+          seq: 2,
+          payload: {'message_id': 'u1', 'role': 'user', 'delta': 'question 1'},
+        );
+        emit('run.completed', thread: 't', run: 'r1', seq: 3);
+        list(cached);
+        emit(
+          'thread.messages_response',
+          payload: {'thread_id': 't', 'messages': turns(1, cached)},
+        );
+        final previous = vm.timelineFor('t');
+        expect(previous.messages, hasLength(cached * 2));
+        transport.commands.clear();
+        transport.connect();
+        list(latest);
+        expect(transport.commands.where((c) => c.startsWith('messages:')), [
+          'messages:t:null',
+        ]);
+        expect(vm.canSend, isFalse);
+        emit(
+          'thread.messages_response',
+          payload: {
+            'thread_id': 't',
+            'messages': turns(start, latest),
+            'has_more': true,
+            'next_before_id': 'u$start',
+          },
+        );
+        expect(
+          vm.timelineFor('t').messages.keys,
+          turns(start, latest).map((row) => row['id']),
+        );
+        expect(vm.timelineFor('t').events.any((e) => e.runId == 'r1'), isFalse);
+        expect(previous.messages.keys.first, 'u1');
+        expect(vm.canSend, isTrue);
+        vm.loadOlderMessages('t');
+        expect(transport.commands.last, 'messages:t:u$start');
+        emit(
+          'thread.messages_response',
+          payload: {'thread_id': 't', 'messages': turns(1, start - 1)},
+        );
+        expect(
+          vm.timelineFor('t').messages.keys,
+          turns(1, latest).map((row) => row['id']),
+        );
+        expect(vm.timelineFor('t').events, hasLength(latest * 2));
+        expect(
+          buildTimelineItems(vm.timelineFor('t'))
+              .whereType<TimelineUserMessage>(),
+          hasLength(latest),
+        );
+        expect(vm.hasOlderMessages('t'), isFalse);
+        expect(
+          transport.commands.where((c) => c.startsWith('create:')),
+          isEmpty,
+        );
+      },
+    );
+  }
+
+  test(
+    'an unchanged run reloads tools in server order and resets its cursor',
+    () {
+      Map<String, dynamic> tool(int i) => {
+        ...messageRow('tool$i', 'r', 1, 'result $i', role: 'tool'),
+        'content_json': jsonEncode({
+          'tool_call_id': 'call$i',
+          'tool_name': 'file.read',
+          'tool_status': 'completed',
+          'text': 'result $i',
+        }),
+      };
+      void list() => emit(
+        'thread.list_response',
+        payload: {
+          'command_id': transport.lastThreadsCommandId,
+          'threads': [
+            {
+              'id': 't',
+              'latest_run_id': 'r',
+              'latest_run_seq': 1,
+              'status': 'completed',
+            },
+          ],
+        },
+      );
+      list();
+      vm.selectThread('t');
+      for (var i = 1; i <= 2; i++) {
+        emit(
+          'tool.completed',
+          thread: 't',
+          run: 'r',
+          seq: i,
+          payload: {
+            'tool_call_id': 'call$i',
+            'message_id': 'tool$i',
+            'result': 'result $i',
+          },
+        );
+      }
+      emit(
+        'thread.messages_response',
+        payload: {
+          'thread_id': 't',
+          'messages': [tool(1), tool(2)],
+          'has_more': true,
+          'next_before_id': 'tool1',
+        },
+      );
+      vm.loadOlderMessages('t');
+      final stale = transport.lastMessagesCommandId;
+      transport.connect();
+      list();
+      expect(transport.lastMessagesCommandId, isNot(stale));
+      emit(
+        'thread.messages_response',
+        payload: {
+          'thread_id': 't',
+          'command_id': stale,
+          'messages': [tool(0)],
+        },
+      );
+      expect(vm.canSend, isFalse);
+      emit(
+        'thread.messages_response',
+        payload: {
+          'thread_id': 't',
+          'messages': [tool(2), tool(3)],
+          'has_more': true,
+          'next_before_id': 'tool2',
+        },
+      );
+      List<Object?> tools() => vm
+          .timelineFor('t')
+          .events
+          .map((e) => e.payload['message_id'])
+          .toList();
+      expect(tools(), ['tool2', 'tool3']);
+      vm.loadOlderMessages('t');
+      expect(transport.commands.last, 'messages:t:tool2');
+      emit(
+        'thread.messages_response',
+        payload: {
+          'thread_id': 't',
+          'messages': [tool(0), tool(1)],
+        },
+      );
+      expect(tools(), ['tool0', 'tool1', 'tool2', 'tool3']);
+    },
+  );
+
+  test('interrupted pagination waits for the list and a fresh newest page', () {
     vm.selectThread('t');
     emit(
       'thread.messages_response',
@@ -449,12 +644,25 @@ void main() {
     transport.commands.clear();
     vm.retrySync('t');
     vm.retrySync('t');
-    expect(transport.commands, ['messages:t:m2']);
+    expect(transport.commands, isEmpty);
+    emit(
+      'thread.list_response',
+      payload: {
+        'command_id': transport.lastThreadsCommandId,
+        'threads': [
+          {'id': 't'},
+        ],
+      },
+    );
+    expect(transport.commands, ['messages:t:null']);
     emit(
       'thread.messages_response',
       payload: {
         'thread_id': 't',
-        'messages': [messageRow('m1', 'r', 1, 'first', role: 'user')],
+        'messages': [
+          messageRow('m1', 'r', 1, 'first', role: 'user'),
+          messageRow('m2', 'r', 1, 'second'),
+        ],
       },
     );
     expect(vm.timelineFor('t').messages.values, ['first', 'second']);
@@ -760,6 +968,14 @@ void main() {
         'threads': [
           {'id': 't'},
         ],
+      },
+    );
+    expect(vm.canSend, isFalse);
+    emit(
+      'thread.messages_response',
+      payload: {
+        'thread_id': 't',
+        'messages': [messageRow('user', 'old', 1, 'past', role: 'user')],
       },
     );
     expect(vm.canSend, isTrue);

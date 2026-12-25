@@ -24,6 +24,9 @@ class ThreadTimeline {
   final EventReducer _reducer;
   final _history = <ZoraEvent>[];
   final _runs = <String, _RunStream>{};
+  // Completed streams remain available for sequence verification, but their
+  // messages must only appear on pages the user has actually loaded.
+  int _savedThrough = 0;
   RunTimelineState? _combined;
   HistoryPageState pageState = HistoryPageState.initial;
   String? beforeId;
@@ -64,8 +67,14 @@ class ThreadTimeline {
     }
   }
 
-  /// Keep the server's within-run page order, including across page boundaries.
-  void addPage(String threadId, Map payload, {bool refresh = false}) {
+  /// Reconnect replaces the saved window through the last closed run known
+  /// when the request was issued. Input recovery preserves older pages.
+  void addPage(
+    String threadId,
+    Map payload, {
+    bool refresh = false,
+    int? replaceThrough,
+  }) {
     final page = <ZoraEvent>[];
     final ids = <String>{};
     final rows = payload['messages'] as List;
@@ -113,14 +122,21 @@ class ThreadTimeline {
         ),
       );
     }
-    final oldLength = _history.length;
-    _history.removeWhere((row) => ids.contains(row.payload['message_id']));
-    final overlap = _history.length < oldLength;
-    _history.insertAll(refresh ? _history.length : 0, page);
-    if (!refresh || !overlap || payload['has_more'] != true) {
-      beforeId = payload['has_more'] == true
-          ? payload['next_before_id'] as String?
-          : null;
+    final before = payload['has_more'] == true
+        ? payload['next_before_id'] as String
+        : null;
+    if (replaceThrough != null) {
+      _history
+        ..clear()
+        ..addAll(page);
+      _savedThrough = replaceThrough;
+      beforeId = before;
+    } else {
+      final oldLength = _history.length;
+      _history.removeWhere((row) => ids.contains(row.payload['message_id']));
+      final overlap = _history.length < oldLength;
+      _history.insertAll(refresh ? _history.length : 0, page);
+      if (!refresh || !overlap || before == null) beforeId = before;
     }
     pageState = HistoryPageState.loaded;
     _combined = null;
@@ -179,7 +195,9 @@ class ThreadTimeline {
     }
     for (final entry in _runs.entries) {
       final state = entry.value.state;
-      if (state != null) runOrder[entry.key] = state.events.first.runSeq!;
+      if (state == null) continue;
+      final seq = state.events.first.runSeq!;
+      if (seq > _savedThrough) runOrder[entry.key] = seq;
     }
     final runIds = runOrder.keys.toList()
       ..sort((a, b) => runOrder[a]!.compareTo(runOrder[b]!));
@@ -198,8 +216,15 @@ class ThreadTimeline {
               row.payload['delta'] as String;
         }
       }
-      if (stream == null) {
+      if (stream == null || runOrder[runId]! <= _savedThrough) {
+        // Never rebuild a closed turn's messages or tools from its event
+        // log. A failure or cancellation still supplies the retry action.
         events.addAll(rows);
+        final last = stream?.events.lastOrNull;
+        if (last != null &&
+            (last.type == 'run.failed' || last.type == 'run.cancelled')) {
+          events.add(last);
+        }
         continue;
       }
       events.addAll(_mergeMessages(rows, stream.events));

@@ -99,17 +99,11 @@ final class RunEventCoordinator {
         ..addAll(workspaceIds())
         ..addAll(_threads.keys)
         ..removeWhere((id) => _threads[id]?.localOnly == true);
-      // Live events or replay can advance the summary before the list arrives.
-      // Keep the last known turn until this connection's first valid list.
-      for (final entry in _threads.entries) {
-        final thread = entry.value;
-        // An interrupted older-page request leaves a valid cached prefix.
-        if (thread.timeline.pageState != HistoryPageState.loaded &&
-            thread.timeline.beforeId == null) {
-          continue;
-        }
-        final row = summaryFor(entry.key);
-        thread.beforeReconnect ??= (latest: row.latestRunId, seq: row.runSeq);
+      // The same run can gain saved messages while disconnected. Reload
+      // opened histories once the new connection confirms their owners.
+      for (final thread in _threads.values) {
+        thread.reloadOnList =
+            thread.timeline.pageState != HistoryPageState.initial;
       }
       fetchThreads();
       fetchApprovals();
@@ -340,25 +334,21 @@ final class RunEventCoordinator {
       final thread = _threads[id];
       if (thread == null) continue;
       thread.localOnly = false;
-      final before = thread.beforeReconnect;
-      thread.beforeReconnect = null;
-      if (before == null) continue;
+      if (!thread.reloadOnList) continue;
+      thread.reloadOnList = false;
 
       final current = summaryFor(id);
       final listed = RunSummary(row);
       final latest = current.isNewerThan(listed) ? current : listed;
       final active = latest.activeRunId;
       if (active != null) replayUnseen(id, active);
-      final run = latest.latestRunId;
-      if (run == null || run == before.latest) continue;
-      // Replaying the latest run cannot restore completed intervening turns.
-      // A terminal turn without an open replay also needs saved messages.
-      final gap = latest.runSeq != null
-          ? latest.runSeq! > (before.seq ?? 0) + 1
-          : before.latest != null;
-      if (gap || (active == null && run != pendingFor(id)?.runId)) {
-        refreshHistory(id);
-      }
+      // Capture the boundary before the request. A new turn can arrive
+      // while the message page is in flight and must remain visible.
+      final latestSeq = latest.runSeq ?? current.runSeq ?? 0;
+      thread.replaceThrough = active != null && latestSeq > 0
+          ? latestSeq - 1
+          : latestSeq;
+      refreshHistory(id);
     }
     final missing = _checking.toSet();
     _checking.clear();
@@ -390,11 +380,15 @@ final class RunEventCoordinator {
     _dirty.add(id);
   }
 
-  /// Read the newest page, retaining the older-page cursor on overlap.
-  /// A late response for a superseded request cannot advance either cursor.
+  /// Read the newest page after reconnect or interrupted input delivery.
+  /// Superseded reads cannot advance either history or replay.
   void refreshHistory(String id) {
     final thread = _threads[id];
-    if (thread == null || thread.refreshing) return;
+    if (thread == null ||
+        (thread.reloadOnList && _checking.contains(id)) ||
+        (thread.refreshing && thread.history != null)) {
+      return;
+    }
     thread.history?.timer.cancel();
     thread.history = null;
     thread.refreshing = true;
@@ -404,6 +398,7 @@ final class RunEventCoordinator {
   void loadOlder(String id) {
     final thread = _threads[id];
     if (thread == null ||
+        thread.reloadOnList ||
         thread.timeline.beforeId == null ||
         thread.timeline.pageState != HistoryPageState.loaded) {
       return;
@@ -417,7 +412,10 @@ final class RunEventCoordinator {
     final thread = _threads[id];
     if (thread == null || !isCurrent || !repository.isConnected) return;
     if (_checking.contains(id) && _listRequest == null) fetchThreads();
-    if (thread.timeline.pageState == HistoryPageState.failed) _load(id, thread);
+    if (!thread.reloadOnList &&
+        thread.timeline.pageState == HistoryPageState.failed) {
+      _load(id, thread);
+    }
     for (final entry in thread.runs.entries.toList()) {
       if (entry.value.error == null) continue;
       entry.value.error = null;
@@ -475,8 +473,14 @@ final class RunEventCoordinator {
                 before is String &&
                 before.isNotEmpty &&
                 (thread.refreshing || before != timeline.beforeId))) {
-          timeline.addPage(id, payload, refresh: thread.refreshing);
+          timeline.addPage(
+            id,
+            payload,
+            refresh: thread.refreshing,
+            replaceThrough: thread.replaceThrough,
+          );
           thread.refreshing = false;
+          thread.replaceThrough = null;
           final op = pendingFor(id);
           if (op != null && timeline.hasSavedInput(op.runId!)) onSavedInput(op);
         }
@@ -633,7 +637,8 @@ final class RunEventCoordinator {
 
 final class _ThreadSync {
   final timeline = ThreadTimeline(const EventReducer());
-  ({String? latest, int? seq})? beforeReconnect;
+  bool reloadOnList = false;
+  int? replaceThrough;
   bool localOnly = false;
   bool refreshing = false;
   final runs = <String, _RunSync>{};

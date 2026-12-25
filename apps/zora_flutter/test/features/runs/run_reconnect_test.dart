@@ -155,6 +155,7 @@ void main() {
         (state) => state.byThread['t']?.runs['r']?.phase == RunSyncPhase.ready,
       );
       expect(replayed.canSend, isFalse);
+      final newestRequest = nextCommand('thread.messages');
       send(second, 0, 'thread.list_response', {
         'command_id': list['command_id'] as String,
         'threads': [
@@ -167,17 +168,32 @@ void main() {
           },
         ],
       });
+      final newest = await newestRequest;
+      expect(newest['payload'], {'thread_id': 't'});
+      expect(newest['command_id'], isNot(page['command_id']));
+      expect(container.read(runProjectionProvider).canSend, isFalse);
+      send(second, 0, 'thread.messages_response', {
+        'command_id': newest['command_id'],
+        'thread_id': 't',
+        'messages': [
+          {
+            'thread_id': 't',
+            'run_id': 'r',
+            'run_seq': 1,
+            'id': 'm',
+            'role': 'assistant',
+            'created_at': 4,
+            'content_json': jsonEncode({'text': 'hello world'}),
+          },
+        ],
+        'has_more': false,
+      });
       final restored = await until((state) => state.canSend);
       expect(restored.scope, live.scope);
       expect(restored.selectedThreadId, 't');
       expect(restored.canSend, isTrue);
       expect(restored.byThread['t']!.runs['r']!.cursor, 4);
-      expect(restored.timelineFor('t').events.map((event) => event.seq), [
-        1,
-        2,
-        3,
-        4,
-      ]);
+      expect(restored.timelineFor('t').events.single.seq, 0);
       expect(restored.timelineFor('t').messages['m'], 'hello world');
       expect(restored.timelineFor('t').runStatus, 'completed');
       expect(restored.workspace.threads.single['status'], 'completed');
@@ -188,7 +204,7 @@ void main() {
       client.fetchRuns('t');
       await barrier;
       expect(sent.where((type) => type == 'events.replay'), hasLength(1));
-      expect(sent.where((type) => type == 'thread.messages'), hasLength(1));
+      expect(sent.where((type) => type == 'thread.messages'), hasLength(2));
       expect(sent, isNot(contains('run.create')));
       expect(sent, isNot(contains('device.command')));
       await second.close().timeout(timeout);
