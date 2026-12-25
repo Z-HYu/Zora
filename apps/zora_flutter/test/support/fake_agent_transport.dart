@@ -61,6 +61,7 @@ class FakeAgentTransport implements AgentTransport {
   int disposeCalls = 0;
   final commands = <String>[];
   ZoraEvent? firstEvent;
+  FutureOr<bool> createRunResult = true;
   Map<String, Object?>? lastCreate;
   Map<String, Object?>? lastKillSwitch;
   Map<String, Object?>? lastAuditExport;
@@ -187,7 +188,7 @@ class FakeAgentTransport implements AgentTransport {
       'skillSelection': skillSelection,
       'privacyMode': privacyMode,
     };
-    return true;
+    return createRunResult;
   }
 
   @override

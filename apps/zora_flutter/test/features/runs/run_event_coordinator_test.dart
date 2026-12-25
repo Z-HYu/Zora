@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zora_flutter/agent_client/models.dart';
@@ -13,6 +15,7 @@ class _Session {
     overrides: [agentTransportProvider.overrideWithValue(transport)],
   );
   late final notifier = container.read(runProjectionProvider.notifier);
+  late final vm = container.read(runBindingProvider).viewModel;
 
   _Session() {
     notifier.start();
@@ -24,6 +27,16 @@ class _Session {
   RunSyncState get run => thread.runs['r']!;
   String get replayId => transport.lastReplayCommandId!;
   String get historyId => transport.lastMessagesCommandId!;
+
+  Completer<bool> reconnectDuringCreate() {
+    vm.selectThread('t');
+    history(historyId);
+    final dispatch = Completer<bool>();
+    transport.createRunResult = dispatch.future;
+    vm.createRun('hello');
+    transport.connect();
+    return dispatch;
+  }
 
   void openActive() {
     control('thread.list_response', {
@@ -173,6 +186,88 @@ void main() {
     s.receipt(s.replayId);
     expect(s.run.phase, RunSyncPhase.ready);
     expect(s.thread.timeline.messages, {'m': '1'});
+  });
+
+  for (final receiptFirst in [false, true]) {
+    final order = receiptFirst ? 'before' : 'after';
+    scenario('RUN_NOT_FOUND $order dispatch failure releases the turn', (
+      tester,
+      s,
+    ) async {
+      final dispatch = s.reconnectDuringCreate();
+      final runId = s.vm.activeRunId!;
+      final replayId = s.replayId;
+      expect(s.thread.runs[runId]?.phase, RunSyncPhase.replaying);
+      expect(s.vm.canSend, isFalse);
+
+      void missingRun() => s.control('events.replay_response', {
+        'command_id': replayId,
+        'run_id': runId,
+        'ok': false,
+        'error': {'code': 'RUN_NOT_FOUND'},
+      });
+
+      if (receiptFirst) missingRun();
+      dispatch.complete(false);
+      await tester.pump();
+      final failed = s.snapshot;
+      if (!receiptFirst) missingRun();
+      s.delta(replayId, run: runId);
+      await tester.pump(timeout);
+
+      expect(s.vm.canSend, isTrue);
+      expect(s.vm.canRetrySync('t'), isFalse);
+      expect(s.thread.runs, isEmpty);
+      expect(s.snapshot, same(failed));
+      expect(s.thread.timeline.messages.values, ['hello']);
+      expect(s.thread.timeline.events.map((e) => e.type), [
+        'message.completed',
+        'run.failed',
+      ]);
+      expect(s.transport.commands.where((c) => c.startsWith('create:')), [
+        'create:hello',
+      ]);
+
+      s.transport.createRunResult = true;
+      s.vm.createRun('retry');
+      expect(s.transport.commands.last, 'create:retry');
+      expect(s.vm.activeRunId, isNot(runId));
+    });
+  }
+
+  scenario('a late dispatch failure preserves an observed run with a gap', (
+    tester,
+    s,
+  ) async {
+    final dispatch = s.reconnectDuringCreate();
+    final runId = s.vm.activeRunId!;
+    final replayId = s.replayId;
+    s.delta(null, run: runId, seq: 2);
+    dispatch.complete(false);
+    await tester.pump();
+
+    expect(s.vm.activeRunId, runId);
+    expect(s.vm.canSend, isFalse);
+    expect(s.thread.runs[runId]?.phase, RunSyncPhase.replaying);
+    s.transport.emit(
+      ZoraEvent(
+        eventId: '$runId-1',
+        type: 'run.started',
+        threadId: 't',
+        runId: runId,
+        runSeq: 1,
+        seq: 1,
+        createdAt: 1,
+        source: 'system',
+        scope: 'local',
+        payload: const {'status': 'running'},
+        isReplay: true,
+        commandId: replayId,
+      ),
+    );
+    s.receipt(replayId, run: runId);
+    expect(s.thread.runs[runId]?.cursor, 2);
+    expect(s.thread.runs[runId]?.phase, RunSyncPhase.ready);
   });
 
   scenario('a replay timeout retains the prefix until one explicit retry', (

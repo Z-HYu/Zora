@@ -176,6 +176,22 @@ final class RunEventCoordinator {
     }
   }
 
+  /// Retires a rejected creation's reconnect read, including its timeout.
+  /// Even a buffered event is evidence that the Runtime knows about this run.
+  /// Returns false if the thread is gone or the run still needs reconciliation.
+  bool discardUnseenRun(String id, String runId) {
+    final thread = _threads[id];
+    if (thread == null ||
+        thread.timeline.run(runId) != null ||
+        thread.timeline.hasGap(runId)) {
+      return false;
+    }
+    thread.runs.remove(runId)?.cancel();
+    if (_owners[runId] == id) _owners.remove(runId);
+    _dirty.add(id);
+    return true;
+  }
+
   /// Confirmed deletion invalidates in-flight commands and late live events.
   void remove(String id) {
     _removed.add(id);
@@ -338,12 +354,8 @@ final class RunEventCoordinator {
     );
     final error = receipt.errorCode;
     if (error != null) {
-      if (error == 'RUN_NOT_FOUND' && onMissingRun(id, runId)) {
-        thread.runs.remove(runId);
-        _owners.remove(runId);
-      } else {
-        sync.fail(error);
-      }
+      if (error == 'RUN_NOT_FOUND' && onMissingRun(id, runId)) return true;
+      sync.fail(error);
     } else if (receipt.nextFromSeq != null) {
       _replay(
         id,

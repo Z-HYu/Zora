@@ -342,6 +342,7 @@ class RunProjection extends _$RunProjection {
 
   bool _reject(String id, String runId, String error) {
     if (_creating[id] != runId) return false;
+    if (!_coordinator.discardUnseenRun(id, runId)) return false;
     _creating.remove(id);
     _patchThread(id, {'active_run_id': null, 'status': 'failed'});
     _coordinator.addLocal(
