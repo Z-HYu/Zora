@@ -6,7 +6,7 @@
 ///   左竖线推理流、多态工具卡片、4 态人工审批门禁、安全/策略告警、State Delta 与 A2UI 容器
 ///
 /// # 不包含
-/// - Event 归约（[EventReducer]）；WebSocket 订阅（[RunViewModel]）
+/// - Event reduction and transport subscriptions belong to the Runs coordinator.
 library;
 
 import 'dart:async';

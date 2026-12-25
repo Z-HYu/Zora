@@ -289,17 +289,15 @@ Widget
 
 ```text
 ZoraEvent stream
+  -> RunEventCoordinator / ThreadTimeline
   -> EventReducer
-  -> AppState / FeatureState
-  -> ViewModel
+  -> RunProjection / RunsSnapshot
+  -> Riverpod selectors or RunViewModel bridge
   -> Widget
 ```
 
-Reducer 负责：
+Runs 协调器负责订阅、回放请求及作用域隔离。ThreadTimeline 按 Run 校验事件身份、缓冲乱序事件，只把连续前缀交给纯 Dart EventReducer。归约器负责以下工作。
 
-- 按 `eventId` 去重。
-- 按 `seq` 排序。
-- 检测 seq 缺口并请求 replay。
 - 拼接 `message.delta`。
 - 更新 run status。
 - 更新 tool call 状态。
@@ -319,7 +317,7 @@ ApprovalCard 直接监听 socket
 
 采用 Riverpod 3.x 作为应用级共享状态与依赖注入的目标框架（见 [状态管理重构 RFC](state-management-refactor.md)）。新 Provider 统一采用 `@riverpod` 注解及生成代码；应用级连接、Repository 和长期状态使用 `@Riverpod(keepAlive: true)`，短期派生 family 默认 autoDispose。遵循 feature-first 分层：View → Provider/Notifier → Repository → Transport；保留纯 Dart EventReducer。
 
-- R0 过渡允许旧 ChangeNotifier 作为单写者，由根容器唯一持有；禁止新增全局 ChangeNotifier 或双份状态。
+- R2 起，Runs 的唯一快照发布者是根容器持有的 `runProjectionProvider`。旧 `RunViewModel` 只桥接同一快照和命令，禁止重新订阅或重复归约。
 - ephemeral UI state 可留在 widget 内，例如 hover、tab、text field draft。
 - `ref.watch/select` 读取渲染状态，`ref.read(...notifier)` 显式触发用户动作，禁止在 Widget build 中发起 agent command。
 - 应用生命周期负责唯一 transport 和事件订阅，不随页面切换或 family dispose 释放。
