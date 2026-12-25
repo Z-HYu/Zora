@@ -25,6 +25,15 @@ class DevicesRepository {
 
   Stream<ZoraEvent> get events => _client.events;
 
+  /// The installed credentials survive a dropped connection.
+  bool get isPaired => _client.isPaired;
+
+  /// Whether a command can be submitted on the current socket.
+  bool get isConnected => _client.isConnected;
+
+  /// Re-read [isPaired] and [isConnected] after socket or identity changes.
+  Stream<bool> get connectionStatus => _client.connectionStatus;
+
   Future<String> ensureClientId() async {
     final prefs = await SharedPreferences.getInstance();
     var id = prefs.getString(clientIdKey);
@@ -118,13 +127,15 @@ class DevicesRepository {
     }
   }
 
-  /// Applies a successful `device.paired` response on its originating socket.
-  /// Returns false if the connection changed before activation or while
-  /// persisting the credentials. Skip follow-up commands in that case.
+  /// Installs credentials only on the socket that received `device.paired`.
+  /// Returns false if the originating connection was superseded before
+  /// activation or during persistence. Already installed credentials survive
+  /// a disconnect, so read [isPaired] independently of this result.
   Future<bool> savePairing({
     required String token,
     required String deviceId,
     String? nodeEcdhPublicKey,
+    String? url,
   }) async {
     final origin = _client.connectionOrigin;
     final prefs = await SharedPreferences.getInstance();
@@ -158,16 +169,31 @@ class DevicesRepository {
       if (nodeEcdhPublicKey != null && nodeEcdhPublicKey.isNotEmpty)
         prefs.setString(nodeEcdhKey, nodeEcdhPublicKey),
     ]);
-    return pairedOrigin == _client.connectionOrigin;
+    if (pairedOrigin != _client.connectionOrigin) return false;
+    if (_client.isConnected) {
+      final offered = url != null && url.isNotEmpty
+          ? AgentEndpoint.normalize(url)
+          : null;
+      if (offered != null && offered != _client.serverUrl) {
+        _client.connect(url: offered);
+      } else {
+        _client.helloDevice();
+        _client.fetchDevices();
+      }
+    }
+    return true;
   }
 
+  /// Retires the authenticated socket before clearing persistent credentials.
+  /// A new connection requires an explicit action by the user.
   Future<void> clearPairing() async {
+    _client.clearPairing();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(tokenKey);
-    await prefs.remove(nodeIdKey);
-    await prefs.remove(nodeEcdhKey);
-    final clientId = await ensureClientId();
-    _client.clearPairing(clientId: clientId);
+    await Future.wait([
+      prefs.remove(tokenKey),
+      prefs.remove(nodeIdKey),
+      prefs.remove(nodeEcdhKey),
+    ]);
   }
 
   void fetchDevices() {
@@ -178,7 +204,11 @@ class DevicesRepository {
     _client.startPairing();
   }
 
-  Future<void> pair(String code) async {
+  /// Submits [code] once on the current connection. Never forwards a code
+  /// to another socket or identity if either changes during key preparation.
+  Future<bool> pair(String code) async {
+    if (!isConnected) return false;
+    final origin = _client.connectionOrigin;
     final clientId = await ensureClientId();
     final seed = await ensureSigningSeed();
     final ecdhSeed = await ensureEcdhSeed();
@@ -186,7 +216,8 @@ class DevicesRepository {
     final ecdhPublicKey = await CommandEnvelope.publicEcdhKeyHexFromSeed(
       ecdhSeed,
     );
-    _client.pairDevice(
+    if (origin != _client.connectionOrigin) return false;
+    return _client.pairDevice(
       code: code.trim(),
       clientId: clientId,
       clientName: defaultClientName(),
@@ -197,10 +228,6 @@ class DevicesRepository {
 
   void revoke(String clientId) {
     _client.revokeDevice(clientId);
-  }
-
-  void hello() {
-    _client.helloDevice();
   }
 
   Future<bool> sendRemoteRun({

@@ -9,6 +9,7 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../../ui/shell_layout.dart';
 import '../../../ui/widgets/app_toast.dart';
+import '../../../ui/widgets/connection_status_label.dart';
 import '../devices_view_model.dart';
 
 class DevicesPanel extends StatefulWidget {
@@ -138,7 +139,7 @@ class _DevicesPanelState extends State<DevicesPanel> {
               ],
             ),
           ),
-          const ZoraBadge('在线', tone: ZoraTone.success, dot: true),
+          const Flexible(child: ConnectionStatusLabel()),
         ],
       ),
     );
@@ -165,7 +166,7 @@ class _DevicesPanelState extends State<DevicesPanel> {
           const SizedBox(height: 8),
           ZoraButton(
             small: true,
-            onPressed: _vm.startPairing,
+            onPressed: _vm.isConnected ? _vm.startPairing : null,
             child: Text(code == null ? '生成配对码' : '刷新配对码'),
           ),
           if (code != null) ...[
@@ -238,7 +239,9 @@ class _DevicesPanelState extends State<DevicesPanel> {
             const SizedBox(width: 8),
             ZoraButton(
               small: true,
-              onPressed: () => _vm.submitCode(_codeController.text),
+              onPressed: _vm.isConnected
+                  ? () => _vm.submitCode(_codeController.text)
+                  : null,
               child: const Text('配对'),
             ),
           ],

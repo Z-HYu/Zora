@@ -16,26 +16,40 @@ class DevicesViewModel extends ChangeNotifier {
 
   final DevicesRepository _repository;
   StreamSubscription<ZoraEvent>? _sub;
+  StreamSubscription<bool>? _connectionSub;
 
   Map<String, dynamic>? _node;
   List<Map<String, dynamic>> _clients = const [];
   Map<String, dynamic>? _offer;
   String? _error;
   bool _loading = true;
-  bool _paired = AgentClient().isPaired;
 
   Map<String, dynamic>? get node => _node;
   List<Map<String, dynamic>> get clients => _clients;
   Map<String, dynamic>? get offer => _offer;
   String? get error => _error;
   bool get isLoading => _loading;
-  bool get isPaired => _paired;
+
+  /// Installed credentials and current connectivity are independent.
+  bool get isPaired => _repository.isPaired;
+  bool get isConnected => _repository.isConnected;
   String? get pairingCode => _offer?['code']?.toString();
   String? get qrPayload => _offer?['qrPayload']?.toString();
 
   void _init() {
     _sub = _repository.events.listen(_onEvent);
-    _repository.fetchDevices();
+    _connectionSub = _repository.connectionStatus.listen((connected) {
+      if (!connected) {
+        _node = null;
+        _clients = const [];
+        _offer = null;
+      } else if (!isPaired) {
+        // Paired reconnects receive the list with the hello response.
+        _repository.fetchDevices();
+      }
+      notifyListeners();
+    });
+    if (isConnected) _repository.fetchDevices();
   }
 
   void refresh() {
@@ -53,18 +67,18 @@ class DevicesViewModel extends ChangeNotifier {
   Future<void> submitCode(String code) async {
     _error = null;
     notifyListeners();
-    await _repository.pair(code);
+    final sent = await _repository.pair(code);
+    if (!sent && _sub != null) {
+      _error = '配对码未发送，请确认连接后重试。';
+      notifyListeners();
+    }
   }
 
   void revoke(String clientId) {
     _repository.revoke(clientId);
   }
 
-  Future<void> forgetPairing() async {
-    await _repository.clearPairing();
-    _paired = false;
-    notifyListeners();
-  }
+  Future<void> forgetPairing() => _repository.clearPairing();
 
   void _onEvent(ZoraEvent event) {
     switch (event.type) {
@@ -97,30 +111,14 @@ class DevicesViewModel extends ChangeNotifier {
         final token = p['token']?.toString() ?? '';
         final deviceId = p['device_id']?.toString() ?? '';
         if (p['ok'] == true && token.isNotEmpty && deviceId.isNotEmpty) {
-          final url = p['url']?.toString();
+          _error = null;
           unawaited(
-            _repository
-                .savePairing(
-                  token: token,
-                  deviceId: deviceId,
-                  nodeEcdhPublicKey: p['node_ecdh_public_key']?.toString(),
-                )
-                .then((saved) {
-                  if (!saved) return;
-                  final offered = (url != null && url.isNotEmpty)
-                      ? AgentEndpoint.normalize(url)
-                      : null;
-                  if (offered != null && offered != AgentClient().serverUrl) {
-                    AgentClient().connect(url: offered);
-                  } else {
-                    _repository.hello();
-                  }
-                  _repository.fetchDevices();
-                  if (_sub == null) return;
-                  _paired = true;
-                  _error = null;
-                  notifyListeners();
-                }),
+            _repository.savePairing(
+              token: token,
+              deviceId: deviceId,
+              nodeEcdhPublicKey: p['node_ecdh_public_key']?.toString(),
+              url: p['url']?.toString(),
+            ),
           );
           return;
         } else {
@@ -139,9 +137,7 @@ class DevicesViewModel extends ChangeNotifier {
         return;
       case 'device.hello_ok':
         if (event.payload is Map && (event.payload as Map)['ok'] == false) {
-          _paired = false;
           unawaited(_repository.clearPairing());
-          notifyListeners();
         }
         return;
     }
@@ -151,6 +147,7 @@ class DevicesViewModel extends ChangeNotifier {
   void dispose() {
     _sub?.cancel();
     _sub = null;
+    _connectionSub?.cancel();
     super.dispose();
   }
 }

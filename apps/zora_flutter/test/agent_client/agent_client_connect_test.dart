@@ -10,6 +10,20 @@ import 'package:zora_flutter/agent_client/command_envelope.dart';
 import 'package:zora_flutter/features/devices/devices_repository.dart';
 import 'package:zora_flutter/features/devices/devices_view_model.dart';
 
+class _DeferredPairingKeys extends DevicesRepository {
+  final preparing = Completer<void>();
+  final resume = Completer<void>();
+
+  @override
+  Future<List<int>> ensureSigningSeed() async {
+    if (!preparing.isCompleted) {
+      preparing.complete();
+      await resume.future;
+    }
+    return super.ensureSigningSeed();
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -557,6 +571,90 @@ void main() {
     expect(peers, hasLength(1));
     await vm.forgetPairing();
     expect(client.isConnected, isFalse);
+  });
+
+  test('forget requires a fresh socket and a new, explicit code', () async {
+    SharedPreferences.setMockInitialValues({
+      DevicesRepository.clientIdKey: 'phone',
+      DevicesRepository.tokenKey: 'old',
+      DevicesRepository.nodeIdKey: 'old-node',
+    });
+    final repository = _DeferredPairingKeys();
+    await repository.restore();
+    final client = AgentClient();
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final url = 'ws://127.0.0.1:${server.port}';
+    final connections = <List<Map<String, dynamic>>>[];
+    server.listen((request) async {
+      final peer = await WebSocketTransformer.upgrade(request);
+      final commands = <Map<String, dynamic>>[];
+      connections.add(commands);
+      peer.listen((frame) {
+        final command = jsonDecode(frame as String) as Map<String, dynamic>;
+        commands.add(command);
+        if (command['type'] != 'device.pair') return;
+        peer.add(
+          jsonEncode({
+            'event_id': 'paired-again',
+            'type': 'device.paired',
+            'seq': 0,
+            'created_at': 1,
+            'source': 'system',
+            'scope': 'remote',
+            'payload': {
+              'ok': true,
+              'client_id': 'phone',
+              'device_id': 'new-node',
+              'token': 'new',
+              'url': url,
+            },
+          }),
+        );
+      });
+    });
+    client.connect(url: url);
+    await waitUntil(
+      () => connections.isNotEmpty && connections.first.isNotEmpty,
+    );
+    final vm = DevicesViewModel(repository: repository);
+    addTearDown(vm.dispose);
+    final oldScope = client.runScope;
+    final pending = vm.submitCode('123456');
+    await repository.preparing.future.timeout(const Duration(seconds: 3));
+    await vm.forgetPairing();
+    expect(vm.isPaired, isFalse);
+    expect(client.isConnected, isFalse);
+    expect(client.runScope, isNot(oldScope));
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString(DevicesRepository.tokenKey), isNull);
+    expect(connections, hasLength(1));
+    expect(connections.first.first['payload']['token'], 'old');
+
+    client.connect();
+    await waitUntil(() => connections.length == 2 && client.isConnected);
+    repository.resume.complete();
+    await pending;
+    expect(vm.error, isNotNull);
+    expect(vm.isPaired, isFalse);
+    await vm.submitCode('654321');
+    await waitUntil(
+      () => connections.last.any((c) => c['type'] == 'device.hello'),
+    );
+    final pairing = connections.last
+        .where((c) => c['type'] == 'device.pair')
+        .single;
+    expect(pairing['target_device_id'], 'device_local');
+    expect(pairing['payload']['code'], '654321');
+    final hello = connections.last
+        .where((c) => c['type'] == 'device.hello')
+        .single;
+    expect(hello['payload']['token'], 'new');
+    expect(hello['target_device_id'], 'new-node');
+    expect(vm.isPaired, isTrue);
+    expect(vm.error, isNull);
+    expect(prefs.getString(DevicesRepository.tokenKey), 'new');
+    expect(connections, hasLength(2));
   });
 
   test('a pending pairing cannot adopt a replacement socket', () async {

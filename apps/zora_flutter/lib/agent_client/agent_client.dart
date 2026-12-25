@@ -723,14 +723,16 @@ class AgentClient implements AgentTransport {
     );
   }
 
-  void pairDevice({
+  /// Sends a single pairing request. A successful write must still be
+  /// confirmed by `device.paired` on this connection.
+  bool pairDevice({
     required String code,
     required String clientId,
     required String clientName,
     String? clientPublicKey,
     String? clientEcdhPublicKey,
   }) {
-    sendCommand(
+    return sendCommand(
       type: 'device.pair',
       actorId: clientId,
       targetDeviceId: _targetDeviceId,
