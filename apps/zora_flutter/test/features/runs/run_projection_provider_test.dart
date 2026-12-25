@@ -173,11 +173,80 @@ void main() {
     }
   });
 
+  for (final terminalIsReplay in [true, false]) {
+    final origin = terminalIsReplay ? 'replay' : 'live';
+    test('a terminal $origin event beyond the replay receipt boundary', () {
+      event('thread.list_response', {
+        'threads': [
+          {'id': 'a', 'active_run_id': 'r-a'},
+        ],
+      });
+      notifier.selectThread('a');
+      event('thread.messages_response', {
+        'command_id': transport.lastMessagesCommandId,
+        'thread_id': 'a',
+        'messages': [],
+        'has_more': false,
+      });
+      final request = transport.lastReplayCommandId!;
+      event('run.started', {}, seq: 1, command: request);
+      event('run.started', {}, seq: 1, command: request);
+      event(
+        'run.completed',
+        {},
+        seq: 2,
+        command: terminalIsReplay ? request : null,
+      );
+      event('events.replay_response', {
+        'run_id': 'r-a',
+        'command_id': request,
+        'ok': true,
+        'from_seq': 1,
+        'through_seq': 1,
+        'high_watermark': 1,
+        'returned_count': 1,
+        'last_returned_seq': 1,
+        'next_from_seq': 2,
+        'has_more': false,
+      });
+      final thread = snapshot().byThread['a']!;
+      expect(thread.canSend, !terminalIsReplay);
+      expect(thread.canRetry, terminalIsReplay);
+      expect(thread.runs['r-a']!.cursor, 2);
+      expect(
+        thread.runs['r-a']!.errorCode,
+        terminalIsReplay ? 'INVALID_REPLAY_RECEIPT' : null,
+      );
+    });
+  }
+
+  test('a live event cannot stand in for a missing replay frame', () {
+    delta('a', 1);
+    delta('a', 3);
+    final id = transport.lastReplayCommandId!;
+    delta('a', 2, command: id);
+    event('events.replay_response', {
+      'run_id': 'r-a',
+      'command_id': id,
+      'ok': true,
+      'from_seq': 2,
+      'through_seq': 4,
+      'high_watermark': 4,
+      'returned_count': 2,
+      'last_returned_seq': 3,
+      'next_from_seq': 4,
+      'has_more': true,
+    });
+    expect(transport.lastReplayCommandId, id);
+    expect(snapshot().byThread['a']!.canRetry, isTrue);
+  });
+
   test('a gap beyond a fixed snapshot requests its own contiguous tail', () {
     delta('a', 1);
     delta('a', 3);
     final id = transport.lastReplayCommandId;
     delta('a', 2, command: id);
+    delta('a', 3, command: id);
     delta('a', 5);
     event('events.replay_response', {
       'run_id': 'r-a',
@@ -212,7 +281,7 @@ void main() {
       });
       expect(snapshot().canSend, isFalse);
       event('run.started', {}, seq: 1, command: request);
-      for (var i = 2; i < 40; i++) {
+      for (var i = 2; i <= 40; i++) {
         delta('a', i, command: request);
       }
       event('events.replay_response', {

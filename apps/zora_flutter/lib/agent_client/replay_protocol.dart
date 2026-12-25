@@ -9,7 +9,9 @@ final class ReplayReceipt {
   static const _invalid = ReplayReceipt._(errorCode: 'INVALID_REPLAY_RECEIPT');
   // The Bun Runtime accepts only JavaScript safe integers as replay cursors.
   static const _maxCursor = 9007199254740991;
-  static const _maxPageSize = 1000;
+
+  /// Maximum number of distinct sequence positions in one Runtime page.
+  static const maxPageSize = 1000;
 
   /// Runtime error or local validation failure, null on success.
   final String? errorCode;
@@ -24,13 +26,14 @@ final class ReplayReceipt {
   /// [throughSeq]. A null boundary means the first page chooses the watermark.
   ///
   /// [nextSeq] is the first event missing from the local contiguous prefix.
-  /// Live events may advance it beyond the receipt, but cannot replace the
-  /// server's pagination cursor. Invalid receipts never authorize paging.
+  /// Live events may advance it beyond the receipt. Only [replaySequences]
+  /// received for this command can confirm the returned range.
   factory ReplayReceipt.parse(
     Map payload, {
     required int fromSeq,
     required int? throughSeq,
     required int nextSeq,
+    required Set<int> replaySequences,
   }) {
     if (payload case {'ok': false, 'error': {'code': String code}}) {
       return code.trim().isEmpty ? _invalid : ReplayReceipt._(errorCode: code);
@@ -56,7 +59,7 @@ final class ReplayReceipt {
           end > high ||
           high > _maxCursor ||
           count < 0 ||
-          count > _maxPageSize ||
+          count > maxPageSize ||
           next != start + count ||
           next > _maxCursor ||
           next > end + 1 ||
@@ -73,6 +76,10 @@ final class ReplayReceipt {
       }
       if (nextSeq < next) {
         return const ReplayReceipt._(errorCode: 'HISTORY_GAP');
+      }
+      if (replaySequences.length != count ||
+          replaySequences.any((seq) => seq < start || seq >= next)) {
+        return _invalid;
       }
       return ReplayReceipt._(throughSeq: end, nextFromSeq: more ? next : null);
     }

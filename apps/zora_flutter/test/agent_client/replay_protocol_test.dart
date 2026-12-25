@@ -20,11 +20,13 @@ void main() {
     int from = 3,
     int? through,
     int next = 5,
+    Set<int> sequences = const {3, 4},
   }) => ReplayReceipt.parse(
     payload,
     fromSeq: from,
     throughSeq: through,
     nextSeq: next,
+    replaySequences: sequences,
   );
 
   test(
@@ -48,6 +50,7 @@ void main() {
         from: 5,
         through: 7,
         next: 8,
+        sequences: {5, 6, 7},
       );
       expect(last.errorCode, isNull);
       expect(last.nextFromSeq, isNull);
@@ -71,6 +74,7 @@ void main() {
         },
         from: cursor,
         next: cursor,
+        sequences: {},
       );
       expect(receipt.errorCode, isNull);
       expect(receipt.throughSeq, watermark);
@@ -94,6 +98,17 @@ void main() {
     },
   );
 
+  test('a matching count cannot confirm different replay positions', () {
+    for (final sequences in [
+      {2, 3},
+      {3, 5},
+    ]) {
+      final receipt = parse(page, next: 6, sequences: sequences);
+      expect(receipt.errorCode, 'INVALID_REPLAY_RECEIPT');
+      expect(receipt.nextFromSeq, isNull);
+    }
+  });
+
   test('first and subsequent pages must honor the snapshot boundary', () {
     expect(parse({...page, 'high_watermark': 8}).errorCode, isNotNull);
     expect(parse(page, through: 6).errorCode, isNotNull);
@@ -107,15 +122,19 @@ void main() {
   test('page size and cursors respect Runtime limits', () {
     for (final count in [1000, 1001]) {
       final end = 2 + count;
-      final receipt = parse({
-        ...page,
-        'through_seq': end,
-        'high_watermark': end,
-        'returned_count': count,
-        'last_returned_seq': end,
-        'next_from_seq': end + 1,
-        'has_more': false,
-      }, next: end + 1);
+      final receipt = parse(
+        {
+          ...page,
+          'through_seq': end,
+          'high_watermark': end,
+          'returned_count': count,
+          'last_returned_seq': end,
+          'next_from_seq': end + 1,
+          'has_more': false,
+        },
+        next: end + 1,
+        sequences: {for (var i = 3; i <= end; i++) i},
+      );
       expect(receipt.errorCode, count == 1000 ? isNull : isNotNull);
     }
     for (final cursor in [0, 9007199254740992]) {

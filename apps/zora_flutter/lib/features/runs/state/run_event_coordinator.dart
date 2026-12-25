@@ -116,9 +116,13 @@ final class RunEventCoordinator {
       final timeline = thread.timeline;
       if (event.isReplay &&
           (event.seq < page!.from ||
+              event.seq - page.from >= ReplayReceipt.maxPageSize ||
               (page.through != null && event.seq > page.through!))) {
         sync.fail('INVALID_REPLAY_RANGE');
       } else {
+        // The timeline deduplicates live/replay overlap. Count the page's
+        // own positions before that merge, including already-live events.
+        if (event.isReplay) page!.sequences.add(event.seq);
         var changed = false;
         for (final accepted in timeline.accept(event)) {
           onAccepted(accepted, timeline.run(runId)!);
@@ -316,6 +320,7 @@ final class RunEventCoordinator {
       id: commandId,
       from: start,
       through: through,
+      sequences: <int>{},
       timer: Timer(timeout, () {
         if (!isCurrent || sync.page?.id != commandId) return;
         sync.fail('TIMEOUT');
@@ -351,6 +356,7 @@ final class RunEventCoordinator {
       fromSeq: page.from,
       throughSeq: page.through,
       nextSeq: thread.timeline.nextSeq(runId),
+      replaySequences: page.sequences,
     );
     final error = receipt.errorCode;
     if (error != null) {
@@ -448,7 +454,7 @@ final class _ThreadSync {
 }
 
 final class _RunSync {
-  ({String id, int from, int? through, Timer timer})? page;
+  ({String id, int from, int? through, Set<int> sequences, Timer timer})? page;
   String? error;
   int? through;
   bool stale = false;
