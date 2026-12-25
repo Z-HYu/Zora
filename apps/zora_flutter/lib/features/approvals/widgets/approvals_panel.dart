@@ -18,14 +18,14 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 class ApprovalsPanel extends StatelessWidget {
   final List<Map<String, dynamic>> approvals;
   final void Function(String approvalId, String decision) onResolve;
-  final void Function(String runId)? onOpenRun;
+  final void Function(String threadId)? onOpenThread;
   final VoidCallback? onClose;
 
   const ApprovalsPanel({
     super.key,
     required this.approvals,
     required this.onResolve,
-    this.onOpenRun,
+    this.onOpenThread,
     this.onClose,
   });
 
@@ -87,7 +87,7 @@ class ApprovalsPanel extends StatelessWidget {
                     return _ApprovalCard(
                       approval: approvals[index],
                       onResolve: onResolve,
-                      onOpenRun: onOpenRun,
+                      onOpenThread: onOpenThread,
                     );
                   },
                 ),
@@ -100,20 +100,19 @@ class ApprovalsPanel extends StatelessWidget {
 class _ApprovalCard extends StatelessWidget {
   final Map<String, dynamic> approval;
   final void Function(String approvalId, String decision) onResolve;
-  final void Function(String runId)? onOpenRun;
+  final void Function(String threadId)? onOpenThread;
 
   const _ApprovalCard({
     required this.approval,
     required this.onResolve,
-    this.onOpenRun,
+    this.onOpenThread,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
     final id = approval['id']?.toString() ?? '';
-    final runId =
-        approval['runId']?.toString() ?? approval['run_id']?.toString() ?? '';
+    final threadId = approval['thread_id']?.toString() ?? '';
     final summary = approval['summary']?.toString() ?? '需要审批的操作';
     final details = approval['details'];
     String detailText = '';
@@ -162,17 +161,19 @@ class _ApprovalCard extends StatelessWidget {
               ),
             ),
           ],
-          if (runId.isNotEmpty) ...[
+          if (threadId.isNotEmpty) ...[
             const SizedBox(height: 8),
             GestureDetector(
-              onTap: onOpenRun != null ? () => onOpenRun!(runId) : null,
+              onTap: onOpenThread != null
+                  ? () => onOpenThread!(threadId)
+                  : null,
               child: Text(
-                'Run: $runId',
+                '查看会话',
                 style: TextStyle(
                   fontSize: 11,
                   fontFamily: 'monospace',
                   color: theme.colorScheme.primary,
-                  decoration: onOpenRun != null
+                  decoration: onOpenThread != null
                       ? TextDecoration.underline
                       : TextDecoration.none,
                 ),

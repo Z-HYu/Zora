@@ -40,7 +40,7 @@ class AppBootstrap {
     final bootstrap = AppBootstrap._(container, transport);
     try {
       // Eagerly establish the only Run event subscription before connecting.
-      container.read(legacyRunBindingProvider);
+      container.read(runBindingProvider);
       transport.connect(url: agentUrl);
       return bootstrap;
     } catch (_) {

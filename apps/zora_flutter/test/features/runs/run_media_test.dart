@@ -27,20 +27,20 @@ class _RunModel extends RunViewModel {
   String? currentRun;
 
   @override
-  String? get selectedRunId => currentRun;
+  String? get selectedThreadId => currentRun;
   RunTimelineState timeline = const RunTimelineState();
 
   @override
   void createRun(
     String prompt, {
-    String? runId,
+    String? threadId,
     List<Map<String, dynamic>>? input,
   }) {
     sent = input;
   }
 
   @override
-  void loadTimeline(String runId, {bool forceReplay = false}) {}
+  void loadTimeline(String threadId) {}
 
   @override
   RunTimelineState timelineFor(String runId) => timeline;
@@ -592,7 +592,7 @@ void main() {
       emit('tool.started', {'tool_call_id': 'gen'});
       emit('run.cancelled', {'status': 'cancelled'});
       await tester.pumpWidget(
-        _wrap(RunTimeline(viewModel: vm, filterRunId: 'r')),
+        _wrap(RunTimeline(viewModel: vm, filterThreadId: 'r')),
       );
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.byType(LinearProgressIndicator), findsNothing);
@@ -656,7 +656,7 @@ void main() {
         emit('run.completed', {'status': 'completed'});
         await tester.pumpWidget(
           _wrap(
-            RunTimeline(viewModel: vm, filterRunId: 'r'),
+            RunTimeline(viewModel: vm, filterThreadId: 'r'),
             width: 330,
             dark: true,
           ),

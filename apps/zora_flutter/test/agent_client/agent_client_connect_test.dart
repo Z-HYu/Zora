@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -96,6 +97,75 @@ void main() {
     expect(fastMessages.single, contains('"type":"ping"'));
   });
 
+  test('thread and run commands use scoped IDs, replay is V2 only', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final commands = <Map<String, dynamic>>[];
+    server.listen((request) async {
+      final socket = await WebSocketTransformer.upgrade(request);
+      socket.listen(
+        (frame) =>
+            commands.add(jsonDecode(frame as String) as Map<String, dynamic>),
+      );
+    });
+    addTearDown(() => server.close(force: true));
+    final client = AgentClient();
+    client.connect(url: 'ws://127.0.0.1:${server.port}');
+    await waitUntil(() => client.isConnected);
+    client.fetchThreads();
+    client.createThread('t', title: 'chat');
+    client.renameThread('t', 'topic');
+    client.fetchThreadMessages('t', beforeId: 'm');
+    client.fetchRuns('t');
+    await client.createRun('hello', threadId: 't', runId: 'r');
+    client.replayRun('r', commandId: 'page', fromSeq: 1, throughSeq: 15);
+    client.resolveApproval('a', 'approved', runId: 'r', toolCallId: 'tool');
+    client.cancelRun('r');
+    client.resumeRun('r');
+    client.deleteThread('t');
+    await waitUntil(() => commands.length == 11);
+    expect(commands.map((cmd) => cmd['type']), [
+      'thread.list',
+      'thread.create',
+      'thread.rename',
+      'thread.messages',
+      'run.list',
+      'run.create',
+      'events.replay',
+      'approval.resolve',
+      'run.cancel',
+      'run.resume',
+      'thread.delete',
+    ]);
+    expect(commands[1]['payload'], {'thread_id': 't', 'title': 'chat'});
+    expect(commands[2]['payload'], {'thread_id': 't', 'title': 'topic'});
+    expect(commands[3]['payload'], {'thread_id': 't', 'before_id': 'm'});
+    expect(commands[4]['payload'], {'thread_id': 't'});
+    expect(commands[5]['payload'], {
+      'thread_id': 't',
+      'run_id': 'r',
+      'privacy_mode': 'allow_cloud',
+      'input': [
+        {'type': 'text', 'text': 'hello'},
+      ],
+    });
+    expect(commands[6]['command_id'], 'page');
+    expect(commands[6]['payload'], {
+      'replay_version': 2,
+      'run_id': 'r',
+      'from_seq': 1,
+      'through_seq': 15,
+    });
+    expect(commands[7]['payload'], {
+      'run_id': 'r',
+      'tool_call_id': 'tool',
+      'approval_id': 'a',
+      'decision': 'approved',
+    });
+    expect(commands[8]['payload'], {'run_id': 'r'});
+    expect(commands[9]['payload'], {'run_id': 'r'});
+    expect(commands[10]['payload'], {'thread_id': 't'});
+  });
+
   test('failed handshakes report whether a retry is scheduled', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) {
@@ -131,7 +201,11 @@ void main() {
       ecdhSeed: List<int>.filled(32, 3),
       nodeEcdhPublicKey: hexToBytes(nodePub),
     );
-    final sent = await AgentClient().createRun('hello');
+    final sent = await AgentClient().createRun(
+      'hello',
+      threadId: 'thread',
+      runId: 'run',
+    );
     expect(sent, isFalse);
   });
 }

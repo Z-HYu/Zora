@@ -14,7 +14,7 @@ import {
 import type { ZoraCommand } from "../src/events/protocol";
 
 function cmd(
-  type: string,
+  type: ZoraCommand["type"],
   payload: unknown,
   actor = "phone_1"
 ): ZoraCommand {
@@ -98,6 +98,8 @@ describe("device command handler", () => {
         actorId: "phone_1",
         targetDeviceId: paired.payload.device_id,
         intent: "run.create",
+        threadId: crypto.randomUUID(),
+        runId: crypto.randomUUID(),
         content: [{ type: "text", text: "截图" }],
         requestedPrivacy: "local_only",
         expiresAt: Date.now() + 60_000
@@ -144,6 +146,8 @@ describe("device command handler", () => {
         actorId: "phone_1",
         targetDeviceId: paired.payload.device_id,
         intent: "run.create",
+        threadId: crypto.randomUUID(),
+        runId: crypto.randomUUID(),
         content: [{ type: "text", text: "截图" }],
         requestedPrivacy: "local_only",
         expiresAt: Date.now() + 60_000
@@ -227,15 +231,21 @@ describe("device command handler", () => {
         actorId: "phone_1",
         targetDeviceId: paired.payload.device_id,
         intent: "run.create",
+        threadId: crypto.randomUUID(),
+        runId: crypto.randomUUID(),
         content: [{ type: "text", text: "hi" }],
         requestedPrivacy: "allow_cloud",
         expiresAt: Date.now() + 60_000,
-        modelId: "model_gpt",
-        runId: "run_9"
+        modelId: "model_gpt"
       },
       paired.payload.token
     );
 
+    handleDeviceCommand(ws, cmd("device.command", { ...env, threadId: crypto.randomUUID() }), deps);
+    expect(sent.at(-1)).toMatchObject({
+      type: "device.command_rejected",
+      payload: { command_type: "device.command", error: "bad_signature", run_id: env.runId }
+    });
     const blank = signEnvelope(
       { ...env, commandId: "cmd_blank", runId: "   " },
       paired.payload.token
@@ -252,7 +262,8 @@ describe("device command handler", () => {
     handleDeviceCommand(ws, cmd("device.command", env), deps);
     expect(runs).toHaveLength(1);
     expect(runs[0]?.["modelId"]).toBe("model_gpt");
-    expect(runs[0]?.["runId"]).toBe("run_9");
+    expect(runs[0]?.["runId"]).toBe(env.runId);
+    expect(runs[0]?.["threadId"]).toBe(env.threadId);
     expect(runs[0]?.["privacyMode"]).toBe("allow_cloud");
     expect(sent.filter((e) => e["type"] === "device.command_accepted")).toHaveLength(
       2

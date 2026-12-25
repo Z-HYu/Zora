@@ -56,7 +56,6 @@ export interface CompactionResult {
 const CJK_CHAR = /[\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7af]/;
 const FILE_PATH_RE = /(?:^|[\s"'`(])([a-zA-Z0-9._-]+(?:\/[a-zA-Z0-9._-]+)+)/g;
 const ARTIFACT_URI_RE = /artifact:\/\/[a-zA-Z0-9._/-]+/g;
-const FOLDED_PREFIX_RE = /^\[tool_result_folded[^\]]*\]\s*/;
 
 /**
  * Fast, dependency-free token estimator calibrated for mixed CJK + English prompts.
@@ -117,8 +116,7 @@ function asActionRefs(value: unknown): ActionRef[] {
 }
 
 /**
- * Normalizes new or legacy compaction summaries stored in SQLite/tests
- * into the `SemanticSummary` + `RuntimeFacts` shape.
+ * Validates the thread summary read from SQLite before building model context.
  */
 export function normalizeCompactionSummary(raw: unknown): CompactionSummary | undefined {
   if (!raw || typeof raw !== "object") return undefined;
@@ -175,57 +173,7 @@ export function normalizeCompactionSummary(raw: unknown): CompactionSummary | un
     };
   }
 
-  // Legacy migration path for older rows persisted before the dual-track refactor.
-  const activeTask =
-    obj["activeTask"] && typeof obj["activeTask"] === "object"
-      ? (obj["activeTask"] as Record<string, unknown>)
-      : undefined;
-  const activeRequest = activeTask?.["request"];
-  const currentReq = obj["currentRequest"];
-  const legacyGoal = obj["goal"];
-  const currentTask =
-    (typeof activeRequest === "string" && activeRequest.trim()) ||
-    (typeof currentReq === "string" && currentReq.trim()) ||
-    (typeof legacyGoal === "string" && legacyGoal.trim()) ||
-    "Continue user task";
-  const constraints = Array.isArray(obj["constraints"])
-    ? asStringArray(obj["constraints"])
-    : asStringArray(activeTask?.["constraints"]);
-  const decisions = asStringArray(obj["decisions"]);
-  const rawNarrative = obj["llmNarrative"];
-  const llmNarrative = typeof rawNarrative === "string" ? rawNarrative.trim() : "";
-  const progress = decisions.length > 0 ? decisions : llmNarrative ? [llmNarrative] : [];
-  const rawInitialGoal = obj["initialGoal"];
-  const initialRequest =
-    (typeof rawInitialGoal === "string" && rawInitialGoal.trim()) ||
-    (typeof legacyGoal === "string" && legacyGoal.trim()) ||
-    undefined;
-
-  return {
-    mode: llmNarrative ? "llm" : "fallback",
-    semantic: {
-      currentTask,
-      requirements: asStringArray(activeTask?.["supplements"]),
-      constraints,
-      progress,
-      pending: []
-    },
-    facts: {
-      completedActions: asActionRefs(obj["completedActions"]),
-      deniedActions: asActionRefs(obj["deniedActions"]),
-      artifactRefs: asStringArray(obj["artifactRefs"]),
-      filesTouched: asStringArray(obj["filesTouched"]),
-      openIssues: asStringArray(obj["openIssues"])
-    },
-    initialRequest,
-    recentUserInputs: [],
-    messageCount: typeof obj["messageCount"] === "number" ? obj["messageCount"] : 0,
-    compactedUpToMessageId:
-      typeof obj["compactedUpToMessageId"] === "string"
-        ? obj["compactedUpToMessageId"]
-        : undefined,
-    updatedAt: typeof obj["updatedAt"] === "number" ? obj["updatedAt"] : Date.now()
-  };
+  return undefined;
 }
 
 /**
@@ -365,31 +313,10 @@ function upsertAction(list: ActionRef[], item: ActionRef, maxLen: number): Actio
   return filtered.slice(-maxLen);
 }
 
-function resolveToolStatus(msg: AgentMessage): ToolMessageStatus {
-  if (
-    msg.toolStatus === "completed" ||
-    msg.toolStatus === "failed" ||
-    msg.toolStatus === "denied"
-  ) {
-    return msg.toolStatus;
-  }
-  // Legacy fallback (for old persisted rows without `toolStatus`): strip fold wrapper and match explicit ERROR prefixes only
-  const stripped = msg.content.replace(FOLDED_PREFIX_RE, "").trim();
-  if (/^ERROR:\s*(?:User denied|tool_denied|kill_switch_engaged)/i.test(stripped)) {
-    return "denied";
-  }
-  if (/^ERROR:/i.test(stripped)) {
-    return "failed";
-  }
-  return "completed";
-}
-
 function summarizeBatch(
   batch: AgentMessage[],
-  existing?: CompactionSummary
+  prev?: CompactionSummary
 ): CompactionSummary {
-  const prev = existing ? normalizeCompactionSummary(existing) : undefined;
-
   const artifactRefs = new Set<string>(prev?.facts.artifactRefs ?? []);
   const filesTouched = new Set<string>(prev?.facts.filesTouched ?? []);
   const openIssues = new Set<string>(prev?.facts.openIssues ?? []);
@@ -440,7 +367,7 @@ function summarizeBatch(
     if (msg.role === "tool") {
       const toolName = msg.toolName ?? "tool";
       const snippet = messageEvidence(msg).replace(/\s+/g, " ").trim().slice(0, 120);
-      const status = resolveToolStatus(msg);
+      const status = msg.toolStatus ?? "completed";
 
       if (status === "denied") {
         deniedActions = upsertAction(
@@ -608,10 +535,9 @@ function renderSummaryLines(
  * When `maxTokens` is provided, sheds lower-priority sections first to stay within budget.
  */
 export function formatCompactionSummary(
-  rawSummary: CompactionSummary,
+  summary: CompactionSummary,
   maxTokens?: number
 ): string {
-  const summary = normalizeCompactionSummary(rawSummary) ?? rawSummary;
   const flags: {
     initialRequest: boolean;
     recentUserInputs: boolean;
@@ -709,7 +635,7 @@ export function compactMessages(
 ): CompactionResult {
   const budget = Math.max(64, options.messageBudgetTokens);
   const keepRecent = Math.max(2, options.keepRecentMessages ?? 6);
-  const existingSummary = normalizeCompactionSummary(options.existingSummary);
+  const existingSummary = options.existingSummary;
   const workingMessages = sliceUncompactedMessages(messages, existingSummary);
   const beforeTokens = estimateMessagesTokens(workingMessages);
   const ratio = beforeTokens / budget;

@@ -262,7 +262,7 @@ void main() {
               height: 600,
               child: RunDetailPane(
                 viewModel: vm,
-                runId: 'run_llw74vei_very_long_id',
+                threadId: 'thread_llw74vei_very_long_id',
               ),
             ),
           ),

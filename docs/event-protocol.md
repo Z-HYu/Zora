@@ -132,16 +132,16 @@ Mobile/Web/Chat
 ```json
 {
   "schema_version": "zora.event.v1",
-  "event_id": "evt_01H...",
+  "event_id": "0b9b49f2-bbd6-4529-8481-08ef1c18d658",
   "type": "message.delta",
-  "run_id": "run_123",
-  "thread_id": "thread_123",
+  "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
+  "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
   "seq": 42,
-  "created_at": 1780000000,
+  "created_at": 1780000000000,
   "source": "agent",
   "scope": "local",
   "trace_id": "trace_abc",
-  "parent_event_id": "evt_parent",
+  "parent_event_id": "197b0fd6-48c3-4be1-903f-53eb163b18bc",
   "payload": {}
 }
 ```
@@ -175,10 +175,12 @@ Mobile/Web/Chat
 {
   "command_id": "cmd_001",
   "type": "run.create",
-  "created_at": 1780000000,
+  "created_at": 1780000000000,
   "actor_id": "user_local",
   "target_device_id": "device_macbook",
   "payload": {
+    "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
+    "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
     "input": [
       { "type": "text", "text": "帮我整理 Downloads" }
     ],
@@ -187,55 +189,56 @@ Mobile/Web/Chat
 }
 ```
 
-远程 JSON-RPC 示例：
+配对设备通过 `device.command` 提交签名信封。加密信封的请求示例如下，密文承载输入内容。
 
 ```json
 {
-  "jsonrpc": "2.0",
-  "id": "req_001",
-  "method": "run.create",
-  "params": {
-    "target_device_id": "device_macbook",
-    "input": [
-      { "type": "text", "text": "帮我整理 Downloads" }
-    ],
-    "privacy_mode": "local_only"
-  }
-}
-```
-
-远程安全 envelope：
-
-```json
-{
-  "command_id": "cmd_001",
+  "command_id": "cmd_002",
+  "type": "device.command",
+  "created_at": 1780000000000,
   "actor_id": "user_mobile",
   "target_device_id": "device_macbook",
-  "expires_at": 1780000600,
-  "ciphertext": "...",
-  "signature": "..."
+  "payload": {
+    "version": 2,
+    "commandId": "cmd_002",
+    "actorId": "user_mobile",
+    "targetDeviceId": "device_macbook",
+    "intent": "run.create",
+    "runId": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
+    "threadId": "f0bb30a4-bc3a-4acd-8617-515505902053",
+    "requestedPrivacy": "local_only",
+    "expiresAt": 1780000060000,
+    "nonce": "...",
+    "ciphertext": "...",
+    "signature": "..."
+  }
 }
 ```
 
 ## 7. Core Commands
 
-MVP command 列表：
+Thread 保存会话标题、历史消息和上下文摘要。每次输入在同一个 Thread 下创建新的 Run，每个 Run 有自己的状态、消息、工具调用、审批和事件序列。`thread_id`、`run_id`、`message_id`、`event_id`、`tool_call_id` 均使用 UUID v4。配对设备在签名的命令信封中将 `threadId` 放在 `runId` 后面。
 
 | Command | 用途 |
 |---|---|
-| `run.create` | 创建 agent run。可省略 `run_id`，显式传入时必须是非空白字符串，否则返回带 `command_id` 的 `INVALID_INPUT` 错误且不创建运行记录。 |
-| `run.cancel` | 取消 run |
-| `run.pause` | 暂停 run |
-| `run.resume` | 恢复 run |
-| `message.send` | 追加用户消息 |
-| `approval.resolve` | 确认或拒绝审批 |
-| `ui.action` | A2UI/GenUI 组件动作 |
-| `events.subscribe` | 订阅事件 |
-| `events.replay` | 从某个 seq 回放事件 |
+| `thread.create` | 接受可选的 `thread_id` 和 `title`，广播 `thread.created` |
+| `thread.list` | 返回 `thread.list_response`，按更新时间倒序排列，包含 `active_run_id` 和 `latest_run_id` |
+| `thread.rename` | 按 `thread_id` 设置 `title`，广播 `thread.renamed` |
+| `thread.delete` | 取消当前执行，级联删除会话记录并广播 `thread.deleted` |
+| `thread.messages` | 按 `thread_id` 分页读取消息，可传 `before_id` 和 `limit`，默认 50 条，上限 500 条 |
+| `run.create` | 传入 `thread_id` 和非空 `input` 数组。首次发送时可同时创建会话。省略 `run_id` 时由 Runtime 分配 |
+| `run.list` | 传入 `thread_id`，返回该会话按启动时间倒序排列的 `run.list_response` |
+| `run.cancel` | 按 `run_id` 取消执行 |
+| `run.pause` | 按 `run_id` 暂停执行。工具执行期间只允许取消，避免重复调用 |
+| `run.resume` | 按 `run_id` 恢复已暂停的执行，沿用原序列 |
+| `approval.resolve` | 一起校验 `run_id`、`tool_call_id`、`approval_id`，提交 `approved` 或 `denied` |
+| `events.replay` | 按 `run_id` 和 `from_seq` 回放，必须指定 `replay_version: 2` |
 | `device.list` | 列设备 |
 | `device.command` | 远程设备命令 |
 
-命令响应只表示“命令已接收或拒绝”，不代表任务完成。任务进度必须通过 event stream 返回。
+同一会话只允许一个活跃 Run，暂停和等待审批也占用该位置。重复的执行 ID 返回 `RUN_ALREADY_EXISTS`，并发输入返回 `THREAD_BUSY`。拒绝命令时发送带 `command_id` 和 `command_type` 的 `error` 回执，序号为 0。已开始执行的 Run 通过事件流报告进度和结果。
+
+`thread.messages_response` 返回 `thread_id`、`messages`、`has_more` 和 `next_before_id`。每页按写入顺序排列，首屏取最新一页。向前翻页时把 `next_before_id` 传给 `before_id`，游标对应的消息不重复返回。每条消息含 `id`、`thread_id`、`run_id`、`role`、`content_json` 和 `created_at`。客户端按 `message_id` 合并历史与流式消息，按 `event_id` 去重。
 
 ## 8. Event 类型
 
@@ -243,12 +246,11 @@ MVP command 列表：
 
 | Event | 用途 |
 |---|---|
-| `run.started` | run 已开始（多轮同 `run_id` 时再次发出，逻辑终态应重置） |
-| `run.status_changed` | 状态变化 |
+| `run.started` | 每轮仅发布一次，序号为 1 |
+| `run.status_changed` | 状态变化，恢复执行时返回 `running` |
 | `run.paused` | 暂停 |
-| `run.resumed` | 恢复 |
 | `run.cancelled` | 取消 |
-| `run.history_removed` | 批量清理提交后向已连接客户端广播。`payload.ids` 仅包含已删除的对话 ID。无 `run_id`，`seq=0`，不持久化、不回放。客户端同步清除列表项、时间线和已删除的选中项。 |
+| `thread.history_removed` | 批量清理提交后向已连接客户端广播。`payload.thread_ids` 仅包含已删除的对话 ID。无 `run_id`，`seq=0`，不持久化、不回放。客户端同步清除列表项、时间线和已删除的选中项。 |
 | `run.completed` | 完成 |
 | `run.failed` | 失败 |
 | `step.started` | 可选：子步骤开始（对齐 AG-UI `STEP_STARTED`） |
@@ -259,7 +261,8 @@ MVP command 列表：
 ```json
 {
   "type": "run.status_changed",
-  "run_id": "run_123",
+  "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
+  "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
   "seq": 3,
   "payload": {
     "status": "waiting_for_approval"
@@ -286,10 +289,11 @@ MVP command 列表：
 ```json
 {
   "type": "message.delta",
-  "run_id": "run_123",
+  "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
+  "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
   "seq": 12,
   "payload": {
-    "message_id": "msg_456",
+    "message_id": "3d70d5a7-8fea-4c24-a645-9436eaff9bdd",
     "role": "assistant",
     "delta": "我先检查 Downloads 目录。"
   }
@@ -316,10 +320,11 @@ AG-UI 将原 `THINKING_*` **废弃**，统一为 `REASONING_*`。Zora 用点分�
 ```json
 {
   "type": "reasoning.message.delta",
-  "run_id": "run_123",
+  "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
+  "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
   "seq": 10,
   "payload": {
-    "message_id": "reason_1",
+    "message_id": "d3e94b98-67c0-48fc-90e1-19c5b32a47db",
     "delta": "先确认用户意图，再决定是否调用工具。"
   }
 }
@@ -359,10 +364,11 @@ reasoning.started
 ```json
 {
   "type": "tool.requested",
-  "run_id": "run_123",
+  "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
+  "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
   "seq": 18,
   "payload": {
-    "tool_call_id": "tool_789",
+    "tool_call_id": "d8268570-302f-4708-9bad-536f3d85d755",
     "tool_name": "file.write",
     "risk": "medium",
     "requires_approval": true,
@@ -388,11 +394,12 @@ reasoning.started
 ```json
 {
   "type": "approval.requested",
-  "run_id": "run_123",
+  "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
+  "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
   "seq": 20,
   "payload": {
-    "approval_id": "appr_456",
-    "tool_call_id": "tool_789",
+    "approval_id": "28c8a6b3-48f6-4976-a356-421f54d76c99",
+    "tool_call_id": "d8268570-302f-4708-9bad-536f3d85d755",
     "risk": "high",
     "summary": "Agent 想运行 shell 命令",
     "details": {
@@ -408,8 +415,14 @@ reasoning.started
 {
   "command_id": "cmd_approve_001",
   "type": "approval.resolve",
+  "created_at": 1780000000000,
+  "actor_id": "user_local",
+  "target_device_id": "device_macbook",
   "payload": {
-    "approval_id": "appr_456",
+    "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
+    "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
+    "tool_call_id": "d8268570-302f-4708-9bad-536f3d85d755",
+    "approval_id": "28c8a6b3-48f6-4976-a356-421f54d76c99",
     "decision": "approved"
   }
 }
@@ -442,7 +455,8 @@ reasoning.started
 ```json
 {
   "type": "ui.render_requested",
-  "run_id": "run_123",
+  "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
+  "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
   "seq": 31,
   "payload": {
     "schema": "zora.ui.a2ui.v1",
@@ -589,16 +603,17 @@ Event Store 规则：
 - 断线重连后，客户端可通过 `/health`、`device.paired`、`device.hello_ok`、建连推送的 `system.capabilities` 或显式 `system.capabilities` 命令协商回放能力：
   ```json
   {
-    "replay_versions": [1, 2],
+    "replay_versions": [2],
     "default_replay_limit": 500,
     "max_replay_limit": 1000
   }
   ```
 - 重复事件通过 `event_id` 去重；命令通过 `command_id` 关联/幂等。
 
-### 11.1 Replay V1（兼容）与 V2（分页高水位确认）
+### 11.1 Replay V2 分页与高水位确认
 
-- **V1（`replay_version` 省略或为 `1`）**：保持旧行为，逐条返回 `is_replay: true` 事件，不发送 `events.replay_response`。
+版本缺失或不等于 2 时，仅返回带有 `UNSUPPORTED_REPLAY_VERSION` 的错误回执。
+
 - **V2（`replay_version: 2`）**：
   - 请求 payload：`{ run_id, from_seq?: >=1 (默认 1), limit?: >=1 (默认 500，上限 1000), through_seq?: >=0 | null, replay_version: 2 }`。
   - 服务端在单个 SQLite 读快照内确定 `high_watermark`；首段 `through_seq` 为 `null` 时固定为当前 `high_watermark`，后续分页携带同一 `through_seq` 以避免无限追赶实时尾部。
@@ -606,7 +621,7 @@ Event Store 规则：
     ```json
     {
       "schema_version": "zora.event.v1",
-      "event_id": "evt_...",
+      "event_id": "8c45673f-d9cc-47eb-b36c-29ebf2516598",
       "type": "events.replay_response",
       "seq": 0,
       "created_at": 1780000000000,
@@ -614,7 +629,7 @@ Event Store 规则：
       "scope": "local",
       "payload": {
         "command_id": "cmd_replay_01",
-        "run_id": "run_001",
+        "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
         "from_seq": 1,
         "through_seq": 150,
         "high_watermark": 150,
@@ -637,21 +652,22 @@ Event Store 规则：
 CREATE TABLE event_log (
   id TEXT PRIMARY KEY,
   run_id TEXT NOT NULL,
-  thread_id TEXT,
-  seq INTEGER NOT NULL,
+  thread_id TEXT NOT NULL,
+  seq INTEGER NOT NULL CHECK (seq >= 1),
   type TEXT NOT NULL,
   source TEXT NOT NULL,
   scope TEXT NOT NULL,
   trace_id TEXT,
   parent_event_id TEXT,
   payload_json TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (thread_id, run_id) REFERENCES runs(thread_id, id) ON DELETE CASCADE
 );
 
 CREATE UNIQUE INDEX uq_event_log_run_seq ON event_log(run_id, seq);
 ```
 
-旧库首次升级时，SQLite 在一个写事务内检查 `run_id` 和 `seq`、创建唯一索引并补齐可空列。空白 ID 的判定与 JavaScript `String.trim()` 一致。唯一索引创建失败或其他步骤出错时，整个事务回滚。已完成升级的库只检查表结构和索引，不再扫描历史事件。已有序号缺口保留原样，回放时返回 `HISTORY_GAP`。
+开发阶段直接初始化当前 [SQLite 表结构](../core/zora_agent/src/database/db.ts)。首次打开没有 `threads` 表的旧库时会重建会话相关表，旧会话会丢失。没有备份、数据迁移或降级模式。
 
 `event_log` 和 `audit_events` 的区别：
 
@@ -669,7 +685,8 @@ CREATE UNIQUE INDEX uq_event_log_run_seq ON event_log(run_id, seq);
 ```json
 {
   "type": "error",
-  "run_id": "run_123",
+  "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
+  "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
   "seq": 99,
   "payload": {
     "code": "POLICY_DENIED",
@@ -772,7 +789,7 @@ EventStream
 Reducer 负责：
 
 - 拼接 `message.delta`。
-- 更新 run status；**收到 `run.started` 时清除终态**（支持同 run 多轮）。
+- 按 `run_id` 更新执行状态。每轮有独立的起始事件与终态。
 - 更新 tool call 状态。
 - 拼接 / 开关 `reasoning.*`（无事件则不展示推理 UI）。
 - 显示 approval。
@@ -784,7 +801,7 @@ Reducer 负责：
 Timeline 构建约定：
 
 ```text
-按 run.started 切 turn
+按 thread_id 读取会话消息，按 run_id 划分轮次
 轮内：用户消息 → 已开始 →（过程卡：仅真实过程事件）→（推理区：仅 reasoning.*）→ 助手消息 → 完成/失败
 禁止：无 reasoning 事件时合成「正在思考…」；禁止空助手气泡占位
 ```
@@ -803,7 +820,7 @@ Timeline 构建约定：
 
 - 创建 run 后出现 `run.started`。
 - 模拟回复产生 `message.delta`。
-- Flutter timeline 按 seq 展示事件。
+- Flutter 按 Thread 展示历史消息，每个 Run 独立跟踪连续序号。
 
 Agent prompt：
 
@@ -939,7 +956,7 @@ basic AG-UI mapping
 必须遵守：
 1. 前端发 command，Agent 回 event，不要让前端直接改 run 内部状态。
 2. 每个事件必须有 event_id、type、seq、created_at、source、scope。
-3. 每个 run 内 seq 必须单调递增；run.started 应清除逻辑终态以支持多轮。
+3. 每个 Run 内 seq 从 1 连续递增。下一轮使用新的 run_id。
 4. 工具、审批、skill、policy 相关事件必须写 event_log，关键安全事件也要写 audit_events。
 5. 远程 command 必须签名和加密。
 6. A2UI/GenUI payload 只能渲染注册组件，不能执行代码。

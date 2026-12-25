@@ -101,13 +101,36 @@ class FakeAgentTransport implements AgentTransport {
   }
 
   @override
-  void fetchRuns() => commands.add('runs');
+  void fetchThreads() => commands.add('threads');
   @override
-  void deleteRun(String runId) => commands.add('delete:$runId');
+  void createThread(String threadId, {String? title}) =>
+      commands.add('thread.create:$threadId:$title');
+  @override
+  void renameThread(String threadId, String title) =>
+      commands.add('thread.rename:$threadId:$title');
+  @override
+  void deleteThread(String threadId) => commands.add('delete:$threadId');
+  @override
+  void fetchThreadMessages(String threadId, {String? beforeId}) =>
+      commands.add('messages:$threadId:$beforeId');
+  @override
+  void fetchRuns(String threadId) => commands.add('runs:$threadId');
   @override
   void fetchPendingApprovals() => commands.add('approvals');
+  String? lastReplayCommandId;
   @override
-  void replayRun(String runId) => commands.add('replay:$runId');
+  void replayRun(
+    String runId, {
+    required String commandId,
+    required int fromSeq,
+    int? throughSeq,
+  }) {
+    lastReplayCommandId = commandId;
+    commands.add('replay:$runId:$fromSeq:$throughSeq');
+  }
+
+  @override
+  void cancelRun(String runId) => commands.add('cancel:$runId');
   @override
   void fetchModels() => commands.add('models');
   @override
@@ -122,7 +145,8 @@ class FakeAgentTransport implements AgentTransport {
   @override
   Future<bool> createRun(
     String prompt, {
-    String? runId,
+    required String runId,
+    required String threadId,
     List<Map<String, dynamic>>? input,
     String? modelId,
     Map<String, dynamic>? skillSelection,
@@ -132,6 +156,7 @@ class FakeAgentTransport implements AgentTransport {
     lastCreate = {
       'prompt': prompt,
       'runId': runId,
+      'threadId': threadId,
       'input': input,
       'modelId': modelId,
       'skillSelection': skillSelection,
@@ -141,8 +166,12 @@ class FakeAgentTransport implements AgentTransport {
   }
 
   @override
-  void resolveApproval(String approvalId, String decision) =>
-      commands.add('approval:$approvalId:$decision');
+  void resolveApproval(
+    String approvalId,
+    String decision, {
+    required String runId,
+    required String toolCallId,
+  }) => commands.add('approval:$runId:$toolCallId:$approvalId:$decision');
   @override
   void revealArtifact(String path) => commands.add('reveal:$path');
 

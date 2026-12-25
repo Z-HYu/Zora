@@ -10,6 +10,8 @@ import 'package:zora_flutter/ui/app_shell.dart';
 import 'package:zora_flutter/ui/shell_layout.dart';
 import 'package:zora_flutter/ui/widgets/left_navigation_rail.dart';
 
+import '../support/fake_agent_transport.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -24,7 +26,11 @@ void main() {
     AgentClient.autoReconnect = true;
   });
 
-  Future<void> pumpShell(WidgetTester tester, Size size) async {
+  Future<void> pumpShell(
+    WidgetTester tester,
+    Size size, {
+    FakeAgentTransport? transport,
+  }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -33,7 +39,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          agentTransportProvider.overrideWithValue(AgentClient()),
+          agentTransportProvider.overrideWithValue(transport ?? AgentClient()),
           sharedPreferencesProvider.overrideWithValue(
             await SharedPreferences.getInstance(),
           ),
@@ -99,12 +105,12 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('runs and approvals tabs mount feature panes', (tester) async {
+  testWidgets('threads and approvals tabs mount feature panes', (tester) async {
     await pumpShell(tester, const Size(390, 844));
 
     await tester.tap(find.text('会话'));
     await tester.pump();
-    expect(find.text('项目 / 运行历史'), findsOneWidget);
+    expect(find.text('会话历史'), findsOneWidget);
 
     await tester.tap(find.text('审批'));
     await tester.pump();
@@ -113,6 +119,59 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
+
+  testWidgets(
+    'compact conversation menu targets the thread, never its last run',
+    (tester) async {
+      final transport = FakeAgentTransport();
+      addTearDown(transport.dispose);
+      await pumpShell(tester, const Size(390, 844), transport: transport);
+      transport.emit(
+        ZoraEvent(
+          eventId: 'list',
+          type: 'thread.list_response',
+          seq: 0,
+          createdAt: 1,
+          scope: 'local',
+          source: 'system',
+          payload: {
+            'threads': [
+              {
+                'id': 'thread',
+                'title': 'My chat',
+                'latest_run_id': 'last',
+                'status': 'completed',
+              },
+            ],
+          },
+        ),
+      );
+      await tester.tap(find.text('会话'));
+      await tester.pumpAndSettle();
+      expect(find.text('My chat'), findsOneWidget);
+      await tester.tap(find.byTooltip('会话操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('重命名会话'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), 'Updated');
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(transport.commands, contains('thread.rename:thread:Updated'));
+      await tester.tap(find.byTooltip('会话操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('删除会话'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认删除'));
+      await tester.pumpAndSettle();
+      expect(transport.commands, contains('delete:thread'));
+      expect(find.text('My chat'), findsOneWidget);
+      await tester.tap(find.text('My chat'));
+      await tester.pump();
+      expect(transport.commands, contains('messages:thread:null'));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
 
   testWidgets('keyboard open hides the bottom nav', (tester) async {
     await pumpShell(tester, const Size(390, 844));

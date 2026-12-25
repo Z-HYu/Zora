@@ -109,10 +109,10 @@ describe("device identity, pairing, envelope", () => {
       expiresAt: 1_700_000_000_000
     };
     expect(canonicalizeEnvelope(unsigned)).toBe(
-      'cmd_1\nphone_1\nnode_abc\nrun.create\n1700000000000\nlocal_only\n\n\n[{"type":"text","text":"截图"}]'
+      'cmd_1\nphone_1\nnode_abc\nrun.create\n1700000000000\nlocal_only\n\n\n\n[{"type":"text","text":"截图"}]'
     );
     expect(signEnvelope(unsigned, "test-secret").signature).toBe(
-      "d9b07a378598364de19e9bc8ad0d04a714de069bfaccdd8470e05079cac3a40c"
+      "e997ce58fae627ebb4ec3b94d64af51f0ef7197bc9f88390961fbfcf8a1f69f7"
     );
   });
 });

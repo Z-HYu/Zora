@@ -1,5 +1,5 @@
 import { managementRequest, SELF_MANAGEMENT } from "./skills/selfManagementIntent";
-import { captureInterruptedHistory } from "./tools/historyScope";
+import { z } from "zod";
 import { expireHistoryApprovals } from "./tools/selfManagement";
 import { skillCommand } from "./skills/commands";
 import { selectionSchema, type SkillSelection } from "./skills/matcher";
@@ -7,23 +7,33 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { resolveArtifactPath } from "./agent/artifacts";
-import { createZoraEvent, RUNTIME_CAPABILITIES, ZoraCommandSchema, type ZoraEvent } from "./events/protocol";
+import {
+  ContentPartSchema,
+  createZoraEvent,
+  DomainIdSchema,
+  PrivacyModeSchema,
+  RUNTIME_CAPABILITIES,
+  ZoraCommandSchema,
+  type ZoraCommand,
+  type ZoraEvent,
+  type ZoraEventType
+} from "./events/protocol";
 import {
   createCapabilitiesEvent,
   createReplayErrorEvent,
-  handleEventsReplay,
-  isReplayV2Candidate
+  handleEventsReplay
 } from "./events/replay";
 import {
   runRepository,
   eventRepository,
-  approvalRepository
+  approvalRepository,
+  toolCallRepository
 } from "./database/repository";
 import { modelRouter } from "./models/router";
 import { skillRegistry } from "./skills/registry";
 import { AgentRunner } from "./agent/runner";
 import { EventBus } from "./agent/events";
-import { runStore } from "./agent/store";
+import { runStore, threadStore } from "./agent/store";
 import type { ContentPart, PrivacyMode } from "./events/protocol";
 import {
   assertLockAvailable,
@@ -53,9 +63,6 @@ import { createPluginHostKey, PluginGateway } from "./plugins/gateway";
 const port = getListenPort();
 const hostname = getListenHostname();
 
-/** WebSocket bindings for active runs (delivery only; loop state lives in RunStore). */
-const runSockets = new Map<string, Set<any>>();
-/** All connected Flutter clients — fallback when run binding is missing. */
 const allSockets = new Set<any>();
 
 const eventBus = new EventBus();
@@ -63,11 +70,7 @@ const runner = new AgentRunner({
   events: eventBus,
   eventDelayMs: 50,
   onHistoryRemoved(ids) {
-    for (const id of ids) runSockets.delete(id);
-    broadcastJson({
-      schema_version: "zora.event.v1", event_id: crypto.randomUUID(), type: "run.history_removed",
-      seq: 0, created_at: Date.now(), source: "system", scope: "local", payload: { ids }
-    });
+    broadcastJson(createZoraEvent("thread.history_removed", 0, { thread_ids: ids }, { source: "system" }));
   }
 });
 
@@ -99,16 +102,6 @@ function broadcastJson(evt: Record<string, unknown>): void {
 eventBus.subscribe(async (event: ZoraEvent) => {
   deliverEvent(event);
 });
-
-function bindSocket(runId: string, ws: any): void {
-  let set = runSockets.get(runId);
-  if (!set) {
-    set = new Set();
-    runSockets.set(runId, set);
-  }
-  set.add(ws);
-  allSockets.add(ws);
-}
 
 if (import.meta.main) {
   const workspaceRoot = ensureWorkspaceRoot();
@@ -159,13 +152,12 @@ if (import.meta.main) {
         allSockets.add(ws);
         noteSocketOpen(ws);
         if (isAuthorizedSubscriber(ws)) {
-          sendJson(ws, createCapabilitiesEvent() as unknown as Record<string, unknown>);
+          sendJson(ws, createCapabilitiesEvent());
         }
         logger.info("ws", "Flutter UI Client connected", { clients: allSockets.size });
       },
       message(ws, rawMessage) {
         try {
-          allSockets.add(ws);
           const text =
             typeof rawMessage === "string"
               ? rawMessage
@@ -178,15 +170,11 @@ if (import.meta.main) {
             logger.error("ws", "Invalid command payload", {
               error: result.error.message
             });
-            ws.send(
-              JSON.stringify({
-                type: "error",
-                payload: {
-                  code: "INVALID_COMMAND",
-                  message: result.error.message
-                }
-              })
-            );
+            sendJson(ws, createZoraEvent("error", 0, {
+              command_id: json.command_id,
+              code: "INVALID_COMMAND",
+              message: result.error.message
+            }, { source: "system" }));
             return;
           }
 
@@ -202,13 +190,14 @@ if (import.meta.main) {
               });
               const scope = isLocalAdmin(ws) ? "local" : "remote";
               const message = "Command processing failed";
-              const failure = cmd.type === "events.replay" && isReplayV2Candidate(cmd.payload)
+              const failure = cmd.type === "events.replay"
                 ? createReplayErrorEvent({
                     commandId: cmd.command_id, rawPayload: cmd.payload,
                     code: "INTERNAL_ERROR", message, scope
                   })
                 : createZoraEvent("error", 0, {
-                    command_id: cmd.command_id, code: "INTERNAL_ERROR", message
+                    command_id: cmd.command_id, command_type: cmd.type, code: "INTERNAL_ERROR", message,
+                    thread_id: cmd.payload?.thread_id, run_id: cmd.payload?.run_id
                   }, { source: "system", scope });
               sendJson(ws, failure);
             });
@@ -216,15 +205,9 @@ if (import.meta.main) {
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : "Unknown error";
           logger.error("ws", "Error processing websocket message", { error: message });
-          ws.send(
-            JSON.stringify({
-              type: "error",
-              payload: {
-                code: "INTERNAL_ERROR",
-                message
-              }
-            })
-          );
+          sendJson(ws, createZoraEvent("error", 0, {
+            code: "INVALID_COMMAND", message
+          }, { source: "system" }));
         }
       },
       close(ws, code) {
@@ -232,10 +215,6 @@ if (import.meta.main) {
         plugins.close(ws);
         skillRegistry.discard(ws);
         noteSocketClose(ws);
-        for (const [runId, set] of runSockets) {
-          set.delete(ws);
-          if (set.size === 0) runSockets.delete(runId);
-        }
         logger.info("ws", "Flutter UI Client disconnected", {
           code,
           clients: allSockets.size
@@ -252,7 +231,7 @@ if (import.meta.main) {
   };
   writeAgentLock(lock);
   expireHistoryApprovals(eventRepository.getNextSeq);
-  captureInterruptedHistory(lock.startedAt);
+  runner.recoverInterruptedRuns();
   logger.info("server", "Agent lock written", { url: lock.url, pid: lock.pid });
 
   const cleanup = () => removeAgentLockIfOwner(process.pid);
@@ -307,7 +286,7 @@ function startCreatedRun(
     inputParts: ContentPart[];
     privacyMode: PrivacyMode;
     runId?: string;
-    threadId?: string;
+    threadId: string;
     modelId?: string;
     actorId?: string;
     remote?: boolean;
@@ -327,41 +306,59 @@ function startCreatedRun(
     remote: args.remote === true
   });
 
-  bindSocket(state.id, ws);
-  allSockets.add(ws);
-
   logger.info("run", `run.create id=${state.id}`, {
     privacy: args.privacyMode,
     remote: Boolean(args.remote)
   });
 
-  void runner.startRun(state.id).catch(async (err) => {
+  void runner.startRun(state.id).catch((err) => {
     logger.error("run", `Run ${state.id} failed`, {
       error: err instanceof Error ? err.message : String(err)
     });
-    try {
-      await eventBus.publish(
-        "run.failed",
-        {
-          status: "failed",
-          error: err instanceof Error ? err.message : String(err)
-        },
-        { runId: state.id, threadId: state.threadId, source: "system" }
-      );
-    } catch (publishErr) {
-      logger.error("run", "Failed to publish run.failed", {
-        error: publishErr instanceof Error ? publishErr.message : String(publishErr)
-      });
-    }
   });
 }
 
-async function handleCommand(ws: any, cmd: { command_id: string; type: string; payload?: any; actor_id?: string; target_device_id?: string }): Promise<void> {
-  const { type, payload = {} } = cmd;
+const createRunSchema = z.object({
+  thread_id: DomainIdSchema,
+  run_id: DomainIdSchema.optional(),
+  input: z.array(ContentPartSchema).min(1),
+  model_id: z.string().min(1).optional(),
+  privacy_mode: PrivacyModeSchema.default("local_only"),
+  skill_selection: selectionSchema.optional()
+});
+const messagePageSchema = z.object({
+  before_id: DomainIdSchema.optional(),
+  limit: z.number().int().positive().max(500).optional()
+});
+
+function threadRow(row: ReturnType<typeof threadStore.list>[number]) {
+  return {
+    id: row.id, title: row.title, created_at: row.createdAt, updated_at: row.updatedAt,
+    active_run_id: row.activeRunId, latest_run_id: row.latestRunId, status: row.status,
+    model_id: row.modelId
+  };
+}
+
+async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
+  const { type } = cmd;
+  const payload = cmd.payload ?? {};
+  const scope = isLocalAdmin(ws) ? "local" : "remote";
+  function response(event: ZoraEventType, body: Record<string, unknown>) {
+    return createZoraEvent(event, 0, { command_id: cmd.command_id, ...body }, { source: "system", scope });
+  }
+  function reject(message: string, code = "INVALID_INPUT") {
+    const envelope = type === "device.command" ? payload.envelope ?? payload : undefined;
+    const runId = DomainIdSchema.safeParse(envelope?.runId ?? payload.run_id).data;
+    const threadId = DomainIdSchema.safeParse(envelope?.threadId ?? payload.thread_id).data;
+    sendJson(ws, createZoraEvent("error", 0, {
+      command_id: cmd.command_id, command_type: type, code, message,
+      run_id: runId, thread_id: threadId
+    }, { source: "system", scope, runId, threadId }));
+  }
 
   const auth = authorizeWsCommand(ws, type);
   if (!auth.ok) {
-    if (type === "events.replay" && isReplayV2Candidate(payload)) {
+    if (type === "events.replay") {
       sendJson(
         ws,
         createReplayErrorEvent({
@@ -370,25 +367,15 @@ async function handleCommand(ws: any, cmd: { command_id: string; type: string; p
           code: "FORBIDDEN",
           message: auth.error,
           scope: "remote"
-        }) as unknown as Record<string, unknown>
+        })
       );
       return;
     }
-    sendJson(ws, {
-      schema_version: "zora.event.v1",
-      event_id: `evt_auth_${Date.now()}`,
-      type: "error",
-      seq: 0,
-      created_at: Date.now(),
-      source: "system",
-      scope: "remote",
-      payload: { command_id: cmd.command_id, code: "FORBIDDEN", message: auth.error }
-    });
-    return;
+    return reject(auth.error, "FORBIDDEN");
   }
 
   if (
-    handleDeviceCommand(ws, cmd as import("./events/protocol").ZoraCommand, {
+    handleDeviceCommand(ws, cmd, {
       send: sendJson,
       broadcast: broadcastJson,
       createRemoteRun: ({
@@ -396,6 +383,7 @@ async function handleCommand(ws: any, cmd: { command_id: string; type: string; p
         input,
         privacyMode,
         runId,
+        threadId,
         modelId,
         ws: client
       }) => {
@@ -403,6 +391,7 @@ async function handleCommand(ws: any, cmd: { command_id: string; type: string; p
           inputParts: input,
           privacyMode,
           runId,
+          threadId,
           modelId,
           actorId,
           remote: true
@@ -414,7 +403,7 @@ async function handleCommand(ws: any, cmd: { command_id: string; type: string; p
   }
 
   if (
-    handleSecurityCommand(ws, cmd as import("./events/protocol").ZoraCommand, {
+    handleSecurityCommand(ws, cmd, {
       send: sendJson,
       broadcast: broadcastJson
     })
@@ -446,211 +435,125 @@ async function handleCommand(ws: any, cmd: { command_id: string; type: string; p
   }
 
   switch (type) {
-    case "run.list": {
-      const list = runRepository.getRuns();
-      ws.send(
-        JSON.stringify({
-          schema_version: "zora.event.v1",
-          event_id: `evt_list_${Date.now()}`,
-          type: "run.list_response",
-          seq: 0,
-          created_at: Date.now(),
-          source: "system",
-          scope: "local",
-          payload: { runs: list }
-        })
-      );
+    case "thread.create": {
+      const id = payload.thread_id === undefined ? crypto.randomUUID() : payload.thread_id;
+      const title = payload.title ?? "新对话";
+      if (!DomainIdSchema.safeParse(id).success || typeof title !== "string" || !title.trim()) {
+        return reject("Invalid thread_id or title");
+      }
+      if (threadStore.get(id)) return reject("Thread already exists", "THREAD_ALREADY_EXISTS");
+      const row = threadStore.create(id, title.trim());
+      broadcastJson(response("thread.created", { thread_id: id, title: row.title, thread: threadRow(row) }));
       break;
     }
-
-    case "run.delete": {
-      const runId = String(payload.run_id ?? payload.id ?? "");
-      if (!runId) {
-        ws.send(
-          JSON.stringify({
-            schema_version: "zora.event.v1",
-            event_id: `evt_run_del_${Date.now()}`,
-            type: "run.delete_response",
-            seq: 0,
-            created_at: Date.now(),
-            source: "system",
-            scope: "local",
-            payload: {
-              ok: false,
-              error: { code: "INVALID_INPUT", message: "run_id required" }
-            }
-          })
-        );
-        break;
-      }
-      const deleted = runner.deleteRun(runId);
-      // Broadcast updated list to all clients
-      const list = runRepository.getRuns();
-      const listMsg = JSON.stringify({
-        schema_version: "zora.event.v1",
-        event_id: `evt_list_${Date.now()}`,
-        type: "run.list_response",
-        seq: 0,
-        created_at: Date.now(),
-        source: "system",
-        scope: "local",
-        payload: { runs: list }
-      });
-      forEachAuthorizedSocket((client) => {
+    case "thread.list":
+      sendJson(ws, response("thread.list_response", { threads: threadStore.list().map(threadRow) }));
+      break;
+    case "thread.delete":
+    case "thread.rename":
+    case "thread.messages":
+    case "run.list": {
+      const id = payload.thread_id;
+      if (!DomainIdSchema.safeParse(id).success) return reject("Invalid thread_id");
+      if (!threadStore.get(id)) return reject("Thread not found", "THREAD_NOT_FOUND");
+      if (type === "thread.delete") {
+        runner.deleteThread(id);
+        broadcastJson(response("thread.deleted", { thread_id: id }));
+      } else if (type === "thread.rename") {
+        const title = payload.title;
+        if (typeof title !== "string" || !title.trim()) return reject("Title is required");
+        const row = threadStore.rename(id, title.trim())!;
+        broadcastJson(response("thread.renamed", { thread_id: id, title: row.title, thread: threadRow(row) }));
+      } else if (type === "thread.messages") {
+        const page = messagePageSchema.safeParse(payload);
+        if (!page.success) return reject("Invalid before_id or limit");
+        const { before_id, limit } = page.data;
+        let pageResult;
         try {
-          (client as { send: (data: string) => void }).send(listMsg);
-        } catch {
-          // ignore dead sockets
+          pageResult = threadStore.messages(id, before_id, limit);
+        } catch (err) {
+          if (err instanceof Error && err.message === "INVALID_MESSAGE_CURSOR") return reject("Invalid before_id");
+          throw err;
         }
-      });
-      ws.send(
-        JSON.stringify({
-          schema_version: "zora.event.v1",
-          event_id: `evt_run_del_${Date.now()}`,
-          type: "run.delete_response",
-          seq: 0,
-          created_at: Date.now(),
-          source: "system",
-          scope: "local",
-          payload: { ok: deleted, run_id: runId }
-        })
-      );
+        const { messages, hasMore, nextBeforeId } = pageResult;
+        sendJson(ws, response("thread.messages_response", {
+          thread_id: id, has_more: hasMore, next_before_id: nextBeforeId,
+          messages: messages.map(row => ({
+            id: row.id, thread_id: row.threadId, run_id: row.runId, role: row.role,
+            content_json: row.contentJson, created_at: row.createdAt
+          }))
+        }));
+      } else {
+        const runs = runRepository.getRuns(id).map(row => ({
+          id: row.id, thread_id: row.threadId, status: row.status, model_id: row.modelId,
+          started_at: row.startedAt, completed_at: row.completedAt
+        }));
+        sendJson(ws, response("run.list_response", { thread_id: id, runs }));
+      }
       break;
     }
 
     case "system.capabilities": {
-      sendJson(
-        ws,
-        createCapabilitiesEvent({
-          commandId: cmd.command_id,
-          scope: isLocalAdmin(ws) ? "local" : "remote"
-        }) as unknown as Record<string, unknown>
-      );
+      sendJson(ws, createCapabilitiesEvent({ commandId: cmd.command_id, scope }));
       break;
     }
 
     case "events.replay": {
-      handleEventsReplay(ws, cmd, {
-        send: sendJson,
-        scope: isLocalAdmin(ws) ? "local" : "remote"
-      });
+      handleEventsReplay(ws, cmd, { send: sendJson, scope });
       break;
     }
 
     case "run.create": {
-      if (payload.run_id !== undefined &&
-          (typeof payload.run_id !== "string" || !payload.run_id.trim())) {
-        sendJson(ws, createZoraEvent("error", 0, {
-          command_id: cmd.command_id,
-          code: "INVALID_INPUT",
-          message: "run_id must be a non-empty string"
-        }, { source: "system" }));
-        return;
+      const parsed = createRunSchema.safeParse(payload);
+      if (!parsed.success) return reject(parsed.error.issues[0]!.path.join(".") + " is invalid");
+      const request = parsed.data;
+      if (ws.data?.browser && (request.skill_selection?.mode === "explicit" && request.skill_selection.id === SELF_MANAGEMENT ||
+          request.input.some(part => part.type === "text" && managementRequest(part.text)))) {
+        return reject("请在本机桌面端使用 Zora 自管理", "FORBIDDEN");
       }
-      const inputParts: ContentPart[] = Array.isArray(payload.input)
-        ? payload.input
-        : [{ type: "text", text: String(payload.input ?? "Hello") }];
-      if (ws.data?.browser && (payload.skill_selection?.id === SELF_MANAGEMENT ||
-          inputParts.some(part => part?.type === "text" && typeof part.text === "string" && managementRequest(part.text)))) {
-        sendJson(ws, { schema_version: "zora.event.v1", type: "error", event_id: crypto.randomUUID(),
-          seq: 0, created_at: Date.now(), source: "system", scope: "local",
-          payload: { command_id: cmd.command_id, code: "FORBIDDEN", message: "请在本机桌面端使用 Zora 自管理" } });
-        return;
-      }
-      const privacyMode = (payload.privacy_mode || "local_only") as PrivacyMode;
-
       try {
         startCreatedRun(ws, {
-          inputParts,
-          skillSelection: selectionSchema.optional().parse(payload.skill_selection),
-          privacyMode,
-          runId: payload.run_id,
-          threadId: payload.thread_id,
-          modelId: payload.model_id ? String(payload.model_id) : undefined,
-          actorId: cmd.actor_id,
-          remote: false
+          inputParts: request.input,
+          skillSelection: request.skill_selection,
+          privacyMode: request.privacy_mode,
+          runId: request.run_id,
+          threadId: request.thread_id,
+          modelId: request.model_id,
+          actorId: cmd.actor_id
         });
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : String(err);
-        logger.error("run", "run.create failed", { error: message });
-        const failRunId = payload.run_id || `run_err_${Date.now()}`;
-        bindSocket(failRunId, ws);
-        allSockets.add(ws);
-        ws.send(
-          JSON.stringify({
-            schema_version: "zora.event.v1",
-            event_id: `evt_err_${Date.now()}`,
-            type: "run.failed",
-            run_id: failRunId,
-            seq: 0,
-            created_at: Date.now(),
-            source: "system",
-            scope: "local",
-            payload: { status: "failed", error: `run.create failed: ${message}` }
-          })
-        );
-      }
-      break;
-    }
-
-    case "run.cancel": {
-      const runId = payload.run_id as string;
-      if (!runId) break;
-      bindSocket(runId, ws);
-      try {
-        const state = runner.cancelRun(runId);
-        await eventBus.publish(
-          "run.cancelled",
-          { status: "cancelled" },
-          { runId, threadId: state.threadId, source: "system" }
-        );
       } catch (err) {
-        console.error("cancel failed:", err);
+        const code = err instanceof Error ? err.message : "";
+        if (code === "THREAD_BUSY" || code === "RUN_ALREADY_EXISTS") return reject(code, code);
+        throw err;
       }
       break;
     }
 
-    case "run.pause": {
-      const runId = String(payload.run_id ?? "");
-      if (!runId) break;
-      bindSocket(runId, ws);
-      try {
-        const state = runner.pauseRun(runId);
-        await eventBus.publish(
-          "run.status_changed",
-          { status: "paused" },
-          { runId, threadId: state.threadId, source: "system" }
-        );
-      } catch (err) {
-        console.error("pause failed:", err);
-      }
-      break;
-    }
-
-    case "run.resume": {
-      const runId = String(payload.run_id ?? "");
-      if (!runId) break;
-      bindSocket(runId, ws);
-      void runner.resumeRun(runId).catch((err) => {
-        console.error("resume failed:", err);
-      });
-      break;
-    }
-
+    case "run.cancel":
+    case "run.pause":
+    case "run.resume":
     case "run.model.set": {
-      const runId = String(payload.run_id ?? "");
-      const modelId = String(payload.model_id ?? "");
-      if (!runId || !modelId) break;
-      bindSocket(runId, ws);
+      const runId = payload.run_id;
+      if (!DomainIdSchema.safeParse(runId).success) return reject("Invalid run_id");
+      const run = runRepository.getRun(runId);
+      if (!run) return reject("Run not found", "RUN_NOT_FOUND");
+      if (run.completedAt !== null) return reject("Run has ended", "INVALID_RUN_STATE");
       try {
-        const state = runner.setRunModel(runId, modelId);
-        await eventBus.publish(
-          "run.model_changed",
-          { model_id: modelId },
-          { runId, threadId: state.threadId, source: "system" }
-        );
+        if (type === "run.cancel") {
+          runner.cancelRun(runId);
+        } else if (type === "run.resume") {
+          await runner.resumeRun(runId);
+        } else if (type === "run.pause") {
+          runner.pauseRun(runId);
+        } else {
+          const modelId = payload.model_id;
+          if (typeof modelId !== "string" || !modelId.trim()) return reject("Invalid model_id");
+          const state = runner.setRunModel(runId, modelId);
+          await eventBus.publish("run.model_changed", { model_id: modelId },
+            { runId, threadId: state.threadId, source: "system" });
+        }
       } catch (err) {
-        console.error("model selection failed:", err);
+        return reject(err instanceof Error ? err.message : "Invalid run state", "INVALID_RUN_STATE");
       }
       break;
     }
@@ -660,7 +563,7 @@ async function handleCommand(ws: any, cmd: { command_id: string; type: string; p
       ws.send(
         JSON.stringify({
           schema_version: "zora.event.v1",
-          event_id: `evt_models_${Date.now()}`,
+          event_id: crypto.randomUUID(),
           type: "model.list_response",
           seq: 0,
           created_at: Date.now(),
@@ -689,7 +592,7 @@ async function handleCommand(ws: any, cmd: { command_id: string; type: string; p
         ws.send(
           JSON.stringify({
             schema_version: "zora.event.v1",
-            event_id: `evt_model_test_${Date.now()}`,
+            event_id: crypto.randomUUID(),
             type: result.type,
             seq: 0,
             created_at: Date.now(),
@@ -703,7 +606,7 @@ async function handleCommand(ws: any, cmd: { command_id: string; type: string; p
         ws.send(
           JSON.stringify({
             schema_version: "zora.event.v1",
-            event_id: `evt_model_test_${Date.now()}`,
+            event_id: crypto.randomUUID(),
             type: "model.test_response",
             seq: 0,
             created_at: Date.now(),
@@ -744,7 +647,7 @@ async function handleCommand(ws: any, cmd: { command_id: string; type: string; p
         ws.send(
           JSON.stringify({
             schema_version: "zora.event.v1",
-            event_id: `evt_models_${Date.now()}`,
+            event_id: crypto.randomUUID(),
             type: "model.add_response",
             seq: 0,
             created_at: Date.now(),
@@ -762,7 +665,7 @@ async function handleCommand(ws: any, cmd: { command_id: string; type: string; p
       ws.send(
         JSON.stringify({
           schema_version: "zora.event.v1",
-          event_id: `evt_models_${Date.now()}`,
+          event_id: crypto.randomUUID(),
           type: "model.list_response",
           seq: 0,
           created_at: Date.now(),
@@ -780,7 +683,7 @@ async function handleCommand(ws: any, cmd: { command_id: string; type: string; p
         ws.send(
           JSON.stringify({
             schema_version: "zora.event.v1",
-            event_id: `evt_models_${Date.now()}`,
+            event_id: crypto.randomUUID(),
             type: "model.add_response",
             seq: 0,
             created_at: Date.now(),
@@ -820,7 +723,7 @@ async function handleCommand(ws: any, cmd: { command_id: string; type: string; p
         ws.send(
           JSON.stringify({
             schema_version: "zora.event.v1",
-            event_id: `evt_models_${Date.now()}`,
+            event_id: crypto.randomUUID(),
             type: "model.add_response",
             seq: 0,
             created_at: Date.now(),
@@ -838,7 +741,7 @@ async function handleCommand(ws: any, cmd: { command_id: string; type: string; p
       ws.send(
         JSON.stringify({
           schema_version: "zora.event.v1",
-          event_id: `evt_models_${Date.now()}`,
+          event_id: crypto.randomUUID(),
           type: "model.list_response",
           seq: 0,
           created_at: Date.now(),
@@ -856,7 +759,7 @@ async function handleCommand(ws: any, cmd: { command_id: string; type: string; p
       ws.send(
         JSON.stringify({
           schema_version: "zora.event.v1",
-          event_id: `evt_models_${Date.now()}`,
+          event_id: crypto.randomUUID(),
           type: "model.list_response",
           seq: 0,
           created_at: Date.now(),
@@ -874,7 +777,7 @@ async function handleCommand(ws: any, cmd: { command_id: string; type: string; p
       ws.send(
         JSON.stringify({
           schema_version: "zora.event.v1",
-          event_id: `evt_models_${Date.now()}`,
+          event_id: crypto.randomUUID(),
           type: "model.list_response",
           seq: 0,
           created_at: Date.now(),
@@ -907,44 +810,26 @@ async function handleCommand(ws: any, cmd: { command_id: string; type: string; p
     }
 
     case "approval.resolve": {
-      const { approval_id, decision } = payload;
-      logger.info("approval", `Resolved approval ${approval_id} -> ${decision}`);
-      const state = runStore.findByApprovalId(approval_id);
-      if (state?.activeSkillId === SELF_MANAGEMENT && (!isLocalAdmin(ws) || ws.data?.browser)) {
-        sendJson(ws, {schema_version:"zora.event.v1",type:"error",event_id:crypto.randomUUID(),
-          seq:0,created_at:Date.now(),source:"system",scope:"local",
-          payload:{command_id:cmd.command_id,code:"FORBIDDEN",message:"请在本机桌面端审批历史清理"}});
-        return;
+      const { run_id, tool_call_id, approval_id, decision } = payload;
+      if (!DomainIdSchema.safeParse(run_id).success || !DomainIdSchema.safeParse(tool_call_id).success ||
+          (decision !== "approved" && decision !== "denied")) return reject("Invalid approval request");
+      const pending = toolCallRepository.getPendingApprovalForRun(run_id);
+      if (!pending || pending.approvalId !== approval_id || pending.toolCall.id !== tool_call_id) {
+        return reject("No matching pending approval", "APPROVAL_NOT_FOUND");
       }
-      if (state) bindSocket(state.id, ws);
-      try {
-        await runner.resolveApproval(
-          approval_id,
-          decision === "approved" ? "approved" : "denied"
-        );
-      } catch (err) {
-        logger.error("approval", "approval.resolve failed", {
-          approval_id,
-          error: err instanceof Error ? err.message : String(err)
-        });
+      if (pending.toolCall.skillId === SELF_MANAGEMENT && (!isLocalAdmin(ws) || ws.data?.browser)) {
+        return reject("请在本机桌面端审批历史清理", "FORBIDDEN");
       }
+      await runner.resolveApproval(approval_id, decision);
       break;
     }
 
     case "approval.list": {
-      const list = approvalRepository.getPendingApprovals();
-      ws.send(
-        JSON.stringify({
-          schema_version: "zora.event.v1",
-          event_id: `evt_appr_list_${Date.now()}`,
-          type: "approval.list_response",
-          seq: 0,
-          created_at: Date.now(),
-          source: "system",
-          scope: "local",
-          payload: { approvals: list }
-        })
-      );
+      const approvals = approvalRepository.getPendingApprovals().map(row => ({
+        id: row.id, thread_id: row.threadId, run_id: row.runId, tool_call_id: row.toolCallId,
+        summary: row.summary, details: row.details, status: row.status, created_at: row.createdAt
+      }));
+      sendJson(ws, response("approval.list_response", { approvals }));
       break;
     }
 

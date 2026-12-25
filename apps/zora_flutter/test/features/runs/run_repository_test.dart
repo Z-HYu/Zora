@@ -19,6 +19,7 @@ void main() {
         await repository.createRun(
           'task',
           runId: 'r',
+          threadId: 't',
           input: input,
           modelId: 'model-a',
           skillSelection: skill,
@@ -29,13 +30,14 @@ void main() {
       expect(transport.lastCreate, {
         'prompt': 'task',
         'runId': 'r',
+        'threadId': 't',
         'input': input,
         'modelId': 'model-a',
         'skillSelection': skill,
         'privacyMode': 'local_only',
       });
-      repository.resolveApproval('a', 'deny');
-      expect(transport.commands, ['create:task', 'approval:a:deny']);
+      repository.resolveApproval('a', 'denied', runId: 'r', toolCallId: 'c');
+      expect(transport.commands, ['create:task', 'approval:r:c:a:denied']);
     },
   );
 
@@ -48,20 +50,20 @@ void main() {
       client.eventController.add(
         ZoraEvent.fromJson({
           'event_id': 'removed',
-          'type': 'run.history_removed',
+          'type': 'thread.history_removed',
           'seq': 0,
           'created_at': 0,
           'scope': 'local',
           'source': 'system',
           'payload': {
-            'ids': ['old', 'older'],
+            'thread_ids': ['old', 'older'],
           },
         }),
       );
       final event = await next;
       expect(event.runId, isNull);
-      expect(event.type, 'run.history_removed');
-      expect(event.payload['ids'], ['old', 'older']);
+      expect(event.type, 'thread.history_removed');
+      expect(event.payload['thread_ids'], ['old', 'older']);
     },
   );
 }

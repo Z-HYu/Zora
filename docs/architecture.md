@@ -189,7 +189,7 @@ Bun/TS Agent Runtime 第一阶段不嵌入 iOS/Android。移动端优先作为 Z
 
 详细方案见：[Zora Agent Loop 实现方案](agent-loop.md)。
 
-Agent Runtime 使用 Bun/TypeScript 实现。它是 Zora 的高层编排层，负责理解任务、维护 run 状态、调用模型、选择工具、驱动 skill、发布事件和处理审批结果。
+Agent Runtime 使用 Bun/TypeScript 实现。它是 Zora 的高层编排层，负责理解任务、按会话加载历史、维护单轮执行状态、调用模型、选择工具、驱动 skill、发布事件和处理审批结果。
 
 职责：
 
@@ -208,12 +208,14 @@ export type RunStatus =
   | "running"
   | "waiting_for_approval"
   | "waiting_for_user_input"
+  | "paused"
   | "completed"
   | "failed"
   | "cancelled";
 
 export interface AgentRun {
   id: string;
+  threadId: string;
   userId: string;
   deviceId: string;
   input: ContentPart[];
@@ -744,7 +746,21 @@ Bottom tabs
 
 ## 8. 数据模型
 
-SQLite 表 MVP：
+会话相关的 SQLite 表由 [db.ts](../core/zora_agent/src/database/db.ts) 初始化，[schema.ts](../core/zora_agent/src/database/schema.ts) 定义对应的 Drizzle 模型。开发版首次打开旧库时会重建会话表，原会话记录会丢失。
+
+| 表 | 归属和用途 |
+|---|---|
+| `threads` | 会话标题、创建时间和最后活动时间 |
+| `runs` | 每次输入都分配新 ID，按 `thread_id` 关联。部分唯一索引保证一个会话同时最多有一轮活跃执行 |
+| `messages` | 通过 `(thread_id, run_id)` 绑定执行，存储角色和消息内容。历史按会话分页 |
+| `event_log` | 每个事件有独立 UUID，`(run_id, seq)` 唯一。流式内容在 payload 中携带 `message_id` |
+| `tool_calls` | 通过 `(run_id, message_id)` 绑定发起调用的消息 |
+| `approvals` | 通过 `(run_id, tool_call_id)` 绑定工具调用 |
+| `thread_summaries` | 按会话保存摘要和已压缩到的消息 ID |
+
+`ThreadStore` 管理会话及历史，`RunStore` 管理单轮状态。`ContextBuilder` 使用该会话的摘要和剩余消息构建模型输入。`AgentRunner` 负责执行、暂停、恢复和取消。`EventBus` 在写事务内分配序号并持久化，提交后发布事件。删除会话时，SQLite 外键级联清理关联记录。审计、长期记忆和用户文件独立保留。
+
+其他模块的数据模型示意如下。
 
 ```sql
 CREATE TABLE devices (
@@ -756,47 +772,6 @@ CREATE TABLE devices (
   created_at INTEGER NOT NULL
 );
 
-CREATE TABLE runs (
-  id TEXT PRIMARY KEY,
-  device_id TEXT NOT NULL,
-  status TEXT NOT NULL,
-  title TEXT,
-  input_json TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);
-
-CREATE TABLE messages (
-  id TEXT PRIMARY KEY,
-  run_id TEXT NOT NULL,
-  role TEXT NOT NULL,
-  content_json TEXT NOT NULL,
-  created_at INTEGER NOT NULL
-);
-
-CREATE TABLE tool_calls (
-  id TEXT PRIMARY KEY,
-  run_id TEXT NOT NULL,
-  tool_name TEXT NOT NULL,
-  input_json TEXT NOT NULL,
-  output_json TEXT,
-  risk TEXT NOT NULL,
-  status TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  completed_at INTEGER
-);
-
-CREATE TABLE approvals (
-  id TEXT PRIMARY KEY,
-  run_id TEXT NOT NULL,
-  tool_call_id TEXT,
-  summary TEXT NOT NULL,
-  details_json TEXT NOT NULL,
-  status TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  resolved_at INTEGER
-);
-
 CREATE TABLE audit_events (
   id TEXT PRIMARY KEY,
   run_id TEXT,
@@ -805,22 +780,6 @@ CREATE TABLE audit_events (
   payload_json TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
-
-CREATE TABLE event_log (
-  id TEXT PRIMARY KEY,
-  run_id TEXT,
-  thread_id TEXT,
-  seq INTEGER NOT NULL,
-  type TEXT NOT NULL,
-  source TEXT NOT NULL,
-  scope TEXT NOT NULL,
-  payload_json TEXT NOT NULL,
-  trace_id TEXT,
-  parent_event_id TEXT,
-  created_at INTEGER NOT NULL
-);
-
-CREATE INDEX idx_event_log_run_seq ON event_log(run_id, seq);
 
 CREATE TABLE model_backends (
   id TEXT PRIMARY KEY,
@@ -1002,7 +961,7 @@ Agent prompt：
 任务：
 
 - 引入 SQLite。
-- 创建 migration。
+- 直接初始化会话表及外键。
 - 实现 repository。
 - 实现 `event_log` 写入和 `replayEvents(runId, fromSeq)`。
 - 每次 run event 写 audit log。
@@ -1010,15 +969,15 @@ Agent prompt：
 
 验收：
 
-- app 重启后能看到旧 runs。
-- app 重启后能回放旧 run timeline。
+- app 重启后能看到会话列表和各轮记录。
+- app 重启后能加载会话历史，按 Run 回放事件。
 - 审计日志包含 run created、message added、tool requested、tool completed。
 - Flutter 检测 seq 缺口时可以补拉事件。
 
 Agent prompt：
 
 ```text
-请为 Zora Bun/TS Agent Runtime 加入 SQLite 持久化。实现 migrations、repositories，并把 runs/messages/event_log/audit_events 落库。实现 replayEvents(runId, fromSeq)。Flutter 启动后从 agent runtime 加载历史 runs 并回放 timeline。不要改变 Phase 2.5 的事件协议。
+请为 Zora Bun/TS Agent Runtime 实现会话存储。Flutter 启动后加载 Thread 列表，按 thread_id 读取历史消息，重连时按 run_id 和 seq 回放缺失事件。
 ```
 
 ### Phase 3.5：可观测性基础与后续接入

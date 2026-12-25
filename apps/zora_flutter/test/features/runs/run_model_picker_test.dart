@@ -14,14 +14,16 @@ class _Repository extends RunRepository {
 
   String? sentModel;
   String? sentRun;
+  String? cancelledRun;
 
   @override
-  void replayRun(String runId) {}
+  void cancelRun(String runId) => cancelledRun = runId;
 
   @override
   Future<bool> createRun(
     String prompt, {
-    String? runId,
+    required String runId,
+    required String threadId,
     List<Map<String, dynamic>>? input,
     String? modelId,
     Map<String, dynamic>? skillSelection,
@@ -41,9 +43,9 @@ class _ModelPickerViewModel extends RunViewModel {
   bool get supportsSkillSelection => true;
 
   @override
-  List<dynamic> get runs => [
-    {'id': 'run', 'title': '测试', 'modelId': pinned},
-    ...super.runs,
+  List<Map<String, dynamic>> get threads => [
+    {'id': 'thread', 'active_run_id': 'run', 'title': '测试', 'model_id': pinned},
+    ...super.threads,
   ];
 
   @override
@@ -89,13 +91,13 @@ void main() {
     'compact picker is left of Send and switches an existing run by endpoint ID',
     (tester) async {
       final vm = _ModelPickerViewModel(repository: _Repository())
-        ..selectRun('run');
+        ..selectThread('thread');
       addTearDown(vm.dispose);
       await tester.pumpWidget(
         ShadApp(
           theme: ZoraTheme.lightTheme,
           home: Scaffold(
-            body: RunDetailPane(viewModel: vm, runId: 'run'),
+            body: RunDetailPane(viewModel: vm, threadId: 'thread'),
           ),
         ),
       );
@@ -144,16 +146,20 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('deepseek-reasoner'));
       await tester.pumpAndSettle();
-      expect(vm.selectedRunId, isNull);
+      expect(vm.activeRunId, isNull);
       expect(vm.pinned, isNull);
       expect(find.text('你好'), findsOneWidget);
       await tester.tap(find.text('发送'));
       await tester.pumpAndSettle();
       expect(repo.sentModel, 'endpoint-b');
       expect(repo.sentRun, isNotNull);
-      expect(repo.sentRun, vm.selectedRunId);
+      expect(repo.sentRun, vm.activeRunId);
+      expect(repo.sentRun, isNot(vm.selectedThreadId));
+      await tester.tap(find.text('停止'));
+      await tester.pump();
+      expect(repo.cancelledRun, repo.sentRun);
       expect(find.text('deepseek-reasoner'), findsOneWidget);
-      vm.selectRun(null);
+      vm.selectThread(null);
       await tester.pumpAndSettle();
       expect(find.text('deepseek-chat'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());

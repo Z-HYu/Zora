@@ -2,12 +2,11 @@ import { test, expect } from "bun:test";
 import { contextBuilder } from "../src/agent/context";
 import {
   compactMessages,
-  formatCompactionSummary,
   normalizeCompactionSummary
 } from "../src/agent/compactor";
 import type { AgentMessage } from "../src/agent/state";
 import { RunStore } from "../src/agent/store";
-import { messageRepository, runSummaryRepository } from "../src/database/repository";
+import { messageRepository, threadSummaryRepository } from "../src/database/repository";
 
 const message = (id: string, role: AgentMessage["role"], content: string): AgentMessage =>
   ({ id, role, content, createdAt: Date.now() });
@@ -39,7 +38,7 @@ test("R3-3 fallback compaction preserves multi-turn instructions and initial req
   }
 });
 
-test("R3-4 repeated compaction and SQLite hydration preserve bounded history and legacy compatibility", () => {
+test("R3-4 repeated compaction and SQLite hydration preserve bounded thread history", () => {
   const first = compactMessages(history, { messageBudgetTokens: 450 });
   const messages = [
     ...history,
@@ -54,9 +53,9 @@ test("R3-4 repeated compaction and SQLite hydration preserve bounded history and
   const summary = second.summary!;
   const state = new RunStore().create({ input: [] });
   for (const m of messages) messageRepository.addMessage(m.id, state.id, m.role, { text: m.content });
-  runSummaryRepository.saveSummary({
+  threadSummaryRepository.saveSummary({
     id: crypto.randomUUID(),
-    runId: state.id,
+    threadId: state.threadId,
     summary,
     compactedUpToMessageId: summary.compactedUpToMessageId,
     messageCount: summary.messageCount,
@@ -69,19 +68,7 @@ test("R3-4 repeated compaction and SQLite hydration preserve bounded history and
     expect(prompt.split(text).length).toBe(2);
   }
 
-  // Legacy compaction_summary schema persisted before SemanticSummary refactor must still normalize cleanly
-  const legacy = normalizeCompactionSummary({
-    goal: "旧任务",
-    currentRequest: "旧任务",
-    constraints: ["禁止上传"],
-    decisions: ["完成初稿"],
-    filesTouched: ["README.md"],
-    openIssues: [],
-    messageCount: 4,
-    updatedAt: 1
-  })!;
-  expect(formatCompactionSummary(legacy)).toContain("Current task: 旧任务");
-  expect(formatCompactionSummary(legacy)).toContain("禁止上传");
+  expect(normalizeCompactionSummary(summary)).toEqual(summary);
 });
 
 test("R3-5 artifact pages keep the source, cursor, content and call together at 2048 tokens", async () => {

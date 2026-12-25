@@ -14,13 +14,10 @@
 export {
   DEFAULT_USER_ID,
   getAppPaths,
-  getLegacyAppPaths,
   getZoraHome,
   getZoraUserId,
-  migrateLegacyZoraData,
   zoraPaths,
-  type AppPaths,
-  type LegacyAppPaths
+  type AppPaths
 } from "./paths";
 export {
   getWorkspaceRoot,

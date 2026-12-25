@@ -8,7 +8,7 @@ import { EventBus } from "../src/agent/events";
 import { AgentRunner } from "../src/agent/runner";
 import { RunStore } from "../src/agent/store";
 import { initDatabase } from "../src/database/db";
-import { messageRepository, runRepository } from "../src/database/repository";
+import { messageRepository, threadRepository } from "../src/database/repository";
 import type { ZoraEvent } from "../src/events/protocol";
 import {
   buildAnthropicMessagesUrl,
@@ -26,7 +26,7 @@ const PNG_1X1_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 let tmpDir = "";
-const createdRunIds: string[] = [];
+const createdThreadIds: string[] = [];
 const originalFetch = globalThis.fetch;
 
 beforeEach(() => {
@@ -36,8 +36,8 @@ beforeEach(() => {
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
-  while (createdRunIds.length > 0) {
-    runRepository.deleteRun(createdRunIds.pop()!);
+  while (createdThreadIds.length > 0) {
+    threadRepository.deleteThread(createdThreadIds.pop()!);
   }
   if (tmpDir && fs.existsSync(tmpDir)) {
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -56,7 +56,7 @@ test("RunStore preserves image/file attachments across follow-up and cold hydrat
     ],
     privacyMode: "allow_cloud"
   });
-  createdRunIds.push(state.id);
+  createdThreadIds.push(state.threadId);
 
   expect(state.messages).toHaveLength(1);
   expect(state.messages[0]?.attachments).toEqual([
@@ -80,15 +80,18 @@ test("RunStore preserves image/file attachments across follow-up and cold hydrat
   expect(hydrated).not.toBeNull();
   expect(hydrated!.messages[0]?.attachments).toEqual(firstMsg.attachments);
 
-  // Follow-up turn on existing run also captures attachments
+  // A new execution on the same thread receives the prior user attachments.
+  store.setStatus(state.id, "completed");
   const updated = new RunStore().create({
-    runId: state.id,
+    threadId: state.threadId,
     input: [
       { type: "text", text: "对比这张" },
       { type: "file", path: path.join(tmpDir, "spec.pdf"), name: "spec.pdf" }
     ],
     privacyMode: "allow_cloud"
   });
+  expect(updated.id).not.toBe(state.id);
+  expect(updated.messages[0]?.attachments).toEqual(firstMsg.attachments);
   expect(updated.messages.at(-1)?.attachments?.[0]).toMatchObject({
     kind: "file",
     name: "spec.pdf"
@@ -110,7 +113,7 @@ test("ContextBuilder constructs multimodal image_url parts, bounds token estimat
     privacyMode: "allow_cloud",
     contextWindow: 16384
   });
-  createdRunIds.push(state.id);
+  createdThreadIds.push(state.threadId);
 
   for (const ctx of [
     contextBuilder.buildSimple(state, undefined, { enableMemoryRecall: false }),
@@ -178,7 +181,7 @@ test("AgentRunner emits message.started with attachments payload", async () => {
       ],
       privacyMode: "allow_cloud"
     });
-    createdRunIds.push(state.id);
+    createdThreadIds.push(state.threadId);
 
     await runner.startRun(state.id);
 

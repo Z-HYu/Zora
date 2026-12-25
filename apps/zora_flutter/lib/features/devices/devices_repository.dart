@@ -29,7 +29,8 @@ class DevicesRepository {
     final prefs = await SharedPreferences.getInstance();
     var id = prefs.getString(clientIdKey);
     if (id == null || id.isEmpty) {
-      id = 'ctl_${DateTime.now().millisecondsSinceEpoch.toRadixString(16)}_${Random().nextInt(1 << 20).toRadixString(16)}';
+      id =
+          'ctl_${DateTime.now().millisecondsSinceEpoch.toRadixString(16)}_${Random().nextInt(1 << 20).toRadixString(16)}';
       await prefs.setString(clientIdKey, id);
     }
     return id;
@@ -193,10 +194,16 @@ class DevicesRepository {
 
   Future<bool> sendRemoteRun({
     required String prompt,
-    String? runId,
+    required String runId,
+    required String threadId,
     List<Map<String, dynamic>>? input,
   }) {
-    return _client.createRun(prompt, runId: runId, input: input);
+    return _client.createRun(
+      prompt,
+      runId: runId,
+      threadId: threadId,
+      input: input,
+    );
   }
 
   CommandEnvelope buildRunEnvelope({
@@ -206,7 +213,8 @@ class DevicesRepository {
     required String deviceId,
     String privacyMode = 'allow_cloud',
     String? modelId,
-    String? runId,
+    required String runId,
+    required String threadId,
   }) {
     return CommandEnvelope.sign(
       commandId: 'cmd_${DateTime.now().microsecondsSinceEpoch}',
@@ -221,6 +229,7 @@ class DevicesRepository {
       secret: secret,
       modelId: modelId,
       runId: runId,
+      threadId: threadId,
     );
   }
 }

@@ -1,13 +1,4 @@
-/// 将 [RunTimelineState] 编成有序 [TimelineItem]，供 UI 渲染。
-///
-/// # 顺序约定（多轮）
-/// 以每次 `run.started` 切开一轮，轮内固定为：
-///   用户消息 → 已开始 → 安全/策略告警 → 路由子步骤 → 过程卡(Skill/Tool/Approval)
-///   → 推理区（仅 reasoning.*）→ 助手消息 → A2UI 动态组件 → State Delta
-///   → 模型切换/暂停/完成/取消/失败
-///
-/// 这样即使 event 流里 meta 与 message 交错异常，也不会把上一轮的「已完成」
-/// 甩到下一轮对话后面。
+/// Project thread events into presentation items, one segment per run.
 library;
 
 import 'dart:convert';
@@ -439,13 +430,13 @@ List<TimelineItem> buildTimelineItems(RunTimelineState state) {
   return items;
 }
 
-/// 每次 `run.started` 开启新一轮（首轮前的事件并入第一轮）。
+/// Message history has no lifecycle events. Run identity delimits each turn.
 List<List<ZoraEvent>> _splitTurns(List<ZoraEvent> events) {
   final segments = <List<ZoraEvent>>[];
   var current = <ZoraEvent>[];
 
   for (final e in events) {
-    if (e.type == 'run.started' && current.isNotEmpty) {
+    if (current.isNotEmpty && current.last.runId != e.runId) {
       segments.add(current);
       current = <ZoraEvent>[];
     }
@@ -473,21 +464,8 @@ class _MsgAcc {
   });
 }
 
-// Older runtimes streamed the tool envelope and its internal transcript marker
-// as assistant text. Keep the source events intact for the trace inspector.
-final _legacyToolPlan = RegExp(r'^Calling tool [\w.:-]+(?:…|\.{3})\s*$');
-final _legacyToolBlock = RegExp(
-  r'<<<tool_call>>>[\s\S]*?<<<end>>>\s*Calling tool [\w.:-]+(?:…|\.{3})\s*$',
-  caseSensitive: false,
-);
-
 String _assistantDisplayText(String text, {required bool streaming}) {
   final body = text.trimLeft();
-  if (body.contains('Calling tool ')) {
-    if (_legacyToolPlan.hasMatch(body)) return '';
-    final block = _legacyToolBlock.firstMatch(text);
-    if (block != null) return text.substring(0, block.start).trimRight();
-  }
   if (!body.startsWith('<')) return text;
 
   const marker = '<<<tool_call>>>';
@@ -562,40 +540,6 @@ List<MessageAttachment> _parseMessageAttachments(dynamic raw) {
     );
   }
   return result;
-}
-
-/// Extracts `【已上传文件】:` lines from user prompt into attachment chips.
-(String cleanText, List<MessageAttachment> attachments) _splitUserAttachments(
-  String raw,
-) {
-  const marker = '\n\n【已上传文件】:\n';
-  final idx = raw.indexOf(marker);
-  if (idx < 0) return (raw, const []);
-  final body = raw.substring(0, idx).trimRight();
-  final tail = raw.substring(idx + marker.length);
-  final attachments = <MessageAttachment>[];
-  for (final line in tail.split('\n')) {
-    final trimmed = line.trim();
-    if (!trimmed.startsWith('- ')) continue;
-    final content = trimmed.substring(2).trim();
-    final pathIdx = content.indexOf(' (路径: ');
-    String name = content;
-    String? path;
-    if (pathIdx > 0 && content.endsWith(')')) {
-      name = content.substring(0, pathIdx).trim();
-      path = content.substring(pathIdx + 6, content.length - 1).trim();
-    }
-    final lower = name.toLowerCase();
-    final isImage = lower.endsWith('.png') ||
-        lower.endsWith('.jpg') ||
-        lower.endsWith('.jpeg') ||
-        lower.endsWith('.webp') ||
-        lower.endsWith('.gif');
-    attachments.add(
-      MessageAttachment(name: name, path: path, isImage: isImage),
-    );
-  }
-  return (body.isEmpty ? raw : body, attachments);
 }
 
 String? _formatJsonPretty(dynamic value) {
@@ -1343,24 +1287,18 @@ List<TimelineItem> _buildTurn(
   for (final m in users) {
     final rawText = textFor(m.id);
     if (rawText.trim().isEmpty && m.attachments.isEmpty) continue;
-    final (cleanText, legacyAttachments) = _splitUserAttachments(rawText);
-    final attachments =
-        m.attachments.isNotEmpty ? m.attachments : legacyAttachments;
     final message = TimelineUserMessage(
       messageId: m.id,
-      text: cleanText,
+      text: rawText,
       createdAt: m.firstAt,
       scope: m.scope,
-      attachments: attachments,
+      attachments: m.attachments,
       directImage: directImage,
       privacyMode: privacyMode,
       skillSelection: skillSelection,
     );
     items.add(message);
-    // Legacy paths parsed from free text are display-only.
-    retryMessage = legacyAttachments.isNotEmpty && m.attachments.isEmpty
-        ? null
-        : message;
+    retryMessage = message;
   }
 
   // 2) Started — copy「已开始」; [live] only drives icon pulse while turn runs.

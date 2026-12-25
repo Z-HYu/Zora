@@ -33,14 +33,14 @@ extension SidebarPanelLabel on SidebarPanel {
 class RightSidebarHost extends StatelessWidget {
   const RightSidebarHost({
     super.key,
-    this.selectedRunId,
+    this.selectedThreadId,
     this.preferredPanel,
     this.timelineState,
     this.onAttach,
     this.onReveal,
   });
 
-  final String? selectedRunId;
+  final String? selectedThreadId;
   final SidebarPanel? preferredPanel;
   final RunTimelineState? timelineState;
   final ValueChanged<List<PlatformFile>>? onAttach;
@@ -53,12 +53,12 @@ class RightSidebarHost extends StatelessWidget {
     final panel = sidebar.isPinned
         ? sidebar.panel
         : preferredPanel ?? sidebar.panel;
-    final key = PageStorageKey((panel, selectedRunId));
+    final key = PageStorageKey((panel, selectedThreadId));
     final title = _PanelMenu(sidebar: sidebar, current: panel);
     return switch (panel) {
       SidebarPanel.trace => RunTraceInspector(
         key: key,
-        runId: selectedRunId,
+        runId: timelineState?.events.lastOrNull?.runId,
         timelineState: timelineState,
         panelTitle: title,
         onClose: sidebar.close,

@@ -1,17 +1,4 @@
-/// 左侧 run 历史 / 分组列表（原 LeftSidebar）。
-///
-/// # 本文件包含
-/// - 搜索过滤、按 security / test / core 分组展示
-/// - 选中 run、新建对话、跳转 skills/settings 的回调（导航由 shell 处理）
-/// - 纯展示：runs 数据由外部（[RunViewModel]）注入
-///
-/// # 未来扩展
-/// - 分组规则可配置或按 project 维度（需后端 metadata）
-/// - 虚拟滚动：runs 很多时替换 List 结构
-/// - 右键菜单：rename / pin / delete（命令走 Repository）
-/// - 与 skills/settings 入口解耦：导航 item 可上移到 shell rail
-///
-/// 兼容：`ui/widgets/left_sidebar.dart` re-export。
+/// Thread navigation shared by compact and desktop shells.
 library;
 
 import 'package:flutter/material.dart';
@@ -20,13 +7,14 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../../ui/widgets/app_toast.dart';
 
-class RunListSidebar extends StatefulWidget {
-  final List<Map<String, dynamic>> runs;
-  final String? selectedRunId;
+class ThreadListSidebar extends StatefulWidget {
+  final List<Map<String, dynamic>> threads;
+  final String? selectedThreadId;
   final bool isSettingsOpen;
   final bool isSkillsOpen;
-  final void Function(String) onRunSelected;
-  final void Function(String)? onRunDeleted;
+  final void Function(String) onThreadSelected;
+  final void Function(String)? onThreadDeleted;
+  final void Function(String id, String title) onThreadRenamed;
   final VoidCallback onNewChatTap;
   final VoidCallback onSettingsTap;
   final VoidCallback onSkillsTap;
@@ -35,14 +23,15 @@ class RunListSidebar extends StatefulWidget {
   /// Compact Control 底栏已有技能/设置入口时关掉侧栏重复链接。
   final bool showChromeLinks;
 
-  const RunListSidebar({
+  const ThreadListSidebar({
     super.key,
-    required this.runs,
-    required this.selectedRunId,
+    required this.threads,
+    required this.selectedThreadId,
     required this.isSettingsOpen,
     required this.isSkillsOpen,
-    required this.onRunSelected,
-    this.onRunDeleted,
+    required this.onThreadSelected,
+    this.onThreadDeleted,
+    required this.onThreadRenamed,
     required this.onNewChatTap,
     required this.onSettingsTap,
     required this.onSkillsTap,
@@ -51,10 +40,10 @@ class RunListSidebar extends StatefulWidget {
   });
 
   @override
-  State<RunListSidebar> createState() => _RunListSidebarState();
+  State<ThreadListSidebar> createState() => _ThreadListSidebarState();
 }
 
-class _RunListSidebarState extends State<RunListSidebar> {
+class _ThreadListSidebarState extends State<ThreadListSidebar> {
   String _searchQuery = '';
   final Map<String, bool> _folderExpanded = {
     'zora': true,
@@ -62,21 +51,9 @@ class _RunListSidebarState extends State<RunListSidebar> {
     'security': true,
   };
 
-  String? _hoveredRunId;
+  String? _hoveredThreadId;
 
   String? _hoveredToolLink;
-
-  String _cleanTitle(String? rawTitle) {
-    if (rawTitle == null) return 'Untitled Run';
-    String clean = rawTitle.replaceFirst(RegExp(r'^(清理任务|测试任务):\s*'), '');
-    if ((clean.startsWith('"') && clean.endsWith('"')) ||
-        (clean.startsWith("'") && clean.endsWith("'"))) {
-      if (clean.length >= 2) {
-        clean = clean.substring(1, clean.length - 1);
-      }
-    }
-    return clean.trim();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -87,17 +64,17 @@ class _RunListSidebarState extends State<RunListSidebar> {
     final activeTextColor = theme.colorScheme.foreground;
     final inactiveTextColor = theme.colorScheme.mutedForeground;
 
-    // Group runs dynamically
-    final filteredRuns = widget.runs.where((r) {
+    // Group threads dynamically
+    final filteredThreads = widget.threads.where((r) {
       if (_searchQuery.isEmpty) return true;
       final title = r['title']?.toString().toLowerCase() ?? '';
       return title.contains(_searchQuery.toLowerCase());
     }).toList();
 
-    final securityRuns = filteredRuns
+    final securityThreads = filteredThreads
         .where((r) => r['status'] == 'waiting_for_approval')
         .toList();
-    final cleanupRuns = filteredRuns
+    final cleanupThreads = filteredThreads
         .where(
           (r) =>
               r['status'] != 'waiting_for_approval' &&
@@ -110,15 +87,16 @@ class _RunListSidebarState extends State<RunListSidebar> {
                       false)),
         )
         .toList();
-    final coreRuns = filteredRuns
+    final coreThreads = filteredThreads
         .where(
           (r) =>
-              r['status'] != 'waiting_for_approval' && !cleanupRuns.contains(r),
+              r['status'] != 'waiting_for_approval' &&
+              !cleanupThreads.contains(r),
         )
         .toList();
 
     final isHomeActive =
-        widget.selectedRunId == null &&
+        widget.selectedThreadId == null &&
         !widget.isSettingsOpen &&
         !widget.isSkillsOpen;
 
@@ -150,7 +128,7 @@ class _RunListSidebarState extends State<RunListSidebar> {
                 const SizedBox(height: 8),
                 ZoraField(
                   kind: ZoraFieldKind.search,
-                  hint: '搜索历史任务...',
+                  hint: '搜索会话…',
                   onChanged: (value) => setState(() => _searchQuery = value),
                 ),
                 if (widget.showChromeLinks) ...[
@@ -190,7 +168,7 @@ class _RunListSidebarState extends State<RunListSidebar> {
             color: borderColor.withValues(alpha: 0.45),
           ),
 
-          // Projects/Runs list tree folder accordion
+          // Projects/Threads list tree folder accordion
           Expanded(
             child: ListView(
               padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
@@ -204,7 +182,7 @@ class _RunListSidebarState extends State<RunListSidebar> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        '项目 / 运行历史',
+                        '会话历史',
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.bold,
@@ -235,16 +213,20 @@ class _RunListSidebarState extends State<RunListSidebar> {
                 ),
                 const SizedBox(height: 8),
 
-                // Folder 1: Zora Core Runs
-                _buildFolderSection('zora', 'Zora 核心线程', coreRuns),
+                // Folder 1: Zora Core Threads
+                _buildFolderSection('zora', 'Zora 核心会话', coreThreads),
                 const SizedBox(height: 8),
 
                 // Folder 2: Cleanup Tasks
-                _buildFolderSection('test', '测试与清理任务', cleanupRuns),
+                _buildFolderSection('test', '测试与清理任务', cleanupThreads),
                 const SizedBox(height: 8),
 
                 // Folder 3: Security Approvals
-                _buildFolderSection('security', '安全隔离审批 (待授权)', securityRuns),
+                _buildFolderSection(
+                  'security',
+                  '安全隔离审批 (待授权)',
+                  securityThreads,
+                ),
               ],
             ),
           ),
@@ -400,17 +382,23 @@ class _RunListSidebarState extends State<RunListSidebar> {
     );
   }
 
-  Widget _buildFolderSection(String key, String title, List<dynamic> runs) {
+  Widget _buildFolderSection(
+    String key,
+    String title,
+    List<Map<String, dynamic>> threads,
+  ) {
     final isExpanded = _folderExpanded[key] ?? true;
 
     return Column(
       children: [
-        _buildFolderHeader(key, title, runs.length),
+        _buildFolderHeader(key, title, threads.length),
         if (isExpanded)
           Padding(
             padding: const EdgeInsets.only(left: 12, top: 2),
             child: Column(
-              children: runs.map((run) => _buildRunItem(run)).toList(),
+              children: threads
+                  .map((thread) => _buildThreadItem(thread))
+                  .toList(),
             ),
           ),
       ],
@@ -478,10 +466,40 @@ class _RunListSidebarState extends State<RunListSidebar> {
     );
   }
 
-  Future<void> _confirmDeleteRun(dynamic run) async {
-    final id = run['id']?.toString();
-    if (id == null || widget.onRunDeleted == null) return;
-    final title = _cleanTitle(run['title']?.toString());
+  Future<void> _renameThread(Map<String, dynamic> thread) async {
+    String title = thread['title'] as String? ?? '';
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('重命名会话'),
+        content: TextFormField(
+          autofocus: true,
+          initialValue: title,
+          onChanged: (value) => title = value,
+          onFieldSubmitted: (value) => Navigator.of(ctx).pop(value),
+        ),
+        actions: [
+          ZoraButton(
+            variant: ZoraButtonVariant.ghost,
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+          ZoraButton(
+            onPressed: () => Navigator.of(ctx).pop(title),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    if (result != null && mounted) {
+      widget.onThreadRenamed(thread['id'] as String, result);
+    }
+  }
+
+  Future<void> _confirmDeleteThread(Map<String, dynamic> thread) async {
+    final id = thread['id']?.toString();
+    if (id == null || widget.onThreadDeleted == null) return;
+    final title = thread['title']?.toString() ?? '未命名会话';
     final theme = ShadTheme.of(context);
     final ok = await showDialog<bool>(
       context: context,
@@ -520,16 +538,16 @@ class _RunListSidebarState extends State<RunListSidebar> {
       },
     );
     if (ok == true && mounted) {
-      widget.onRunDeleted!(id);
+      widget.onThreadDeleted!(id);
     }
   }
 
-  Widget _buildRunItem(dynamic run) {
-    final isSelected = run['id'] == widget.selectedRunId;
+  Widget _buildThreadItem(Map<String, dynamic> thread) {
+    final isSelected = thread['id'] == widget.selectedThreadId;
     final theme = ShadTheme.of(context);
     final textSelected = theme.colorScheme.primary;
     final textNormal = theme.colorScheme.mutedForeground;
-    final isHovered = run['id'] == _hoveredRunId;
+    final isHovered = thread['id'] == _hoveredThreadId;
     final itemBg = isSelected
         ? theme.colorScheme.primary.withValues(alpha: 0.14)
         : (isHovered
@@ -537,7 +555,7 @@ class _RunListSidebarState extends State<RunListSidebar> {
               : theme.colorScheme.accent.withValues(alpha: 0.0));
 
     Color bulletColor;
-    switch (run['status']?.toString().toLowerCase()) {
+    switch (thread['status']?.toString().toLowerCase()) {
       case 'running':
         bulletColor = Colors.blue;
         break;
@@ -559,8 +577,8 @@ class _RunListSidebarState extends State<RunListSidebar> {
 
     // One hover background only (AnimatedContainer). No Material/InkWell splash.
     return MouseRegion(
-      onEnter: (_) => setState(() => _hoveredRunId = run['id'] as String),
-      onExit: (_) => setState(() => _hoveredRunId = null),
+      onEnter: (_) => setState(() => _hoveredThreadId = thread['id'] as String),
+      onExit: (_) => setState(() => _hoveredThreadId = null),
       cursor: SystemMouseCursors.click,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 140),
@@ -576,7 +594,7 @@ class _RunListSidebarState extends State<RunListSidebar> {
             Expanded(
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: () => widget.onRunSelected(run['id'] as String),
+                onTap: () => widget.onThreadSelected(thread['id'] as String),
                 child: Row(
                   children: [
                     Container(
@@ -590,7 +608,7 @@ class _RunListSidebarState extends State<RunListSidebar> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        _cleanTitle(run['title']?.toString()),
+                        thread['title']?.toString() ?? '未命名会话',
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: isSelected
@@ -606,25 +624,26 @@ class _RunListSidebarState extends State<RunListSidebar> {
                 ),
               ),
             ),
-            if (isHovered && widget.onRunDeleted != null)
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => _confirmDeleteRun(run),
-                child: Tooltip(
-                  message: '删除会话',
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 6),
-                    child: Icon(
-                      Icons.delete_outline_rounded,
-                      size: 14,
-                      color: theme.colorScheme.destructive,
-                    ),
-                  ),
+            if (isHovered || isSelected || !widget.showChromeLinks)
+              PopupMenuButton<String>(
+                tooltip: '会话操作',
+                onSelected: (action) {
+                  if (action == 'rename') _renameThread(thread);
+                  if (action == 'delete') _confirmDeleteThread(thread);
+                },
+                itemBuilder: (context) => [
+                  const PopupMenuItem(value: 'rename', child: Text('重命名会话')),
+                  if (widget.onThreadDeleted != null)
+                    const PopupMenuItem(value: 'delete', child: Text('删除会话')),
+                ],
+                child: const Padding(
+                  padding: EdgeInsets.only(left: 6),
+                  child: Icon(Icons.more_horiz, size: 16),
                 ),
               )
             else
               Text(
-                widget.onFormatTimeLabel(run['createdAt'] as int?),
+                widget.onFormatTimeLabel(thread['updated_at'] as int?),
                 style: TextStyle(
                   fontSize: 9,
                   color: theme.colorScheme.mutedForeground,

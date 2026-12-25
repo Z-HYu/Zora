@@ -148,7 +148,7 @@ describe("command authorization", () => {
       ok: false,
       error: "not_authenticated"
     });
-    expect(authorizeWsCommand(remote, "run.delete")).toEqual({
+    expect(authorizeWsCommand(remote, "thread.delete")).toEqual({
       ok: false,
       error: "not_authenticated"
     });

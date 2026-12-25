@@ -40,6 +40,9 @@ class ZoraEvent {
   /// Type-specific data; may contain sensitive content.
   final dynamic payload;
 
+  /// V2 replay page correlation, separate from the persistent event identity.
+  final String? commandId;
+
   /// Historical replay flag, not an indication that replay is complete.
   final bool isReplay;
 
@@ -55,6 +58,7 @@ class ZoraEvent {
     this.traceId,
     this.parentEventId,
     required this.payload,
+    this.commandId,
     this.isReplay = false,
   });
 
@@ -72,6 +76,7 @@ class ZoraEvent {
       traceId: json['trace_id'] as String?,
       parentEventId: json['parent_event_id'] as String?,
       payload: json['payload'],
+      commandId: json['command_id'] as String?,
       isReplay: json['is_replay'] as bool? ?? false,
     );
   }
@@ -89,6 +94,7 @@ class ZoraEvent {
     if (traceId != null) 'trace_id': traceId,
     if (parentEventId != null) 'parent_event_id': parentEventId,
     'payload': payload,
+    'command_id': ?commandId,
     'is_replay': isReplay,
   };
 }

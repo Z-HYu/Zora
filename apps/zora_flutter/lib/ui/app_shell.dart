@@ -1,7 +1,7 @@
 /// 应用外壳（Chrome）：布局与导航，不承载领域业务逻辑。
 ///
 /// # 本文件包含
-/// - 宽屏：顶栏 [TopHeader]、左侧 [LeftNavigationRail]、[RunListSidebar]
+/// - 宽屏：顶栏 [TopHeader]、左侧 [LeftNavigationRail]、[ThreadListSidebar]
 /// - 窄屏：[CompactChrome] 底栏五个 Control tab
 /// - 中栏槽位：Skills / [RunPage]
 /// - 右侧 helper 栏（窄窗按 [ShellLayout] 自动收起）；审批弹层入口
@@ -24,7 +24,7 @@ import '../features/runs/run_page.dart';
 import '../features/runs/run_providers.dart';
 import '../features/runs/run_view_model.dart';
 import '../features/runs/widgets/run_composer.dart';
-import '../features/runs/widgets/run_list_sidebar.dart';
+import '../features/runs/widgets/thread_list_sidebar.dart';
 import '../features/runs/widgets/session_debug_sheet.dart';
 import '../features/settings/settings_page.dart';
 import '../features/settings/widgets/settings_surfaces.dart';
@@ -50,7 +50,7 @@ class ZoraAppShell extends ConsumerStatefulWidget {
 class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
   late final RunViewModel _runVm;
   final _composerKey = GlobalKey<RunComposerState>();
-  String? _lastKnownSelectedRunId;
+  String? _lastKnownSelectedThreadId;
 
   bool _isSettingsOpen = false;
   bool _isSkillsOpen = false;
@@ -63,7 +63,7 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
   @override
   void initState() {
     super.initState();
-    _runVm = ref.read(legacyRunBindingProvider).viewModel;
+    _runVm = ref.read(runBindingProvider).viewModel;
     _runVm.addListener(_onRunChanged);
     // Seed the sidebar cursor and selection from events reduced before mount.
     _onRunChanged();
@@ -78,15 +78,15 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
   }
 
   void _onRunChanged() {
-    final selected = _runVm.selectedRunId;
-    _sidebar.observeRun(
+    final selected = _runVm.selectedThreadId;
+    _sidebar.observeThread(
       selected,
       selected == null ? null : _runVm.timelineFor(selected),
     );
-    if (selected == null || selected == _lastKnownSelectedRunId) return;
-    _lastKnownSelectedRunId = selected;
+    if (selected == null || selected == _lastKnownSelectedThreadId) return;
+    _lastKnownSelectedThreadId = selected;
     if (!_isSettingsOpen && !_isSkillsOpen) return;
-    // Close settings/skills when a new run is selected (e.g. run.started).
+    // Close settings/skills when a thread is selected.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (_isSettingsOpen || _isSkillsOpen) {
@@ -164,25 +164,23 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
       _isSkillsOpen = true;
       _isSettingsOpen = false;
     });
-    _runVm.selectRun(null);
+    _runVm.selectThread(null);
   }
 
   void _showApprovalsSheet() {
     showApprovalsSheet(
       context: context,
       listenable: _runVm,
-      approvalsOf: () => _runVm.approvals
-          .map((a) => Map<String, dynamic>.from(a as Map))
-          .toList(),
+      approvalsOf: () => _runVm.approvals,
       onResolve: (id, decision) {
         _runVm.resolveApproval(id, decision);
       },
-      onOpenRun: (runId) {
+      onOpenThread: (threadId) {
         setState(() {
           _isSettingsOpen = false;
           _isSkillsOpen = false;
         });
-        _runVm.selectRun(runId);
+        _runVm.selectThread(threadId);
       },
     );
   }
@@ -314,34 +312,31 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
   }
 
   Widget _buildLeftSidebarCard(ShadThemeData theme) {
-    final runsList = _runVm.runs
-        .map((r) => Map<String, dynamic>.from(r as Map))
-        .toList();
+    final threadsList = _runVm.threads;
 
     // Seamlessly blends into the outer canvas background like the Stitch design.
     return SizedBox(
       width: 208,
-      child: RunListSidebar(
-        runs: runsList,
-        selectedRunId: _runVm.selectedRunId,
+      child: ThreadListSidebar(
+        threads: threadsList,
+        selectedThreadId: _runVm.selectedThreadId,
         isSettingsOpen: _isSettingsOpen,
         isSkillsOpen: _isSkillsOpen,
-        onRunSelected: (runId) {
+        onThreadSelected: (threadId) {
           setState(() {
             _isSettingsOpen = false;
             _isSkillsOpen = false;
           });
-          _runVm.selectRun(runId);
+          _runVm.selectThread(threadId);
         },
-        onRunDeleted: (runId) {
-          _runVm.deleteRun(runId);
-        },
+        onThreadDeleted: _runVm.deleteThread,
+        onThreadRenamed: _runVm.renameThread,
         onNewChatTap: () {
           setState(() {
             _isSettingsOpen = false;
             _isSkillsOpen = false;
           });
-          _runVm.selectRun(null);
+          _runVm.selectThread(null);
         },
         onSettingsTap: _showSettingsDialog,
         onSkillsTap: _goSkills,
@@ -374,7 +369,7 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
   );
 
   Widget _buildRightSidebarCard(ShadThemeData theme) {
-    final selectedId = _runVm.selectedRunId;
+    final selectedId = _runVm.selectedThreadId;
     return Padding(
       padding: const EdgeInsets.fromLTRB(0, 2, 8, 8),
       child: SizedBox(
@@ -383,7 +378,7 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
           theme,
           RightSidebarHost(
             preferredPanel: _isSkillsOpen ? SidebarPanel.media : null,
-            selectedRunId: selectedId,
+            selectedThreadId: selectedId,
             timelineState: selectedId != null
                 ? _runVm.timelineFor(selectedId)
                 : null,
@@ -391,7 +386,7 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
             onAttach: _isSkillsOpen || _isSettingsOpen
                 ? null
                 : (files) {
-                    if (selectedId == _runVm.selectedRunId) {
+                    if (selectedId == _runVm.selectedThreadId) {
                       _composerKey.currentState?.addFiles(files);
                     }
                   },

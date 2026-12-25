@@ -31,17 +31,45 @@ class RunRepository {
   /// Configured endpoint; not proof of connection.
   String get agentUrl => _client.serverUrl;
 
-  /// Requests summaries; observe the asynchronous response.
-  void fetchRuns() => _client.fetchRuns();
+  /// Requests the sidebar list. The Runtime owns canonical titles and statuses.
+  void fetchThreads() => _client.fetchThreads();
 
-  /// Requests deletion; await confirmed Runtime result before removing state.
-  void deleteRun(String runId) => _client.deleteRun(runId);
+  /// Creates an empty thread. The first message may also create it implicitly.
+  void createThread(String threadId, {String? title}) =>
+      _client.createThread(threadId, title: title);
+
+  /// Requests a title change without modifying execution history.
+  void renameThread(String threadId, String title) =>
+      _client.renameThread(threadId, title);
+
+  /// Requests deletion. Wait for confirmation before removing the timeline.
+  void deleteThread(String threadId) => _client.deleteThread(threadId);
+
+  /// Requests execution summaries for one conversation.
+  void fetchRuns(String threadId) => _client.fetchRuns(threadId);
+
+  /// Requests a page ending before [beforeId], or the newest page.
+  void fetchThreadMessages(String threadId, {String? beforeId}) =>
+      _client.fetchThreadMessages(threadId, beforeId: beforeId);
 
   /// Requests pending approvals; missing response is not an empty list.
   void fetchPendingApprovals() => _client.fetchPendingApprovals();
 
-  /// Requests history from zero; no current completion acknowledgment.
-  void replayRun(String runId) => _client.replayRun(runId);
+  /// Requests one V2 page. The reducer tracks the contiguous sequence.
+  void replayRun(
+    String runId, {
+    required String commandId,
+    required int fromSeq,
+    int? throughSeq,
+  }) => _client.replayRun(
+    runId,
+    commandId: commandId,
+    fromSeq: fromSeq,
+    throughSeq: throughSeq,
+  );
+
+  /// Requests cancellation without marking the run complete.
+  void cancelRun(String runId) => _client.cancelRun(runId);
 
   /// Requests the model catalogue without activation.
   void fetchModels() => _client.fetchModels();
@@ -60,7 +88,8 @@ class RunRepository {
   /// asynchronous failure, parameter, and retry semantics. True is not completion.
   Future<bool> createRun(
     String prompt, {
-    String? runId,
+    required String runId,
+    required String threadId,
     List<Map<String, dynamic>>? input,
     String? modelId,
     Map<String, dynamic>? skillSelection,
@@ -69,6 +98,7 @@ class RunRepository {
     return _client.createRun(
       prompt,
       runId: runId,
+      threadId: threadId,
       input: input,
       modelId: modelId,
       skillSelection: skillSelection,
@@ -77,8 +107,18 @@ class RunRepository {
   }
 
   /// Submits explicit approval/denial; confirm through Runtime resolution.
-  void resolveApproval(String approvalId, String decision) {
-    _client.resolveApproval(approvalId, decision);
+  void resolveApproval(
+    String approvalId,
+    String decision, {
+    required String runId,
+    required String toolCallId,
+  }) {
+    _client.resolveApproval(
+      approvalId,
+      decision,
+      runId: runId,
+      toolCallId: toolCallId,
+    );
   }
 
   /// Requests host-side artifact reveal, not local file read or transfer.

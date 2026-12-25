@@ -1,12 +1,12 @@
 /// Runs 中栏页面：Home 欢迎台 / 选中 run 详情 + 底部 Composer。
 ///
 /// # 本文件包含
-/// - 根据 [RunViewModel.selectedRunId] 切换 [WelcomeHomeConsole] 与 [RunDetailPane]
+/// - 根据 [RunViewModel.selectedThreadId] 切换 [WelcomeHomeConsole] 与 [RunDetailPane]
 /// - 可选挂载 [RunComposer]（settings/skills 打开时可隐藏）
 ///
 /// # 未来扩展
 /// - 多 tab（Timeline / Files / Diff）在本页加 TabBar，子页放 `widgets/`
-/// - 路由化后由 `app/router` 传入 runId，仍只依赖 ViewModel
+/// - 路由化后由 `app/router` 传入 threadId，仍只依赖 ViewModel
 /// - 勿在此直接调用 AgentClient
 library;
 
@@ -32,7 +32,7 @@ class RunPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final selectedId = viewModel.selectedRunId;
+    final selectedId = viewModel.selectedThreadId;
 
     return Column(
       children: [
@@ -43,16 +43,9 @@ class RunPage extends StatelessWidget {
                     composerKey.currentState?.setPrompt(prompt);
                   },
                 )
-              : RunDetailPane(
-                  viewModel: viewModel,
-                  runId: selectedId,
-                ),
+              : RunDetailPane(viewModel: viewModel, threadId: selectedId),
         ),
-        if (showComposer)
-          RunComposer(
-            key: composerKey,
-            viewModel: viewModel,
-          ),
+        if (showComposer) RunComposer(key: composerKey, viewModel: viewModel),
       ],
     );
   }

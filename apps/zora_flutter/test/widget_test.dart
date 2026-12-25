@@ -20,7 +20,7 @@ void main() {
         themeMode: ThemeMode.dark,
         home: Scaffold(
           body: RunTimeline(
-            filterRunId: 'test_run',
+            filterThreadId: 'test_thread',
             viewModel: vm,
           ),
         ),
@@ -36,6 +36,7 @@ void main() {
         eventId: 'evt_1',
         type: 'run.started',
         runId: 'test_run',
+        threadId: 'test_thread',
         seq: 1,
         createdAt: now,
         source: 'agent',
@@ -52,6 +53,7 @@ void main() {
         eventId: 'evt_2',
         type: 'message.delta',
         runId: 'test_run',
+        threadId: 'test_thread',
         seq: 2,
         createdAt: now + 100,
         source: 'agent',
@@ -73,6 +75,7 @@ void main() {
         eventId: 'evt_3',
         type: 'message.delta',
         runId: 'test_run',
+        threadId: 'test_thread',
         seq: 3,
         createdAt: now + 200,
         source: 'agent',

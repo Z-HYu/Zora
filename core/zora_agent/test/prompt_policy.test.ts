@@ -161,8 +161,8 @@ function scriptedRunner(...responses: ModelStreamEvent[]) {
   };
   spies.push(spyOn(modelRouter, "getBackend").mockReturnValue(backend));
   const runner = new AgentRunner({ events });
-  const send = async (text: string, runId?: string) => {
-    const state = runner.createRun({ input: [{ type: "text", text }], runId, modelId: backend.id });
+  const send = async (text: string, threadId?: string) => {
+    const state = runner.createRun({ input: [{ type: "text", text }], threadId, modelId: backend.id });
     await runner.startRun(state.id);
     return state;
   };
@@ -245,7 +245,7 @@ describe("runner enforces turn scope", () => {
     const state = await send("读取 not-present.txt");
     expect(state.status).toBe("completed");
     expect(state.observations).toHaveLength(1);
-    expect((await send("你能生成图片吗", state.id)).status).toBe("completed");
+    expect((await send("你能生成图片吗", state.threadId)).status).toBe("completed");
     expect(requests.map((r) => r.policy?.toolNames)).toEqual([["file.read"], ["file.read"], []]);
     expect(requests[2]?.policy?.intent).toBe("capability_query");
     expect(seen.filter((e) => e.type === "step.finished" &&

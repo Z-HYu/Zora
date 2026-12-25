@@ -4,12 +4,13 @@ import {
   auditRepository,
   eventRepository,
   runRepository,
+  threadRepository,
   skillRepository,
   toolCallRepository,
 } from "../database/repository";
 import { createZoraEvent } from "../events/protocol";
 import { runStore } from "../agent/store";
-import { newId, type RunState, type ToolCallRequest } from "../agent/state";
+import type { RunState, ToolCallRequest } from "../agent/state";
 import {
   cutoffFor,
   DELETE,
@@ -38,18 +39,19 @@ export function expireHistoryApprovals(nextSeq: (runId: string) => number) {
     const pending = sqlite.query<{
       id: string;
       run_id: string;
+      thread_id: string;
       tool_call_id: string;
       skill_activation_id: string;
       status: string;
     }, [string, string]>(`
-      SELECT a.id, a.run_id, a.tool_call_id, t.skill_activation_id, r.status
+      SELECT a.id, a.run_id, r.thread_id, a.tool_call_id, t.skill_activation_id, r.status
       FROM approvals a JOIN tool_calls t ON t.id=a.tool_call_id AND t.run_id=a.run_id
       JOIN runs r ON r.id=a.run_id
       WHERE a.status='pending' AND t.skill_id=? AND t.tool_name=?`).all(SELF_MANAGEMENT, DELETE);
     for (const row of pending) {
       const reason = "Agent 已重启，请重新预览并确认清理范围。";
-      const details = { approval_id: row.id, reason };
-      const options = { runId: row.run_id, source: "system" } as const;
+      const details = { approval_id: row.id, tool_call_id: row.tool_call_id, reason };
+      const options = { runId: row.run_id, threadId: row.thread_id, source: "system" } as const;
       const seq = nextSeq(row.run_id);
       approvalRepository.resolveApproval(row.id, "cancelled");
       toolCallRepository.completeToolCall(row.tool_call_id, { reason }, "cancelled");
@@ -98,17 +100,17 @@ export function managementTool(name: string, description: string, risk: "low" | 
   };
 }
 
-function removeReviewed(runId: string, cutoff: number, targets: HistoryTarget[], notify?: (ids: string[]) => void) {
+function removeReviewed(threadId: string, cutoff: number, targets: HistoryTarget[], notify?: (ids: string[]) => void) {
   const { deleted, retained } = sqlite.transaction(() => {
-    const plan = inspectHistory(runId, cutoff);
+    const plan = inspectHistory(threadId, cutoff);
     const current = new Map(plan.targets.map((t) => [t.id, t]));
     const ids: string[] = [];
     for (const row of targets) {
-      if (unchanged(current.get(row.id), row) && runRepository.deleteRun(row.id)) ids.push(row.id);
+      if (unchanged(current.get(row.id), row) && threadRepository.deleteThread(row.id)) ids.push(row.id);
     }
     return { deleted: ids, retained: plan.retained };
   }).immediate();
-  for (const id of deleted) runStore.delete(id);
+  for (const id of deleted) runStore.deleteThread(id);
   // Only invalidate caches after the entire transaction has committed.
   if (deleted.length) notify?.(deleted);
   const skipped = targets.length - deleted.length;
@@ -123,7 +125,7 @@ function removeReviewed(runId: string, cutoff: number, targets: HistoryTarget[],
 
 function status(): Result {
   const row = sqlite.query<{ total: number; pending: number; enabled: number; skills: number }, []>(`
-    SELECT (SELECT COUNT(*) FROM runs) total, (SELECT COUNT(*) FROM approvals WHERE status='pending') pending,
+    SELECT (SELECT COUNT(*) FROM threads) total, (SELECT COUNT(*) FROM approvals WHERE status='pending') pending,
       (SELECT COUNT(*) FROM skills WHERE enabled=1 AND issue IS NULL) enabled, (SELECT COUNT(*) FROM skills) skills`)
     .get()!;
   return {
@@ -149,7 +151,7 @@ export class ManagementTurn {
   }
   private prepare(name: string, input: Record<string, unknown>, execute: () => Result): Step {
     const call = {
-      id: newId("tc"),
+      id: crypto.randomUUID(),
       runId: this.state.id,
       toolName: name,
       input: Object.freeze(input),
@@ -184,7 +186,7 @@ export class ManagementTurn {
     const scope = "最后更新早于 " + date + " 的历史对话";
     if (!last) {
       return this.prepare(PREVIEW, { scope, cutoff: cutoff.toISOString() }, () => {
-        const { targets, interruptedCount, retained } = inspectHistory(state.id, before);
+        const { targets, interruptedCount, retained } = inspectHistory(state.threadId, before);
         this.targets = targets;
         const count = this.targets.length;
         this.breakdown = interruptedCount
@@ -203,6 +205,6 @@ export class ManagementTurn {
       count,
       cutoff: cutoff.toISOString(),
       scope: `永久删除 ${count} 条${scope}${this.breakdown}？不含当前对话、进行中和待审批任务，删除后无法撤销。`,
-    }, () => removeReviewed(state.id, before, this.targets, this.notify));
+    }, () => removeReviewed(state.threadId, before, this.targets, this.notify));
   }
 }

@@ -14,7 +14,7 @@ class _TimelineModel extends RunViewModel {
   RunTimelineState state = const RunTimelineState();
 
   @override
-  void loadTimeline(String runId, {bool forceReplay = false}) {}
+  void loadTimeline(String threadId) {}
 
   @override
   RunTimelineState timelineFor(String runId) => state;
@@ -64,7 +64,7 @@ void main() {
           body: SizedBox(
             width: 480,
             height: 240,
-            child: RunTimeline(viewModel: model, filterRunId: 'r'),
+            child: RunTimeline(viewModel: model, filterThreadId: 'r'),
           ),
         ),
       ),

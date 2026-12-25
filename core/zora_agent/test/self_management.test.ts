@@ -3,10 +3,17 @@ import { AgentRunner } from "../src/agent/runner";
 import { EventBus } from "../src/agent/events";
 import { runStore } from "../src/agent/store";
 import { classifyTaskHeuristic } from "../src/agent/task_router";
-import { captureInterruptedHistory } from "../src/tools/historyScope";
+import type { RunStatus } from "../src/agent/state";
 import { sqlite } from "../src/database/db";
 import { assertTestDatabase } from "../src/database/testHome";
-import { approvalRepository, messageRepository, runRepository } from "../src/database/repository";
+import {
+  approvalRepository,
+  eventRepository,
+  messageRepository,
+  runRepository,
+  threadRepository,
+  toolCallRepository,
+} from "../src/database/repository";
 import { skillRegistry } from "../src/skills/registry";
 import {
   cutoffFor,
@@ -16,12 +23,12 @@ import {
   SELF_MANAGEMENT,
 } from "../src/skills/selfManagementIntent";
 import { skillMatcher } from "../src/skills/matcher";
-import type { ZoraEvent } from "../src/events/protocol";
+import { createZoraEvent, type ZoraEvent } from "../src/events/protocol";
 import { toolRegistry } from "../src/tools/registry";
 import { capabilityResolver } from "../src/agent/prompt/capabilityResolver";
 import { getSecurityPolicy, setSecurityPolicy } from "../src/security/policy";
 
-const created = new Set<string>();
+const threadIds = new Set<string>();
 const examples = "清理1个月前的历史对话";
 let runner: AgentRunner;
 let seen: ZoraEvent[];
@@ -36,42 +43,48 @@ beforeEach(() => {
     seen.push(e);
   });
   removed = [];
-  captureInterruptedHistory(0);
   runner = new AgentRunner({ events: bus, onHistoryRemoved: (ids) => removed.push(...ids) });
 });
 afterEach(() => {
-  for (const id of created) runner.deleteRun(id);
-  created.clear();
+  for (const id of threadIds) runner.deleteThread(id);
+  threadIds.clear();
   skillRegistry.toggleSkill(SELF_MANAGEMENT, true);
 });
 
-function history(days: number, status = "completed") {
-  const id = "self_" + crypto.randomUUID();
-  created.add(id);
-  runRepository.createRun(id, "device_local", "secret title", []);
-  messageRepository.addMessage("msg_" + id, id, "user", { text: "secret text" });
+function history(days: number, status: RunStatus = "completed", threadId?: string) {
+  threadId ??= threadRepository.createThread(crypto.randomUUID(), "secret title").id;
+  threadIds.add(threadId);
+  const runId = crypto.randomUUID();
+  const messageId = crypto.randomUUID();
   const when = Date.now() - days * 86400000;
-  sqlite.run("UPDATE runs SET created_at=?,updated_at=?,status=? WHERE id=?", [when, when, status, id]);
-  return id;
-}
-function interruptedHistory() {
-  const id = history(90, "running");
-  sqlite.run("UPDATE messages SET created_at=(SELECT updated_at FROM runs WHERE id=?) WHERE run_id=?", [id, id]);
-  return id;
+  runRepository.createRun(runId, threadId, "device_local", []);
+  eventRepository.addEvent(createZoraEvent("run.started", 1, { status: "running" }, { runId, threadId }));
+  messageRepository.addMessage(messageId, runId, "user", { text: "secret text" });
+  runRepository.updateRunStatus(runId, status);
+  sqlite.run("UPDATE runs SET started_at=?,updated_at=? WHERE id=?", [when, when, runId]);
+  sqlite.run("UPDATE threads SET updated_at=? WHERE id=?", [when, threadId]);
+  return { threadId, runId, messageId };
 }
 
-async function send(text = examples, options: { remote?: boolean; off?: boolean; runId?: string } = {}) {
+function requestApproval({ runId, messageId }: ReturnType<typeof history>) {
+  const callId = crypto.randomUUID();
+  toolCallRepository.addToolCall(callId, runId, messageId, "file.read", {}, "low");
+  approvalRepository.addApproval(crypto.randomUUID(), runId, callId, "review", {});
+}
+
+async function send(text = examples, options: { remote?: boolean; off?: boolean; threadId?: string } = {}) {
   const state = runner.createRun({
     input: [{ type: "text", text }],
     modelId: "mock-backend",
     remote: options.remote,
     skillSelection: options.off ? { mode: "off" } : undefined,
-    runId: options.runId,
+    threadId: options.threadId,
   });
-  created.add(state.id);
+  threadIds.add(state.threadId);
   await runner.startRun(state.id);
   return state;
 }
+
 test("screenshot command routes narrowly, including month-end, while questions and negations do not act", () => {
   expect(classifyTaskHeuristic(examples)).toMatchObject({
     intent: "execution",
@@ -112,16 +125,19 @@ test("history questions explain the built-in skill without calling a tool or mod
 });
 
 test("preview before approval, recheck recency, exclude active chats and keep independent data", async () => {
-  const old = history(70);
+  const oldest = history(90);
+  const old = history(70, "completed", oldest.threadId);
   const changed = history(60);
-  const active = history(65, "running");
+  const prior = history(75);
+  const active = history(65, "running", prior.threadId);
   const paused = history(65, "paused");
   const pending = history(65);
-  approvalRepository.addApproval("a_" + pending, pending, "t_" + pending, "pending", {});
+  requestApproval(pending);
   const recent = history(1);
   const current = history(90);
-  runStore.hydrateFromDb(old);
-  const state = await send(examples, { runId: current });
+  runStore.hydrateFromDb(old.runId);
+  const state = await send(examples, { threadId: current.threadId });
+  expect(state.id).not.toBe(current.runId);
   expect(state.status).toBe("waiting_for_approval");
   expect(state.counters.modelCalls).toBe(0);
   expect(state.pendingToolCall?.toolName).toBe(DELETE);
@@ -130,20 +146,21 @@ test("preview before approval, recheck recency, exclude active chats and keep in
   expect(approval.payload.summary).toContain("永久删除 2 条");
   expect(approval.payload.summary).toContain("无法撤销");
   expect(JSON.stringify(seen)).not.toContain("secret");
-  expect(runRepository.getRun(old)).not.toBeNull();
-  runRepository.updateRunStatus(changed, "completed");
+  expect(runRepository.getRun(old.runId)).not.toBeNull();
+  threadRepository.renameThread(changed.threadId, "recently renamed");
   const late = history(65);
   const approvalId = state.pendingApprovalId!;
   await runner.resolveApproval(approvalId, "approved");
   expect(state.status).toBe("completed");
   expect(state.messages.at(-1)?.content).toContain("已永久删除 1 条");
   expect(state.messages.at(-1)?.content).toContain("跳过");
-  expect(runRepository.getRun(old)).toBeNull();
-  expect(runStore.get(old)).toBeUndefined();
-  expect(removed).toEqual([old]);
-  expect(messageRepository.getMessagesForRun(old)).toHaveLength(0);
-  for (const id of [changed, active, paused, pending, recent, current, late]) {
-    expect(runRepository.getRun(id)).not.toBeNull();
+  expect(runRepository.getRun(old.runId)).toBeNull();
+  expect(runRepository.getRun(oldest.runId)).toBeNull();
+  expect(runStore.get(old.runId)).toBeUndefined();
+  expect(removed).toEqual([old.threadId]);
+  expect(messageRepository.getMessagesForThread(old.threadId)).toHaveLength(0);
+  for (const { runId } of [changed, prior, active, paused, pending, recent, current, late]) {
+    expect(runRepository.getRun(runId)).not.toBeNull();
   }
   expect(seen.filter((e) => e.type === "run.started")).toHaveLength(1);
   expect(seen.filter((e) => e.type === "skill.completed")).toHaveLength(1);
@@ -166,7 +183,7 @@ test("denial, disabled skill, remote control, vague scope and read-only prompts 
   expect((await send(examples, { off: true })).counters.toolCalls).toBe(0);
   skillRegistry.toggleSkill(SELF_MANAGEMENT, false);
   expect((await send()).counters.toolCalls).toBe(0);
-  expect(runRepository.getRun(old)).not.toBeNull();
+  expect(runRepository.getRun(old.runId)).not.toBeNull();
   expect(seen.filter((e) => e.type === "approval.requested")).toHaveLength(1);
 });
 
@@ -184,7 +201,7 @@ test("a storage failure rolls back the entire deletion batch", async () => {
   const second = history(85);
   const state = await send();
   sqlite.run(
-    `CREATE TEMP TRIGGER prevent_history_drop BEFORE DELETE ON runs WHEN OLD.id='${second}' BEGIN SELECT RAISE(ABORT,'fail'); END`,
+    `CREATE TEMP TRIGGER prevent_history_drop BEFORE DELETE ON threads WHEN OLD.id='${second.threadId}' BEGIN SELECT RAISE(ABORT,'fail'); END`,
   );
   try {
     await runner.resolveApproval(state.pendingApprovalId!, "approved");
@@ -192,9 +209,9 @@ test("a storage failure rolls back the entire deletion batch", async () => {
     sqlite.run("DROP TRIGGER prevent_history_drop");
   }
   expect(state.status).toBe("failed");
-  expect(runRepository.getRun(first)).not.toBeNull();
-  expect(messageRepository.getMessagesForRun(first)).toHaveLength(1);
-  expect(runRepository.getRun(second)).not.toBeNull();
+  expect(runRepository.getRun(first.runId)).not.toBeNull();
+  expect(messageRepository.getMessagesForRun(first.runId)).toHaveLength(1);
+  expect(runRepository.getRun(second.runId)).not.toBeNull();
   expect(removed).toEqual([]);
 });
 
@@ -206,7 +223,7 @@ test("policy changed after preview prevents dispatch even with an approval", asy
     setSecurityPolicy({ denylist: [...before.denylist, DELETE] });
     await runner.resolveApproval(state.pendingApprovalId!, "approved");
     expect(state.status).toBe("failed");
-    expect(runRepository.getRun(old)).not.toBeNull();
+    expect(runRepository.getRun(old.runId)).not.toBeNull();
     expect(removed).toEqual([]);
   } finally {
     setSecurityPolicy(before);
@@ -220,60 +237,72 @@ test("a disabled skill revokes the pending batch immediately", async () => {
   skillRegistry.toggleSkill(SELF_MANAGEMENT, false);
   await expect(runner.resolveApproval(approval, "approved")).rejects.toThrow();
   expect(state.status).toBe("cancelled");
-  expect(runRepository.getRun(old)).not.toBeNull();
+  expect(runRepository.getRun(old.runId)).not.toBeNull();
   expect(removed).toEqual([]);
 });
 
-test("restart leftovers are shown separately and require a fresh review, pending and live work survive", async () => {
-  const stale = interruptedHistory();
-  const staleEmpty = interruptedHistory();
-  sqlite.run("DELETE FROM messages WHERE run_id=?", [staleEmpty]);
+test("restart cancels interrupted runs but retains pending approvals, paused and live work", async () => {
+  const stale = history(90, "running");
+  const staleEmpty = history(90, "running");
+  sqlite.run("DELETE FROM messages WHERE run_id=?", [staleEmpty.runId]);
   const waiting = history(90, "waiting_for_approval");
-  approvalRepository.addApproval("a_" + waiting, waiting, "tc_" + waiting, "review", {});
-  const live = interruptedHistory();
-  runStore.hydrateFromDb(live);
-  const recentMessage = history(90, "running");
+  requestApproval(waiting);
+  const live = history(90, "running");
+  runStore.hydrateFromDb(live.runId);
+  const recent = history(1, "running");
   const paused = history(90, "paused");
-  const unfinished = interruptedHistory();
-  sqlite.run(`INSERT INTO tool_calls(id,run_id,tool_name,input_json,risk,status,created_at)
-    SELECT ?,id,'file.read','{}','low','requested',updated_at FROM runs WHERE id=?`, ["tc_" + unfinished, unfinished]);
-  captureInterruptedHistory(Date.now());
-  const newInThisProcess = interruptedHistory();
+  const unfinished = history(90, "running");
+  const callId = crypto.randomUUID();
+  toolCallRepository.addToolCall(callId, unfinished.runId, unfinished.messageId, "file.read", {}, "low");
+  toolCallRepository.markToolCallRunning(callId);
+  const before = threadRepository.getThread(stale.threadId)?.updatedAt;
+  runner.recoverInterruptedRuns();
+  expect(threadRepository.getThread(stale.threadId)?.updatedAt).toBe(before);
+  expect(runRepository.getRun(waiting.runId)?.status).toBe("waiting_for_approval");
+  expect(runRepository.getRun(paused.runId)?.status).toBe("paused");
+  expect(runRepository.getRun(live.runId)?.status).toBe("running");
+  expect(sqlite.query("SELECT status FROM tool_calls WHERE id=?").get(callId)).toEqual({ status: "cancelled" });
+  const newInThisProcess = history(90, "running");
   const preview = await send("统计2个月前的对话");
-  expect(preview.messages.at(-1)?.content).toContain("重启前中断 2 条");
+  expect(preview.messages.at(-1)?.content).toContain("重启前中断 3 条");
   expect(preview.messages.at(-1)?.content).toContain("1 条待审批");
   expect(preview.pendingApprovalId).toBeUndefined();
   const denied = await send("清理2个月前的对话");
   await runner.resolveApproval(denied.pendingApprovalId!, "denied");
-  expect(runRepository.getRun(stale)?.status).toBe("running");
+  expect(runRepository.getRun(stale.runId)?.status).toBe("cancelled");
   expect(removed).toEqual([]);
   const state = await send("清理2个月前的对话");
-  expect(state.pendingToolCall?.input).toMatchObject({ count: 2 });
-  expect(state.pendingToolCall?.input).toHaveProperty("scope", expect.stringContaining("重启前中断 2 条"));
+  expect(state.pendingToolCall?.input).toMatchObject({ count: 3 });
+  expect(state.pendingToolCall?.input).toHaveProperty("scope", expect.stringContaining("重启前中断 3 条"));
   await runner.resolveApproval(state.pendingApprovalId!, "approved");
-  expect(new Set(removed)).toEqual(new Set([stale, staleEmpty]));
+  expect(new Set(removed)).toEqual(new Set([stale.threadId, staleEmpty.threadId, unfinished.threadId]));
   expect(state.messages.at(-1)?.content).toContain("1 条待审批");
-  for (const id of [live, waiting, paused, recentMessage, unfinished, newInThisProcess]) {
-    expect(runRepository.getRun(id)).not.toBeNull();
+  for (const { runId } of [live, waiting, paused, recent, newInThisProcess]) {
+    expect(runRepository.getRun(runId)).not.toBeNull();
   }
   const repeat = await send("清理2个月前的对话");
   expect(repeat.pendingApprovalId).toBeUndefined();
   expect(repeat.messages.at(-1)?.content).toContain("1 条待审批");
 });
 
-test("interrupted history is rechecked for activity, approvals and resumed runs before deleting", async () => {
-  const resumed = interruptedHistory();
-  const changed = interruptedHistory();
-  const waiting = interruptedHistory();
-  const unchanged = interruptedHistory();
-  captureInterruptedHistory(Date.now());
+test("reviewed threads are rechecked for new turns, pending approvals and title changes", async () => {
+  const resumed = history(90, "running");
+  const changed = history(90, "running");
+  const waiting = history(90, "running");
+  const unchanged = history(90, "running");
+  runner.recoverInterruptedRuns();
   const state = await send("清理2个月前的对话");
   expect(state.pendingToolCall?.input).toMatchObject({ count: 4 });
-  runStore.hydrateFromDb(resumed);
-  messageRepository.addMessage("new_" + changed, changed, "user", { text: "new message" });
-  approvalRepository.addApproval("a_" + waiting, waiting, "tc_" + waiting, "review", {});
+  const newTurn = history(90, "completed", resumed.threadId);
+  sqlite.run("UPDATE threads SET updated_at=(SELECT started_at FROM runs WHERE id=?) WHERE id=?",
+    [resumed.runId, resumed.threadId]);
+  threadRepository.renameThread(changed.threadId, "edited");
+  const pending = history(90, "waiting_for_approval", waiting.threadId);
+  requestApproval(pending);
   await runner.resolveApproval(state.pendingApprovalId!, "approved");
-  expect(removed).toEqual([unchanged]);
+  expect(removed).toEqual([unchanged.threadId]);
   expect(state.messages.at(-1)?.content).toContain("3 条已变化或不存在");
-  for (const id of [resumed, changed, waiting]) expect(runRepository.getRun(id)).not.toBeNull();
+  for (const { runId } of [resumed, newTurn, changed, waiting, pending]) {
+    expect(runRepository.getRun(runId)).not.toBeNull();
+  }
 });

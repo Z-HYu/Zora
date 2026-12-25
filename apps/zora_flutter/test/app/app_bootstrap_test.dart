@@ -12,6 +12,7 @@ import '../support/fake_agent_transport.dart';
 ZoraEvent event(String delta) => ZoraEvent(
   eventId: 'evt-$delta',
   runId: 'r',
+  threadId: 't',
   type: 'message.delta',
   seq: 1,
   createdAt: 1,
@@ -33,17 +34,17 @@ void main() {
       agentUrl: 'ws://fake',
     );
     addTearDown(boot.dispose);
-    final vm = boot.container.read(legacyRunBindingProvider).viewModel;
+    final vm = boot.container.read(runBindingProvider).viewModel;
     expect(boot.container.read(sharedPreferencesProvider), same(prefs));
-    expect(boot.container.read(legacyRunBindingProvider).viewModel, same(vm));
+    expect(boot.container.read(runBindingProvider).viewModel, same(vm));
     vm.start();
     expect(fake.connectCalls, 1);
     expect(fake.eventListens, 1);
     expect(fake.connectionListens, 1);
-    expect(fake.commands, ['runs', 'approvals', 'models']);
-    expect(vm.timelineFor('r').messages['m'], 'first');
+    expect(fake.commands, ['threads', 'approvals', 'models']);
+    expect(vm.timelineFor('t').messages['m'], 'first');
     fake.emit(fake.firstEvent!);
-    expect(vm.timelineFor('r').messages['m'], 'first');
+    expect(vm.timelineFor('t').messages['m'], 'first');
     boot.dispose();
     boot.dispose();
     expect(fake.eventCancels, 1);
@@ -69,18 +70,18 @@ void main() {
       );
       addTearDown(one.dispose);
       addTearDown(two.dispose);
-      final vmA = one.container.read(legacyRunBindingProvider).viewModel;
-      final vmB = two.container.read(legacyRunBindingProvider).viewModel;
+      final vmA = one.container.read(runBindingProvider).viewModel;
+      final vmB = two.container.read(runBindingProvider).viewModel;
       expect(vmA, isNot(same(vmB)));
       a.emit(event('only-a'));
-      expect(vmA.timelineFor('r').messages['m'], 'only-a');
-      expect(vmB.timelineFor('r').messages, isEmpty);
+      expect(vmA.timelineFor('t').messages['m'], 'only-a');
+      expect(vmB.timelineFor('t').messages, isEmpty);
       one.container.read(runRepositoryProvider).pauseRun('r');
       expect(a.commands, contains('pause:r'));
       expect(b.commands, isNot(contains('pause:r')));
       one.dispose();
       b.emit(event('only-b'));
-      expect(vmB.timelineFor('r').messages['m'], 'only-b');
+      expect(vmB.timelineFor('t').messages['m'], 'only-b');
       expect(b.disposeCalls, 0);
     },
   );
@@ -113,7 +114,7 @@ void main() {
       transport: fake,
       agentUrl: 'ws://fake',
     );
-    final vm = boot.container.read(legacyRunBindingProvider).viewModel;
+    final vm = boot.container.read(runBindingProvider).viewModel;
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: boot.container,
@@ -121,7 +122,7 @@ void main() {
           bootstrap: boot,
           child: Consumer(
             builder: (context, ref, child) {
-              expect(ref.watch(legacyRunBindingProvider).viewModel, same(vm));
+              expect(ref.watch(runBindingProvider).viewModel, same(vm));
               return const SizedBox.shrink();
             },
           ),

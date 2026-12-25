@@ -81,7 +81,7 @@ void main() {
     fake.transition(ConnectionPhase.connected);
     await tester.pump();
     expectStatus('已连接', 'second');
-    expect(fake.commands, ['runs', 'approvals', 'models']);
+    expect(fake.commands, ['threads', 'approvals', 'models']);
     fake.transition(ConnectionPhase.disconnected);
     await tester.pump();
     expectStatus('未连接', 'second');
@@ -97,7 +97,7 @@ void main() {
     await tester.pump();
     expect(
       fake.commands,
-      unorderedEquals(['security', 'runs', 'approvals', 'models']),
+      unorderedEquals(['security', 'threads', 'approvals', 'models']),
     );
     await tester.pumpWidget(const SizedBox.shrink());
     expect(fake.snapshotListens, 1);

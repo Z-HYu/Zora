@@ -32,26 +32,26 @@ void main() {
   group('EventReducer workspace', () {
     const reducer = EventReducer();
 
-    test('run.list_response updates runs', () {
+    test('thread.list_response updates threads', () {
       final next = reducer.reduceWorkspace(
         const WorkspaceEventState(),
         ZoraEvent(
           eventId: '1',
-          type: 'run.list_response',
+          type: 'thread.list_response',
           seq: 0,
           createdAt: 0,
           source: 'system',
           scope: 'local',
           payload: {
-            'runs': [
+            'threads': [
               {'id': 'run_1', 'title': 't'},
             ],
           },
         ),
       );
       expect(next, isNotNull);
-      expect(next!.runs.length, 1);
-      expect(next.runs.first['id'], 'run_1');
+      expect(next!.threads.length, 1);
+      expect(next.threads.first['id'], 'run_1');
     });
 
     test('approval.list_response updates approvals', () {

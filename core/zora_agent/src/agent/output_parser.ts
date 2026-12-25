@@ -1,5 +1,5 @@
 import type { ModelStreamEvent } from "../models/types";
-import { newId, type AgentModelResult, type ToolCallRequest } from "./state";
+import type { AgentModelResult, ToolCallRequest } from "./state";
 
 export interface CollectOptions {
   runId: string;
@@ -38,7 +38,7 @@ export async function collectModelResult(
   stream: AsyncIterable<ModelStreamEvent>,
   options: CollectOptions
 ): Promise<AgentModelResult> {
-  const messageId = options.messageId ?? newId("msg");
+  const messageId = options.messageId ?? crypto.randomUUID();
   let text = "";
   let sent = 0;
   let inToolBlock = false;
@@ -67,14 +67,14 @@ export async function collectModelResult(
 
   if (structuredTool) {
     const toolCall: ToolCallRequest = {
-      id: structuredTool.id ?? newId("tool"),
+      id: crypto.randomUUID(),
       runId: options.runId,
       toolName: structuredTool.name,
       input: structuredTool.arguments ?? {},
       skillId: options.skillId,
       createdAt: Date.now()
     };
-    return { type: "tool_call", toolCall };
+    return { type: "tool_call", text: text.slice(0, sent), toolCall };
   }
 
   const match = inToolBlock ? text.slice(sent).match(TOOL_BLOCK_RE) : null;
@@ -89,14 +89,14 @@ export async function collectModelResult(
       const name = parsed.name ?? parsed.tool;
       if (name) {
         const toolCall: ToolCallRequest = {
-          id: newId("tool"),
+          id: crypto.randomUUID(),
           runId: options.runId,
           toolName: name,
           input: parsed.input ?? parsed.arguments ?? {},
           skillId: options.skillId,
           createdAt: Date.now()
         };
-        return { type: "tool_call", toolCall };
+        return { type: "tool_call", text: text.slice(0, sent), toolCall };
       }
     } catch {
       // fall through to final
@@ -105,5 +105,5 @@ export async function collectModelResult(
 
   // Preserve literal '<', incomplete markers and ordinary non-protocol text.
   if (sent < text.length) await options.onDelta?.(messageId, text.slice(sent));
-  return { type: "final", messageId, text: text.trim() };
+  return { type: "final", messageId, text };
 }

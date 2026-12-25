@@ -5,8 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { EventBus } from "../src/agent/events";
 import { sqlite } from "../src/database/db";
-import { migrateEventLog } from "../src/database/eventLogMigration";
-import { eventRepository, runRepository } from "../src/database/repository";
+import { eventRepository, runRepository, threadRepository } from "../src/database/repository";
 import {
   authorizeWsCommand,
   forgetClientSockets,
@@ -21,7 +20,7 @@ import {
 } from "../src/devices";
 import {
   EventsReplayResponsePayloadSchema,
-  EventsReplayV2RequestSchema,
+  DomainIdSchema,
   MAX_REPLAY_LIMIT,
   RUNTIME_CAPABILITIES,
   RuntimeCapabilitiesSchema,
@@ -31,29 +30,27 @@ import {
 } from "../src/events/protocol";
 import {
   createReplayErrorEvent,
-  handleEventsReplay,
-  isReplayV2Candidate
+  handleEventsReplay
 } from "../src/events/replay";
 
-function uniqueId(prefix: string): string {
-  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
-}
-
-function createRunWithEvents(count: number, prefix = "run_r13"): { runId: string; events: ZoraEvent[] } {
-  const runId = uniqueId(prefix);
-  runRepository.createRun(runId, "device_local", "Replay V2 Test", []);
+function createRunWithEvents(count: number) {
+  const threadId = crypto.randomUUID();
+  const runId = crypto.randomUUID();
+  const messageId = crypto.randomUUID();
+  threadRepository.createThread(threadId, "Replay V2 test");
+  runRepository.createRun(runId, threadId, "device_local", []);
   const events: ZoraEvent[] = [];
   for (let seq = 1; seq <= count; seq += 1) {
     const evt = createZoraEvent(
       "message.delta",
       seq,
-      { message_id: "m1", delta: `chunk-${seq}` },
-      { runId, threadId: `thread_${runId}`, source: "agent", scope: "local" }
+      { message_id: messageId, delta: `chunk-${seq}` },
+      { runId, threadId, source: "agent", scope: "local" }
     );
     eventRepository.addEvent(evt);
     events.push(evt);
   }
-  return { runId, events };
+  return { runId, threadId, events };
 }
 
 function captureReplay(cmd: { command_id: string; payload?: unknown }, scope: "local" | "remote" = "local") {
@@ -71,44 +68,6 @@ function captureReplay(cmd: { command_id: string; payload?: unknown }, scope: "l
   return frames;
 }
 
-function createLegacyDb(filePath: string): Database {
-  const db = new Database(filePath);
-  db.exec(`
-    CREATE TABLE runs (
-      id TEXT PRIMARY KEY,
-      device_id TEXT NOT NULL,
-      status TEXT NOT NULL,
-      input_json TEXT NOT NULL,
-      created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
-    );
-    CREATE TABLE event_log (
-      id TEXT PRIMARY KEY,
-      run_id TEXT NOT NULL,
-      seq INTEGER NOT NULL,
-      type TEXT NOT NULL,
-      source TEXT NOT NULL,
-      scope TEXT NOT NULL,
-      trace_id TEXT,
-      parent_event_id TEXT,
-      payload_json TEXT NOT NULL,
-      created_at INTEGER NOT NULL
-    );
-    CREATE INDEX idx_event_log_run_seq ON event_log(run_id, seq);
-    INSERT INTO runs (id, device_id, status, input_json, created_at, updated_at)
-    VALUES ('legacy_run', 'local', 'completed', '[]', 1, 1);
-  `);
-  return db;
-}
-
-function insertRawEvent(db: Database, id: string, runId: string, seq: number): void {
-  db.run(
-    `INSERT INTO event_log (id, run_id, seq, type, source, scope, payload_json, created_at)
-     VALUES (?, ?, ?, 'message.delta', 'agent', 'local', '{}', ?)`,
-    [id, runId, seq, Date.now()]
-  );
-}
-
 describe("EventBus atomic sequence guarantees", () => {
   afterEach(() => {
     sqlite.run("DROP TRIGGER IF EXISTS reject_r13_event");
@@ -116,15 +75,14 @@ describe("EventBus atomic sequence guarantees", () => {
   });
 
   test("event_log and audit_events failures roll back atomically without advancing seq", async () => {
-    const runId = uniqueId("run_atomic");
-    runRepository.createRun(runId, "device_local", "Atomic Test", []);
+    const { runId, threadId } = createRunWithEvents(0);
     const bus = new EventBus();
     const delivered: ZoraEvent[] = [];
     bus.subscribe((evt) => {
       delivered.push(evt);
     });
 
-    const first = await bus.publish("run.started", { status: "running" }, { runId, threadId: "t1" });
+    const first = await bus.publish("run.started", { status: "running" }, { runId, threadId });
     expect(first.seq).toBe(1);
     expect(delivered).toHaveLength(1);
 
@@ -132,7 +90,7 @@ describe("EventBus atomic sequence guarantees", () => {
       WHEN NEW.run_id = '${runId}' AND NEW.type = 'message.delta'
       BEGIN SELECT RAISE(ABORT, 'simulated event failure'); END`);
     await expect(
-      bus.publish("message.delta", { delta: "lost" }, { runId, threadId: "t1" })
+      bus.publish("message.delta", { delta: "lost" }, { runId, threadId })
     ).rejects.toThrow("simulated event failure");
     sqlite.run("DROP TRIGGER reject_r13_event");
 
@@ -143,20 +101,19 @@ describe("EventBus atomic sequence guarantees", () => {
       WHEN NEW.run_id = '${runId}' AND NEW.event_type = 'tool.completed'
       BEGIN SELECT RAISE(ABORT, 'simulated audit failure'); END`);
     await expect(
-      bus.publish("tool.completed", { ok: true }, { runId, threadId: "t1" })
+      bus.publish("tool.completed", { ok: true }, { runId, threadId })
     ).rejects.toThrow("simulated audit failure");
     sqlite.run("DROP TRIGGER reject_r13_audit");
 
     expect(delivered).toHaveLength(1);
-    const committed = await bus.publish("run.completed", { status: "completed" }, { runId, threadId: "t1" });
+    const committed = await bus.publish("run.completed", { status: "completed" }, { runId, threadId });
     expect(committed.seq).toBe(2);
     expect(eventRepository.getEventsForRun(runId).map((e) => e.seq)).toEqual([1, 2]);
-    expect(eventRepository.getEventsForRun(runId)[0]?.thread_id).toBe("t1");
+    expect(eventRepository.getEventsForRun(runId)[0]?.thread_id).toBe(threadId);
   });
 
   test("persist: false emits seq 0 without touching event_log or advancing persisted seq", async () => {
-    const runId = uniqueId("run_ephemeral");
-    runRepository.createRun(runId, "device_local", "Ephemeral Test", []);
+    const { runId } = createRunWithEvents(0);
     const bus = new EventBus();
 
     const first = await bus.publish("run.started", { status: "running" }, { runId });
@@ -174,9 +131,8 @@ describe("EventBus atomic sequence guarantees", () => {
     expect(eventRepository.getEventsForRun(runId).map((e) => e.seq)).toEqual([1, 2]);
   });
 
-  test("sequence follows committed history across restart and run deletion", async () => {
-    const runId = uniqueId("run_restart");
-    runRepository.createRun(runId, "device_local", "Restart Test", []);
+  test("sequence follows committed history across restart and resets on a new turn", async () => {
+    const { runId } = createRunWithEvents(0);
     const bus1 = new EventBus();
     expect((await bus1.publish("run.started", {}, { runId })).seq).toBe(1);
     expect((await bus1.publish("message.delta", { delta: "a" }, { runId })).seq).toBe(2);
@@ -184,14 +140,15 @@ describe("EventBus atomic sequence guarantees", () => {
     const bus2 = new EventBus();
     expect((await bus2.publish("run.completed", {}, { runId })).seq).toBe(3);
 
-    runRepository.deleteRun(runId);
-    runRepository.createRun(runId, "device_local", "Restart Test Reused", []);
-    expect((await bus2.publish("run.started", {}, { runId })).seq).toBe(1);
+    runRepository.updateRunStatus(runId, "completed");
+    const secondRunId = crypto.randomUUID();
+    runRepository.createRun(secondRunId, runRepository.getRun(runId)!.threadId, "device_local", []);
+    expect((await bus2.publish("run.started", {}, { runId: secondRunId })).seq).toBe(1);
+    expect(eventRepository.getNextSeq(runId)).toBe(4);
   });
 
   test("unique index rejects duplicate (run_id, seq) inserts and addEvent rejects seq <= 0", () => {
-    const runId = uniqueId("run_unique");
-    runRepository.createRun(runId, "device_local", "Unique Test", []);
+    const { runId } = createRunWithEvents(0);
     eventRepository.addEvent(createZoraEvent("run.started", 1, {}, { runId }));
 
     expect(() =>
@@ -203,182 +160,6 @@ describe("EventBus atomic sequence guarantees", () => {
     expect(() =>
       eventRepository.addEvent(createZoraEvent("message.delta", 2, {}, { runId: "" }))
     ).toThrow();
-  });
-});
-
-describe("migrateEventLog", () => {
-  const tempDirs: string[] = [];
-
-  afterEach(() => {
-    while (tempDirs.length > 0) {
-      const dir = tempDirs.pop()!;
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  function makeTempDbPath(name: string): string {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zora-event-mig-"));
-    tempDirs.push(dir);
-    return path.join(dir, name);
-  }
-
-  test("upgrades legacy history in place and is idempotent", () => {
-    const dbPath = makeTempDbPath("clean.db");
-    const db = createLegacyDb(dbPath);
-    try {
-      insertRawEvent(db, "e1", "legacy_run", 1);
-      insertRawEvent(db, "e2", "legacy_run", 2);
-
-      migrateEventLog(db);
-      expect(fs.readdirSync(path.dirname(dbPath))).toEqual(["clean.db"]);
-
-      const indexes = db
-        .query<{ name: string; unique: number }, []>("PRAGMA index_list('event_log')")
-        .all();
-      expect(indexes.some((i) => i.name === "uq_event_log_run_seq" && i.unique === 1)).toBe(true);
-      expect(indexes.some((i) => i.name === "idx_event_log_run_seq")).toBe(false);
-
-      const columns = db
-        .query<{ name: string }, []>("PRAGMA table_info('event_log')")
-        .all();
-      expect(columns.some((c) => c.name === "thread_id")).toBe(true);
-
-      const version = db.query("PRAGMA schema_version").get();
-      migrateEventLog(db);
-      expect(db.query("PRAGMA schema_version").get()).toEqual(version);
-    } finally {
-      db.close();
-    }
-  });
-
-  function hasThreadId(db: Database): boolean {
-    return db.query<{ name: string }, []>("PRAGMA table_info(event_log)")
-      .all().some((column) => column.name === "thread_id");
-  }
-
-  test("preserves committed WAL events and leaves existing backup files untouched", () => {
-    const dbPath = makeTempDbPath("wal.db");
-    const db = createLegacyDb(dbPath);
-    try {
-      db.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;");
-      insertRawEvent(db, "wal_event", "legacy_run", 1);
-      expect(fs.statSync(dbPath + "-wal").size).toBeGreaterThan(32);
-      const unrelated = dbPath + ".pre-replay-v2.bak";
-      fs.writeFileSync(unrelated, "unrelated");
-      migrateEventLog(db);
-      expect(fs.readFileSync(unrelated, "utf8")).toBe("unrelated");
-      const reader = new Database(dbPath, { readonly: true });
-      try {
-        expect(reader.query("SELECT id, seq, thread_id FROM event_log").all()).toEqual([
-          { id: "wal_event", seq: 1, thread_id: null }
-        ]);
-      } finally {
-        reader.close();
-      }
-    } finally {
-      db.close();
-    }
-  });
-
-  test("a competing writer prevents migration until its changes can be inspected", () => {
-    const dbPath = makeTempDbPath("busy.db");
-    const db = createLegacyDb(dbPath);
-    const writer = new Database(dbPath);
-    try {
-      insertRawEvent(db, "first", "legacy_run", 1);
-      db.run("PRAGMA busy_timeout = 0");
-      writer.run("BEGIN IMMEDIATE");
-      insertRawEvent(writer, "second", "legacy_run", 1);
-      expect(() => migrateEventLog(db)).toThrow(/locked|busy/i);
-      writer.run("COMMIT");
-      expect(() => migrateEventLog(db)).toThrow(/UNIQUE constraint failed/);
-      expect(hasThreadId(db)).toBe(false);
-      expect(db.query("SELECT id FROM event_log ORDER BY id").all()).toEqual([
-        { id: "first" }, { id: "second" }
-      ]);
-    } finally {
-      writer.close();
-      db.close();
-    }
-  });
-
-  test("rejects misleading indexes and rolls back failed DDL without changing history", () => {
-    for (const conflict of [
-      "CREATE TABLE uq_event_log_run_seq (id TEXT)",
-      "CREATE INDEX uq_event_log_run_seq ON event_log(run_id, seq)",
-      "CREATE UNIQUE INDEX uq_event_log_run_seq ON event_log(id)",
-      "CREATE UNIQUE INDEX uq_event_log_run_seq ON event_log(run_id, seq) WHERE seq > 1"
-    ]) {
-      const db = createLegacyDb(":memory:");
-      try {
-        insertRawEvent(db, "e1", "legacy_run", 1);
-        db.run(conflict);
-        const schema = db.query("SELECT * FROM sqlite_schema ORDER BY name").all();
-        const history = db.query("SELECT * FROM event_log").all();
-        expect(() => migrateEventLog(db)).toThrow();
-        expect(db.query("SELECT * FROM sqlite_schema ORDER BY name").all()).toEqual(schema);
-        expect(db.query("SELECT * FROM event_log").all()).toEqual(history);
-      } finally {
-        db.close();
-      }
-    }
-  });
-
-  test("migration and Replay V2 reject the same blank run IDs without trimming valid IDs", () => {
-    const db = createLegacyDb(":memory:");
-    try {
-      const blank = ["", " ", "\t\r\n", "\u00a0", "\u3000", " \ufeff", " \t\u2003\n"];
-      for (const [i, runId] of blank.entries()) {
-        insertRawEvent(db, `blank_${i}`, runId, 2);
-        expect(() => migrateEventLog(db)).toThrow("Invalid event_log run_id");
-        expect(hasThreadId(db)).toBe(false);
-        db.run("DELETE FROM event_log");
-        const payload = { run_id: runId, replay_version: 2 };
-        expect(EventsReplayV2RequestSchema.safeParse(payload).success).toBe(false);
-        const frames = captureReplay({ command_id: "blank", payload });
-        expect(frames[0]?.["payload"]).toMatchObject({ error: { code: "INVALID_INPUT" } });
-      }
-      insertRawEvent(db, "valid", " run ", 1);
-      migrateEventLog(db);
-      expect(db.query("SELECT run_id FROM event_log").get()).toEqual({ run_id: " run " });
-      expect(EventsReplayV2RequestSchema.parse({ run_id: " run ", replay_version: 2 }).run_id)
-        .toBe(" run ");
-    } finally {
-      db.close();
-    }
-  });
-
-  test("preserves gaps without fabricating missing events", () => {
-    const dbPath = makeTempDbPath("gap.db");
-    const db = createLegacyDb(dbPath);
-    try {
-      insertRawEvent(db, "e1", "legacy_run", 1);
-      insertRawEvent(db, "e2", "legacy_run", 2);
-      insertRawEvent(db, "e4", "legacy_run", 4);
-
-      migrateEventLog(db);
-      const seqs = db
-        .query<{ seq: number }, []>("SELECT seq FROM event_log WHERE run_id='legacy_run' ORDER BY seq")
-        .all()
-        .map((r) => r.seq);
-      expect(seqs).toEqual([1, 2, 4]);
-    } finally {
-      db.close();
-    }
-  });
-
-  test("rejects invalid persisted sequences before changing the schema", () => {
-    const db = createLegacyDb(":memory:");
-    try {
-      for (const seq of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
-        insertRawEvent(db, "invalid", "legacy_run", seq);
-        expect(() => migrateEventLog(db)).toThrow("Invalid event_log seq");
-        expect(hasThreadId(db)).toBe(false);
-        db.run("DELETE FROM event_log");
-      }
-    } finally {
-      db.close();
-    }
   });
 });
 
@@ -395,18 +176,20 @@ describe("handleEventsReplay", () => {
     identityTmp = null;
   });
 
-  test("preserves legacy V1 replay compatibility without replay_response", () => {
-    const { runId } = createRunWithEvents(3, "run_v1");
+  test("rejects version 1 and unversioned requests without streaming any events", () => {
+    const { runId } = createRunWithEvents(3);
     for (const payload of [{ run_id: runId, from_seq: 2 }, { run_id: runId, from_seq: 2, replay_version: 1 }]) {
       const frames = captureReplay({ command_id: "cmd_v1", payload });
-      expect(frames.map((f) => f["seq"])).toEqual([2, 3]);
-      expect(frames.every((f) => f["is_replay"] === true)).toBe(true);
-      expect(frames.some((f) => f["type"] === "events.replay_response")).toBe(false);
+      expect(frames).toHaveLength(1);
+      expect(frames[0]).toMatchObject({
+        type: "events.replay_response", seq: 0,
+        payload: { ok: false, error: { code: "UNSUPPORTED_REPLAY_VERSION" } }
+      });
     }
   });
 
   test("handles empty history, caught-up cursor, and unknown or deleted runs", () => {
-    const { runId: emptyRun } = createRunWithEvents(0, "run_empty");
+    const { runId: emptyRun } = createRunWithEvents(0);
     const emptyFrames = captureReplay({
       command_id: "cmd_empty",
       payload: { run_id: emptyRun, from_seq: 1, replay_version: 2 }
@@ -426,7 +209,7 @@ describe("handleEventsReplay", () => {
       ok: true
     });
 
-    const { runId: doneRun } = createRunWithEvents(3, "run_caughtup");
+    const { runId: doneRun } = createRunWithEvents(3);
     const tailFrames = captureReplay({
       command_id: "cmd_tail",
       payload: { run_id: doneRun, from_seq: 4, replay_version: 2 }
@@ -446,7 +229,7 @@ describe("handleEventsReplay", () => {
 
     const missingFrames = captureReplay({
       command_id: "cmd_missing",
-      payload: { run_id: "run_does_not_exist", from_seq: 1, replay_version: 2 }
+      payload: { run_id: crypto.randomUUID(), from_seq: 1, replay_version: 2 }
     });
     expect(EventsReplayResponsePayloadSchema.parse(missingFrames[0]!["payload"])).toMatchObject({
       ok: false,
@@ -465,7 +248,7 @@ describe("handleEventsReplay", () => {
   });
 
   test("paginates with a fixed watermark while live events append mid-replay", () => {
-    const { runId } = createRunWithEvents(5, "run_page");
+    const { runId } = createRunWithEvents(5);
 
     const page1 = captureReplay({
       command_id: "cmd_p1",
@@ -526,8 +309,7 @@ describe("handleEventsReplay", () => {
   });
 
   test("reports HISTORY_GAP in a page or before the requested cursor", () => {
-    const gapRun = uniqueId("run_gap");
-    runRepository.createRun(gapRun, "device_local", "Gap Test", []);
+    const { runId: gapRun } = createRunWithEvents(0);
     for (const seq of [1, 2, 4, 5]) {
       eventRepository.addEvent(createZoraEvent("message.delta", seq, { seq }, { runId: gapRun }));
     }
@@ -601,7 +383,7 @@ describe("handleEventsReplay", () => {
   });
 
   test("validates input bounds, version, cursor ahead, and clamps oversized limit", () => {
-    const { runId } = createRunWithEvents(3, "run_validate");
+    const { runId } = createRunWithEvents(3);
 
     const checkCode = (payload: Record<string, unknown>, code: string) => {
       const frames = captureReplay({ command_id: "cmd_val", payload });
@@ -651,9 +433,6 @@ describe("handleEventsReplay", () => {
       ok: false,
       error: "not_authenticated"
     });
-    expect(isReplayV2Candidate({ run_id: "r1", replay_version: 2 })).toBe(true);
-    expect(isReplayV2Candidate({ run_id: "r1", replay_version: 1 })).toBe(false);
-    expect(isReplayV2Candidate({ run_id: "r1" })).toBe(false);
 
     const errEvt = createReplayErrorEvent({
       commandId: "cmd_unauth",
@@ -807,10 +586,18 @@ describe("Replay V2 WebSocket and /health E2E", () => {
       const rejection = await waitFor((evt) => evt.payload?.command_id === "cmd_blank");
       expect(rejection.type).toBe("error");
       expect(rejection.payload.code).toBe("INVALID_INPUT");
-      ws.send(JSON.stringify({ ...local, command_id: "cmd_list", type: "run.list", payload: {} }));
-      expect((await waitFor((evt) => evt.type === "run.list_response")).payload.runs).toEqual([]);
-
-      const runId = `run_ws_v2_${Date.now()}`;
+      const request = async (type: string, payload: Record<string, unknown> = {}) => {
+        const command_id = crypto.randomUUID();
+        ws.send(JSON.stringify({ ...local, command_id, type, payload }));
+        return waitFor(evt => evt.payload?.command_id === command_id);
+      };
+      expect((await request("thread.list")).payload.threads).toEqual([]);
+      expect(initialCaps.payload.capabilities.replay_versions).toEqual([2]);
+      const thread_id = crypto.randomUUID();
+      expect((await request("thread.create", { thread_id, title: "First" })).type).toBe("thread.created");
+      expect((await request("thread.rename", { thread_id, title: "Renamed" })).payload.title).toBe("Renamed");
+      expect((await request("run.list", { thread_id })).payload.runs).toEqual([]);
+      const runId = crypto.randomUUID();
       const runStart = frames.length;
       ws.send(JSON.stringify({
         command_id: "cmd_run",
@@ -819,13 +606,56 @@ describe("Replay V2 WebSocket and /health E2E", () => {
         actor_id: "e2e_local_ui",
         target_device_id: "local",
         payload: {
+          thread_id,
           run_id: runId,
           model_id: "mock-backend",
           input: [{ type: "text", text: "你好" }],
           privacy_mode: "local_only"
         }
       }));
+      const input = [{ type: "text", text: "第二轮" }];
+      const busy = await request("run.create", { thread_id, run_id: crypto.randomUUID(), input });
+      expect(busy.payload.code).toBe("THREAD_BUSY");
       await waitFor((evt) => evt.type === "run.completed" && evt.run_id === runId, runStart);
+      const duplicate = await request("run.create", { thread_id, run_id: runId, input });
+      expect(duplicate.payload.code).toBe("RUN_ALREADY_EXISTS");
+
+      const second = crypto.randomUUID();
+      ws.send(JSON.stringify({
+        ...local, command_id: "cmd_run_2", type: "run.create",
+        payload: { thread_id, run_id: second, model_id: "mock-backend", input }
+      }));
+      await waitFor(evt => evt.type === "run.completed" && evt.run_id === second);
+      const threads = (await request("thread.list")).payload.threads;
+      expect(threads).toMatchObject([{ id: thread_id, title: "Renamed", active_run_id: null, latest_run_id: second }]);
+      const runs = (await request("run.list", { thread_id })).payload.runs;
+      expect(runs.map((r: {id: string}) => r.id)).toEqual([second, runId]);
+      const messageIds = new Set<string>();
+      for (const id of [runId, second]) {
+        const events = frames.filter(evt => evt.run_id === id && evt.seq > 0);
+        expect(events[0]).toMatchObject({ type: "run.started", seq: 1 });
+        expect(events.map(evt => evt.seq)).toEqual(events.map((_, index) => index + 1));
+        expect(events.every(evt => evt.thread_id === thread_id)).toBe(true);
+        expect(new Set(events.map(evt => evt.event_id)).size).toBe(events.length);
+        const starts = events.filter(evt => evt.type === "message.started");
+        expect(starts).toHaveLength(2);
+        for (const start of starts) {
+          const messageId = DomainIdSchema.parse(start.payload.message_id);
+          messageIds.add(messageId);
+          const parts = events.filter(evt => evt.payload.message_id === messageId);
+          expect(parts.some(evt => evt.type === "message.delta")).toBe(true);
+          expect(parts.at(-1)?.type).toBe("message.completed");
+        }
+      }
+      expect(messageIds.size).toBe(4);
+      const newest = (await request("thread.messages", { thread_id, limit: 2 })).payload;
+      expect(newest.has_more).toBe(true);
+      expect(newest.messages[0].run_id).toBe(second);
+      expect(JSON.parse(newest.messages[0].content_json).text).toBe("第二轮");
+      const older = (await request("thread.messages", { thread_id, limit: 2, before_id: newest.next_before_id })).payload;
+      expect(older.has_more).toBe(false);
+      expect(older.messages[0].run_id).toBe(runId);
+      expect(new Set([...older.messages, ...newest.messages].map(row => row.id))).toEqual(messageIds);
 
       const collected: number[] = [];
       let fromSeq = 1;
@@ -867,6 +697,40 @@ describe("Replay V2 WebSocket and /health E2E", () => {
 
       expect(fixedThrough).not.toBeNull();
       expect(collected).toEqual(Array.from({ length: fixedThrough! }, (_, idx) => idx + 1));
+
+      // A paused execution owns the thread until it resumes or is cancelled.
+      const third = crypto.randomUUID();
+      const control = (type: string) => ws.send(JSON.stringify({
+        ...local, command_id: crypto.randomUUID(), type, payload: { run_id: third }
+      }));
+      ws.send(JSON.stringify({
+        ...local, command_id: "cmd_run_3", type: "run.create",
+        payload: { thread_id, run_id: third, input, model_id: "mock-backend" }
+      }));
+      await waitFor(evt => evt.run_id === third && evt.type === "message.completed");
+      control("run.pause");
+      await waitFor(evt => evt.run_id === third && evt.type === "run.paused");
+      const paused = (await request("thread.list")).payload.threads[0];
+      expect(paused).toMatchObject({ active_run_id: third, status: "paused" });
+      expect((await request("run.create", { thread_id, input })).payload.code).toBe("THREAD_BUSY");
+      control("run.resume");
+      await waitFor(evt => evt.run_id === third && evt.type === "run.status_changed" && evt.payload.status === "running");
+      control("run.cancel");
+      await waitFor(evt => evt.run_id === third && evt.type === "run.cancelled");
+      const stopped = (await request("run.list", { thread_id })).payload.runs[0];
+      expect(stopped).toMatchObject({ id: third, status: "cancelled" });
+      expect(stopped.completed_at).toBeNumber();
+      const replay = await request("events.replay", { run_id: third, replay_version: 2 });
+      const thirdEvents = frames.filter(evt => evt.is_replay && evt.run_id === third);
+      expect(thirdEvents).toHaveLength(replay.payload.returned_count);
+      expect(thirdEvents.filter(evt => evt.type === "run.started")).toHaveLength(1);
+      expect(thirdEvents.filter(evt => evt.type === "run.paused")).toHaveLength(1);
+      expect(thirdEvents.at(-1)?.type).toBe("run.cancelled");
+
+      expect((await request("thread.delete", { thread_id })).type).toBe("thread.deleted");
+      expect((await request("thread.list")).payload.threads).toEqual([]);
+      const missing = await request("events.replay", { run_id: second, replay_version: 2 });
+      expect(missing.payload.error.code).toBe("RUN_NOT_FOUND");
 
       // Simulate a query failure in the isolated child process after normal replay.
       const childDb = new Database(path.join(tmpHome, ".zora/users/default/data/zora.db"), {

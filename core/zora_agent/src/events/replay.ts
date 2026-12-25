@@ -1,5 +1,4 @@
 import { sqlite } from "../database/db";
-import { eventRepository } from "../database/repository";
 import {
   DEFAULT_REPLAY_LIMIT,
   EventScopeSchema,
@@ -18,7 +17,7 @@ import {
 interface EventLogRow {
   id: string;
   run_id: string;
-  thread_id: string | null;
+  thread_id: string;
   seq: number;
   type: string;
   source: string;
@@ -41,8 +40,8 @@ function decodeRow(row: EventLogRow): ZoraEvent {
     schema_version: "zora.event.v1",
     event_id: row.id,
     type: ZoraEventTypeSchema.parse(row.type),
-    run_id: row.run_id || undefined,
-    ...(row.thread_id ? { thread_id: row.thread_id } : {}),
+    run_id: row.run_id,
+    thread_id: row.thread_id,
     seq: row.seq,
     created_at: row.created_at,
     source: EventSourceSchema.parse(row.source),
@@ -72,16 +71,6 @@ export function createCapabilitiesEvent(options?: {
     },
     { source: "system", scope: options?.scope ?? "local" }
   );
-}
-
-/**
- * Returns `true` when [payload] explicitly requests a non-legacy replay
- * version (`replay_version !== undefined && replay_version !== 1`).
- */
-export function isReplayV2Candidate(payload: unknown): boolean {
-  if (!payload || typeof payload !== "object") return false;
-  const version = (payload as Record<string, unknown>)["replay_version"];
-  return version !== undefined && version !== 1;
 }
 
 /**
@@ -131,17 +120,7 @@ export function createReplayErrorEvent(args: {
   );
 }
 
-/**
- * Handles legacy V1 and paginated V2 `events.replay` commands.
- *
- * - Legacy V1 (`replay_version` omitted or `1`) streams matching events with
- *   `is_replay: true` and sends no `events.replay_response`.
- * - V2 (`replay_version === 2`) executes inside a single SQLite read
- *   transaction, fixes `through_seq` to the committed `high_watermark` when
- *   omitted, enforces contiguous sequence prefixes, streams any contiguous
- *   page events with `is_replay: true` and `command_id`, and finishes with an
- *   explicit `seq = 0` `events.replay_response` receipt.
- */
+/** Read one contiguous page in a single snapshot, then send its receipt. */
 export function handleEventsReplay(
   ws: unknown,
   cmd: { command_id: string; payload?: unknown },
@@ -156,20 +135,6 @@ export function handleEventsReplay(
       ? (cmd.payload as Record<string, unknown>)
       : {};
   const version = raw["replay_version"];
-
-  if (version === undefined || version === 1) {
-    const runId = typeof raw["run_id"] === "string" ? raw["run_id"] : "";
-    const rawFrom = raw["from_seq"];
-    const fromSeq =
-      typeof rawFrom === "number" && Number.isFinite(rawFrom)
-        ? Math.max(0, Math.trunc(rawFrom))
-        : 0;
-    const events = eventRepository.getEventsForRun(runId, fromSeq);
-    for (const evt of events) {
-      deps.send(ws, { ...evt, is_replay: true });
-    }
-    return;
-  }
 
   const request = { commandId: cmd.command_id, rawPayload: raw, scope };
   if (version !== 2) {

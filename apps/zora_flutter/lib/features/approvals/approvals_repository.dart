@@ -17,13 +17,24 @@ import '../../agent_client/agent_client.dart';
 
 /// Commands for the approvals feature (transport only).
 class ApprovalsRepository {
-  ApprovalsRepository({AgentClient? client}) : _client = client ?? AgentClient();
+  ApprovalsRepository({AgentClient? client})
+    : _client = client ?? AgentClient();
 
   final AgentClient _client;
 
   void fetchPending() => _client.fetchPendingApprovals();
 
-  void resolve(String approvalId, String decision) {
-    _client.resolveApproval(approvalId, decision);
+  void resolve(
+    String approvalId,
+    String decision, {
+    required String runId,
+    required String toolCallId,
+  }) {
+    _client.resolveApproval(
+      approvalId,
+      decision,
+      runId: runId,
+      toolCallId: toolCallId,
+    );
   }
 }

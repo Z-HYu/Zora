@@ -39,9 +39,10 @@ void main() {
     void delta(String id, String text, {String role = 'assistant'}) =>
         emit('message.delta', {'message_id': id, 'role': role, 'delta': text});
 
-    Iterable<String> replies() => buildTimelineItems(
-      state,
-    ).whereType<TimelineAssistantMessage>().map((message) => message.text);
+    Iterable<String> replies() =>
+        buildTimelineItems(state)
+            .whereType<TimelineAssistantMessage>()
+            .map((message) => message.text);
 
     setUp(() {
       state = const RunTimelineState();
@@ -50,9 +51,11 @@ void main() {
 
     test('separates the requested thinking mode from observed reasoning', () {
       emit('step.finished', {'step_name': 'task_route', 'thinking': 'off'});
-      String summary() => buildTimelineItems(
-        state,
-      ).whereType<TimelineStepPill>().single.summary;
+      String summary() =>
+          buildTimelineItems(state)
+              .whereType<TimelineStepPill>()
+              .single
+              .summary;
       expect(summary(), '请求关闭思考');
       emit('reasoning.message.delta', {'message_id': 'r1', 'delta': 'summary'});
       expect(summary(), '请求关闭思考，仍收到推理');
@@ -85,12 +88,11 @@ void main() {
       expect(replies(), isEmpty);
     });
 
-    test('split legacy markers leave one image step and a clean reply', () {
+    test('split tool markers leave one image step and a clean reply', () {
       for (final chunk in [
         '\n<<',
         _call.substring(2, 16),
         _call.substring(16),
-        _plan,
       ]) {
         delta('call', chunk);
         expect(replies(), isEmpty);
@@ -119,7 +121,7 @@ void main() {
       expect(step.images.single.path, '/tmp/image.png');
       expect(step.argsJson, contains('sunset'));
       expect(replies(), ['图片已生成']);
-      expect(state.messages['call'], '\n$_call$_plan');
+      expect(state.messages['call'], '\n$_call');
     });
 
     test(
@@ -135,12 +137,18 @@ void main() {
         delta('malformed', malformed);
         emit('run.completed', {'status': 'completed'});
         expect(
-          buildTimelineItems(
-            state,
-          ).whereType<TimelineUserMessage>().single.text,
+          buildTimelineItems(state)
+              .whereType<TimelineUserMessage>()
+              .single
+              .text,
           _call,
         );
-        expect(replies(), ['开始生成。', example, malformed]);
+        expect(replies(), [
+          'Calling tool file.read…',
+          '开始生成。\n$_call$_plan',
+          example,
+          malformed,
+        ]);
       },
     );
   });

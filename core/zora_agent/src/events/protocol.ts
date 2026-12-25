@@ -1,5 +1,10 @@
 import { z } from "zod";
 
+export const DomainIdSchema = z.string().regex(
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+  "Expected a UUID v4"
+);
+
 export const EventSourceSchema = z.enum(["user", "agent", "tool", "model", "system", "remote"]);
 export type EventSource = z.infer<typeof EventSourceSchema>;
 
@@ -34,6 +39,12 @@ export type PrivacyMode = z.infer<typeof PrivacyModeSchema>;
 
 export const ZoraEventTypeSchema = z.enum([
   "plugin.reply", "plugin.stream",
+  "thread.created",
+  "thread.list_response",
+  "thread.deleted",
+  "thread.renamed",
+  "thread.messages_response",
+  "thread.history_removed",
   // Run lifecycle
   "run.started",
   "run.status_changed",
@@ -44,8 +55,6 @@ export const ZoraEventTypeSchema = z.enum([
   "run.failed",
   "run.model_changed",
   "run.list_response",
-  "run.delete_response",
-  "run.history_removed",
   // Step
   "step.started",
   "step.finished",
@@ -133,16 +142,16 @@ export type ZoraEventType = z.infer<typeof ZoraEventTypeSchema>;
 
 export const ZoraEventSchema = z.object({
   schema_version: z.literal("zora.event.v1"),
-  event_id: z.string(),
+  event_id: DomainIdSchema,
   type: ZoraEventTypeSchema,
-  run_id: z.string().optional(),
-  thread_id: z.string().optional(),
+  run_id: DomainIdSchema.optional(),
+  thread_id: DomainIdSchema.optional(),
   seq: z.number().int().nonnegative(),
   created_at: z.number().int(),
   source: EventSourceSchema,
   scope: EventScopeSchema,
   trace_id: z.string().optional(),
-  parent_event_id: z.string().optional(),
+  parent_event_id: DomainIdSchema.optional(),
   is_replay: z.boolean().optional(),
   command_id: z.string().optional(),
   payload: z.any(),
@@ -163,7 +172,7 @@ export type RuntimeCapabilities = z.infer<typeof RuntimeCapabilitiesSchema>;
 
 /** Advertised Runtime sync/replay capabilities sent on connect and `/health`. */
 export const RUNTIME_CAPABILITIES = {
-  replay_versions: [1, 2],
+  replay_versions: [2],
   default_replay_limit: DEFAULT_REPLAY_LIMIT,
   max_replay_limit: MAX_REPLAY_LIMIT,
 } as const;
@@ -180,7 +189,7 @@ export const ReplayErrorCodeSchema = z.enum([
 export type ReplayErrorCode = z.infer<typeof ReplayErrorCodeSchema>;
 
 export const EventsReplayV2RequestSchema = z.object({
-  run_id: z.string().refine((id) => id.trim().length > 0),
+  run_id: DomainIdSchema,
   from_seq: z.number().int().safe().min(1).optional(),
   limit: z.number().int().safe().min(1).optional(),
   through_seq: z.number().int().safe().min(0).nullable().optional(),
@@ -214,14 +223,17 @@ export type EventsReplayResponsePayload = z.infer<
 
 export const ZoraCommandTypeSchema = z.enum([
   "plugin.open", "plugin.start", "plugin.cancel",
+  "thread.create",
+  "thread.list",
+  "thread.delete",
+  "thread.rename",
+  "thread.messages",
   "run.create",
   "run.list",
-  "run.delete",
   "run.cancel",
   "run.pause",
   "run.resume",
   "run.model.set",
-  "message.send",
   "approval.resolve",
   "approval.list",
   "model.list",
@@ -236,7 +248,6 @@ export const ZoraCommandTypeSchema = z.enum([
   "artifact.reveal",
   "ui.action",
   "system.capabilities",
-  "events.subscribe",
   "events.replay",
   "device.list",
   "device.pairing.start",
@@ -259,7 +270,7 @@ export type ZoraCommandType = z.infer<typeof ZoraCommandTypeSchema>;
 
 export const ZoraCommandSchema = z.object({
   command_id: z.string(),
-  type: ZoraCommandTypeSchema.or(z.string()),
+  type: ZoraCommandTypeSchema,
   created_at: z.number().int(),
   actor_id: z.string(),
   target_device_id: z.string(),
@@ -283,7 +294,7 @@ export function createZoraEvent(
 ): ZoraEvent {
   return {
     schema_version: "zora.event.v1",
-    event_id: `evt_${Math.random().toString(36).substring(2, 15)}`,
+    event_id: crypto.randomUUID(),
     type,
     run_id: options?.runId,
     thread_id: options?.threadId,

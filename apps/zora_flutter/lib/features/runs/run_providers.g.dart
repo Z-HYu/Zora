@@ -63,68 +63,60 @@ final class RunRepositoryProvider
 
 String _$runRepositoryHash() => r'b2762e6eae50fdc4ad39a5872495cb96a055ee08';
 
-/// Creates and starts the one application-scoped legacy Runs binding.
+/// Creates and starts the one application-scoped Runs binding.
 ///
 /// The bootstrap eagerly reads it before connecting. Keeping it alive prevents
 /// route or widget changes from stopping event reduction. Container disposal
-/// cancels the ViewModel subscriptions. During R2, replace this single writer
-/// with the confirmed Run projection; never start a second reducer.
+/// cancels the ViewModel subscriptions.
 
-@ProviderFor(legacyRunBinding)
-final legacyRunBindingProvider = LegacyRunBindingProvider._();
+@ProviderFor(runBinding)
+final runBindingProvider = RunBindingProvider._();
 
-/// Creates and starts the one application-scoped legacy Runs binding.
+/// Creates and starts the one application-scoped Runs binding.
 ///
 /// The bootstrap eagerly reads it before connecting. Keeping it alive prevents
 /// route or widget changes from stopping event reduction. Container disposal
-/// cancels the ViewModel subscriptions. During R2, replace this single writer
-/// with the confirmed Run projection; never start a second reducer.
+/// cancels the ViewModel subscriptions.
 
-final class LegacyRunBindingProvider
-    extends
-        $FunctionalProvider<
-          LegacyRunBinding,
-          LegacyRunBinding,
-          LegacyRunBinding
-        >
-    with $Provider<LegacyRunBinding> {
-  /// Creates and starts the one application-scoped legacy Runs binding.
+final class RunBindingProvider
+    extends $FunctionalProvider<RunBinding, RunBinding, RunBinding>
+    with $Provider<RunBinding> {
+  /// Creates and starts the one application-scoped Runs binding.
   ///
   /// The bootstrap eagerly reads it before connecting. Keeping it alive prevents
   /// route or widget changes from stopping event reduction. Container disposal
-  /// cancels the ViewModel subscriptions. During R2, replace this single writer
-  /// with the confirmed Run projection; never start a second reducer.
-  LegacyRunBindingProvider._()
+  /// cancels the ViewModel subscriptions.
+  RunBindingProvider._()
     : super(
         from: null,
         argument: null,
         retry: null,
-        name: r'legacyRunBindingProvider',
+        name: r'runBindingProvider',
         isAutoDispose: false,
         dependencies: null,
         $allTransitiveDependencies: null,
       );
 
   @override
-  String debugGetCreateSourceHash() => _$legacyRunBindingHash();
+  String debugGetCreateSourceHash() => _$runBindingHash();
 
   @$internal
   @override
-  $ProviderElement<LegacyRunBinding> $createElement($ProviderPointer pointer) =>
+  $ProviderElement<RunBinding> $createElement($ProviderPointer pointer) =>
       $ProviderElement(pointer);
 
   @override
-  LegacyRunBinding create(Ref ref) {
-    return legacyRunBinding(ref);
+  RunBinding create(Ref ref) {
+    return runBinding(ref);
   }
 
   /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(LegacyRunBinding value) {
+  Override overrideWithValue(RunBinding value) {
     return $ProviderOverride(
       origin: this,
-      providerOverride: $SyncValueProvider<LegacyRunBinding>(value),
+      providerOverride: $SyncValueProvider<RunBinding>(value),
     );
   }
 }
 
-String _$legacyRunBindingHash() => r'5f764cc752ac99196bc6b4b884504d586a985eca';
+String _$runBindingHash() => r'b60751d3bbcf4873db141511c14d63d507049e85';

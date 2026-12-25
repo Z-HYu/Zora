@@ -1,14 +1,4 @@
-/// 选中 run 的详情区：标题栏 + [RunTimeline]。
-///
-/// # 本文件包含
-/// - 从 [RunViewModel.runs] 解析标题 / status 指示点
-/// - 嵌入 [RunTimeline]（key = runId）
-/// - 「返回主控台」→ [RunViewModel.selectRun](null)
-///
-/// # 未来扩展
-/// - 操作菜单：cancel / export timeline / 复制 runId
-/// - Inspector 摘要（tool 次数、耗时）可从 timeline state 计算后展示
-/// - 勿在此 listen AgentClient；只读 viewModel
+/// Conversation header. Only execution controls address the active run.
 library;
 
 import 'package:flutter/material.dart';
@@ -18,21 +8,21 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 import '../run_view_model.dart';
 import 'run_timeline.dart';
 
-/// Selected-run header + event timeline.
+/// Selected thread header + event timeline.
 class RunDetailPane extends StatelessWidget {
   final RunViewModel viewModel;
-  final String runId;
+  final String threadId;
 
   const RunDetailPane({
     super.key,
     required this.viewModel,
-    required this.runId,
+    required this.threadId,
   });
 
-  Map<String, dynamic>? _findRun() {
-    for (final r in viewModel.runs) {
-      if (r is Map && r['id'] == runId) {
-        return Map<String, dynamic>.from(r);
+  Map<String, dynamic>? _findThread() {
+    for (final r in viewModel.threads) {
+      if (r['id'] == threadId) {
+        return r;
       }
     }
     return null;
@@ -67,16 +57,17 @@ class RunDetailPane extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final runObj = _findRun();
+    final thread = _findThread();
+    final active = viewModel.activeRunId;
     final theme = ShadTheme.of(context);
     final headerBg = theme.colorScheme.card;
     final borderColor = theme.colorScheme.border;
     final labelColor = theme.colorScheme.foreground;
-    final status = runObj?['status']?.toString() ?? 'unknown';
+    final status = thread?['status']?.toString() ?? 'unknown';
     final isRunning = status == 'running';
     final isPaused = status == 'paused';
 
-    Widget buildTitleRow({required bool showRunId}) {
+    Widget buildTitleRow({required bool showThreadId}) {
       return Row(
         children: [
           AnimatedContainer(
@@ -91,9 +82,7 @@ class RunDetailPane extends StatelessWidget {
           const SizedBox(width: 8),
           Flexible(
             child: Text(
-              runObj != null
-                  ? viewModel.cleanTitle(runObj['title']?.toString())
-                  : '运行详情',
+              thread?['title']?.toString() ?? '会话详情',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -105,18 +94,18 @@ class RunDetailPane extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           ZoraBadge(_statusLabel(status), tone: _statusTone(status)),
-          if (showRunId) ...[
+          if (showThreadId) ...[
             const SizedBox(width: 8),
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 110),
-              child: ZoraBadge(runId),
+              child: ZoraBadge(threadId),
             ),
           ],
         ],
       );
     }
 
-    Widget buildPauseButton() {
+    Widget buildPauseButton(String runId) {
       return ZoraButton(
         small: true,
         variant: ZoraButtonVariant.outline,
@@ -143,7 +132,7 @@ class RunDetailPane extends StatelessWidget {
         icon: Icons.close_rounded,
         iconSize: 17,
         size: 28,
-        onPressed: () => viewModel.selectRun(null),
+        onPressed: () => viewModel.selectThread(null),
       );
     }
 
@@ -165,12 +154,12 @@ class RunDetailPane extends StatelessWidget {
                 children: [
                   Expanded(
                     child: buildTitleRow(
-                      showRunId: constraints.maxWidth >= 560,
+                      showThreadId: constraints.maxWidth >= 560,
                     ),
                   ),
-                  if (showPause) ...[
+                  if (showPause && active != null) ...[
                     const SizedBox(width: 6),
-                    buildPauseButton(),
+                    buildPauseButton(active),
                   ],
                   const SizedBox(width: 4),
                   buildCloseButton(),
@@ -181,9 +170,9 @@ class RunDetailPane extends StatelessWidget {
         ),
         Expanded(
           child: RunTimeline(
-            key: ValueKey(runId),
+            key: ValueKey(threadId),
             viewModel: viewModel,
-            filterRunId: runId,
+            filterThreadId: threadId,
           ),
         ),
       ],

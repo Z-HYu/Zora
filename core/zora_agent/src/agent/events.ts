@@ -4,7 +4,7 @@ import {
   type ZoraEvent,
   type ZoraEventType
 } from "../events/protocol";
-import { auditRepository, eventRepository } from "../database/repository";
+import { auditRepository, eventRepository, runRepository } from "../database/repository";
 import { sqlite } from "../database/db";
 import { logger } from "../host/logger";
 import { redactValue } from "../security/redact";
@@ -15,7 +15,7 @@ export interface EventTransition {
   /** Synchronous SQLite mutations committed together with the event and audit. */
   persist: () => void;
   /** Mirror the committed state before notifying listeners or yielding. */
-  apply: () => void;
+  apply?: () => void;
 }
 
 export class EventBus {
@@ -56,10 +56,12 @@ export class EventBus {
     const { runId, transition } = options;
     const persist = options.persist !== false;
     const publishEvent = () => {
+      const threadId = options.threadId ?? (persist ? runRepository.getRun(runId)?.threadId : undefined);
+      if (persist && !threadId) throw new Error("RUN_NOT_FOUND");
       const seq = persist ? eventRepository.getNextSeq(runId) : 0;
       const event = createZoraEvent(type, seq, payload, {
         runId,
-        threadId: options.threadId,
+        threadId,
         source: options.source ?? this.defaultSource,
         traceId: options.traceId,
         parentEventId: options.parentEventId
@@ -74,7 +76,7 @@ export class EventBus {
     const event = persist || transition || shouldAudit
       ? sqlite.transaction(publishEvent).immediate()
       : publishEvent();
-    transition?.apply();
+    transition?.apply?.();
 
     for (const listener of this.listeners) {
       try {

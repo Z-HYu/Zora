@@ -53,8 +53,7 @@ abstract interface class AgentTransport {
   /// [ZoraEvent.isReplay] marks replay, not completion. Arrival order is not a
   /// completeness guarantee, and duplicates are possible. A single application
   /// reducer must reconcile them. The stream persists through disconnects and
-  /// closes on disposal. Generic error envelopes are currently logged rather
-  /// than forwarded by the production client; silence is not success.
+  /// closes on disposal. A command error is not a lifecycle event.
   Stream<ZoraEvent> get events;
 
   /// Current endpoint and phase, also available before the first handshake.
@@ -102,28 +101,40 @@ abstract interface class AgentTransport {
   /// not await asynchronous closure.
   void dispose();
 
-  /// Requests run summaries (`run.list`); results arrive as
-  /// `run.list_response`. Returning does not confirm refresh or history sync.
-  void fetchRuns();
+  /// Requests conversation summaries. Observe `thread.list_response`.
+  void fetchThreads();
 
-  /// Requests deletion of [runId], which can cancel active work and remove
-  /// persisted run history. Observe `run.delete_response` and the updated
-  /// `run.list_response` before removing confirmed state. Do not blindly
-  /// repeat an uncertain destructive request.
-  void deleteRun(String runId);
+  /// Creates an empty conversation. Observe `thread.created`.
+  void createThread(String threadId, {String? title});
+
+  /// Renames a conversation. Observe `thread.renamed`.
+  void renameThread(String threadId, String title);
+
+  /// Deletes a thread and its runs. Only `thread.deleted` confirms deletion.
+  void deleteThread(String threadId);
+
+  /// Requests the newest or preceding page in chronological order.
+  void fetchThreadMessages(String threadId, {String? beforeId});
+
+  /// Requests execution summaries for a single thread.
+  void fetchRuns(String threadId);
 
   /// Requests pending approvals; results arrive as `approval.list_response`.
   /// Missing response is not an empty list. Does not resolve any approval.
   void fetchPendingApprovals();
 
-  /// Requests history for [runId] using `events.replay` from sequence zero.
-  ///
-  /// Events marked [ZoraEvent.isReplay] can interleave with live events. There
-  /// is no explicit completion acknowledgment, watermark, or pagination in
-  /// the current protocol. Neither an empty nor a non-empty timeline proves
-  /// completeness. Reconcile gaps/duplicates in the reducer. This is not tool
-  /// re-execution.
-  void replayRun(String runId);
+  /// Requests one inclusive V2 page. Live events may overlap replay.
+  /// Correlate the final `events.replay_response` by [commandId] and
+  /// preserve [throughSeq] across pages. Replay never executes tools.
+  void replayRun(
+    String runId, {
+    required String commandId,
+    required int fromSeq,
+    int? throughSeq,
+  });
+
+  /// Requests cancellation. Wait for a terminal lifecycle event.
+  void cancelRun(String runId);
 
   /// Requests configured model metadata; results arrive as
   /// `model.list_response`. Does not activate or select a model. Missing
@@ -135,8 +146,8 @@ abstract interface class AgentTransport {
   void fetchSecurityStatus();
 
   /// Requests a pause for [runId]. Current Runtime accepts a running run only.
-  /// On success it emits `run.status_changed` with status `paused`. Void return
-  /// is not confirmation that work stopped; avoid uncertain duplicate dispatch.
+  /// The Runtime confirms the pause with `run.paused`. Dispatch alone does
+  /// not establish that inference or tool execution has stopped.
   void pauseRun(String runId);
 
   /// Requests resume of a paused [runId], potentially continuing inference and
@@ -149,11 +160,11 @@ abstract interface class AgentTransport {
   /// confirmed model state or prove the next inference used the requested model.
   void setRunModel(String runId, String modelId);
 
-  /// Submits a create/continue request.
+  /// Submits a new execution in an existing or new thread.
   ///
   /// [prompt] supplies fallback text when [input] is omitted. [input] is an
   /// ordered list of protocol content parts and takes precedence when supplied.
-  /// [runId] identifies a requested run; omission requests a new run. [modelId]
+  /// [runId] is a fresh UUID for this turn in [threadId]. [modelId]
   /// optionally selects a configured model endpoint.
   ///
   /// [skillSelection] is local structured Skill metadata. Current paired-device
@@ -169,7 +180,8 @@ abstract interface class AgentTransport {
   /// An uncertain retry may execute tools twice; do not automatically resend.
   Future<bool> createRun(
     String prompt, {
-    String? runId,
+    required String runId,
+    required String threadId,
     List<Map<String, dynamic>>? input,
     String? modelId,
     Map<String, dynamic>? skillSelection,
@@ -180,7 +192,12 @@ abstract interface class AgentTransport {
   /// The Runtime validates authorization and may continue tool execution.
   /// Observe `approval.resolved` and lifecycle events. Void return does not
   /// confirm resolution. Do not reuse or blindly retransmit a decision.
-  void resolveApproval(String approvalId, String decision);
+  void resolveApproval(
+    String approvalId,
+    String decision, {
+    required String runId,
+    required String toolCallId,
+  });
 
   /// Requests that the Runtime host reveal its managed artifact at [path].
   /// The Runtime validates the path and may reject it. This visible host-side

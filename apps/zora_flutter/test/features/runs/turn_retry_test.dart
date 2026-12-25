@@ -16,6 +16,7 @@ class _Repository extends RunRepository {
   final sent = <List<Map<String, dynamic>>>[];
   Map<String, dynamic>? skill;
   String? sentPrivacyMode;
+  int turnIndex = 0;
   int seq = 0;
 
   @override
@@ -28,13 +29,15 @@ class _Repository extends RunRepository {
   @override
   Future<bool> createRun(
     String prompt, {
-    String? runId,
+    required String runId,
+    required String threadId,
     List<Map<String, dynamic>>? input,
     String? modelId,
     Map<String, dynamic>? skillSelection,
     String privacyMode = 'allow_cloud',
   }) async {
-    expect(runId, 'r');
+    expect(runId, isNot('r'));
+    expect(threadId, 't');
     expect(input!.first['text'], prompt);
     skill = skillSelection;
     sentPrivacyMode = privacyMode;
@@ -43,17 +46,22 @@ class _Repository extends RunRepository {
   }
 
   void emit(String type, [Map<String, dynamic> payload = const {}]) {
+    if (type == 'run.started') {
+      turnIndex++;
+      seq = 0;
+    }
     seq++;
     stream.add(
       ZoraEvent(
-        eventId: 'e$seq',
-        runId: 'r',
+        eventId: 'e${turnIndex}_$seq',
+        runId: 'r$turnIndex',
+        threadId: 't',
         type: type,
         seq: seq,
         createdAt: seq,
         source: 'agent',
         scope: 'local',
-        isReplay: true,
+        isReplay: false,
         payload: payload,
       ),
     );
@@ -61,7 +69,7 @@ class _Repository extends RunRepository {
 
   void turn(String prompt, {Map<String, dynamic> metadata = const {}}) {
     emit('run.started');
-    final message = {'message_id': 'm$seq', 'role': 'user'};
+    final message = {'message_id': 'm$turnIndex', 'role': 'user'};
     emit('message.started', {...message, ...metadata});
     emit('message.delta', {...message, 'delta': prompt});
     emit('message.completed', message);
@@ -89,7 +97,7 @@ void main() {
         home: Scaffold(
           body: SizedBox(
             width: 320,
-            child: RunTimeline(viewModel: vm, filterRunId: 'r'),
+            child: RunTimeline(viewModel: vm, filterThreadId: 't'),
           ),
         ),
       ),
@@ -122,7 +130,7 @@ void main() {
         {'type': 'text', 'text': 'first\n  question'},
       ],
     ]);
-    expect(vm.timelineFor('r').isTerminal, isFalse);
+    expect(vm.timelineFor('t').isTerminal, isFalse);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(retry, findsNothing);
@@ -204,7 +212,14 @@ void main() {
       vm.start();
       repo.turn('remote', metadata: {'remote': true});
       repo.emit('run.completed');
-      repo.turn('legacy\n\n【已上传文件】:\n- a.png (路径: /tmp/a.png)');
+      repo.turn(
+        'missing file',
+        metadata: {
+          'attachments': [
+            {'name': 'a.png', 'kind': 'image'},
+          ],
+        },
+      );
       repo.emit('run.completed');
       repo.emit('run.started');
       repo.emit('run.failed', {'error': 'missing event'});

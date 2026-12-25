@@ -16,7 +16,7 @@ import '../features/approvals/widgets/approvals_panel.dart';
 import '../features/runs/run_page.dart';
 import '../features/runs/run_view_model.dart';
 import '../features/runs/widgets/run_composer.dart';
-import '../features/runs/widgets/run_list_sidebar.dart';
+import '../features/runs/widgets/thread_list_sidebar.dart';
 import '../features/settings/settings_page.dart';
 import '../features/skills/skills_page.dart';
 import '../features/translation/translation_page.dart';
@@ -38,13 +38,13 @@ class CompactChrome extends StatelessWidget {
     required this.onTabChanged,
   });
 
-  void _openRun(String runId) {
-    runVm.selectRun(runId);
+  void _openThread(String threadId) {
+    runVm.selectThread(threadId);
     onTabChanged(CompactTab.control);
   }
 
   void _newChat() {
-    runVm.selectRun(null);
+    runVm.selectThread(null);
     onTabChanged(CompactTab.control);
   }
 
@@ -103,20 +103,19 @@ class CompactChrome extends StatelessWidget {
   }
 
   Widget _buildRunsTab(ShadThemeData theme) {
-    final runsList = runVm.runs
-        .map((r) => Map<String, dynamic>.from(r as Map))
-        .toList();
+    final threadsList = runVm.threads;
 
     return ColoredBox(
       color: theme.colorScheme.card,
-      child: RunListSidebar(
-        runs: runsList,
-        selectedRunId: runVm.selectedRunId,
+      child: ThreadListSidebar(
+        threads: threadsList,
+        selectedThreadId: runVm.selectedThreadId,
         isSettingsOpen: false,
         isSkillsOpen: false,
         showChromeLinks: false,
-        onRunSelected: _openRun,
-        onRunDeleted: runVm.deleteRun,
+        onThreadSelected: _openThread,
+        onThreadDeleted: runVm.deleteThread,
+        onThreadRenamed: runVm.renameThread,
         onNewChatTap: _newChat,
         onSettingsTap: () => onTabChanged(CompactTab.settings),
         onSkillsTap: () => onTabChanged(CompactTab.skills),
@@ -127,11 +126,9 @@ class CompactChrome extends StatelessWidget {
 
   Widget _buildApprovalsTab() {
     return ApprovalsPanel(
-      approvals: runVm.approvals
-          .map((a) => Map<String, dynamic>.from(a as Map))
-          .toList(),
+      approvals: runVm.approvals,
       onResolve: runVm.resolveApproval,
-      onOpenRun: _openRun,
+      onOpenThread: _openThread,
     );
   }
 }

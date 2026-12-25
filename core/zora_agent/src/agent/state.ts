@@ -28,6 +28,11 @@ export interface MessageAttachment {
 
 export interface AgentMessage {
   id: string;
+  /** Set on committed and in-flight messages, omitted on synthetic prompt fragments. */
+  runId?: string;
+  threadId?: string;
+  remote?: boolean;
+  skillSelection?: import("../skills/matcher").SkillSelection;
   role: AgentMessageRole;
   content: string;
   attachments?: MessageAttachment[];
@@ -83,7 +88,8 @@ export interface ToolCallRequest {
 
 export interface RunState {
   id: string;
-  threadId?: string;
+  /** UUID of the conversation that owns this execution. */
+  threadId: string;
   userId: string;
   deviceId: string;
   /** True when created from a paired Control CommandEnvelope. */
@@ -91,6 +97,7 @@ export interface RunState {
   browser?: boolean;
   status: RunStatus;
   input: ContentPart[];
+  /** Uncompacted thread history followed by this run's messages. */
   messages: AgentMessage[];
   observations: Observation[];
   skillSelection?: import("../skills/matcher").SkillSelection;
@@ -101,6 +108,8 @@ export interface RunState {
   pendingApprovalId?: string;
   pendingToolCall?: ToolCallRequest;
   approvedToolCall?: ToolCallRequest;
+  /** A dispatched tool must settle or be cancelled before another agent step. */
+  executingToolCallId?: string;
   privacyMode: PrivacyMode;
   /** Model pinned to this conversation. Undefined follows the global default. */
   modelId?: string;
@@ -108,7 +117,7 @@ export interface RunState {
   traceId?: string;
   /** Event ID of the current turn's root `run.started` event. */
   rootEventId?: string;
-  /** Latest rolling compaction summary persisted for this run. */
+  /** Latest rolling compaction summary persisted for this thread. */
   compactionSummary?: CompactionSummary;
   /** Optional context window override (useful for tests or per-model sizing). */
   contextWindow?: number;
@@ -117,14 +126,13 @@ export interface RunState {
   budgets: RunBudgets;
   counters: RunCounters;
   error?: string;
-  title?: string;
   createdAt: number;
   updatedAt: number;
 }
 
 export type AgentModelResult =
   | { type: "message_delta"; messageId: string; delta: string }
-  | { type: "tool_call"; toolCall: ToolCallRequest }
+  | { type: "tool_call"; text: string; toolCall: ToolCallRequest }
   | { type: "final"; messageId: string; text: string };
 
 export const DEFAULT_BUDGETS: RunBudgets = {
@@ -142,8 +150,4 @@ export function createDefaultCounters(now = Date.now()): RunCounters {
     modelCalls: 0,
     startedAt: now
   };
-}
-
-export function newId(prefix: string): string {
-  return `${prefix}_${Math.random().toString(36).substring(2, 10)}`;
 }

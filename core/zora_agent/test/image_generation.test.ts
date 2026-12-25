@@ -13,7 +13,7 @@ import { AgentRunner } from "../src/agent/runner";
 import { classifyTaskHeuristic } from "../src/agent/task_router";
 import { dispatchOutcome } from "../src/agent/toolOutcome";
 import { sqlite } from "../src/database/db";
-import { eventRepository, runRepository } from "../src/database/repository";
+import { eventRepository, threadRepository } from "../src/database/repository";
 import type { ZoraEvent } from "../src/events/protocol";
 import { parseProvider } from "../src/models/capability";
 import {
@@ -35,7 +35,7 @@ const PNG_1X1_BASE64 =
 
 let tmpArtifacts = "";
 const createdModelIds: string[] = [];
-const createdRunIds: string[] = [];
+const createdThreadIds: string[] = [];
 const originalFetch = globalThis.fetch;
 
 beforeEach(() => {
@@ -45,8 +45,8 @@ beforeEach(() => {
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
-  while (createdRunIds.length > 0) {
-    runRepository.deleteRun(createdRunIds.pop()!);
+  while (createdThreadIds.length > 0) {
+    threadRepository.deleteThread(createdThreadIds.pop()!);
   }
   while (createdModelIds.length > 0) {
     modelRouter.deleteEndpoint(createdModelIds.pop()!);
@@ -301,7 +301,8 @@ test("endpoint privacy classifier, task router, and ContextBuilder tool director
   expect(classifyTaskHeuristic("你好").complexity).toBe("simple");
 
   const ctx = contextBuilder.build({
-    id: "run_dir",
+    id: crypto.randomUUID(),
+    threadId: crypto.randomUUID(),
     userId: "user_local",
     deviceId: "device_local",
     remote: false,
@@ -356,7 +357,7 @@ test("image.generate E2E runs without approval, persists binary artifact, blocks
     input: [{ type: "text", text: "帮我生成一张赛博朋克城市夜景海报" }],
     privacyMode: "local_only"
   });
-  createdRunIds.push(state.id);
+  createdThreadIds.push(state.threadId);
 
   await runner.startRun(state.id);
   expect(state.status).toBe("completed");
@@ -420,7 +421,7 @@ test("image.generate E2E runs without approval, persists binary artifact, blocks
     input: [{ type: "text", text: "生成一张图片：测试隐私策略" }],
     privacyMode: "local_only"
   });
-  createdRunIds.push(privRun.id);
+  createdThreadIds.push(privRun.threadId);
   await runner.startRun(privRun.id);
   expect(privRun.observations.some((o) => o.kind === "tool_failed")).toBe(true);
 
@@ -438,7 +439,7 @@ test("image.generate E2E runs without approval, persists binary artifact, blocks
     input: [{ type: "text", text: "生成一张图片：会被取消" }],
     privacyMode: "allow_cloud"
   });
-  createdRunIds.push(cancelRunState.id);
+  createdThreadIds.push(cancelRunState.threadId);
   const spyCloud = spyOn(modelRouter, "getBackend").mockReturnValue(
     modelRouter.getBackend("mock-backend")
   );

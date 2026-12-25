@@ -366,10 +366,15 @@ export class ContextBuilder {
     const remainingAfterSystem = availableInputBudget - systemTokens;
     const summaryCap = Math.min(Math.floor(remainingAfterSystem * 0.30), 1024);
 
-    // 3-Stage progressive compaction over uncompacted history
-    // Keep direct image prompts and reference files out of subsequent chat and compaction.
-    const historyMessages = state.messages.map(m => m.directImage
-      ? { ...m, content: "[图片生成请求]", attachments: undefined } : m);
+    // The thread snapshot includes the current run. Keep direct image inputs private,
+    // and render tool-only assistant turns for the model without changing stored text.
+    const historyMessages = state.messages.map(message => {
+      if (message.directImage) return { ...message, content: "[图片生成请求]", attachments: undefined };
+      if (message.role === "assistant" && message.toolName && !message.content.trim()) {
+        return { ...message, content: `Calling tool ${message.toolName}…` };
+      }
+      return message;
+    });
     const compaction = compactMessages(historyMessages, {
       messageBudgetTokens: remainingAfterSystem,
       existingSummary: state.compactionSummary
