@@ -3,6 +3,8 @@
 日期：2026-05-29（修订：2026-07-19）  
 状态：v0.1.1 — 在 v0.1 方案上增量对齐 [AG-UI Events](https://docs.ag-ui.com/concepts/events)（Reasoning / Step / 映射补全）；**不推翻原架构**
 
+> 下一版通信方案见 [Gateway 网关设计](gateway.md)。业务调用计划切换到 JSON-RPC 2.0 over HTTP，`error.code` 保留整数，`error.data.code` 提供语义字符串。持久化事件的信封和 Replay V2 序号语义保持不变。
+
 ## 1. 目标
 
 Zora Event Protocol 定义 Agent Runtime、Flutter 前端、Web 控制台、远程设备和聊天入口之间如何交换命令、状态、流式文本、工具调用、审批、动态 UI 和错误。

@@ -227,7 +227,7 @@ export interface AgentRun {
 
 ### 5.2 Event Protocol
 
-详细方案见：[Zora Event Protocol 方案](event-protocol.md)。
+事件模型见 [Zora Event Protocol 方案](event-protocol.md)。下一版的请求与推送分工见 [Gateway 网关设计](gateway.md)，计划由 JSON-RPC 2.0 over HTTP 承载业务调用，WebSocket 推送事件。
 
 Event Protocol 是 Bun/TS Agent Runtime 与 Flutter/Web/移动端控制台之间的事件交互层。它采用 AG-UI-compatible profile，Zora 自定义扩展审批、设备、Skill、A2UI 和安全事件。
 
