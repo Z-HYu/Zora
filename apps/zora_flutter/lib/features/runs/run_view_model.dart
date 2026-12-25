@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../agent_client/event_reducer.dart';
 import 'run_repository.dart';
+import 'state/run_drafts.dart';
 import 'state/run_projection.dart';
 import 'state/runs_snapshot.dart';
 import 'state/workspace_models.dart';
@@ -16,12 +17,15 @@ import 'widgets/timeline_builder.dart';
 /// Reads the same immutable projection as Riverpod consumers and forwards
 /// explicit actions. It owns neither event subscriptions nor business state.
 class RunViewModel extends ChangeNotifier {
-  RunViewModel(this._projection, this._repository) {
+  RunViewModel(this._projection, this._repository, this.drafts) {
     _stopListening = _projection.listenForChanges(_notifyLater);
   }
 
   final RunProjection _projection;
   final RunRepository _repository;
+
+  /// Container-owned text drafts survive editor and route disposal.
+  final RunDrafts drafts;
   late final VoidCallback _stopListening;
   bool _disposed = false;
   bool _notifyScheduled = false;

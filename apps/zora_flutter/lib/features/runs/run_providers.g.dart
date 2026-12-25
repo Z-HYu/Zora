@@ -55,7 +55,7 @@ final class RunBindingProvider
   }
 }
 
-String _$runBindingHash() => r'39ad3e3e8c42b7a2b03e764aaacab98b8cf552e9';
+String _$runBindingHash() => r'91c70d2fd32aa1dad7e15e80045c53c503ba9052';
 
 /// Reads one immutable thread timeline without starting I/O. A reader retained
 /// across an endpoint switch cannot accidentally follow a reused thread ID.

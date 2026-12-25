@@ -3,9 +3,11 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../agent_client/event_reducer.dart';
 import 'run_view_model.dart';
+import 'state/run_drafts.dart';
 import 'state/run_projection.dart';
 
 export '../../agent_client/run_operation.dart';
+export 'state/run_drafts.dart';
 export 'state/run_projection.dart';
 export 'state/runs_snapshot.dart';
 
@@ -24,6 +26,7 @@ RunBinding runBinding(Ref ref) {
   final vm = RunViewModel(
     ref.watch(runProjectionProvider.notifier),
     ref.watch(runRepositoryProvider),
+    ref.watch(runDraftsProvider.notifier),
   );
   ref.onDispose(vm.dispose);
   vm.start();

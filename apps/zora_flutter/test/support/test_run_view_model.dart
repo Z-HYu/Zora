@@ -18,6 +18,7 @@ class TestRunViewModel extends RunViewModel {
     : super(
         _container.read(runProjectionProvider.notifier),
         _container.read(runRepositoryProvider),
+        _container.read(runDraftsProvider.notifier),
       );
 
   final ProviderContainer _container;

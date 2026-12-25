@@ -7,7 +7,6 @@
 ///
 /// # 未来扩展
 /// - 支持语音：[VoiceInputWidget] 结果写入 controller
-/// - 草稿持久化、@文件 提及：状态放本 State 或抽 ComposerViewModel
 /// - 提交策略（隐私模式 allow_cloud）应从 Settings 注入，勿写死在 AgentClient  alone
 ///
 /// 禁止：在此解析 ZoraEvent 或实现审批逻辑。
@@ -26,6 +25,7 @@ import '../../skills/skill_picker.dart';
 import '../../skills/skills_view_model.dart';
 import '../media_input.dart';
 import '../run_view_model.dart';
+import '../state/run_drafts.dart';
 import '../state/workspace_models.dart';
 import 'composer_add_menu.dart';
 import 'composer_attachments.dart';
@@ -52,8 +52,7 @@ class RunComposer extends StatefulWidget {
 
 class RunComposerState extends State<RunComposer>
     with SingleTickerProviderStateMixin {
-  late final TextEditingController _controller;
-  late final bool _ownsController;
+  late TextEditingController _controller;
   final List<ComposerAttachment> _selectedFiles = [];
   late final AnimationController _sendPulse;
   bool _sending = false;
@@ -63,13 +62,9 @@ class RunComposerState extends State<RunComposer>
   SkillsViewModel? _skills;
   SkillChoice? _choice;
 
-  // Scope prevents two agents with the same thread ID from sharing a draft.
-  late (int, String?) _owner;
-  final _drafts = <String?, TextEditingValue>{};
-  // An interrupted recovery must not overwrite the original new-chat draft.
-  TextEditingValue? _recoveredDraft;
+  late DraftOwner _owner;
   int _revision = 0;
-  (int, String?) get _target =>
+  DraftOwner get _target =>
       (widget.viewModel.scope, widget.viewModel.selectedThreadId);
 
   bool _current(int revision) => revision == _revision && _target == _owner;
@@ -79,52 +74,54 @@ class RunComposerState extends State<RunComposer>
   }
 
   void _onEdit() {
+    if (_target != _owner) return;
+    if (_controller.text.isNotEmpty) _claimDraft();
+    widget.viewModel.drafts.edit(_owner, _controller.value);
+  }
+
+  void _attachController() {
+    final saved = widget.viewModel.drafts.read(_owner);
+    _controller = widget.controller ?? TextEditingController.fromValue(saved);
+    if (widget.controller != null) {
+      if (saved.text.isNotEmpty || _controller.text.isEmpty) {
+        _controller.value = saved;
+      } else {
+        // An injected, prefilled controller can seed a new editor. Riverpod
+        // writes must wait until this widget finishes mounting.
+        final revision = _revision;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _current(revision)) _onEdit();
+        });
+      }
+    }
+    _controller.addListener(_onEdit);
     if (_controller.text.isNotEmpty) _claimDraft();
   }
 
-  void _switchDraft((int, String?) next) {
-    if (next.$1 != _owner.$1) {
-      _drafts.clear();
-      _recoveredDraft = null;
-      _controller.clear();
-      return;
-    }
-
-    final vm = widget.viewModel;
-    _drafts.removeWhere((id, _) => id != null && vm.wasThreadRemoved(id));
-    final previous = _owner.$2;
-    if (_controller.text.isNotEmpty) {
-      final draft = _controller.value.copyWith(composing: TextRange.empty);
-      final removed = previous != null && vm.wasThreadRemoved(previous);
-      if (removed && next.$2 == null) {
-        _controller.value = draft;
-        return;
-      }
-      if (removed || (previous == null && _drafts.containsKey(null))) {
-        _recoveredDraft = draft;
-      } else {
-        _drafts[previous] = draft;
-      }
-    }
-
-    // Only parked drafts are cached. A send clears the live controller, so
-    // revisiting that conversation cannot restore a previously sent message.
-    if (next.$2 == null && _recoveredDraft != null) {
-      _controller.value = _recoveredDraft!;
-      _recoveredDraft = null;
-    } else {
-      _controller.value = _drafts.remove(next.$2) ?? TextEditingValue.empty;
-    }
+  void _detachController(RunComposer owner) {
+    _controller.removeListener(_onEdit);
+    if (owner.controller == null) _controller.dispose();
   }
 
   @override
   void didUpdateWidget(RunComposer oldWidget) {
     super.didUpdateWidget(oldWidget);
     final next = _target;
-    if (next == _owner) return;
+    final replaced = oldWidget.controller != widget.controller;
+    final switched =
+        next != _owner || oldWidget.viewModel.drafts != widget.viewModel.drafts;
+    if (!switched && !replaced) return;
     _revision++;
-    _switchDraft(next);
     _owner = next;
+    if (replaced) {
+      _detachController(oldWidget);
+      _attachController();
+    } else {
+      // Restoring the incoming owner is not an edit to either draft.
+      _controller.removeListener(_onEdit);
+      _controller.value = widget.viewModel.drafts.read(next);
+      _controller.addListener(_onEdit);
+    }
     _choice = null;
     _skills?.dispose();
     _skills = null;
@@ -163,10 +160,7 @@ class RunComposerState extends State<RunComposer>
     super.initState();
     _owner = _target;
     _focus.addListener(_onFocusChanged);
-    _ownsController = widget.controller == null;
-    _controller = widget.controller ?? TextEditingController();
-    _controller.addListener(_onEdit);
-    _onEdit();
+    _attachController();
     _sendPulse = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 420),
@@ -180,10 +174,7 @@ class RunComposerState extends State<RunComposer>
     _skills?.dispose();
     _focus.dispose();
     _sendPulse.dispose();
-    _controller.removeListener(_onEdit);
-    if (_ownsController) {
-      _controller.dispose();
-    }
+    _detachController(widget);
     super.dispose();
   }
 
@@ -353,6 +344,7 @@ class RunComposerState extends State<RunComposer>
       _imageMode = false;
       _selectedFiles.clear();
     });
+    if (original.isNotEmpty) widget.viewModel.drafts.submitted(_owner);
     _controller.clear();
 
     // Brief send feedback so the user feels the action registered.

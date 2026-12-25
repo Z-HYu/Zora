@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
 import 'package:zora_flutter/agent_client/agent_transport.dart';
+import 'package:zora_flutter/features/runs/widgets/run_composer.dart';
 import 'package:zora_flutter/theme.dart';
 import 'package:zora_flutter/ui/app_shell.dart';
 import 'package:zora_flutter/ui/shell_layout.dart';
@@ -173,10 +174,11 @@ void main() {
     },
   );
 
-  group('phone drafts', () {
+  group('conversation drafts', () {
     late FakeAgentTransport transport;
     const chatA = {'id': 'a', 'title': 'Chat A', 'status': 'completed'};
     const chatB = {'id': 'b', 'title': 'Chat B', 'status': 'completed'};
+    const chatC = {'id': 'c', 'title': 'Chat C', 'status': 'completed'};
 
     Future<void> renderUpdate(WidgetTester tester) async {
       await tester.pump();
@@ -197,14 +199,18 @@ void main() {
       );
     }
 
-    Future<void> start(WidgetTester tester) async {
+    Future<void> start(
+      WidgetTester tester, {
+      Size size = const Size(390, 844),
+      List<Map<String, String>> chats = const [chatA, chatB],
+    }) async {
       transport = FakeAgentTransport();
       addTearDown(transport.dispose);
-      await pumpShell(tester, const Size(390, 844), transport: transport);
+      await pumpShell(tester, size, transport: transport);
       transport.connect();
       reply('thread.list_response', {
         'command_id': transport.lastThreadsCommandId,
-        'threads': [chatA, chatB],
+        'threads': chats,
       });
       await renderUpdate(tester);
     }
@@ -224,8 +230,10 @@ void main() {
     Future<void> open(WidgetTester tester, Map<String, String> chat) async {
       final id = chat['id']!;
       final previous = transport.messageCommandIds[id];
-      await tester.tap(find.text('会话'));
-      await renderUpdate(tester);
+      if (find.byType(NavigationBar).evaluate().isNotEmpty) {
+        await tester.tap(find.text('会话'));
+        await renderUpdate(tester);
+      }
       await tester.tap(find.text(chat['title']!));
       await renderUpdate(tester);
       if (transport.messageCommandIds[id] != previous) {
@@ -233,19 +241,23 @@ void main() {
       }
     }
 
-    Future<void> deleteAWhileOffline(WidgetTester tester) async {
+    Future<void> deleteWhileOffline(
+      WidgetTester tester, {
+      Map<String, String> chat = chatA,
+      List<Map<String, String>> remaining = const [chatB],
+    }) async {
       transport.transition(ConnectionPhase.disconnected);
       await renderUpdate(tester);
       transport.connect();
       await renderUpdate(tester);
       expect(find.byTooltip('会话尚未就绪'), findsOneWidget);
-      expect(find.text('Chat A'), findsOneWidget);
+      expect(find.text(chat['title']!), findsOneWidget);
       reply('thread.list_response', {
         'command_id': transport.lastThreadsCommandId,
-        'threads': [chatB],
+        'threads': remaining,
       });
       await renderUpdate(tester);
-      expect(find.text('Chat A'), findsNothing);
+      expect(find.text(chat['title']!), findsNothing);
       expect(find.byTooltip('返回主控台'), findsNothing);
     }
 
@@ -279,7 +291,7 @@ void main() {
       await tester.enterText(find.byType(EditableText), 'unsent draft');
       await tester.pump();
       expect(find.byTooltip('发送'), findsOneWidget);
-      await deleteAWhileOffline(tester);
+      await deleteWhileOffline(tester);
       expect(find.text('unsent draft'), findsOneWidget);
       await runOnB(tester);
       expect(transport.lastCreate, isNull);
@@ -326,7 +338,7 @@ void main() {
       await open(tester, chatA);
       expect(find.text('earlier draft'), findsNothing);
       await tester.enterText(find.byType(EditableText), 'draft A');
-      await deleteAWhileOffline(tester);
+      await deleteWhileOffline(tester);
       expect(find.text('draft A'), findsOneWidget);
       await open(tester, chatB);
       expect(find.text('draft A'), findsNothing);
@@ -340,6 +352,82 @@ void main() {
       await tester.tap(find.text('新对话'));
       await renderUpdate(tester);
       expect(find.text('earlier draft'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets('desktop settings preserve active and parked drafts', (
+      tester,
+    ) async {
+      await start(tester, size: const Size(1280, 800));
+      final field = find.descendant(
+        of: find.byType(RunComposer),
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(field, 'home draft');
+      await open(tester, chatA);
+      await tester.enterText(field, 'draft A');
+      await open(tester, chatB);
+      const value = TextEditingValue(
+        text: 'draft B',
+        selection: TextSelection.collapsed(offset: 3),
+      );
+      await tester.showKeyboard(field);
+      tester.testTextInput.updateEditingValue(value);
+      await renderUpdate(tester);
+      expect(tester.widget<EditableText>(field).controller.value, value);
+      await tester.tap(find.byTooltip('系统设置'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.byType(RunComposer, skipOffstage: false), findsNothing);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.widget<EditableText>(field).controller.value, value);
+      await open(tester, chatA);
+      expect(find.text('draft A'), findsOneWidget);
+      await tester.tap(find.text('新对话'));
+      await renderUpdate(tester);
+      expect(find.text('home draft'), findsOneWidget);
+      expect(transport.lastCreate, isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets('two interrupted recoveries preserve both drafts and home', (
+      tester,
+    ) async {
+      await start(tester, chats: const [chatA, chatB, chatC]);
+      final field = find.byType(EditableText);
+      await tester.enterText(field, 'home draft');
+      await open(tester, chatA);
+      await tester.enterText(field, 'draft A');
+      await deleteWhileOffline(tester, remaining: const [chatB, chatC]);
+      expect(find.text('draft A'), findsOneWidget);
+      await open(tester, chatB);
+      await tester.enterText(field, 'draft B');
+      await deleteWhileOffline(tester, chat: chatB, remaining: const [chatC]);
+      expect(find.text('draft B'), findsOneWidget);
+      await open(tester, chatC);
+      expect(tester.widget<EditableText>(field).controller.text, isEmpty);
+      expect(transport.lastCreate, isNull);
+      final destinations = {'a', 'b', 'c'};
+      for (final draft in ['draft B', 'draft A', 'home draft']) {
+        await tester.tap(find.text('新对话'));
+        await renderUpdate(tester);
+        expect(tester.widget<EditableText>(field).controller.text, draft);
+        await tester.tap(find.byTooltip('发送'));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(transport.lastCreate?['prompt'], draft);
+        final id = transport.lastCreate!['threadId'] as String;
+        expect(id, isNotEmpty);
+        expect(destinations, isNot(contains(id)));
+        destinations.add(id);
+      }
+      await tester.tap(find.text('新对话'));
+      await renderUpdate(tester);
+      expect(tester.widget<EditableText>(field).controller.text, isEmpty);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     });
