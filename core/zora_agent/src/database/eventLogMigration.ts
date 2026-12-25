@@ -1,5 +1,6 @@
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
 import fs from "node:fs";
+import path from "node:path";
 import { logger } from "../host";
 
 /** Summary of duplicate `(run_id, seq)` keys found in `event_log`. */
@@ -118,25 +119,35 @@ export function inspectEventLog(sqlite: Database): EventLogInspectionResult {
 }
 
 function createBackup(sqlite: Database, dbPath: string): string {
-  const backupPath = `${dbPath}.pre-replay-v2.bak`;
-  if (fs.existsSync(backupPath)) return backupPath;
+  const base = `${dbPath}.pre-replay-v2.bak`;
+  // Preserve prior recovery points without trusting their contents or freshness.
+  const backupPath = fs.existsSync(base) ? `${base}.${crypto.randomUUID()}` : base;
+  const tempDir = fs.mkdtempSync(`${base}.tmp-`);
+  const snapshot = path.join(tempDir, "snapshot.db");
   try {
-    sqlite.run("VACUUM INTO ?", [backupPath]);
-  } catch {
-    if (fs.existsSync(backupPath)) {
-      fs.rmSync(backupPath, { force: true });
+    sqlite.run("VACUUM INTO ?", [snapshot]);
+    const backup = new Database(snapshot, { readonly: true });
+    try {
+      const checks = backup.query<{ integrity_check: string }, []>("PRAGMA integrity_check").all();
+      if (checks.length !== 1 || checks[0]?.integrity_check !== "ok") {
+        throw new Error("SQLite integrity check failed for event_log backup");
+      }
+    } finally {
+      backup.close();
     }
-    fs.copyFileSync(dbPath, backupPath);
+    fs.renameSync(snapshot, backupPath);
+    return backupPath;
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
   }
-  return backupPath;
 }
 
 /**
  * Ensures the Replay V2 `event_log` columns and unique `(run_id, seq)` index.
  *
  * Non-empty file-backed databases are backed up non-destructively to
- * `<dbPath>.pre-replay-v2.bak` before index migration. Existing sequence gaps
- * are logged and preserved untouched so Replay V2 surfaces `HISTORY_GAP` rather
+ * `<dbPath>.pre-replay-v2.bak` before migration, with a unique suffix if occupied.
+ * Existing sequence gaps are logged and preserved untouched so Replay V2 surfaces `HISTORY_GAP` rather
  * than fabricating events. Duplicates or invalid rows (`seq <= 0` or empty
  * `run_id`) throw {@link EventLogMigrationError} unless degraded legacy mode is
  * enabled explicitly via `options.allowLegacyCorrupted` or
@@ -149,15 +160,14 @@ export function migrateEventLog(
   const columns = sqlite
     .query<{ name: string }, []>("PRAGMA table_info('event_log')")
     .all();
-  if (!columns.some((col) => col.name === "thread_id")) {
-    sqlite.run("ALTER TABLE event_log ADD COLUMN thread_id TEXT");
-  }
-
+  const missingColumns = ["thread_id", "trace_id", "parent_event_id"].filter(
+    (name) => !columns.some((column) => column.name === name)
+  );
   const indexes = sqlite
     .query<{ name: string; unique: number }, []>("PRAGMA index_list('event_log')")
     .all();
-  if (indexes.some((idx) => idx.name === "uq_event_log_run_seq" && idx.unique === 1)) {
-    sqlite.run("DROP INDEX IF EXISTS idx_event_log_run_seq");
+  const hasUnique = indexes.some((idx) => idx.name === "uq_event_log_run_seq" && idx.unique === 1);
+  if (hasUnique && !missingColumns.length && !indexes.some((idx) => idx.name === "idx_event_log_run_seq")) {
     return {
       alreadyMigrated: true,
       degradedLegacyMode: false,
@@ -167,15 +177,10 @@ export function migrateEventLog(
   }
 
   const inspection = inspectEventLog(sqlite);
-  let backupPath: string | null = null;
-  if (
-    inspection.totalRows > 0 &&
-    options?.dbPath &&
-    options.dbPath !== ":memory:" &&
-    fs.existsSync(options.dbPath)
-  ) {
-    backupPath = createBackup(sqlite, options.dbPath);
-  }
+  const dbPath = options?.dbPath ?? sqlite.filename;
+  const backupPath = inspection.totalRows > 0 && dbPath && dbPath !== ":memory:"
+    ? createBackup(sqlite, dbPath)
+    : null;
 
   if (inspection.gaps.length > 0) {
     logger.warn("db", "Detected historical event_log sequence gaps; preserving without fabrication", {
@@ -185,7 +190,8 @@ export function migrateEventLog(
     });
   }
 
-  if (inspection.duplicates.length > 0 || inspection.invalidRows.length > 0) {
+  const degradedLegacyMode = inspection.duplicates.length > 0 || inspection.invalidRows.length > 0;
+  if (degradedLegacyMode) {
     const allowLegacy =
       options?.allowLegacyCorrupted ??
       process.env["ZORA_ALLOW_LEGACY_EVENT_LOG"] === "1";
@@ -207,10 +213,21 @@ export function migrateEventLog(
         gaps: inspection.gaps
       });
     }
+  }
 
-    sqlite.run(
-      "CREATE INDEX IF NOT EXISTS idx_event_log_run_seq ON event_log(run_id, seq)"
-    );
+  sqlite.transaction(() => {
+    for (const column of missingColumns) {
+      sqlite.run(`ALTER TABLE event_log ADD COLUMN ${column} TEXT`);
+    }
+    if (degradedLegacyMode) {
+      sqlite.run("CREATE INDEX IF NOT EXISTS idx_event_log_run_seq ON event_log(run_id, seq)");
+    } else {
+      sqlite.run("CREATE UNIQUE INDEX IF NOT EXISTS uq_event_log_run_seq ON event_log(run_id, seq)");
+      sqlite.run("DROP INDEX IF EXISTS idx_event_log_run_seq");
+    }
+  })();
+
+  if (degradedLegacyMode) {
     logger.warn(
       "db",
       "Booting event_log in degraded legacy mode; strict unique(run_id, seq) index was skipped",
@@ -220,25 +237,7 @@ export function migrateEventLog(
         invalidRowCount: inspection.invalidRows.length
       }
     );
-    return {
-      alreadyMigrated: false,
-      degradedLegacyMode: true,
-      backupPath,
-      inspection
-    };
   }
 
-  sqlite.transaction(() => {
-    sqlite.run(
-      "CREATE UNIQUE INDEX IF NOT EXISTS uq_event_log_run_seq ON event_log(run_id, seq)"
-    );
-    sqlite.run("DROP INDEX IF EXISTS idx_event_log_run_seq");
-  })();
-
-  return {
-    alreadyMigrated: false,
-    degradedLegacyMode: false,
-    backupPath,
-    inspection
-  };
+  return { alreadyMigrated: false, degradedLegacyMode, backupPath, inspection };
 }

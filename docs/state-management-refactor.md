@@ -504,9 +504,9 @@ class RunTimelineHost extends ConsumerWidget {
 
 ### R1.3 Runtime 序号与 Replay V2 契约
 
-- `event_log` 新增 `thread_id` 与唯一索引 `uq_event_log_run_seq(run_id, seq)`；[eventLogMigration.ts](../core/zora_agent/src/database/eventLogMigration.ts) 在迁移前执行重复/非法行/缺口预检，并对非空文件库无损备份至 `<dbPath>.pre-replay-v2.bak`；存在历史缺口时保留原状不伪造，存在重复或非法行时默认抛 `EventLogMigrationError`（仅显式设置 `ZORA_ALLOW_LEGACY_EVENT_LOG=1` 降级启动）。
+- `event_log` 新增 `thread_id` 与唯一索引 `uq_event_log_run_seq(run_id, seq)`；[eventLogMigration.ts](../core/zora_agent/src/database/eventLogMigration.ts) 在迁移前执行重复/非法行/缺口预检，并对非空文件库无损备份至 `<dbPath>.pre-replay-v2.bak`（同名时追加唯一后缀）；存在历史缺口时保留原状不伪造，存在重复或非法行时默认抛 `EventLogMigrationError`（仅显式设置 `ZORA_ALLOW_LEGACY_EVENT_LOG=1` 降级启动）。
 - `EventBus.publish` 统一走 SQLite `immediate` 事务原子提交序号分配、`transition.persist()`、`event_log` 与 `audit_events`，提交成功后才推进内存游标并通知订阅者；`persist: false` 固定使用 `seq = 0`，不写入 `event_log` 且不推进持久化序号；`run.create` 失败兜底改为 `seq = 0`。
-- 新增能力协商（`system.capabilities` 建连推送与查询、`/health`、`device.paired`、`device.hello_ok`）与 Replay V2 分页回放（[replay.ts](../core/zora_agent/src/events/replay.ts)）：固定 `through_seq` 高水位快照、前缀连续性校验、`events.replay_response` 显式回执与 `INVALID_INPUT` / `UNSUPPORTED_REPLAY_VERSION` / `FORBIDDEN` / `RUN_NOT_FOUND` / `CURSOR_AHEAD` / `HISTORY_GAP` 错误码，同时保持旧 V1 回放兼容。
+- 新增能力协商（`system.capabilities` 建连推送与查询、`/health`、`device.paired`、`device.hello_ok`）与 Replay V2 分页回放（[replay.ts](../core/zora_agent/src/events/replay.ts)）：固定 `through_seq` 高水位快照、前缀连续性校验、`events.replay_response` 显式回执与 `INVALID_INPUT` / `UNSUPPORTED_REPLAY_VERSION` / `FORBIDDEN` / `RUN_NOT_FOUND` / `CURSOR_AHEAD` / `HISTORY_GAP` / `INTERNAL_ERROR` 错误码，同时保持旧 V1 回放兼容。
 
 ## 10. 测试与验收
 

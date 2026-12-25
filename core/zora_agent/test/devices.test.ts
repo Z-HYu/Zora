@@ -236,6 +236,17 @@ describe("device command handler", () => {
       paired.payload.token
     );
 
+    const blank = signEnvelope(
+      { ...env, commandId: "cmd_blank", runId: "   " },
+      paired.payload.token
+    );
+    handleDeviceCommand(ws, cmd("device.command", blank), deps);
+    expect(sent.at(-1)).toMatchObject({
+      type: "device.command_rejected",
+      payload: { command_id: "cmd_blank", error: "invalid_run_id" }
+    });
+    expect(runs).toHaveLength(0);
+
     sent.length = 0;
     handleDeviceCommand(ws, cmd("device.command", env), deps);
     handleDeviceCommand(ws, cmd("device.command", env), deps);

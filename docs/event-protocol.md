@@ -223,7 +223,7 @@ MVP command 列表：
 
 | Command | 用途 |
 |---|---|
-| `run.create` | 创建 agent run |
+| `run.create` | 创建 agent run。可省略 `run_id`，显式传入时必须是非空白字符串，否则返回带 `command_id` 的 `INVALID_INPUT` 错误且不创建运行记录。 |
 | `run.cancel` | 取消 run |
 | `run.pause` | 暂停 run |
 | `run.resume` | 恢复 run |
@@ -627,7 +627,9 @@ Event Store 规则：
     }
     ```
   - 空历史返回 `ok: true`、`high_watermark: 0`、`through_seq: 0`、`last_returned_seq: null`、`next_from_seq: 1`、`returned_count: 0`、`has_more: false`。
-  - 错误码（`ok: false`）：`INVALID_INPUT`、`UNSUPPORTED_REPLAY_VERSION`、`FORBIDDEN`、`RUN_NOT_FOUND`、`CURSOR_AHEAD`、`HISTORY_GAP`（含可选 `expected_seq` / `actual_seq`；遇页内缺口或降级库重复 `seq` 时不伪造事件、不下发存在歧义的重复序号）。
+  - 输入、权限和游标错误包括 `INVALID_INPUT`、`UNSUPPORTED_REPLAY_VERSION`、`FORBIDDEN`、`RUN_NOT_FOUND`、`CURSOR_AHEAD`。
+  - 缺失、重复或无法解码的事件触发 `HISTORY_GAP`。仅发送本页已验证的连续前缀，再返回一次关联 `command_id` 的失败回执。遇到损坏记录时，`expected_seq` 和 `actual_seq` 都指向该记录，游标不会越过它。
+  - 意外的查询失败返回 `INTERNAL_ERROR`。所有失败回执均为 `ok: false`。
 
 推荐表：
 
@@ -649,7 +651,9 @@ CREATE TABLE event_log (
 CREATE UNIQUE INDEX uq_event_log_run_seq ON event_log(run_id, seq);
 ```
 
-旧库升级前会先检测重复 `(run_id, seq)`、非法行（`seq <= 0` 或空 `run_id`）及历史缺口，并对非空文件库无损备份至 `<dbPath>.pre-replay-v2.bak`；存在历史缺口时保留原状并由 Replay V2 返回 `HISTORY_GAP`，存在重复或非法行时默认拒绝创建唯一索引并抛出 `EventLogMigrationError`（仅在显式设置 `ZORA_ALLOW_LEGACY_EVENT_LOG=1` 时以降级模式启动）。
+旧库升级前会先检测重复 `(run_id, seq)`、非法行（`seq <= 0` 或空 `run_id`）及历史缺口。事件表非空时，文件库通过 SQLite 的 `VACUUM INTO` 创建包含已提交 WAL 数据的一致快照。完整性检查通过后，快照原子重命名为 `<dbPath>.pre-replay-v2.bak`，同名文件已存在时新快照追加唯一后缀。备份失败则中止升级，新增列和索引变更在同一事务中执行。
+
+存在历史缺口时保留原状并由 Replay V2 返回 `HISTORY_GAP`，存在重复或非法行时默认拒绝创建唯一索引并抛出 `EventLogMigrationError`（仅在显式设置 `ZORA_ALLOW_LEGACY_EVENT_LOG=1` 时以降级模式启动）。
 
 `event_log` 和 `audit_events` 的区别：
 

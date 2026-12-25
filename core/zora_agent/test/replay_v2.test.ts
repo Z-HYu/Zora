@@ -257,6 +257,56 @@ describe("migrateEventLog", () => {
     }
   });
 
+  function hasThreadId(db: Database): boolean {
+    return db.query<{ name: string }, []>("PRAGMA table_info(event_log)")
+      .all().some((column) => column.name === "thread_id");
+  }
+
+  test("restores uncheckpointed WAL data and original schema despite a stale backup", () => {
+    const dbPath = makeTempDbPath("wal.db");
+    const db = createLegacyDb(dbPath);
+    try {
+      db.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;");
+      insertRawEvent(db, "wal_event", "legacy_run", 1);
+      expect(fs.statSync(dbPath + "-wal").size).toBeGreaterThan(32);
+      fs.writeFileSync(dbPath + ".pre-replay-v2.bak", "partial");
+      const { backupPath } = migrateEventLog(db, { dbPath });
+      const backup = new Database(backupPath!, { readonly: true });
+      try {
+        expect(backup.query("SELECT id FROM event_log").all()).toEqual([{ id: "wal_event" }]);
+        expect(hasThreadId(backup)).toBe(false);
+        expect(hasThreadId(db)).toBe(true);
+      } finally {
+        backup.close();
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  test("aborts on snapshot failure and rolls back columns on index failure", () => {
+    const dbPath = makeTempDbPath("rollback.db");
+    const db = createLegacyDb(dbPath);
+    try {
+      insertRawEvent(db, "e1", "legacy_run", 1);
+      // SQLite cannot VACUUM inside a transaction.
+      db.transaction(() => {
+        expect(() => migrateEventLog(db, { dbPath })).toThrow();
+        expect(hasThreadId(db)).toBe(false);
+        expect(fs.existsSync(dbPath + ".pre-replay-v2.bak")).toBe(false);
+      })();
+
+      db.run("CREATE TABLE uq_event_log_run_seq (id TEXT)");
+      expect(() => migrateEventLog(db, { dbPath })).toThrow();
+      expect(hasThreadId(db)).toBe(false);
+      expect(db.query("PRAGMA index_list(event_log)").all()).toContainEqual(
+        expect.objectContaining({ name: "idx_event_log_run_seq" })
+      );
+    } finally {
+      db.close();
+    }
+  });
+
   test("preserves backup and gaps without fabricating missing events", () => {
     const dbPath = makeTempDbPath("gap.db");
     const db = createLegacyDb(dbPath);
@@ -293,10 +343,20 @@ describe("migrateEventLog", () => {
       expect(() => migrateEventLog(dupDb, { dbPath: dupPath })).toThrow(EventLogMigrationError);
       expect(fs.existsSync(`${dupPath}.pre-replay-v2.bak`)).toBe(true);
 
+      expect(hasThreadId(dupDb)).toBe(false);
+      const backup = new Database(dupPath + ".pre-replay-v2.bak", { readonly: true });
+      try {
+        expect(hasThreadId(backup)).toBe(false);
+        expect(inspectEventLog(backup).totalRows).toBe(2);
+      } finally {
+        backup.close();
+      }
+
       const degraded = migrateEventLog(dupDb, {
         dbPath: dupPath,
         allowLegacyCorrupted: true
       });
+      expect(hasThreadId(dupDb)).toBe(true);
       expect(degraded.degradedLegacyMode).toBe(true);
       expect(degraded.inspection.duplicates).toEqual([
         { runId: "legacy_run", seq: 1, count: 2 }
@@ -521,6 +581,29 @@ describe("handleEventsReplay", () => {
     }
   });
 
+  test("returns one failure receipt and only the decodable prefix for corrupt history", () => {
+    for (const column of ["payload_json", "type"]) {
+      const { runId } = createRunWithEvents(3);
+      sqlite.run(`UPDATE event_log SET ${column} = ? WHERE run_id = ? AND seq = 2`, ["invalid", runId]);
+      for (const fromSeq of [1, 2]) {
+        const frames = captureReplay({
+          command_id: "cmd_corrupt",
+          payload: { run_id: runId, replay_version: 2, from_seq: fromSeq }
+        });
+        expect(frames.map((frame) => frame["type"])).toEqual(
+          fromSeq === 1 ? ["message.delta", "events.replay_response"] : ["events.replay_response"]
+        );
+        expect(EventsReplayResponsePayloadSchema.parse(frames.at(-1)!["payload"])).toMatchObject({
+          command_id: "cmd_corrupt", ok: false, has_more: false,
+          returned_count: fromSeq === 1 ? 1 : 0,
+          last_returned_seq: fromSeq === 1 ? 1 : null,
+          next_from_seq: fromSeq === 1 ? 2 : null,
+          error: { code: "HISTORY_GAP", expected_seq: 2, actual_seq: 2 }
+        });
+      }
+    }
+  });
+
   test("validates input bounds, version, cursor ahead, and clamps oversized limit", () => {
     const { runId } = createRunWithEvents(3, "run_validate");
 
@@ -719,6 +802,16 @@ describe("Replay V2 WebSocket and /health E2E", () => {
       );
       expect(queriedCaps.payload["capabilities"]).toEqual(RUNTIME_CAPABILITIES);
 
+      const local = { created_at: Date.now(), actor_id: "e2e_local_ui", target_device_id: "local" };
+      ws.send(JSON.stringify({
+        ...local, command_id: "cmd_blank", type: "run.create", payload: { run_id: "   " }
+      }));
+      const rejection = await waitFor((evt) => evt.payload?.command_id === "cmd_blank");
+      expect(rejection.type).toBe("error");
+      expect(rejection.payload.code).toBe("INVALID_INPUT");
+      ws.send(JSON.stringify({ ...local, command_id: "cmd_list", type: "run.list", payload: {} }));
+      expect((await waitFor((evt) => evt.type === "run.list_response")).payload.runs).toEqual([]);
+
       const runId = `run_ws_v2_${Date.now()}`;
       const runStart = frames.length;
       ws.send(JSON.stringify({
@@ -776,6 +869,25 @@ describe("Replay V2 WebSocket and /health E2E", () => {
 
       expect(fixedThrough).not.toBeNull();
       expect(collected).toEqual(Array.from({ length: fixedThrough! }, (_, idx) => idx + 1));
+
+      // Simulate a query failure in the isolated child process after normal replay.
+      const childDb = new Database(path.join(tmpHome, ".zora/users/default/data/zora.db"), {
+        readwrite: true, create: false
+      });
+      try {
+        childDb.run("ALTER TABLE event_log RENAME TO unavailable_event_log");
+      } finally {
+        childDb.close();
+      }
+      ws.send(JSON.stringify({
+        ...local, command_id: "cmd_storage", type: "events.replay",
+        payload: { run_id: runId, replay_version: 2 }
+      }));
+      const failure = await waitFor((evt) => evt.payload?.command_id === "cmd_storage");
+      expect(failure.type).toBe("events.replay_response");
+      expect(EventsReplayResponsePayloadSchema.parse(failure.payload)).toMatchObject({
+        ok: false, error: { code: "INTERNAL_ERROR" }, returned_count: 0, next_from_seq: null
+      });
     } finally {
       ws.close();
     }

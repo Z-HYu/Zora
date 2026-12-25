@@ -531,7 +531,21 @@ export function handleEventsReplay(
         };
       }
       if (contiguous.length < effectiveLimit) {
-        contiguous.push(decodeRow(row));
+        try {
+          contiguous.push(decodeRow(row));
+        } catch {
+          // Do not expose stored payloads or advance past an undecodable event.
+          return {
+            ok: false,
+            events: contiguous,
+            code: "HISTORY_GAP",
+            message: `Cannot decode event_log sequence ${row.seq}`,
+            highWatermark,
+            throughSeq: effectiveThroughSeq,
+            expectedSeq,
+            actualSeq: row.seq
+          };
+        }
         expectedSeq += 1;
       } else {
         break;

@@ -221,6 +221,12 @@ export function handleDeviceCommand(
           );
           return true;
         }
+        if (env.runId !== undefined && !env.runId.trim()) {
+          deps.send(ws, event("device.command_rejected", {
+            command_id: env.commandId, error: "invalid_run_id"
+          }));
+          return true;
+        }
         deps.createRemoteRun({
           actorId: env.actorId,
           input: env.content,

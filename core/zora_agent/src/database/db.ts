@@ -37,6 +37,26 @@ const db = drizzle(sqlite, { schema });
 
 // Initialize tables if they do not exist using native SQLite connection
 export function initDatabase() {
+  // Snapshot existing databases before any other startup DDL.
+  sqlite.run(`
+    CREATE TABLE IF NOT EXISTS event_log (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL,
+      thread_id TEXT,
+      seq INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      source TEXT NOT NULL,
+      scope TEXT NOT NULL,
+      trace_id TEXT,
+      parent_event_id TEXT,
+      payload_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (run_id) REFERENCES runs(id)
+    );
+  `);
+
+  migrateEventLog(sqlite, { dbPath });
+
   sqlite.run(`
     CREATE TABLE IF NOT EXISTS runs (
       id TEXT PRIMARY KEY,
@@ -87,23 +107,6 @@ export function initDatabase() {
       status TEXT NOT NULL,
       created_at INTEGER NOT NULL,
       resolved_at INTEGER,
-      FOREIGN KEY (run_id) REFERENCES runs(id)
-    );
-  `);
-
-  sqlite.run(`
-    CREATE TABLE IF NOT EXISTS event_log (
-      id TEXT PRIMARY KEY,
-      run_id TEXT NOT NULL,
-      thread_id TEXT,
-      seq INTEGER NOT NULL,
-      type TEXT NOT NULL,
-      source TEXT NOT NULL,
-      scope TEXT NOT NULL,
-      trace_id TEXT,
-      parent_event_id TEXT,
-      payload_json TEXT NOT NULL,
-      created_at INTEGER NOT NULL,
       FOREIGN KEY (run_id) REFERENCES runs(id)
     );
   `);
@@ -237,18 +240,6 @@ export function initDatabase() {
     // Column already exists.
   }
 
-  try {
-    sqlite.run(`ALTER TABLE event_log ADD COLUMN trace_id TEXT`);
-  } catch {
-    // Column already exists.
-  }
-
-  try {
-    sqlite.run(`ALTER TABLE event_log ADD COLUMN parent_event_id TEXT`);
-  } catch {
-    // Column already exists.
-  }
-
   const modelEndpointMigrations = [
     `ALTER TABLE model_endpoints ADD COLUMN provider TEXT NOT NULL DEFAULT 'openai_compatible'`,
     `ALTER TABLE model_endpoints ADD COLUMN supports_thinking INTEGER NOT NULL DEFAULT 0`,
@@ -268,7 +259,6 @@ export function initDatabase() {
     }
   }
 
-  migrateEventLog(sqlite, { dbPath });
   migrateSkills(sqlite);
   logger.info("db", "SQLite database initialized successfully.");
 }

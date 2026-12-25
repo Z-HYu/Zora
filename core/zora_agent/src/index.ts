@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { resolveArtifactPath } from "./agent/artifacts";
-import { RUNTIME_CAPABILITIES, ZoraCommandSchema, type ZoraEvent } from "./events/protocol";
+import { createZoraEvent, RUNTIME_CAPABILITIES, ZoraCommandSchema, type ZoraEvent } from "./events/protocol";
 import {
   createCapabilitiesEvent,
   createReplayErrorEvent,
@@ -201,7 +201,24 @@ if (import.meta.main) {
           if (result.data.type.startsWith("plugin.")) {
             plugins.handle(ws, result.data);
           } else {
-            void handleCommand(ws, result.data);
+            const cmd = result.data;
+            void handleCommand(ws, cmd).catch((err: unknown) => {
+              logger.error("ws", "Command failed", {
+                command_id: cmd.command_id,
+                error: err instanceof Error ? err.message : String(err)
+              });
+              const scope = isLocalAdmin(ws) ? "local" : "remote";
+              const message = "Command processing failed";
+              const failure = cmd.type === "events.replay" && isReplayV2Candidate(cmd.payload)
+                ? createReplayErrorEvent({
+                    commandId: cmd.command_id, rawPayload: cmd.payload,
+                    code: "INTERNAL_ERROR", message, scope
+                  })
+                : createZoraEvent("error", 0, {
+                    command_id: cmd.command_id, code: "INTERNAL_ERROR", message
+                  }, { source: "system", scope });
+              sendJson(ws, failure);
+            });
           }
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : "Unknown error";
@@ -529,6 +546,15 @@ async function handleCommand(ws: any, cmd: { command_id: string; type: string; p
     }
 
     case "run.create": {
+      if (payload.run_id !== undefined &&
+          (typeof payload.run_id !== "string" || !payload.run_id.trim())) {
+        sendJson(ws, createZoraEvent("error", 0, {
+          command_id: cmd.command_id,
+          code: "INVALID_INPUT",
+          message: "run_id must be a non-empty string"
+        }, { source: "system" }));
+        return;
+      }
       const inputParts: ContentPart[] = Array.isArray(payload.input)
         ? payload.input
         : [{ type: "text", text: String(payload.input ?? "Hello") }];

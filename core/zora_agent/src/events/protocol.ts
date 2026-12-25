@@ -175,6 +175,7 @@ export const ReplayErrorCodeSchema = z.enum([
   "RUN_NOT_FOUND",
   "CURSOR_AHEAD",
   "HISTORY_GAP",
+  "INTERNAL_ERROR",
 ]);
 export type ReplayErrorCode = z.infer<typeof ReplayErrorCodeSchema>;
 
