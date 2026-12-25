@@ -84,6 +84,15 @@ void main() {
     final old = transport.lastMessagesCommandId;
     transport.transition(ConnectionPhase.disconnected);
     transport.connect();
+    emit(
+      'thread.list_response',
+      payload: {
+        'command_id': transport.lastThreadsCommandId,
+        'threads': [
+          {'id': 't'},
+        ],
+      },
+    );
     vm.retrySync('t');
     expect(transport.lastMessagesCommandId, isNot(old));
     emit(
@@ -339,6 +348,7 @@ void main() {
     emit(
       'thread.list_response',
       payload: {
+        'command_id': transport.lastThreadsCommandId,
         'threads': [
           {
             'id': 't',
@@ -739,6 +749,18 @@ void main() {
     vm.createRun('offline');
     transport.connect();
     expect(transport.commands.where((c) => c.startsWith('create:')), isEmpty);
+    expect(vm.canSend, isFalse);
+    vm.retryTurn('t', message);
+    expect(transport.lastCreate, isNull);
+    emit(
+      'thread.list_response',
+      payload: {
+        'command_id': transport.lastThreadsCommandId,
+        'threads': [
+          {'id': 't'},
+        ],
+      },
+    );
     expect(vm.canSend, isTrue);
     vm.createRun('ready');
     expect(transport.commands.last, 'create:ready');

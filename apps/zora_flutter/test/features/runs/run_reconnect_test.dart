@@ -13,7 +13,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
-    'manual reconnect fills a terminal tail without another live event',
+    'manual reconnect reconciles the replay tail and selected thread',
     () async {
       const timeout = Duration(seconds: 5);
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -116,9 +116,11 @@ void main() {
             state.byThread['t']?.runs['r']?.phase == RunSyncPhase.stale,
       );
 
+      final listRequest = nextCommand('thread.list');
       final replayRequest = nextCommand('events.replay');
       client.connect();
       final second = await accept();
+      final list = await listRequest;
       final replay = await replayRequest;
       expect(replay['payload'], {
         'run_id': 'r',
@@ -149,9 +151,23 @@ void main() {
         'returned_count': 2,
         'has_more': false,
       });
-      final restored = await until(
+      final replayed = await until(
         (state) => state.byThread['t']?.runs['r']?.phase == RunSyncPhase.ready,
       );
+      expect(replayed.canSend, isFalse);
+      send(second, 0, 'thread.list_response', {
+        'command_id': list['command_id'] as String,
+        'threads': [
+          {
+            'id': 't',
+            'active_run_id': null,
+            'latest_run_id': 'r',
+            'latest_run_seq': 1,
+            'status': 'completed',
+          },
+        ],
+      });
+      final restored = await until((state) => state.canSend);
       expect(restored.scope, live.scope);
       expect(restored.selectedThreadId, 't');
       expect(restored.canSend, isTrue);
@@ -176,6 +192,31 @@ void main() {
       expect(sent, isNot(contains('run.create')));
       expect(sent, isNot(contains('device.command')));
       await second.close().timeout(timeout);
+      await until((state) => !state.connected);
+
+      // The idle thread was deleted elsewhere while this client was offline.
+      final refresh = nextCommand('thread.list');
+      client.connect();
+      final third = await accept();
+      final latest = await refresh;
+      expect(latest['command_id'], isNot(list['command_id']));
+      final vm = container.read(runBindingProvider).viewModel;
+      expect(vm.canSend, isFalse);
+      vm.createRun('before refresh', threadId: 't');
+      send(third, 0, 'thread.list_response', {
+        'command_id': latest['command_id'] as String,
+        'threads': [],
+      });
+      final removed = await until((state) => state.selectedThreadId == null);
+      expect(removed.workspace.threads, isEmpty);
+      expect(removed.byThread, isNot(contains('t')));
+      vm.createRun('stale action', threadId: 't');
+      final drained = nextCommand('run.list');
+      client.fetchRuns('barrier');
+      await drained;
+      expect(sent, isNot(contains('run.create')));
+      expect(sent, isNot(contains('device.command')));
+      await third.close().timeout(timeout);
     },
   );
 }

@@ -107,7 +107,7 @@ void main() {
     final client = AgentClient();
     client.connect(url: 'ws://127.0.0.1:${server.port}');
     await waitUntil(() => client.isConnected);
-    client.fetchThreads();
+    client.fetchThreads(commandId: 'sidebar');
     client.createThread('t', title: 'chat');
     client.renameThread('t', 'topic');
     client.fetchThreadMessages('t', beforeId: 'm', commandId: 'messages-page');
@@ -132,6 +132,7 @@ void main() {
       'run.resume',
       'thread.delete',
     ]);
+    expect(commands[0]['command_id'], 'sidebar');
     expect(commands[1]['payload'], {'thread_id': 't', 'title': 'chat'});
     expect(commands[2]['payload'], {'thread_id': 't', 'title': 'topic'});
     expect(commands[3]['command_id'], 'messages-page');

@@ -110,8 +110,9 @@ abstract interface class AgentTransport {
   /// not await asynchronous closure.
   void dispose();
 
-  /// Requests conversation summaries. Observe `thread.list_response`.
-  void fetchThreads();
+  /// Requests conversation summaries. The Runtime echoes [commandId] in
+  /// `thread.list_response` so callers can reject outdated snapshots.
+  void fetchThreads({String? commandId});
 
   /// Creates an empty conversation. Observe `thread.created`.
   void createThread(String threadId, {String? title});

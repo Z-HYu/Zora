@@ -349,7 +349,8 @@ class AgentClient implements AgentTransport {
   }
 
   @override
-  void fetchThreads() => _request('thread.list', {});
+  void fetchThreads({String? commandId}) =>
+      _request('thread.list', {}, commandId: commandId);
 
   @override
   void createThread(String threadId, {String? title}) =>

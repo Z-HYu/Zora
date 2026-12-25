@@ -155,6 +155,126 @@ void main() {
     },
   );
 
+  test('deleted IDs stay retired for the current scope', () {
+    event('thread.deleted', {'thread_id': 'a'});
+    transport.commands.clear();
+    event('run.started', {}, seq: 1);
+    expect(transport.commands, isEmpty);
+    event('thread.created', {'thread_id': 'a'});
+    event('thread.list_response', {
+      'command_id': transport.lastThreadsCommandId,
+      'threads': [
+        {'id': 'a'},
+      ],
+    });
+    notifier.selectThread('a');
+    expect(snapshot().selectedThreadId, isNull);
+    expect(snapshot().workspace.threads, isEmpty);
+    expect(snapshot().byThread, isEmpty);
+  });
+
+  test('reconnect evicts offline deletions and keeps other cached threads', () {
+    final vm = container.read(runBindingProvider).viewModel;
+    event('thread.list_response', {
+      'command_id': transport.lastThreadsCommandId,
+      'threads': [
+        {'id': 'a'},
+        {'id': 'b'},
+        {'id': 'c'},
+      ],
+    });
+    for (final thread in ['b', 'a']) {
+      notifier.selectThread(thread);
+      event('thread.messages_response', {
+        'command_id': transport.lastMessagesCommandId,
+        'thread_id': thread,
+        'messages': [],
+        'has_more': false,
+      });
+      delta(thread, 1);
+    }
+    event('approval.list_response', {
+      'approvals': [
+        {'id': 'old', 'thread_id': 'a'},
+        {'id': 'valid', 'thread_id': 'b'},
+      ],
+    });
+    event('run.list_response', {
+      'thread_id': 'a',
+      'runs': [
+        {'id': 'r-a'},
+      ],
+    });
+    expect(vm.canSend, isTrue);
+    final old = transport.lastThreadsCommandId!;
+    transport.connect();
+    expect(vm.canSend, isFalse);
+    vm.createRun('blocked', threadId: 'a');
+    expect(transport.lastCreate, isNull);
+    event('thread.list_response', {'command_id': old, 'threads': []});
+    event('thread.list_response', {'threads': []});
+    expect(vm.selectedThreadId, 'a');
+    expect(vm.threads, hasLength(3));
+    expect(vm.canSend, isFalse);
+    event('thread.list_response', {
+      'command_id': transport.lastThreadsCommandId,
+      'threads': [
+        {'id': 'b'},
+      ],
+    });
+    expect(vm.selectedThreadId, isNull);
+    expect(snapshot().runRows, isEmpty);
+    expect(snapshot().byThread.keys, ['b']);
+    expect(vm.approvals.single['id'], 'valid');
+    expect(vm.threads.single['id'], 'b');
+    expect(vm.timelineFor('b').messages, {'m': '1'});
+    vm.createRun('late', threadId: 'a');
+    expect(transport.lastCreate, isNull);
+    notifier.selectThread('c');
+    expect(vm.selectedThreadId, isNull);
+    delta('a', 2);
+    expect(snapshot().byThread.keys, ['b']);
+    notifier.selectThread('b');
+    expect(vm.canSend, isTrue);
+  });
+
+  test('reconnect checks every cached conversation even after switching', () {
+    notifier.selectThread('a');
+    event('thread.messages_response', {
+      'command_id': transport.lastMessagesCommandId,
+      'thread_id': 'a',
+      'messages': [],
+      'has_more': false,
+    });
+    notifier.selectThread(null);
+    transport.connect();
+    expect(snapshot().canSend, isTrue);
+    notifier.selectThread('a');
+    expect(snapshot().canSend, isFalse);
+    final request = transport.lastThreadsCommandId!;
+    event('thread.list_response', {
+      'command_id': request,
+      'threads': [
+        {'title': 'no id'},
+      ],
+    });
+    expect(snapshot().selectedThreadId, 'a');
+    expect(snapshot().canSend, isFalse);
+    expect(snapshot().byThread['a']!.canRetry, isTrue);
+    notifier.retrySync('a');
+    final retry = transport.lastThreadsCommandId!;
+    expect(retry, isNot(request));
+    event('thread.list_response', {'command_id': request, 'threads': []});
+    expect(snapshot().selectedThreadId, 'a');
+    event('thread.list_response', {
+      'command_id': retry,
+      'threads': [
+        {'id': 'a'},
+      ],
+    });
+    expect(snapshot().canSend, isTrue);
+  });
+
   test('a corrupt or foreign message page cannot authorize a turn', () {
     notifier.selectThread('a');
     for (final row in [

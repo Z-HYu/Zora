@@ -34,8 +34,9 @@ class RunRepository {
   /// Configured endpoint; not proof of connection.
   String get agentUrl => _client.serverUrl;
 
-  /// Requests the sidebar list. The Runtime owns canonical titles and statuses.
-  void fetchThreads() => _client.fetchThreads();
+  /// Requests canonical sidebar summaries, optionally correlated by [commandId].
+  void fetchThreads({String? commandId}) =>
+      _client.fetchThreads(commandId: commandId);
 
   /// Creates an empty thread. The first message may also create it implicitly.
   void createThread(String threadId, {String? title}) =>

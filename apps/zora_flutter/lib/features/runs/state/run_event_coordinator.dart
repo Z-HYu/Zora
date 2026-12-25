@@ -19,6 +19,7 @@ import 'runs_snapshot.dart';
 final class RunEventCoordinator {
   RunEventCoordinator({
     required this.repository,
+    required this.workspaceIds,
     required this.activeFor,
     required this.onAccepted,
     required this.onControl,
@@ -29,6 +30,7 @@ final class RunEventCoordinator {
   }) : _scope = repository.runScope;
 
   final RunRepository repository;
+  final Iterable<String> Function() workspaceIds;
   final String? Function(String threadId) activeFor;
   final void Function(ZoraEvent event, RunTimelineState run) onAccepted;
   final bool Function(ZoraEvent event) onControl;
@@ -44,6 +46,9 @@ final class RunEventCoordinator {
   final _owners = <String, String>{};
   final _dirty = <String>{};
   final _removed = <String>{};
+  final _checking = <String>{};
+  String? _listRequest;
+  Timer? _listTimer;
   Object _scope;
   StreamSubscription<ZoraEvent>? _events;
   StreamSubscription<bool>? _connections;
@@ -67,7 +72,13 @@ final class RunEventCoordinator {
       onScopeChanged();
     }
     if (connected) {
-      repository.fetchThreads();
+      // Only reconcile IDs known before this connection. A first local send
+      // may still need its own replay receipt before it can be retried.
+      _checking
+        ..addAll(workspaceIds())
+        ..addAll(_threads.keys)
+        ..removeWhere((id) => _threads[id]?.localOnly == true);
+      fetchThreads();
       repository.fetchPendingApprovals();
       repository.fetchModels();
       for (final id in _threads.keys.toList()) {
@@ -75,6 +86,8 @@ final class RunEventCoordinator {
         if (active != null) _replay(id, active);
       }
     } else {
+      _cancelList();
+      _checking.clear();
       for (final entry in _threads.entries) {
         final id = entry.key;
         final thread = entry.value;
@@ -120,6 +133,7 @@ final class RunEventCoordinator {
               (page.through != null && event.seq > page.through!))) {
         sync.fail('INVALID_REPLAY_RANGE');
       } else {
+        thread.localOnly = false;
         // The timeline deduplicates live/replay overlap. Count the page's
         // own positions before that merge, including already-live events.
         if (event.isReplay) page!.sequences.add(event.seq);
@@ -141,11 +155,32 @@ final class RunEventCoordinator {
     } else {
       if (event.seq != 0 || event.isReplay || event.payload is! Map) return;
       final payload = event.payload as Map;
+      final rejected =
+          event.type == 'error' || event.type == 'device.command_rejected';
+      if (event.type == 'thread.list_response' ||
+          (rejected && payload['command_type'] == 'thread.list')) {
+        final command = payload['command_id'];
+        if (command == null ? _checking.isNotEmpty : command != _listRequest) {
+          return;
+        }
+        final rows = payload['threads'];
+        if (rejected ||
+            rows is! List ||
+            rows.any(
+              (row) =>
+                  row is! Map ||
+                  row['id'] is! String ||
+                  (row['id'] as String).isEmpty,
+            )) {
+          _failList();
+          return;
+        }
+        _cancelList();
+      }
       if (event.type == 'events.replay_response') {
         if (!_receipt(payload)) return;
       } else if (event.type == 'thread.messages_response' ||
-          ((event.type == 'error' || event.type == 'device.command_rejected') &&
-              payload['command_type'] == 'thread.messages')) {
+          (rejected && payload['command_type'] == 'thread.messages')) {
         if (!_historyResponse(
           payload,
           event.type == 'thread.messages_response',
@@ -196,9 +231,50 @@ final class RunEventCoordinator {
     return true;
   }
 
+  /// Requests a complete sidebar snapshot. A reconnect keeps old threads
+  /// read-only until the matching response confirms which ones still exist.
+  void fetchThreads() {
+    if (!isCurrent || !repository.isConnected) return;
+    _cancelList();
+    _listRequest = _uuid.v4();
+    if (_checking.isNotEmpty) {
+      _dirty.addAll(_checking);
+      _listTimer = Timer(timeout, _failList);
+    }
+    repository.fetchThreads(commandId: _listRequest);
+  }
+
+  void _cancelList() {
+    _listTimer?.cancel();
+    _listTimer = null;
+    _listRequest = null;
+  }
+
+  void _failList() {
+    _cancelList();
+    if (!isCurrent || _checking.isEmpty) return;
+    _dirty.addAll(_checking);
+    publish();
+  }
+
+  /// Confirms listed conversations and returns those deleted while offline.
+  /// The Runtime's thread.list query is complete and unpaginated.
+  Set<String> reconcileThreads(List<Map<String, dynamic>> rows) {
+    for (final row in rows) {
+      final id = row['id'] as String;
+      _threads[id]?.localOnly = false;
+      _checking.remove(id);
+    }
+    final missing = _checking.toSet();
+    _checking.clear();
+    _dirty.addAll(_threads.keys);
+    return missing;
+  }
+
   /// Confirmed deletion invalidates in-flight commands and late live events.
   void remove(String id) {
     _removed.add(id);
+    _checking.remove(id);
     final thread = _threads.remove(id);
     if (thread != null) {
       for (final runId in thread.runs.keys) {
@@ -211,9 +287,12 @@ final class RunEventCoordinator {
 
   void addLocal(ZoraEvent event, {bool newThread = false}) {
     final id = event.threadId!;
-    final timeline = _thread(id).timeline;
-    if (newThread) timeline.pageState = HistoryPageState.loaded;
-    timeline.addLocal(event);
+    final thread = _thread(id);
+    if (newThread) {
+      thread.localOnly = true;
+      thread.timeline.pageState = HistoryPageState.loaded;
+    }
+    thread.timeline.addLocal(event);
     _dirty.add(id);
   }
 
@@ -232,6 +311,7 @@ final class RunEventCoordinator {
   void retry(String id) {
     final thread = _threads[id];
     if (thread == null || !isCurrent || !repository.isConnected) return;
+    if (_checking.contains(id) && _listRequest == null) fetchThreads();
     if (thread.timeline.pageState == HistoryPageState.failed) _load(id, thread);
     for (final entry in thread.runs.entries.toList()) {
       if (entry.value.error == null) continue;
@@ -383,9 +463,6 @@ final class RunEventCoordinator {
     return true;
   }
 
-  /// A list response can change an active run even without a timeline event.
-  void refreshSummaries() => _dirty.addAll(_threads.keys);
-
   /// Reuse unaffected timeline identities and publish only immutable values.
   Map<String, ThreadSnapshot> project(
     Map<String, ThreadSnapshot> previous,
@@ -408,6 +485,11 @@ final class RunEventCoordinator {
           status: row?['status'] as String?,
         ),
         history: timeline.pageState,
+        listCheck: !_checking.contains(id)
+            ? ThreadListCheck.idle
+            : _listRequest == null
+            ? ThreadListCheck.failed
+            : ThreadListCheck.pending,
         hasOlder: timeline.beforeId != null,
         runs: UnmodifiableMapView({
           for (final entry in thread.runs.entries)
@@ -426,6 +508,8 @@ final class RunEventCoordinator {
     _threads.clear();
     _owners.clear();
     _removed.clear();
+    _cancelList();
+    _checking.clear();
     _dirty.clear();
   }
 
@@ -440,6 +524,7 @@ final class RunEventCoordinator {
 
 final class _ThreadSync {
   final timeline = ThreadTimeline(const EventReducer());
+  bool localOnly = false;
   final runs = <String, _RunSync>{};
   ({String id, Timer timer})? history;
 

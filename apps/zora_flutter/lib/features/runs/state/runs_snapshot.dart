@@ -4,6 +4,9 @@ import '../thread_timeline.dart';
 /// A contiguous live stream need not have a confirmed replay boundary.
 enum RunSyncPhase { live, replaying, ready, stale, failed }
 
+/// Whether a cached thread still needs confirmation after reconnecting.
+enum ThreadListCheck { idle, pending, failed }
+
 /// Sync metadata for one run. A zero cursor means no durable event was applied.
 typedef RunSyncState = ({
   RunSyncPhase phase,
@@ -17,20 +20,24 @@ final class ThreadSnapshot {
   const ThreadSnapshot({
     required this.timeline,
     required this.history,
+    required this.listCheck,
     required this.hasOlder,
     required this.runs,
   });
 
   final RunTimelineState timeline;
   final HistoryPageState history;
+  final ThreadListCheck listCheck;
   final bool hasOlder;
   final Map<String, RunSyncState> runs;
 
   bool get canRetry =>
+      listCheck == ThreadListCheck.failed ||
       history == HistoryPageState.failed ||
       runs.values.any((run) => run.phase == RunSyncPhase.failed);
 
   bool get canSend =>
+      listCheck == ThreadListCheck.idle &&
       history == HistoryPageState.loaded &&
       timeline.activeRunId == null &&
       runs.values.every(

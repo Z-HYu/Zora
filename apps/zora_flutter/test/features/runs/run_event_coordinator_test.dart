@@ -40,6 +40,7 @@ class _Session {
 
   void openActive() {
     control('thread.list_response', {
+      'command_id': transport.lastThreadsCommandId,
       'threads': [
         {'id': 't', 'active_run_id': 'r', 'latest_run_id': 'r'},
       ],
@@ -67,6 +68,33 @@ class _Session {
     'messages': [],
     'has_more': false,
   });
+
+  void missingRun(String commandId, String runId) =>
+      control('events.replay_response', {
+        'command_id': commandId,
+        'run_id': runId,
+        'ok': false,
+        'error': {'code': 'RUN_NOT_FOUND'},
+      });
+
+  void lifecycle(String runId, String type, {String? commandId, int seq = 1}) {
+    transport.emit(
+      ZoraEvent(
+        eventId: '$runId-$seq',
+        type: type,
+        threadId: 't',
+        runId: runId,
+        runSeq: 1,
+        seq: seq,
+        createdAt: seq,
+        source: 'system',
+        scope: 'local',
+        payload: const {},
+        isReplay: commandId != null,
+        commandId: commandId,
+      ),
+    );
+  }
 
   void delta(
     String? commandId, {
@@ -197,21 +225,20 @@ void main() {
       final dispatch = s.reconnectDuringCreate();
       final runId = s.vm.activeRunId!;
       final replayId = s.replayId;
+      s.control('thread.list_response', {
+        'command_id': s.transport.lastThreadsCommandId,
+        'threads': [
+          {'id': 't'},
+        ],
+      });
       expect(s.thread.runs[runId]?.phase, RunSyncPhase.replaying);
       expect(s.vm.canSend, isFalse);
 
-      void missingRun() => s.control('events.replay_response', {
-        'command_id': replayId,
-        'run_id': runId,
-        'ok': false,
-        'error': {'code': 'RUN_NOT_FOUND'},
-      });
-
-      if (receiptFirst) missingRun();
+      if (receiptFirst) s.missingRun(replayId, runId);
       dispatch.complete(false);
       await tester.pump();
       final failed = s.snapshot;
-      if (!receiptFirst) missingRun();
+      if (!receiptFirst) s.missingRun(replayId, runId);
       s.delta(replayId, run: runId);
       await tester.pump(timeout);
 
@@ -233,7 +260,87 @@ void main() {
       expect(s.transport.commands.last, 'create:retry');
       expect(s.vm.activeRunId, isNot(runId));
     });
+
+    scenario('RUN_NOT_FOUND $order dispatch failure preserves another run', (
+      tester,
+      s,
+    ) async {
+      final dispatch = s.reconnectDuringCreate();
+      final pending = s.vm.activeRunId!;
+      final request = s.replayId;
+      s.control('thread.list_response', {
+        'command_id': s.transport.lastThreadsCommandId,
+        'threads': [
+          {
+            'id': 't',
+            'active_run_id': 'r',
+            'latest_run_id': 'r',
+            'latest_run_seq': 1,
+            'status': 'running',
+          },
+        ],
+      });
+      if (receiptFirst) s.missingRun(request, pending);
+      dispatch.complete(false);
+      await tester.pump();
+      if (!receiptFirst) s.missingRun(request, pending);
+
+      expect(s.vm.activeRunId, 'r');
+      expect(s.vm.canSend, isFalse);
+      expect(s.snapshot.workspace.threads.single['status'], 'running');
+      expect(s.thread.runs.keys, ['r']);
+      expect(s.run.phase, RunSyncPhase.replaying);
+      expect(s.transport.commands.where((c) => c.startsWith('replay:')), [
+        'replay:$pending:1:null',
+        'replay:r:1:null',
+      ]);
+      s.lifecycle('r', 'run.started', commandId: s.replayId);
+      s.receipt(s.replayId);
+      expect(s.vm.canSend, isFalse);
+      s.lifecycle('r', 'run.completed', seq: 2);
+      expect(s.vm.canSend, isTrue);
+    });
   }
+
+  scenario('a first replayed cancellation releases the pending creation', (
+    tester,
+    s,
+  ) async {
+    final dispatch = s.reconnectDuringCreate();
+    final runId = s.vm.activeRunId!;
+    final request = s.replayId;
+    s.control('thread.list_response', {
+      'command_id': s.transport.lastThreadsCommandId,
+      'threads': [
+        {'id': 't', 'active_run_id': runId},
+      ],
+    });
+    s.lifecycle(runId, 'run.cancelled', commandId: request);
+    expect(s.vm.activeRunId, isNull);
+    expect(s.vm.canSend, isFalse);
+    s.receipt(request, run: runId);
+    dispatch.complete(false);
+    await tester.pump();
+    expect(s.vm.canSend, isTrue);
+    expect(s.thread.timeline.runStatus, 'cancelled');
+    expect(s.thread.timeline.events.last.type, 'run.cancelled');
+  });
+
+  scenario('another run can finish before the pending creation is rejected', (
+    tester,
+    s,
+  ) async {
+    final dispatch = s.reconnectDuringCreate();
+    s.openActive();
+    s.lifecycle('r', 'run.started');
+    s.lifecycle('r', 'run.completed', seq: 2);
+    expect(s.vm.canSend, isFalse);
+    dispatch.complete(false);
+    await tester.pump();
+    expect(s.vm.activeRunId, isNull);
+    expect(s.vm.canSend, isTrue);
+    expect(s.snapshot.workspace.threads.single['status'], 'completed');
+  });
 
   scenario('a late dispatch failure preserves an observed run with a gap', (
     tester,
@@ -249,22 +356,7 @@ void main() {
     expect(s.vm.activeRunId, runId);
     expect(s.vm.canSend, isFalse);
     expect(s.thread.runs[runId]?.phase, RunSyncPhase.replaying);
-    s.transport.emit(
-      ZoraEvent(
-        eventId: '$runId-1',
-        type: 'run.started',
-        threadId: 't',
-        runId: runId,
-        runSeq: 1,
-        seq: 1,
-        createdAt: 1,
-        source: 'system',
-        scope: 'local',
-        payload: const {'status': 'running'},
-        isReplay: true,
-        commandId: replayId,
-      ),
-    );
+    s.lifecycle(runId, 'run.started', commandId: replayId);
     s.receipt(replayId, run: runId);
     expect(s.thread.runs[runId]?.cursor, 2);
     expect(s.thread.runs[runId]?.phase, RunSyncPhase.ready);
@@ -322,6 +414,55 @@ void main() {
     await tester.pump(timeout);
     expect(s.thread.history, HistoryPageState.loaded);
     expect(s.snapshot.canSend, isTrue);
+  });
+
+  scenario('a timed out reconnect list is retryable without resending', (
+    tester,
+    s,
+  ) async {
+    s.vm.selectThread('t');
+    s.history(s.historyId);
+    s.transport.connect();
+    final expired = s.transport.lastThreadsCommandId!;
+    await tester.pump(timeout);
+    expect(s.vm.canSend, isFalse);
+    expect(s.vm.canRetrySync('t'), isTrue);
+    s.transport.commands.clear();
+    s.vm.retrySync('t');
+    s.vm.retrySync('t');
+    expect(s.transport.commands, ['threads']);
+    s.control('thread.list_response', {'command_id': expired, 'threads': []});
+    expect(s.vm.selectedThreadId, 't');
+    expect(s.vm.canSend, isFalse);
+    s.control('thread.list_response', {
+      'command_id': s.transport.lastThreadsCommandId,
+      'threads': [
+        {'id': 't'},
+      ],
+    });
+    expect(s.vm.canSend, isTrue);
+    expect(s.vm.canRetrySync('t'), isFalse);
+  });
+
+  scenario('offline deletion retires an existing thread with a pending run', (
+    tester,
+    s,
+  ) async {
+    final dispatch = s.reconnectDuringCreate();
+    final runId = s.vm.activeRunId!;
+    final replay = s.replayId;
+    s.control('thread.list_response', {
+      'command_id': s.transport.lastThreadsCommandId,
+      'threads': [],
+    });
+    final removed = s.snapshot;
+    expect(removed.selectedThreadId, isNull);
+    expect(removed.byThread, isEmpty);
+    dispatch.complete(false);
+    s.missingRun(replay, runId);
+    s.lifecycle(runId, 'run.started');
+    await tester.pump(timeout);
+    expect(s.snapshot, same(removed));
   });
 
   scenario('confirmed deletion invalidates pending reads and late events', (

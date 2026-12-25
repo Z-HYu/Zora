@@ -115,8 +115,14 @@ class FakeAgentTransport implements AgentTransport {
     unawaited(_connections.close());
   }
 
+  String? lastThreadsCommandId;
+
   @override
-  void fetchThreads() => commands.add('threads');
+  void fetchThreads({String? commandId}) {
+    lastThreadsCommandId = commandId;
+    commands.add('threads');
+  }
+
   @override
   void createThread(String threadId, {String? title}) =>
       commands.add('thread.create:$threadId:$title');

@@ -44,6 +44,14 @@ class RunProjection extends _$RunProjection {
     _reset();
     _coordinator = RunEventCoordinator(
       repository: _repository,
+      workspaceIds: () sync* {
+        for (final row in _workspace.threads) {
+          yield row['id'] as String;
+        }
+        for (final row in _workspace.approvals) {
+          if (row['thread_id'] case final String id) yield id;
+        }
+      },
       activeFor: _activeFor,
       onAccepted: _accept,
       onControl: _control,
@@ -111,18 +119,22 @@ class RunProjection extends _$RunProjection {
   void _accept(ZoraEvent event, RunTimelineState run) {
     final id = event.threadId!;
     final runId = event.runId!;
-    if (event.type == 'run.started') {
-      if (_creating[id] == runId) _creating.remove(id);
-      if (!event.isReplay) {
-        if (_selected == null) _select(id);
-        _repository.fetchThreads();
-      }
+    // The Runtime can cancel an interrupted creation before run.started.
+    final started = event.type == 'run.started';
+    if ((started || run.isTerminal) && _creating[id] == runId) {
+      _creating.remove(id);
+    }
+    if (started && !event.isReplay) {
+      if (_selected == null) _select(id);
+      _coordinator.fetchThreads();
     }
     if (event.type.startsWith('run.')) {
       // Filling a gap in a previous turn must never steal execution controls.
       final row = _thread(id);
       final latestSeq = row?['latest_run_seq'] as int?;
-      final active = _activeFor(id);
+      // A local reservation gates sends but must not hide another device's
+      // confirmed execution from its own lifecycle updates.
+      final active = row?['active_run_id'] as String?;
       // A first live delta can precede both the list and run.started. Its
       // replayed prefix is authoritative if no newer turn owns this thread.
       final isNewer = latestSeq != null
@@ -152,6 +164,14 @@ class RunProjection extends _$RunProjection {
     final runId = payload['run_id'] ?? event.runId;
     final next = _reducer.reduceWorkspace(_workspace, event);
     if (next != null) {
+      final removed = event.type == 'thread.list_response'
+          ? _coordinator.reconcileThreads(next.threads)
+          : _reducer.removedThreadIds(event);
+      for (final id in removed) {
+        _coordinator.remove(id);
+        _creating.remove(id);
+        if (id == _selected) _select(null);
+      }
       _workspace = WorkspaceEventState(
         threads: identical(next.threads, _workspace.threads)
             ? _workspace.threads
@@ -164,7 +184,8 @@ class RunProjection extends _$RunProjection {
                     )
                     .map(freezeRow),
               ),
-        approvals: identical(next.approvals, _workspace.approvals)
+        approvals:
+            removed.isEmpty && identical(next.approvals, _workspace.approvals)
             ? _workspace.approvals
             : List.unmodifiable(
                 next.approvals
@@ -183,21 +204,13 @@ class RunProjection extends _$RunProjection {
         _models = List.unmodifiable(models.whereType<Map>().map(freezeRow));
       case 'thread.created':
       case 'thread.renamed':
-        _repository.fetchThreads();
+        _coordinator.fetchThreads();
         return false;
-      case 'thread.deleted':
-      case 'thread.history_removed':
-        for (final removed in _reducer.removedThreadIds(event)) {
-          _coordinator.remove(removed);
-          _creating.remove(removed);
-          if (removed == _selected) _select(null);
-        }
       case 'run.list_response':
         final runs = payload['runs'];
         if (id != _selected || runs is! List) return false;
         _runRows = List.unmodifiable(runs.whereType<Map>().map(freezeRow));
       case 'thread.list_response':
-        _coordinator.refreshSummaries();
         _replaySelected();
       case 'device.command_rejected':
       case 'error':
@@ -214,7 +227,7 @@ class RunProjection extends _$RunProjection {
             )) {
           return false;
         }
-        _repository.fetchThreads();
+        _coordinator.fetchThreads();
       default:
         return next != null;
     }
@@ -344,7 +357,14 @@ class RunProjection extends _$RunProjection {
     if (_creating[id] != runId) return false;
     if (!_coordinator.discardUnseenRun(id, runId)) return false;
     _creating.remove(id);
-    _patchThread(id, {'active_run_id': null, 'status': 'failed'});
+    final row = _thread(id);
+    final active = row?['active_run_id'] as String?;
+    if (row == null || active == runId) {
+      _patchThread(id, {'active_run_id': null, 'status': 'failed'});
+    } else if (active != null) {
+      // A list refresh may have discovered another run while we were pending.
+      _coordinator.replayUnseen(id, active);
+    }
     _coordinator.addLocal(
       ZoraEvent(
         eventId: _uuid.v4(),
