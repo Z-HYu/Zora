@@ -5,11 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { EventBus } from "../src/agent/events";
 import { sqlite } from "../src/database/db";
-import {
-  EventLogMigrationError,
-  inspectEventLog,
-  migrateEventLog
-} from "../src/database/eventLogMigration";
+import { migrateEventLog } from "../src/database/eventLogMigration";
 import { eventRepository, runRepository } from "../src/database/repository";
 import {
   authorizeWsCommand,
@@ -25,6 +21,7 @@ import {
 } from "../src/devices";
 import {
   EventsReplayResponsePayloadSchema,
+  EventsReplayV2RequestSchema,
   MAX_REPLAY_LIMIT,
   RUNTIME_CAPABILITIES,
   RuntimeCapabilitiesSchema,
@@ -177,7 +174,7 @@ describe("EventBus atomic sequence guarantees", () => {
     expect(eventRepository.getEventsForRun(runId).map((e) => e.seq)).toEqual([1, 2]);
   });
 
-  test("fresh EventBus resumes at MAX(seq)+1 and clearSeq resets deleted runs", async () => {
+  test("sequence follows committed history across restart and run deletion", async () => {
     const runId = uniqueId("run_restart");
     runRepository.createRun(runId, "device_local", "Restart Test", []);
     const bus1 = new EventBus();
@@ -187,7 +184,6 @@ describe("EventBus atomic sequence guarantees", () => {
     const bus2 = new EventBus();
     expect((await bus2.publish("run.completed", {}, { runId })).seq).toBe(3);
 
-    bus2.clearSeq(runId);
     runRepository.deleteRun(runId);
     runRepository.createRun(runId, "device_local", "Restart Test Reused", []);
     expect((await bus2.publish("run.started", {}, { runId })).seq).toBe(1);
@@ -226,18 +222,15 @@ describe("migrateEventLog", () => {
     return path.join(dir, name);
   }
 
-  test("backs up clean legacy DB, upgrades to uq_event_log_run_seq, and is idempotent", () => {
+  test("upgrades legacy history in place and is idempotent", () => {
     const dbPath = makeTempDbPath("clean.db");
     const db = createLegacyDb(dbPath);
     try {
       insertRawEvent(db, "e1", "legacy_run", 1);
       insertRawEvent(db, "e2", "legacy_run", 2);
 
-      const first = migrateEventLog(db, { dbPath });
-      expect(first.alreadyMigrated).toBe(false);
-      expect(first.degradedLegacyMode).toBe(false);
-      expect(first.backupPath).toBe(`${dbPath}.pre-replay-v2.bak`);
-      expect(fs.existsSync(first.backupPath!)).toBe(true);
+      migrateEventLog(db);
+      expect(fs.readdirSync(path.dirname(dbPath))).toEqual(["clean.db"]);
 
       const indexes = db
         .query<{ name: string; unique: number }, []>("PRAGMA index_list('event_log')")
@@ -250,8 +243,9 @@ describe("migrateEventLog", () => {
         .all();
       expect(columns.some((c) => c.name === "thread_id")).toBe(true);
 
-      const second = migrateEventLog(db, { dbPath });
-      expect(second.alreadyMigrated).toBe(true);
+      const version = db.query("PRAGMA schema_version").get();
+      migrateEventLog(db);
+      expect(db.query("PRAGMA schema_version").get()).toEqual(version);
     } finally {
       db.close();
     }
@@ -262,110 +256,99 @@ describe("migrateEventLog", () => {
       .all().some((column) => column.name === "thread_id");
   }
 
-  test("restores uncheckpointed WAL data and original schema despite a stale backup", () => {
+  test("preserves committed WAL events and leaves existing backup files untouched", () => {
     const dbPath = makeTempDbPath("wal.db");
     const db = createLegacyDb(dbPath);
     try {
       db.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;");
       insertRawEvent(db, "wal_event", "legacy_run", 1);
       expect(fs.statSync(dbPath + "-wal").size).toBeGreaterThan(32);
-      fs.writeFileSync(dbPath + ".pre-replay-v2.bak", "partial");
-      const { backupPath } = migrateEventLog(db, { dbPath });
-      const backup = new Database(backupPath!, { readonly: true });
+      const unrelated = dbPath + ".pre-replay-v2.bak";
+      fs.writeFileSync(unrelated, "unrelated");
+      migrateEventLog(db);
+      expect(fs.readFileSync(unrelated, "utf8")).toBe("unrelated");
+      const reader = new Database(dbPath, { readonly: true });
       try {
-        expect(backup.query("SELECT id FROM event_log").all()).toEqual([{ id: "wal_event" }]);
-        expect(hasThreadId(backup)).toBe(false);
-        expect(hasThreadId(db)).toBe(true);
+        expect(reader.query("SELECT id, seq, thread_id FROM event_log").all()).toEqual([
+          { id: "wal_event", seq: 1, thread_id: null }
+        ]);
       } finally {
-        backup.close();
+        reader.close();
       }
     } finally {
       db.close();
     }
   });
 
-  test("failed and degraded restarts keep one verified backup until a real upgrade", () => {
-    const dbPath = makeTempDbPath("restart.db");
-    const backupPath = dbPath + ".pre-replay-v2.bak";
+  test("a competing writer prevents migration until its changes can be inspected", () => {
+    const dbPath = makeTempDbPath("busy.db");
     const db = createLegacyDb(dbPath);
+    const writer = new Database(dbPath);
     try {
-      insertRawEvent(db, "e1", "legacy_run", 1);
-      insertRawEvent(db, "dup", "legacy_run", 1);
-      const strict = () => migrateEventLog(db, { dbPath, allowLegacyCorrupted: false });
-      expect(strict).toThrow(EventLogMigrationError);
-      const first = fs.statSync(backupPath);
-      expect(strict).toThrow(EventLogMigrationError);
-      expect(fs.statSync(backupPath).ino).toBe(first.ino);
-
-      const degraded = () => migrateEventLog(db, { dbPath, allowLegacyCorrupted: true });
-      expect(degraded().backupPath).toBe(backupPath);
-      const beforeRestart = fs.statSync(backupPath);
-      expect(degraded()).toMatchObject({ degradedLegacyMode: true, backupPath });
-      expect(fs.statSync(backupPath).ino).toBe(beforeRestart.ino);
-      expect(strict).toThrow(EventLogMigrationError);
-      expect(fs.statSync(backupPath).ino).toBe(beforeRestart.ino);
-
-      fs.writeFileSync(backupPath, "partial");
-      expect(degraded().backupPath).toBe(backupPath);
-      const restored = new Database(backupPath, { readonly: true });
-      try {
-        expect(inspectEventLog(restored).duplicates).toHaveLength(1);
-      } finally {
-        restored.close();
-      }
-
-      db.run("UPDATE event_log SET seq = 2 WHERE id = 'dup'");
-      insertRawEvent(db, "e3", "legacy_run", 3);
-      // A failed refresh must leave the last usable recovery point intact.
-      const previous = fs.readFileSync(backupPath);
-      db.transaction(() => {
-        expect(strict).toThrow();
-      })();
-      expect(fs.readFileSync(backupPath)).toEqual(previous);
-      expect(strict().backupPath).toBe(backupPath);
-      const latest = new Database(backupPath, { readonly: true });
-      try {
-        expect(inspectEventLog(latest).totalRows).toBe(3);
-        expect(inspectEventLog(latest).duplicates).toHaveLength(0);
-      } finally {
-        latest.close();
-      }
-      expect(fs.readdirSync(path.dirname(dbPath)).filter((name) =>
-        name.includes(".pre-replay-v2.bak")
-      )).toEqual([path.basename(backupPath)]);
-    } finally {
-      db.close();
-    }
-  });
-
-  test("aborts on snapshot failure and rolls back columns on index failure", () => {
-    const dbPath = makeTempDbPath("rollback.db");
-    const db = createLegacyDb(dbPath);
-    try {
-      insertRawEvent(db, "e1", "legacy_run", 1);
-      // SQLite cannot VACUUM inside a transaction.
-      db.transaction(() => {
-        expect(() => migrateEventLog(db, { dbPath })).toThrow();
-        expect(hasThreadId(db)).toBe(false);
-        expect(fs.existsSync(dbPath + ".pre-replay-v2.bak")).toBe(false);
-      })();
-
-      db.run("CREATE TABLE uq_event_log_run_seq (id TEXT)");
-      expect(() => migrateEventLog(db, { dbPath })).toThrow();
-      expect(() => migrateEventLog(db, { dbPath })).toThrow();
-      expect(fs.readdirSync(path.dirname(dbPath)).filter((name) =>
-        name.includes(".pre-replay-v2.bak")
-      )).toEqual(["rollback.db.pre-replay-v2.bak"]);
+      insertRawEvent(db, "first", "legacy_run", 1);
+      db.run("PRAGMA busy_timeout = 0");
+      writer.run("BEGIN IMMEDIATE");
+      insertRawEvent(writer, "second", "legacy_run", 1);
+      expect(() => migrateEventLog(db)).toThrow(/locked|busy/i);
+      writer.run("COMMIT");
+      expect(() => migrateEventLog(db)).toThrow(/UNIQUE constraint failed/);
       expect(hasThreadId(db)).toBe(false);
-      expect(db.query("PRAGMA index_list(event_log)").all()).toContainEqual(
-        expect.objectContaining({ name: "idx_event_log_run_seq" })
-      );
+      expect(db.query("SELECT id FROM event_log ORDER BY id").all()).toEqual([
+        { id: "first" }, { id: "second" }
+      ]);
+    } finally {
+      writer.close();
+      db.close();
+    }
+  });
+
+  test("rejects misleading indexes and rolls back failed DDL without changing history", () => {
+    for (const conflict of [
+      "CREATE TABLE uq_event_log_run_seq (id TEXT)",
+      "CREATE INDEX uq_event_log_run_seq ON event_log(run_id, seq)",
+      "CREATE UNIQUE INDEX uq_event_log_run_seq ON event_log(id)",
+      "CREATE UNIQUE INDEX uq_event_log_run_seq ON event_log(run_id, seq) WHERE seq > 1"
+    ]) {
+      const db = createLegacyDb(":memory:");
+      try {
+        insertRawEvent(db, "e1", "legacy_run", 1);
+        db.run(conflict);
+        const schema = db.query("SELECT * FROM sqlite_schema ORDER BY name").all();
+        const history = db.query("SELECT * FROM event_log").all();
+        expect(() => migrateEventLog(db)).toThrow();
+        expect(db.query("SELECT * FROM sqlite_schema ORDER BY name").all()).toEqual(schema);
+        expect(db.query("SELECT * FROM event_log").all()).toEqual(history);
+      } finally {
+        db.close();
+      }
+    }
+  });
+
+  test("migration and Replay V2 reject the same blank run IDs without trimming valid IDs", () => {
+    const db = createLegacyDb(":memory:");
+    try {
+      const blank = ["", " ", "\t\r\n", "\u00a0", "\u3000", " \ufeff", " \t\u2003\n"];
+      for (const [i, runId] of blank.entries()) {
+        insertRawEvent(db, `blank_${i}`, runId, 2);
+        expect(() => migrateEventLog(db)).toThrow("Invalid event_log run_id");
+        expect(hasThreadId(db)).toBe(false);
+        db.run("DELETE FROM event_log");
+        const payload = { run_id: runId, replay_version: 2 };
+        expect(EventsReplayV2RequestSchema.safeParse(payload).success).toBe(false);
+        const frames = captureReplay({ command_id: "blank", payload });
+        expect(frames[0]?.["payload"]).toMatchObject({ error: { code: "INVALID_INPUT" } });
+      }
+      insertRawEvent(db, "valid", " run ", 1);
+      migrateEventLog(db);
+      expect(db.query("SELECT run_id FROM event_log").get()).toEqual({ run_id: " run " });
+      expect(EventsReplayV2RequestSchema.parse({ run_id: " run ", replay_version: 2 }).run_id)
+        .toBe(" run ");
     } finally {
       db.close();
     }
   });
 
-  test("preserves backup and gaps without fabricating missing events", () => {
+  test("preserves gaps without fabricating missing events", () => {
     const dbPath = makeTempDbPath("gap.db");
     const db = createLegacyDb(dbPath);
     try {
@@ -373,14 +356,7 @@ describe("migrateEventLog", () => {
       insertRawEvent(db, "e2", "legacy_run", 2);
       insertRawEvent(db, "e4", "legacy_run", 4);
 
-      const res = migrateEventLog(db, { dbPath });
-      expect(res.degradedLegacyMode).toBe(false);
-      expect(res.backupPath).toBe(`${dbPath}.pre-replay-v2.bak`);
-      expect(fs.existsSync(res.backupPath!)).toBe(true);
-      expect(res.inspection.gaps).toEqual([
-        { runId: "legacy_run", minSeq: 1, maxSeq: 4, distinctSeqs: 3 }
-      ]);
-
+      migrateEventLog(db);
       const seqs = db
         .query<{ seq: number }, []>("SELECT seq FROM event_log WHERE run_id='legacy_run' ORDER BY seq")
         .all()
@@ -391,46 +367,17 @@ describe("migrateEventLog", () => {
     }
   });
 
-  test("rejects duplicates or seq <= 0 by default and allows explicit degraded legacy mode", () => {
-    const dupPath = makeTempDbPath("dup.db");
-    const dupDb = createLegacyDb(dupPath);
+  test("rejects invalid persisted sequences before changing the schema", () => {
+    const db = createLegacyDb(":memory:");
     try {
-      insertRawEvent(dupDb, "e1", "legacy_run", 1);
-      insertRawEvent(dupDb, "e1b", "legacy_run", 1);
-
-      expect(() => migrateEventLog(dupDb, { dbPath: dupPath })).toThrow(EventLogMigrationError);
-      expect(fs.existsSync(`${dupPath}.pre-replay-v2.bak`)).toBe(true);
-
-      expect(hasThreadId(dupDb)).toBe(false);
-      const backup = new Database(dupPath + ".pre-replay-v2.bak", { readonly: true });
-      try {
-        expect(hasThreadId(backup)).toBe(false);
-        expect(inspectEventLog(backup).totalRows).toBe(2);
-      } finally {
-        backup.close();
+      for (const seq of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+        insertRawEvent(db, "invalid", "legacy_run", seq);
+        expect(() => migrateEventLog(db)).toThrow("Invalid event_log seq");
+        expect(hasThreadId(db)).toBe(false);
+        db.run("DELETE FROM event_log");
       }
-
-      const degraded = migrateEventLog(dupDb, {
-        dbPath: dupPath,
-        allowLegacyCorrupted: true
-      });
-      expect(hasThreadId(dupDb)).toBe(true);
-      expect(degraded.degradedLegacyMode).toBe(true);
-      expect(degraded.inspection.duplicates).toEqual([
-        { runId: "legacy_run", seq: 1, count: 2 }
-      ]);
     } finally {
-      dupDb.close();
-    }
-
-    const zeroPath = makeTempDbPath("zero.db");
-    const zeroDb = createLegacyDb(zeroPath);
-    try {
-      insertRawEvent(zeroDb, "e0", "legacy_run", 0);
-      expect(inspectEventLog(zeroDb).invalidRows).toHaveLength(1);
-      expect(() => migrateEventLog(zeroDb, { dbPath: zeroPath })).toThrow(EventLogMigrationError);
-    } finally {
-      zeroDb.close();
+      db.close();
     }
   });
 });
@@ -578,7 +525,7 @@ describe("handleEventsReplay", () => {
     });
   });
 
-  test("reports HISTORY_GAP in page, prefix, and duplicate legacy rows without emitting ambiguous seq", () => {
+  test("reports HISTORY_GAP in a page or before the requested cursor", () => {
     const gapRun = uniqueId("run_gap");
     runRepository.createRun(gapRun, "device_local", "Gap Test", []);
     for (const seq of [1, 2, 4, 5]) {
@@ -599,6 +546,15 @@ describe("handleEventsReplay", () => {
       error: { code: "HISTORY_GAP", expected_seq: 3, actual_seq: 4 }
     });
 
+    const boundary = captureReplay({
+      command_id: "cmd_gap_boundary",
+      payload: { run_id: gapRun, from_seq: 1, limit: 2, replay_version: 2 }
+    });
+    expect(boundary).toHaveLength(3);
+    expect(boundary[2]!["payload"]).toMatchObject({
+      ok: false, next_from_seq: 3, error: { code: "HISTORY_GAP", expected_seq: 3, actual_seq: 4 }
+    });
+
     const prefixGap = captureReplay({
       command_id: "cmd_gap_prefix",
       payload: { run_id: gapRun, from_seq: 4, limit: 10, replay_version: 2 }
@@ -611,32 +567,14 @@ describe("handleEventsReplay", () => {
       error: { code: "HISTORY_GAP", expected_seq: 3, actual_seq: 4 }
     });
 
-    const dupRun = uniqueId("run_dup_legacy");
-    runRepository.createRun(dupRun, "device_local", "Duplicate Legacy Test", []);
-    sqlite.run("DROP INDEX IF EXISTS uq_event_log_run_seq");
-    try {
-      insertRawEvent(sqlite, uniqueId("dup_e1"), dupRun, 1);
-      insertRawEvent(sqlite, uniqueId("dup_e2a"), dupRun, 2);
-      insertRawEvent(sqlite, uniqueId("dup_e2b"), dupRun, 2);
-      insertRawEvent(sqlite, uniqueId("dup_e3"), dupRun, 3);
-
-      const dupFrames = captureReplay({
-        command_id: "cmd_dup",
-        payload: { run_id: dupRun, from_seq: 1, limit: 2, replay_version: 2 }
-      });
-      expect(dupFrames.slice(0, -1).map((f) => f["seq"])).toEqual([1]);
-      expect(EventsReplayResponsePayloadSchema.parse(dupFrames.at(-1)!["payload"])).toMatchObject({
-        ok: false,
-        returned_count: 1,
-        last_returned_seq: 1,
-        next_from_seq: 2,
-        has_more: false,
-        error: { code: "HISTORY_GAP", expected_seq: 2, actual_seq: 2 }
-      });
-    } finally {
-      runRepository.deleteRun(dupRun);
-      sqlite.run("CREATE UNIQUE INDEX IF NOT EXISTS uq_event_log_run_seq ON event_log(run_id, seq)");
-    }
+    const tail = captureReplay({
+      command_id: "cmd_gap_tail",
+      payload: { run_id: gapRun, from_seq: 6, replay_version: 2 }
+    });
+    expect(tail).toHaveLength(1);
+    expect(tail[0]!["payload"]).toMatchObject({
+      ok: false, error: { code: "HISTORY_GAP", expected_seq: 3, actual_seq: 4 }
+    });
   });
 
   test("returns one failure receipt and only the decodable prefix for corrupt history", () => {
@@ -678,6 +616,8 @@ describe("handleEventsReplay", () => {
     checkCode({ run_id: "  ", replay_version: 2 }, "INVALID_INPUT");
     checkCode({ run_id: runId, from_seq: 0, replay_version: 2 }, "INVALID_INPUT");
     checkCode({ run_id: runId, from_seq: 1, limit: 0, replay_version: 2 }, "INVALID_INPUT");
+    checkCode({ run_id: runId, limit: Number.MAX_SAFE_INTEGER + 1, replay_version: 2 }, "INVALID_INPUT");
+    checkCode({ run_id: runId, from_seq: 1.5, replay_version: 2 }, "INVALID_INPUT");
     checkCode({ run_id: runId, from_seq: 3, through_seq: 2, replay_version: 2 }, "INVALID_INPUT");
     checkCode({ run_id: runId, from_seq: 2, through_seq: 0, replay_version: 2 }, "INVALID_INPUT");
     checkCode({ run_id: runId, from_seq: 1, through_seq: 4, replay_version: 2 }, "INVALID_INPUT");

@@ -37,7 +37,7 @@ const db = drizzle(sqlite, { schema });
 
 // Initialize tables if they do not exist using native SQLite connection
 export function initDatabase() {
-  // Snapshot existing databases before any other startup DDL.
+  // Reject incompatible event history before upgrading other tables.
   sqlite.run(`
     CREATE TABLE IF NOT EXISTS event_log (
       id TEXT PRIMARY KEY,
@@ -55,7 +55,7 @@ export function initDatabase() {
     );
   `);
 
-  migrateEventLog(sqlite, { dbPath });
+  migrateEventLog(sqlite);
 
   sqlite.run(`
     CREATE TABLE IF NOT EXISTS runs (

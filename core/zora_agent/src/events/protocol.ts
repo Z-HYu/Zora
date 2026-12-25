@@ -180,10 +180,10 @@ export const ReplayErrorCodeSchema = z.enum([
 export type ReplayErrorCode = z.infer<typeof ReplayErrorCodeSchema>;
 
 export const EventsReplayV2RequestSchema = z.object({
-  run_id: z.string().min(1),
-  from_seq: z.number().int().min(1).optional(),
-  limit: z.number().int().min(1).optional(),
-  through_seq: z.number().int().min(0).nullable().optional(),
+  run_id: z.string().refine((id) => id.trim().length > 0),
+  from_seq: z.number().int().safe().min(1).optional(),
+  limit: z.number().int().safe().min(1).optional(),
+  through_seq: z.number().int().safe().min(0).nullable().optional(),
   replay_version: z.literal(2),
 });
 export type EventsReplayV2Request = z.infer<typeof EventsReplayV2RequestSchema>;

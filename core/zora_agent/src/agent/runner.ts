@@ -189,7 +189,6 @@ export class AgentRunner {
     }
     const active = runStore.get(runId);
     if (active?.skillActivationId) this.cancelRun(runId);
-    this.events.clearSeq(runId);
     runStore.delete(runId);
     return runRepository.deleteRun(runId);
   }

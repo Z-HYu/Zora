@@ -63,10 +63,7 @@ const runner = new AgentRunner({
   events: eventBus,
   eventDelayMs: 50,
   onHistoryRemoved(ids) {
-    for (const id of ids) {
-      runSockets.delete(id);
-      eventBus.clearSeq(id);
-    }
+    for (const id of ids) runSockets.delete(id);
     broadcastJson({
       schema_version: "zora.event.v1", event_id: crypto.randomUUID(), type: "run.history_removed",
       seq: 0, created_at: Date.now(), source: "system", scope: "local", payload: { ids }
@@ -111,10 +108,6 @@ function bindSocket(runId: string, ws: any): void {
   }
   set.add(ws);
   allSockets.add(ws);
-}
-
-function getNextSeqForRun(runId: string): number {
-  return eventRepository.getNextSeq(runId);
 }
 
 if (import.meta.main) {
@@ -258,7 +251,7 @@ if (import.meta.main) {
     url: lockUrl(hostname, boundPort)
   };
   writeAgentLock(lock);
-  expireHistoryApprovals(getNextSeqForRun);
+  expireHistoryApprovals(eventRepository.getNextSeq);
   captureInterruptedHistory(lock.startedAt);
   logger.info("server", "Agent lock written", { url: lock.url, pid: lock.pid });
 
@@ -334,7 +327,6 @@ function startCreatedRun(
     remote: args.remote === true
   });
 
-  eventBus.seedSeq(state.id, getNextSeqForRun(state.id));
   bindSocket(state.id, ws);
   allSockets.add(ws);
 

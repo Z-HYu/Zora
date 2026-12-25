@@ -170,7 +170,7 @@ Frame batching：Coordinator 对每条真实事件立即验证/归约、推进�
 3. 对真实事件只归约连续前缀。重复的 eventId 或相同 seq/相同 eventId 忽略；同 seq 不同 ID 或同 ID 不同 seq 视为协议异常，记录诊断并重新同步，禁止悄悄覆盖。
 4. 只有明确的 Replay 完成边界且前缀连续，才认为历史已加载；不能用列表非空、timeout 或看到 run.completed 代替。
 5. 断线、切换 endpoint/配对设备/身份、删除会话后到达的旧数据，必须基于 scope + generation + commandId 失效。重连同源可补拉；切换数据源须清空或隔离缓存。
-6. EventBus 针对持久化事件只在事务成功后推进序号并发布。当前 getNextSeq 在 persist 之前递增，transition 失败恢复 seq，但普通 persist 失败没有等价回收；应通过同一串行提交路径修正。审计成功不等于事件成功。不把可选 persist=false 和真实持久化事件共享相同连续序列。上线 unique(run_id, seq) 前检测历史重复/缺口、备份并提供迁移失败退出策略。
+6. EventBus 在 SQLite 写事务内分配持久化事件序号，提交后通知订阅者。`persist: false` 的临时事件不占用持久化序号。
 
 ### 4.2 Replay V2 逻辑契约（草案）
 
@@ -485,7 +485,7 @@ class RunTimelineHost extends ConsumerWidget {
 | R5 其余领域迁移 | ModelCatalog/Settings/Device/Security/Skills/RightSidebar 等 Notifiers；Repository 统一注入、清除直接单例访问 | Settings/Composer 共用目录；配对隔离；功能保持；无旧 feature ViewModel 写者 |
 | R6 收尾/发布 | 删除旧 ChangeNotifier/ValueNotifier bridge、兼容 UI 入口；文档、lint、最终回归、平台测试 | 所有应用/feature 共享状态使用 Riverpod；只有局部原生控制器例外；旧生产订阅路径为 0 |
 
-依赖：R0 → R1（Theme/connection 与 Runtime 契约为分开的 PR）→ R2 → R3 → R4；R5 可分小 PR 提前完成低耦合领域；模型/Skill 目录共用须先保证两端不重复订阅。每阶段可独立回滚，禁止 big bang。兼容层不运行第二条 reducer：R2 切换权威前由旧 ViewModel 单写，新层仅作只读桥；切换后停止旧订阅，旧组件由新快照适配。若需要切回旧版本，重新构建目标 scope 并 Replay，而不是混合两套 state。旧 Runtime 兼容路径单独标记 legacy/stale，数据库升级保留备份，不能自动删库。
+依赖：R0 → R1（Theme/connection 与 Runtime 契约为分开的 PR）→ R2 → R3 → R4；R5 可分小 PR 提前完成低耦合领域；模型/Skill 目录共用须先保证两端不重复订阅。每阶段可独立回滚，禁止 big bang。兼容层不运行第二条 reducer：R2 切换权威前由旧 ViewModel 单写，新层仅作只读桥；切换后停止旧订阅，旧组件由新快照适配。若需要切回旧版本，重新构建目标 scope 并 Replay，而不是混合两套 state。旧 Runtime 兼容路径单独标记 legacy/stale，数据库升级不能自动删库。Replay V2 仅执行事务内的增列和索引变更，保留已有备份。
 
 **首批可实施 PR：R0**（依赖锁定 + ProviderScope/DI + fake transport test + 事件 fixture）；第二批以主题为迁移试点（不改变业务协议），并独立增加 Replay V2 的最小纵向切片。先保证框架落地和 P0 正确性，再按运行链路迁移；禁止一个 PR 改所有 ViewModel。
 
@@ -504,8 +504,8 @@ class RunTimelineHost extends ConsumerWidget {
 
 ### R1.3 Runtime 序号与 Replay V2 契约
 
-- `event_log` 新增 `thread_id` 与唯一索引 `uq_event_log_run_seq(run_id, seq)`；[eventLogMigration.ts](../core/zora_agent/src/database/eventLogMigration.ts) 在迁移前执行重复/非法行/缺口预检，并对非空文件库无损备份至 `<dbPath>.pre-replay-v2.bak`（只读重试校验后复用，变更表结构前原子刷新）；存在历史缺口时保留原状不伪造，存在重复或非法行时默认抛 `EventLogMigrationError`（仅显式设置 `ZORA_ALLOW_LEGACY_EVENT_LOG=1` 降级启动）。
-- `EventBus.publish` 统一走 SQLite `immediate` 事务原子提交序号分配、`transition.persist()`、`event_log` 与 `audit_events`，提交成功后才推进内存游标并通知订阅者；`persist: false` 固定使用 `seq = 0`，不写入 `event_log` 且不推进持久化序号；`run.create` 失败兜底改为 `seq = 0`。
+- [eventLogMigration.ts](../core/zora_agent/src/database/eventLogMigration.ts) 在同一事务内补齐 `event_log` 的可空列，并用唯一索引 `uq_event_log_run_seq(run_id, seq)` 替换旧索引。失败时回滚，历史事件保持原样。
+- `EventBus.publish` 在 SQLite 写事务中按 `MAX(seq) + 1` 分配序号，原子提交 `transition.persist()`、`event_log` 与 `audit_events`，提交后通知订阅者。`persist: false` 和 `run.create` 失败回执使用 `seq = 0`。
 - 新增能力协商（`system.capabilities` 建连推送与查询、`/health`、`device.paired`、`device.hello_ok`）与 Replay V2 分页回放（[replay.ts](../core/zora_agent/src/events/replay.ts)）：固定 `through_seq` 高水位快照、前缀连续性校验、`events.replay_response` 显式回执与 `INVALID_INPUT` / `UNSUPPORTED_REPLAY_VERSION` / `FORBIDDEN` / `RUN_NOT_FOUND` / `CURSOR_AHEAD` / `HISTORY_GAP` / `INTERNAL_ERROR` 错误码，同时保持旧 V1 回放兼容。
 
 ## 10. 测试与验收

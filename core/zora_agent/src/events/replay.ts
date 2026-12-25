@@ -4,6 +4,7 @@ import {
   DEFAULT_REPLAY_LIMIT,
   EventScopeSchema,
   EventSourceSchema,
+  EventsReplayV2RequestSchema,
   MAX_REPLAY_LIMIT,
   RUNTIME_CAPABILITIES,
   ZoraEventTypeSchema,
@@ -28,26 +29,12 @@ interface EventLogRow {
   created_at: number;
 }
 
-type ReplaySnapshotResult =
-  | {
-      ok: true;
-      events: ZoraEvent[];
-      highWatermark: number;
-      throughSeq: number;
-      lastReturnedSeq: number | null;
-      nextFromSeq: number;
-      hasMore: boolean;
-    }
-  | {
-      ok: false;
-      events: ZoraEvent[];
-      code: ReplayErrorCode;
-      message: string;
-      highWatermark: number | null;
-      throughSeq: number | null;
-      expectedSeq?: number;
-      actualSeq?: number | null;
-    };
+interface ReplayPage {
+  events: ZoraEvent[];
+  highWatermark: number | null;
+  throughSeq: number | null;
+  error?: EventsReplayResponsePayload["error"];
+}
 
 function decodeRow(row: EventLogRow): ZoraEvent {
   return {
@@ -120,9 +107,6 @@ export function createReplayErrorEvent(args: {
   scope?: EventScope;
   fromSeq?: number | null;
   throughSeq?: number | null;
-  highWatermark?: number | null;
-  expectedSeq?: number;
-  actualSeq?: number | null;
 }): ZoraEvent {
   const raw =
     args.rawPayload && typeof args.rawPayload === "object"
@@ -135,20 +119,13 @@ export function createReplayErrorEvent(args: {
       run_id: runId,
       from_seq: args.fromSeq ?? null,
       through_seq: args.throughSeq ?? null,
-      high_watermark: args.highWatermark ?? null,
+      high_watermark: null,
       last_returned_seq: null,
       next_from_seq: null,
       returned_count: 0,
       has_more: false,
       ok: false,
-      error: {
-        code: args.code,
-        message: args.message,
-        ...(args.expectedSeq !== undefined
-          ? { expected_seq: args.expectedSeq }
-          : {}),
-        ...(args.actualSeq !== undefined ? { actual_seq: args.actualSeq } : {})
-      }
+      error: { code: args.code, message: args.message }
     },
     args.scope ?? "local"
   );
@@ -194,441 +171,140 @@ export function handleEventsReplay(
     return;
   }
 
+  const request = { commandId: cmd.command_id, rawPayload: raw, scope };
   if (version !== 2) {
-    deps.send(
-      ws,
-      createReplayErrorEvent({
-        commandId: cmd.command_id,
-        rawPayload: raw,
-        code: "UNSUPPORTED_REPLAY_VERSION",
-        message: `Unsupported replay_version: ${String(version)}`,
-        scope
-      }) as unknown as Record<string, unknown>
-    );
+    deps.send(ws, createReplayErrorEvent({
+      ...request,
+      code: "UNSUPPORTED_REPLAY_VERSION",
+      message: `Unsupported replay_version: ${String(version)}`
+    }));
     return;
   }
 
-  const rawRunId = raw["run_id"];
-  if (typeof rawRunId !== "string" || rawRunId.trim().length === 0) {
-    deps.send(
-      ws,
-      createReplayErrorEvent({
-        commandId: cmd.command_id,
-        rawPayload: raw,
-        code: "INVALID_INPUT",
-        message: "run_id must be a non-empty string",
-        scope
-      }) as unknown as Record<string, unknown>
-    );
+  const parsed = EventsReplayV2RequestSchema.safeParse(raw);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]!;
+    const field = issue.path[0];
+    deps.send(ws, createReplayErrorEvent({
+      ...request,
+      code: "INVALID_INPUT",
+      message: `Invalid ${field}: ${issue.message}`,
+      fromSeq: field === "limit" || field === "through_seq" ? Number(raw["from_seq"] ?? 1) : null
+    }));
     return;
   }
-  const runId = rawRunId;
 
-  const rawFromSeq = raw["from_seq"];
-  let fromSeq = 1;
-  if (rawFromSeq !== undefined) {
-    if (
-      typeof rawFromSeq !== "number" ||
-      !Number.isSafeInteger(rawFromSeq) ||
-      rawFromSeq < 1
-    ) {
-      deps.send(
-        ws,
-        createReplayErrorEvent({
-          commandId: cmd.command_id,
-          rawPayload: raw,
-          code: "INVALID_INPUT",
-          message: "from_seq must be a safe integer >= 1",
-          scope
-        }) as unknown as Record<string, unknown>
-      );
-      return;
-    }
-    fromSeq = rawFromSeq;
+  const { run_id: runId, from_seq: fromSeq = 1, through_seq: requested = null } = parsed.data;
+  const limit = Math.min(parsed.data.limit ?? DEFAULT_REPLAY_LIMIT, MAX_REPLAY_LIMIT);
+  if (requested !== null && requested < fromSeq && !(requested === 0 && fromSeq === 1)) {
+    deps.send(ws, createReplayErrorEvent({
+      ...request,
+      code: "INVALID_INPUT",
+      message: "through_seq must cover from_seq or describe an empty history",
+      fromSeq,
+      throughSeq: requested
+    }));
+    return;
   }
 
-  const rawLimit = raw["limit"];
-  let effectiveLimit = DEFAULT_REPLAY_LIMIT;
-  if (rawLimit !== undefined) {
-    if (
-      typeof rawLimit !== "number" ||
-      !Number.isSafeInteger(rawLimit) ||
-      rawLimit < 1
-    ) {
-      deps.send(
-        ws,
-        createReplayErrorEvent({
-          commandId: cmd.command_id,
-          rawPayload: raw,
-          code: "INVALID_INPUT",
-          message: "limit must be a safe integer >= 1",
-          scope,
-          fromSeq
-        }) as unknown as Record<string, unknown>
-      );
-      return;
-    }
-    effectiveLimit = Math.min(rawLimit, MAX_REPLAY_LIMIT);
-  }
-
-  const rawThrough = raw["through_seq"];
-  let requestedThroughSeq: number | null = null;
-  if (rawThrough !== undefined && rawThrough !== null) {
-    if (
-      typeof rawThrough !== "number" ||
-      !Number.isSafeInteger(rawThrough) ||
-      rawThrough < 0
-    ) {
-      deps.send(
-        ws,
-        createReplayErrorEvent({
-          commandId: cmd.command_id,
-          rawPayload: raw,
-          code: "INVALID_INPUT",
-          message: "through_seq must be null or a safe integer >= 0",
-          scope,
-          fromSeq
-        }) as unknown as Record<string, unknown>
-      );
-      return;
-    }
-    requestedThroughSeq = rawThrough;
-    if (requestedThroughSeq >= 1 && requestedThroughSeq < fromSeq) {
-      deps.send(
-        ws,
-        createReplayErrorEvent({
-          commandId: cmd.command_id,
-          rawPayload: raw,
-          code: "INVALID_INPUT",
-          message: "through_seq must be >= from_seq when non-zero",
-          scope,
-          fromSeq,
-          throughSeq: requestedThroughSeq
-        }) as unknown as Record<string, unknown>
-      );
-      return;
-    }
-    if (requestedThroughSeq === 0 && fromSeq > 1) {
-      deps.send(
-        ws,
-        createReplayErrorEvent({
-          commandId: cmd.command_id,
-          rawPayload: raw,
-          code: "INVALID_INPUT",
-          message: "through_seq = 0 is only valid when from_seq = 1",
-          scope,
-          fromSeq,
-          throughSeq: 0
-        }) as unknown as Record<string, unknown>
-      );
-      return;
-    }
-  }
-
-  const result = sqlite.transaction((): ReplaySnapshotResult => {
-    const runRow = sqlite
-      .query<{ id: string }, [string]>("SELECT id FROM runs WHERE id = ?")
-      .get(runId);
-    if (!runRow) {
+  const result = sqlite.transaction((): ReplayPage => {
+    const run = sqlite.query<{ highWatermark: number }, [string]>(
+      `SELECT COALESCE((SELECT MAX(seq) FROM event_log WHERE run_id = runs.id), 0) AS highWatermark
+       FROM runs WHERE id = ?`
+    ).get(runId);
+    if (!run) {
       return {
-        ok: false,
-        events: [],
-        code: "RUN_NOT_FOUND",
-        message: `Run not found: ${runId}`,
-        highWatermark: null,
-        throughSeq: requestedThroughSeq
+        events: [], highWatermark: null, throughSeq: requested,
+        error: { code: "RUN_NOT_FOUND", message: `Run not found: ${runId}` }
       };
     }
 
-    const stats = sqlite
-      .query<
-        { high_watermark: number; total_count: number; min_seq: number | null },
-        [string]
-      >(
-        `SELECT COALESCE(MAX(seq), 0) AS high_watermark,
-                COUNT(*) AS total_count,
-                MIN(seq) AS min_seq
-         FROM event_log
-         WHERE run_id = ?`
-      )
-      .get(runId);
-    const highWatermark = stats?.high_watermark ?? 0;
-    const totalCount = stats?.total_count ?? 0;
-    const minSeq = stats?.min_seq ?? null;
-
-    if (totalCount > 0 && (minSeq === null || minSeq <= 0)) {
+    const { highWatermark } = run;
+    const throughSeq = requested ?? highWatermark;
+    const events: ZoraEvent[] = [];
+    const page = { events, highWatermark, throughSeq };
+    if (throughSeq > highWatermark || (throughSeq === 0 && highWatermark !== 0)) {
       return {
-        ok: false,
-        events: [],
-        code: "HISTORY_GAP",
-        message: `Corrupted event_log sequence starting at ${String(minSeq)}`,
-        highWatermark,
-        throughSeq: requestedThroughSeq ?? highWatermark,
-        expectedSeq: 1,
-        actualSeq: minSeq
+        ...page,
+        error: {
+          code: "INVALID_INPUT",
+          message: `Invalid through_seq (${throughSeq}) for high_watermark (${highWatermark})`
+        }
       };
     }
-
-    if (requestedThroughSeq !== null) {
-      if (requestedThroughSeq > highWatermark) {
-        return {
-          ok: false,
-          events: [],
-          code: "INVALID_INPUT",
-          message: `through_seq (${requestedThroughSeq}) exceeds high_watermark (${highWatermark})`,
-          highWatermark,
-          throughSeq: requestedThroughSeq
-        };
-      }
-      if (requestedThroughSeq === 0 && highWatermark !== 0) {
-        return {
-          ok: false,
-          events: [],
-          code: "INVALID_INPUT",
-          message: `through_seq = 0 is invalid when high_watermark is ${highWatermark}`,
-          highWatermark,
-          throughSeq: 0
-        };
-      }
-    }
-
-    const effectiveThroughSeq = requestedThroughSeq ?? highWatermark;
-
     if (fromSeq > highWatermark + 1) {
       return {
-        ok: false,
-        events: [],
-        code: "CURSOR_AHEAD",
-        message: `from_seq (${fromSeq}) is ahead of high_watermark (${highWatermark})`,
-        highWatermark,
-        throughSeq: effectiveThroughSeq
+        ...page,
+        error: { code: "CURSOR_AHEAD", message: `from_seq (${fromSeq}) is ahead of high_watermark (${highWatermark})` }
       };
     }
 
-    if (fromSeq > effectiveThroughSeq + 1) {
-      return {
-        ok: false,
-        events: [],
-        code: "INVALID_INPUT",
-        message: `from_seq (${fromSeq}) exceeds through_seq + 1 (${effectiveThroughSeq + 1})`,
-        highWatermark,
-        throughSeq: effectiveThroughSeq
-      };
-    }
+    const gap = (expected: number, actual: number | null, message: string): ReplayPage => ({
+      ...page,
+      error: { code: "HISTORY_GAP", message, expected_seq: expected, actual_seq: actual }
+    });
 
+    // With unique positive sequences, the prefix is complete exactly when it
+    // contains fromSeq - 1 entries. Locate the first gap only on a mismatch.
     if (fromSeq > 1) {
-      const prefix = sqlite
-        .query<
-          {
-            cnt: number;
-            distinct_cnt: number;
-            min_seq: number | null;
-            max_seq: number | null;
-          },
-          [string, number]
-        >(
-          `SELECT COUNT(*) AS cnt,
-                  COUNT(DISTINCT seq) AS distinct_cnt,
-                  MIN(seq) AS min_seq,
-                  MAX(seq) AS max_seq
-           FROM event_log
-           WHERE run_id = ? AND seq < ?`
-        )
-        .get(runId, fromSeq);
-      const expectedCount = fromSeq - 1;
-      if (
-        !prefix ||
-        prefix.cnt !== expectedCount ||
-        prefix.distinct_cnt !== expectedCount ||
-        prefix.min_seq !== 1 ||
-        prefix.max_seq !== expectedCount
-      ) {
-        const prefixRows = sqlite
-          .query<{ seq: number }, [string, number]>(
-            "SELECT seq FROM event_log WHERE run_id = ? AND seq < ? ORDER BY seq ASC"
-          )
-          .all(runId, fromSeq);
-        let expectedSeq = 1;
-        let actualSeq: number | null = null;
-        for (const row of prefixRows) {
-          if (row.seq !== expectedSeq) {
-            actualSeq = row.seq;
-            break;
-          }
-          expectedSeq += 1;
-        }
-        if (actualSeq === null) {
-          const nextStored = sqlite
-            .query<{ seq: number }, [string, number]>(
-              "SELECT seq FROM event_log WHERE run_id = ? AND seq >= ? ORDER BY seq ASC LIMIT 1"
-            )
-            .get(runId, expectedSeq);
-          actualSeq = nextStored?.seq ?? null;
-        }
-        return {
-          ok: false,
-          events: [],
-          code: "HISTORY_GAP",
-          message: `History gap detected in prefix before seq ${fromSeq}`,
-          highWatermark,
-          throughSeq: effectiveThroughSeq,
-          expectedSeq,
-          actualSeq
-        };
+      const prefix = sqlite.query<{ count: number }, [string, number]>(
+        "SELECT COUNT(*) AS count FROM event_log WHERE run_id = ? AND seq < ?"
+      ).get(runId, fromSeq);
+      if (prefix?.count !== fromSeq - 1) {
+        const missing = sqlite.query<{ expected: number; actual: number }, [string]>(
+          `SELECT * FROM (
+             SELECT ROW_NUMBER() OVER (ORDER BY seq) AS expected, seq AS actual
+             FROM event_log WHERE run_id = ?
+           ) WHERE expected != actual LIMIT 1`
+        ).get(runId)!;
+        return gap(missing.expected, missing.actual, `History gap before seq ${fromSeq}`);
       }
     }
 
-    if (fromSeq === effectiveThroughSeq + 1) {
-      return {
-        ok: true,
-        events: [],
-        highWatermark,
-        throughSeq: effectiveThroughSeq,
-        lastReturnedSeq: null,
-        nextFromSeq: fromSeq,
-        hasMore: false
-      };
-    }
+    const rows = sqlite.query<EventLogRow, [string, number, number, number]>(
+      `SELECT id, run_id, thread_id, seq, type, source, scope, trace_id, parent_event_id, payload_json, created_at
+       FROM event_log
+       WHERE run_id = ? AND seq BETWEEN ? AND ?
+       ORDER BY seq LIMIT ?`
+    ).all(runId, fromSeq, throughSeq, limit + 1);
 
-    const rows = sqlite
-      .query<EventLogRow, [string, number, number, number]>(
-        `SELECT id, run_id, thread_id, seq, type, source, scope, trace_id, parent_event_id, payload_json, created_at
-         FROM event_log
-         WHERE run_id = ? AND seq >= ? AND seq <= ?
-         ORDER BY seq ASC, id ASC
-         LIMIT ?`
-      )
-      .all(runId, fromSeq, effectiveThroughSeq, effectiveLimit + 1);
-
-    const contiguous: ZoraEvent[] = [];
-    let expectedSeq = fromSeq;
+    let expected = fromSeq;
     for (const row of rows) {
-      if (row.seq < expectedSeq) {
-        if (contiguous.at(-1)?.seq === row.seq) {
-          contiguous.pop();
-        }
-        return {
-          ok: false,
-          events: contiguous,
-          code: "HISTORY_GAP",
-          message: `Duplicate sequence ${row.seq} detected in event_log`,
-          highWatermark,
-          throughSeq: effectiveThroughSeq,
-          expectedSeq: row.seq,
-          actualSeq: row.seq
-        };
+      if (row.seq !== expected) {
+        return gap(expected, row.seq, `Missing sequence ${expected} before ${row.seq}`);
       }
-      if (row.seq > expectedSeq) {
-        return {
-          ok: false,
-          events: contiguous,
-          code: "HISTORY_GAP",
-          message: `Missing sequence ${expectedSeq} before ${row.seq} in event_log`,
-          highWatermark,
-          throughSeq: effectiveThroughSeq,
-          expectedSeq,
-          actualSeq: row.seq
-        };
+      // Check the next sequence at the page boundary without decoding it.
+      if (events.length === limit) break;
+      try {
+        events.push(decodeRow(row));
+      } catch {
+        return gap(expected, row.seq, `Cannot decode event_log sequence ${row.seq}`);
       }
-      if (contiguous.length < effectiveLimit) {
-        try {
-          contiguous.push(decodeRow(row));
-        } catch {
-          // Do not expose stored payloads or advance past an undecodable event.
-          return {
-            ok: false,
-            events: contiguous,
-            code: "HISTORY_GAP",
-            message: `Cannot decode event_log sequence ${row.seq}`,
-            highWatermark,
-            throughSeq: effectiveThroughSeq,
-            expectedSeq,
-            actualSeq: row.seq
-          };
-        }
-        expectedSeq += 1;
-      } else {
-        break;
-      }
+      expected++;
     }
-
-    if (contiguous.length < effectiveLimit && expectedSeq <= effectiveThroughSeq) {
-      return {
-        ok: false,
-        events: contiguous,
-        code: "HISTORY_GAP",
-        message: `Missing sequence ${expectedSeq} before through_seq ${effectiveThroughSeq}`,
-        highWatermark,
-        throughSeq: effectiveThroughSeq,
-        expectedSeq,
-        actualSeq: null
-      };
+    if (events.length < limit && expected <= throughSeq) {
+      return gap(expected, null, `Missing sequence ${expected} before through_seq ${throughSeq}`);
     }
-
-    const lastReturnedSeq = contiguous.at(-1)!.seq;
-    return {
-      ok: true,
-      events: contiguous,
-      highWatermark,
-      throughSeq: effectiveThroughSeq,
-      lastReturnedSeq,
-      nextFromSeq: lastReturnedSeq + 1,
-      hasMore: lastReturnedSeq < effectiveThroughSeq
-    };
+    return page;
   })();
 
-  for (const evt of result.events) {
-    deps.send(ws, { ...evt, is_replay: true, command_id: cmd.command_id });
+  const { events, highWatermark, throughSeq, error } = result;
+  for (const event of events) {
+    deps.send(ws, { ...event, is_replay: true, command_id: cmd.command_id });
   }
 
-  if (result.ok) {
-    deps.send(
-      ws,
-      createReplayResponseEvent(
-        {
-          command_id: cmd.command_id,
-          run_id: runId,
-          from_seq: fromSeq,
-          through_seq: result.throughSeq,
-          high_watermark: result.highWatermark,
-          last_returned_seq: result.lastReturnedSeq,
-          next_from_seq: result.nextFromSeq,
-          returned_count: result.events.length,
-          has_more: result.hasMore,
-          ok: true
-        },
-        scope
-      ) as unknown as Record<string, unknown>
-    );
-  } else {
-    const lastReturned = result.events.at(-1)?.seq ?? null;
-    deps.send(
-      ws,
-      createReplayResponseEvent(
-        {
-          command_id: cmd.command_id,
-          run_id: runId,
-          from_seq: fromSeq,
-          through_seq: result.throughSeq,
-          high_watermark: result.highWatermark,
-          last_returned_seq: lastReturned,
-          next_from_seq: lastReturned !== null ? lastReturned + 1 : null,
-          returned_count: result.events.length,
-          has_more: false,
-          ok: false,
-          error: {
-            code: result.code,
-            message: result.message,
-            ...(result.expectedSeq !== undefined
-              ? { expected_seq: result.expectedSeq }
-              : {}),
-            ...(result.actualSeq !== undefined
-              ? { actual_seq: result.actualSeq }
-              : {})
-          }
-        },
-        scope
-      ) as unknown as Record<string, unknown>
-    );
-  }
+  const last = events.at(-1)?.seq ?? null;
+  deps.send(ws, createReplayResponseEvent({
+    command_id: cmd.command_id,
+    run_id: runId,
+    from_seq: fromSeq,
+    through_seq: throughSeq,
+    high_watermark: highWatermark,
+    last_returned_seq: last,
+    next_from_seq: last !== null ? last + 1 : error ? null : fromSeq,
+    returned_count: events.length,
+    has_more: !error && last !== null && throughSeq !== null && last < throughSeq,
+    ok: !error,
+    ...(error ? { error } : {})
+  }, scope));
 }

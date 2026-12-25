@@ -585,7 +585,7 @@ Event Store 规则：
 
 - 每个 run 的持久化事件按 `(run_id, seq)` 唯一且连续递增（`seq >= 1`），`event_log` 通过唯一索引 `uq_event_log_run_seq` 强制约束。
 - 非持久化事件（`persist: false`）与管理响应（如 `system.capabilities`、`events.replay_response`）固定使用 `seq = 0`，不写入 `event_log`，不推进持久化序列。
-- `EventBus.publish` 在单个 SQLite `immediate` 事务内分配 `seq` 并原子提交 `transition.persist()`、`event_log` 与 `audit_events`；只有提交成功后才更新内存游标和通知订阅者。
+- `EventBus.publish` 在单个 SQLite `immediate` 事务内分配 `seq` 并原子提交 `transition.persist()`、`event_log` 与 `audit_events`；以该运行已提交的最大序号加一作为下一序号，提交成功后才通知订阅者。
 - 断线重连后，客户端可通过 `/health`、`device.paired`、`device.hello_ok`、建连推送的 `system.capabilities` 或显式 `system.capabilities` 命令协商回放能力：
   ```json
   {
@@ -602,7 +602,7 @@ Event Store 规则：
 - **V2（`replay_version: 2`）**：
   - 请求 payload：`{ run_id, from_seq?: >=1 (默认 1), limit?: >=1 (默认 500，上限 1000), through_seq?: >=0 | null, replay_version: 2 }`。
   - 服务端在单个 SQLite 读快照内确定 `high_watermark`；首段 `through_seq` 为 `null` 时固定为当前 `high_watermark`，后续分页携带同一 `through_seq` 以避免无限追赶实时尾部。
-  - 先按 `seq ASC, id ASC` 逐条下发连续事件（附带 `is_replay: true` 与 `command_id`），最后发送一条无顶层 `run_id`、`seq = 0` 的 `events.replay_response`：
+  - 先按 `seq ASC` 逐条下发连续事件（附带 `is_replay: true` 与 `command_id`），最后发送一条无顶层 `run_id`、`seq = 0` 的 `events.replay_response`：
     ```json
     {
       "schema_version": "zora.event.v1",
@@ -628,7 +628,7 @@ Event Store 规则：
     ```
   - 空历史返回 `ok: true`、`high_watermark: 0`、`through_seq: 0`、`last_returned_seq: null`、`next_from_seq: 1`、`returned_count: 0`、`has_more: false`。
   - 输入、权限和游标错误包括 `INVALID_INPUT`、`UNSUPPORTED_REPLAY_VERSION`、`FORBIDDEN`、`RUN_NOT_FOUND`、`CURSOR_AHEAD`。
-  - 缺失、重复或无法解码的事件触发 `HISTORY_GAP`。仅发送本页已验证的连续前缀，再返回一次关联 `command_id` 的失败回执。遇到损坏记录时，`expected_seq` 和 `actual_seq` 都指向该记录，游标不会越过它。
+  - 缺失或无法解码的事件触发 `HISTORY_GAP`。仅发送本页已验证的连续前缀，再返回一次关联 `command_id` 的失败回执。遇到损坏记录时，`expected_seq` 和 `actual_seq` 都指向该记录，游标不会越过它。
   - 意外的查询失败返回 `INTERNAL_ERROR`。所有失败回执均为 `ok: false`。
 
 推荐表：
@@ -651,9 +651,7 @@ CREATE TABLE event_log (
 CREATE UNIQUE INDEX uq_event_log_run_seq ON event_log(run_id, seq);
 ```
 
-旧库升级前会先检测重复 `(run_id, seq)`、非法行（`seq <= 0` 或空 `run_id`）及历史缺口。事件表非空时，文件库通过 SQLite 的 `VACUUM INTO` 创建包含已提交 WAL 数据的一致快照。完整性检查通过后，快照原子重命名为 `<dbPath>.pre-replay-v2.bak`，仅保留这一份受管理的快照。预检拒绝升级或降级启动无需更改表结构时，可复用通过完整性检查且含事件记录的旧快照。修改表结构前始终刷新快照，以包含降级期间提交的数据。刷新失败时保留旧备份并中止升级。新增列和索引变更在同一事务中执行。
-
-存在历史缺口时保留原状并由 Replay V2 返回 `HISTORY_GAP`，存在重复或非法行时默认拒绝创建唯一索引并抛出 `EventLogMigrationError`（仅在显式设置 `ZORA_ALLOW_LEGACY_EVENT_LOG=1` 时以降级模式启动）。
+旧库首次升级时，SQLite 在一个写事务内检查 `run_id` 和 `seq`、创建唯一索引并补齐可空列。空白 ID 的判定与 JavaScript `String.trim()` 一致。唯一索引创建失败或其他步骤出错时，整个事务回滚。已完成升级的库只检查表结构和索引，不再扫描历史事件。已有序号缺口保留原样，回放时返回 `HISTORY_GAP`。
 
 `event_log` 和 `audit_events` 的区别：
 
