@@ -60,7 +60,17 @@ void main() {
     );
   }
 
-  void existing() {
+  Map<String, dynamic> saved(String run, int turn) => {
+    'id': 'm$turn',
+    'thread_id': 't',
+    'run_id': run,
+    'run_seq': turn,
+    'role': 'user',
+    'created_at': turn,
+    'content_json': '{"text":"turn $turn"}',
+  };
+
+  void existing({bool withHistory = false, bool hasMore = false}) {
     emit('thread.list_response', {
       'command_id': transport.lastThreadsCommandId,
       'threads': [
@@ -77,10 +87,229 @@ void main() {
     emit('thread.messages_response', {
       'command_id': transport.lastMessagesCommandId,
       'thread_id': 't',
-      'has_more': false,
-      'messages': [],
+      'has_more': hasMore,
+      if (hasMore) 'next_before_id': 'm1',
+      'messages': [if (withHistory) saved('first', 1)],
     });
   }
+
+  test('deleting the selection leaves a draft that live runs cannot claim', () {
+    existing();
+    final vm = container.read(runBindingProvider).viewModel;
+    transport.connect();
+    emit('thread.list_response', {
+      'command_id': transport.lastThreadsCommandId,
+      'threads': [],
+    });
+    expect(vm.selectedThreadId, isNull);
+    emit('run.started', {}, thread: 'b', run: 'other', seq: 1);
+    emit('run.completed', {}, thread: 'b', run: 'other', seq: 2);
+    expect(vm.selectedThreadId, isNull);
+    vm.createRun('draft');
+    expect(transport.lastCreate!['threadId'], isNot(anyOf('t', 'b')));
+  });
+
+  test(
+    'a correlated deleted-thread rejection retires the stale send target',
+    () {
+      existing();
+      final vm = container.read(runBindingProvider).viewModel;
+      vm.createRun('stale');
+      final op = snapshot().operations.values.single;
+      void reject(String command) => emit('error', {
+        'command_id': command,
+        'command_type': 'run.create',
+        'thread_id': 't',
+        'run_id': op.runId,
+        'code': 'THREAD_DELETED',
+      });
+      reject('unrelated');
+      expect(vm.selectedThreadId, 't');
+      reject(op.commandId);
+      expect(vm.selectedThreadId, isNull);
+      expect(vm.threads, isEmpty);
+      expect(snapshot().operations, isEmpty);
+      expect(snapshot().byThread, isNot(contains('t')));
+      emit('run.started', {}, run: 'late', seq: 1, turn: 2);
+      expect(vm.threads, isEmpty);
+      expect(vm.canSend, isTrue);
+    },
+  );
+
+  void listThirdRun() {
+    emit('thread.list_response', {
+      'command_id': transport.lastThreadsCommandId,
+      'threads': [
+        {
+          'id': 't',
+          'latest_run_id': 'third',
+          'active_run_id': 'third',
+          'latest_run_seq': 3,
+          'latest_event_seq': 3,
+          'status': 'paused',
+        },
+      ],
+    });
+  }
+
+  void replayTurn(String request, String run, int turn, String last) {
+    void event(
+      int seq,
+      String type, [
+      Map<String, dynamic> payload = const {},
+    ]) =>
+        emit(type, payload, run: run, seq: seq, turn: turn, replayId: request);
+    event(1, 'run.started');
+    event(2, 'message.delta', {
+      'role': 'user',
+      'message_id': 'm$turn',
+      'delta': 'turn $turn',
+    });
+    event(3, last);
+    emit('events.replay_response', {
+      'command_id': request,
+      'run_id': run,
+      'ok': true,
+      'from_seq': 1,
+      'through_seq': 3,
+      'high_watermark': 3,
+      'last_returned_seq': 3,
+      'next_from_seq': 4,
+      'returned_count': 3,
+      'has_more': false,
+    });
+  }
+
+  void refreshTurns(String second) {
+    emit('thread.messages_response', {
+      'command_id': transport.lastMessagesCommandId,
+      'thread_id': 't',
+      'has_more': false,
+      'messages': [saved('first', 1), saved(second, 2), saved('third', 3)],
+    });
+  }
+
+  for (final liveFirst in [false, true]) {
+    test(
+      'reconnect fills the gap before a paused run, live first=$liveFirst',
+      () {
+        existing(withHistory: true);
+        final vm = container.read(runBindingProvider).viewModel;
+        final old = transport.lastMessagesCommandId;
+        transport.connect();
+        if (liveFirst) {
+          emit('run.started', {}, run: 'third', seq: 1, turn: 3);
+          emit(
+            'message.delta',
+            {'role': 'user', 'message_id': 'm3', 'delta': 'turn 3'},
+            run: 'third',
+            seq: 2,
+            turn: 3,
+          );
+          emit('run.paused', {}, run: 'third', seq: 3, turn: 3);
+        }
+        listThirdRun();
+        expect(transport.lastMessagesCommandId, isNot(old));
+        if (!liveFirst) {
+          replayTurn(transport.lastReplayCommandId!, 'third', 3, 'run.paused');
+        }
+        refreshTurns('second');
+        expect(vm.timelineFor('t').messages.values, [
+          'turn 1',
+          'turn 2',
+          'turn 3',
+        ]);
+        expect(vm.timelineFor('t').runStatus, 'paused');
+        expect(vm.confirmedActiveRunId, 'third');
+        expect(vm.canSend, isFalse);
+      },
+    );
+  }
+
+  test(
+    'reconnect fills newer turns even when an older page was interrupted',
+    () {
+      existing(withHistory: true, hasMore: true);
+      final vm = container.read(runBindingProvider).viewModel;
+      vm.loadOlderMessages('t');
+      expect(transport.commands.last, 'messages:t:m1');
+      final older = transport.lastMessagesCommandId;
+      transport.connect();
+      listThirdRun();
+      expect(transport.lastMessagesCommandId, isNot(older));
+      expect(
+        transport.commands.where((c) => c.startsWith('messages:')).last,
+        'messages:t:null',
+      );
+      emit('thread.messages_response', {
+        'command_id': transport.lastMessagesCommandId,
+        'thread_id': 't',
+        'has_more': true,
+        'next_before_id': 'm1',
+        'messages': [saved('first', 1), saved('second', 2), saved('third', 3)],
+      });
+      expect(vm.timelineFor('t').messages['m2'], 'turn 2');
+      vm.loadOlderMessages('t');
+      expect(transport.commands.last, 'messages:t:m1');
+    },
+  );
+
+  for (final localFirst in [false, true]) {
+    test(
+      'reconnect follows both pending and confirmed runs, local first=$localFirst',
+      () {
+        existing(withHistory: true);
+        final vm = container.read(runBindingProvider).viewModel;
+        vm.createRun('turn 2');
+        final local = vm.activeRunId!;
+        transport.connect();
+        final pending = transport.lastReplayCommandId!;
+        listThirdRun();
+        final current = transport.lastReplayCommandId!;
+        expect(transport.commands.where((c) => c.startsWith('replay:')), [
+          'replay:$local:1:null',
+          'replay:third:1:null',
+        ]);
+        void confirm() => replayTurn(pending, local, 2, 'run.completed');
+        if (localFirst) confirm();
+        replayTurn(current, 'third', 3, 'run.paused');
+        refreshTurns(local);
+        if (!localFirst) confirm();
+        final thread = snapshot().byThread['t']!;
+        expect(thread.runs[local]?.phase, RunSyncPhase.ready);
+        expect(thread.runs['third']?.phase, RunSyncPhase.ready);
+        expect(thread.timeline.messages.values, ['turn 1', 'turn 2', 'turn 3']);
+        expect(thread.timeline.pendingTurn, isNull);
+        expect(thread.timeline.runStatus, 'paused');
+        expect(vm.confirmedActiveRunId, 'third');
+        expect(
+          transport.commands.where((c) => c.startsWith('create:')),
+          hasLength(1),
+        );
+      },
+    );
+  }
+
+  test(
+    'a local first send has no remote deletion target while dispatching',
+    () async {
+      final vm = container.read(runBindingProvider).viewModel;
+      final dispatch = Completer<bool>();
+      transport.createRunResult = dispatch.future;
+      vm.createRun('first');
+      final id = vm.selectedThreadId!;
+      vm.deleteThread(id);
+      expect(transport.commandIds['thread.delete'], isNull);
+      expect(vm.selectedThreadId, id);
+      dispatch.complete(false);
+      await Future<void>.delayed(Duration.zero);
+      vm.deleteThread(id);
+      expect(vm.selectedThreadId, isNull);
+      expect(vm.threads, isEmpty);
+      expect(snapshot().operations, isEmpty);
+      expect(transport.commandIds['thread.delete'], isNull);
+    },
+  );
 
   test('typed summaries keep unknown statuses and normalize model flags', () {
     const future = RunSummary({'status': 'future', 'active_run_id': 5});
@@ -271,13 +500,20 @@ void main() {
     existing();
     final vm = container.read(runBindingProvider).viewModel;
     emit('run.started', {}, run: 'second', turn: 2, seq: 1);
+    emit(
+      'message.delta',
+      {'role': 'user', 'message_id': 'm2', 'delta': 'turn 2'},
+      run: 'second',
+      seq: 2,
+      turn: 2,
+    );
     vm.pauseRun('second');
     vm.pauseRun('second');
     final pause = transport.commandIds['run.pause'];
     expect(pause, isNotNull);
     expect(transport.commands.where((c) => c == 'pause:second'), hasLength(1));
     expect(vm.threads.single['status'], 'running');
-    emit('run.paused', {}, run: 'second', seq: 2, turn: 2);
+    emit('run.paused', {}, run: 'second', seq: 3, turn: 2);
     emit('error', {'command_type': 'run.pause', 'command_id': pause});
     expect(snapshot().operations, isEmpty);
     emit('thread.list_response', {
@@ -300,7 +536,7 @@ void main() {
       'run.model_changed',
       {'model_id': 'other'},
       run: 'second',
-      seq: 3,
+      seq: 4,
       turn: 2,
     );
     expect(snapshot().isBusy('run.model.set', 'second'), isTrue);
@@ -308,7 +544,7 @@ void main() {
       'run.model_changed',
       {'model_id': 'model'},
       run: 'second',
-      seq: 4,
+      seq: 5,
       turn: 2,
     );
     expect(snapshot().operations, isEmpty);
@@ -317,12 +553,12 @@ void main() {
       'run.status_changed',
       {'status': 'running'},
       run: 'second',
-      seq: 5,
+      seq: 6,
       turn: 2,
     );
     expect(snapshot().operations, isEmpty);
     vm.cancelRun('second');
-    emit('run.cancelled', {}, run: 'second', seq: 6, turn: 2);
+    emit('run.cancelled', {}, run: 'second', seq: 7, turn: 2);
     expect(vm.canSend, isTrue);
     expect(snapshot().operations, isEmpty);
   });
@@ -441,6 +677,51 @@ void main() {
       expect(vm.canSend, isTrue);
     },
   );
+
+  test('an interrupted remote turn recovers input committed before its first delta', () {
+    existing(withHistory: true);
+    final vm = container.read(runBindingProvider).viewModel;
+    emit('run.started', {}, run: 'remote', seq: 1, turn: 2);
+    final previous = transport.lastMessagesCommandId;
+    transport.connect();
+    final replay = transport.lastReplayCommandId;
+    emit('thread.list_response', {
+      'command_id': transport.lastThreadsCommandId,
+      'threads': [
+        {
+          'id': 't',
+          'latest_run_id': 'remote',
+          'latest_run_seq': 2,
+          'latest_event_seq': 2,
+          'status': 'cancelled',
+        },
+      ],
+    });
+    emit(
+      'run.cancelled',
+      {'reason': 'interrupted'},
+      run: 'remote',
+      seq: 2,
+      turn: 2,
+      replayId: replay,
+    );
+    emit('events.replay_response', {
+      'command_id': replay,
+      'run_id': 'remote',
+      'ok': true,
+      'from_seq': 2,
+      'through_seq': 2,
+      'high_watermark': 2,
+      'last_returned_seq': 2,
+      'next_from_seq': 3,
+      'returned_count': 1,
+      'has_more': false,
+    });
+    expect(transport.lastMessagesCommandId, isNot(previous));
+    newest('remote', 'committed input');
+    expect(vm.timelineFor('t').messages.values, ['turn 1', 'committed input']);
+    expect(vm.canSend, isTrue);
+  });
 
   test(
     'stop immediately after start recovers saved input without a user delta',

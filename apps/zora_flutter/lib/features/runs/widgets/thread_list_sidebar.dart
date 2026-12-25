@@ -642,11 +642,12 @@ class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
               Consumer(
                 builder: (context, ref, _) {
                   final id = thread['id'] as String;
-                  final (renaming, deleting) = ref.watch(
+                  final (renaming, deleting, creating) = ref.watch(
                     runProjectionProvider.select(
                       (s) => (
                         s.isBusy('thread.rename', id),
                         s.isBusy('thread.delete', id),
+                        s.byThread[id]?.awaitingCreation == true,
                       ),
                     ),
                   );
@@ -658,13 +659,13 @@ class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
                     },
                     itemBuilder: (context) => [
                       PopupMenuItem(
-                        enabled: !renaming && !deleting,
+                        enabled: !renaming && !deleting && !creating,
                         value: 'rename',
                         child: const Text('重命名会话'),
                       ),
                       if (widget.onThreadDeleted != null)
                         PopupMenuItem(
-                          enabled: !deleting,
+                          enabled: !deleting && !creating,
                           value: 'delete',
                           child: const Text('删除会话'),
                         ),

@@ -23,6 +23,7 @@ final class ThreadSnapshot {
     required this.history,
     required this.listCheck,
     required this.hasOlder,
+    required this.localOnly,
     required this.runs,
   });
 
@@ -30,7 +31,12 @@ final class ThreadSnapshot {
   final HistoryPageState history;
   final ThreadListCheck listCheck;
   final bool hasOlder;
+  final bool localOnly;
   final Map<String, RunSyncState> runs;
+
+  /// No remote deletion target exists until the Runtime sees the first turn.
+  /// A failed first turn can still be discarded locally.
+  bool get awaitingCreation => localOnly && timeline.pendingTurn?.busy == true;
 
   bool get canRetry =>
       listCheck == ThreadListCheck.failed ||

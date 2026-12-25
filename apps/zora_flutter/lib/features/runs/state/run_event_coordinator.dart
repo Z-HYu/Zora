@@ -22,7 +22,7 @@ final class RunEventCoordinator {
   RunEventCoordinator({
     required this.repository,
     required this.workspaceIds,
-    required this.activeFor,
+    required this.summaryFor,
     required this.onAccepted,
     required this.onControl,
     required this.onMissingRun,
@@ -37,7 +37,7 @@ final class RunEventCoordinator {
 
   final RunRepository repository;
   final Iterable<String> Function() workspaceIds;
-  final String? Function(String threadId) activeFor;
+  final RunSummary Function(String threadId) summaryFor;
   final void Function(ZoraEvent event, RunTimelineState run) onAccepted;
   final bool Function(ZoraEvent event) onControl;
   final bool Function(String threadId, String runId) onMissingRun;
@@ -75,6 +75,16 @@ final class RunEventCoordinator {
     if (repository.isConnected) _connection(true, initial: true);
   }
 
+  // A locally reserved turn and the Runtime's current execution can differ.
+  // Reconcile both cursors independently, even if their receipts arrive late.
+  Set<String> _recoveryRuns(String id) {
+    final pending = pendingFor(id);
+    return {
+      if (pending != null && pending.busy) pending.runId!,
+      ?summaryFor(id).activeRunId,
+    };
+  }
+
   void _connection(bool connected, {bool initial = false}) {
     if (_disposed) return;
     if (_scope != repository.runScope) {
@@ -89,12 +99,25 @@ final class RunEventCoordinator {
         ..addAll(workspaceIds())
         ..addAll(_threads.keys)
         ..removeWhere((id) => _threads[id]?.localOnly == true);
+      // Live events or replay can advance the summary before the list arrives.
+      // Keep the last known turn until this connection's first valid list.
+      for (final entry in _threads.entries) {
+        final thread = entry.value;
+        // An interrupted older-page request leaves a valid cached prefix.
+        if (thread.timeline.pageState != HistoryPageState.loaded &&
+            thread.timeline.beforeId == null) {
+          continue;
+        }
+        final row = summaryFor(entry.key);
+        thread.beforeReconnect ??= (latest: row.latestRunId, seq: row.runSeq);
+      }
       fetchThreads();
       fetchApprovals();
       repository.fetchModels();
       for (final id in _threads.keys.toList()) {
-        final active = activeFor(id);
-        if (active != null) _replay(id, active);
+        for (final run in _recoveryRuns(id)) {
+          _replay(id, run);
+        }
       }
     } else {
       onDisconnected();
@@ -109,11 +132,11 @@ final class RunEventCoordinator {
           thread.history = null;
           thread.timeline.pageState = HistoryPageState.failed;
         }
-        final active = activeFor(id);
+        final recovering = _recoveryRuns(id);
         for (final run in thread.runs.entries) {
           final sync = run.value;
           if (sync.error != null) continue;
-          if (run.key == active) {
+          if (recovering.contains(run.key)) {
             sync.cancel();
             sync.stale = true;
           } else if (sync.page != null) {
@@ -152,7 +175,21 @@ final class RunEventCoordinator {
         if (event.isReplay) page!.sequences.add(event.seq);
         var changed = false;
         for (final accepted in timeline.accept(event)) {
-          onAccepted(accepted, timeline.run(runId)!);
+          final run = timeline.run(runId)!;
+          onAccepted(accepted, run);
+          // The Runtime commits the input with run.started. A cancellation
+          // can preempt its first delta even when another device submitted it.
+          if (accepted.type == 'run.cancelled' &&
+              timeline.pageState != HistoryPageState.initial &&
+              run.events.first.type == 'run.started' &&
+              !run.events.any(
+                (event) =>
+                    event.type == 'message.delta' &&
+                    event.payload['role'] == 'user',
+              ) &&
+              !timeline.hasSavedInput(runId)) {
+            refreshHistory(id);
+          }
           changed = true;
         }
         final error = timeline.syncError(runId);
@@ -296,23 +333,30 @@ final class RunEventCoordinator {
 
   /// Confirms listed conversations and returns those deleted while offline.
   /// The Runtime's thread.list query is complete and unpaginated.
-  Set<String> reconcileThreads(
-    List<Map<String, dynamic>> rows,
-    Map<String, dynamic>? Function(String) previous,
-  ) {
+  Set<String> reconcileThreads(List<Map<String, dynamic>> rows) {
     for (final row in rows) {
       final id = row['id'] as String;
+      _checking.remove(id);
       final thread = _threads[id];
-      thread?.localOnly = false;
-      final latest = row['latest_run_id'];
-      // Another device may have started and finished one or more turns while
-      // this cached conversation was idle. There is no active run to replay.
-      if (_checking.remove(id) &&
-          thread?.timeline.pageState == HistoryPageState.loaded &&
-          latest is String &&
-          latest != previous(id)?['latest_run_id'] &&
-          latest != pendingFor(id)?.runId &&
-          row['active_run_id'] == null) {
+      if (thread == null) continue;
+      thread.localOnly = false;
+      final before = thread.beforeReconnect;
+      thread.beforeReconnect = null;
+      if (before == null) continue;
+
+      final current = summaryFor(id);
+      final listed = RunSummary(row);
+      final latest = current.isNewerThan(listed) ? current : listed;
+      final active = latest.activeRunId;
+      if (active != null) replayUnseen(id, active);
+      final run = latest.latestRunId;
+      if (run == null || run == before.latest) continue;
+      // Replaying the latest run cannot restore completed intervening turns.
+      // A terminal turn without an open replay also needs saved messages.
+      final gap = latest.runSeq != null
+          ? latest.runSeq! > (before.seq ?? 0) + 1
+          : before.latest != null;
+      if (gap || (active == null && run != pendingFor(id)?.runId)) {
         refreshHistory(id);
       }
     }
@@ -529,10 +573,7 @@ final class RunEventCoordinator {
   }
 
   /// Reuse unaffected timeline identities and publish only immutable values.
-  Map<String, ThreadSnapshot> project(
-    Map<String, ThreadSnapshot> previous,
-    Map<String, dynamic>? Function(String) summary,
-  ) {
+  Map<String, ThreadSnapshot> project(Map<String, ThreadSnapshot> previous) {
     if (_dirty.isEmpty) return previous;
     final next = {...previous};
     for (final id in _dirty) {
@@ -541,7 +582,7 @@ final class RunEventCoordinator {
         next.remove(id);
         continue;
       }
-      final row = RunSummary(summary(id));
+      final row = summaryFor(id);
       final timeline = thread.timeline;
       next[id] = ThreadSnapshot(
         timeline: timeline.stateFor(
@@ -557,6 +598,7 @@ final class RunEventCoordinator {
             ? ThreadListCheck.failed
             : ThreadListCheck.pending,
         hasOlder: timeline.beforeId != null,
+        localOnly: thread.localOnly,
         runs: UnmodifiableMapView({
           for (final entry in thread.runs.entries)
             entry.key: entry.value.snapshot(timeline.nextSeq(entry.key) - 1),
@@ -591,6 +633,7 @@ final class RunEventCoordinator {
 
 final class _ThreadSync {
   final timeline = ThreadTimeline(const EventReducer());
+  ({String? latest, int? seq})? beforeReconnect;
   bool localOnly = false;
   bool refreshing = false;
   final runs = <String, _RunSync>{};

@@ -64,9 +64,7 @@ extension RunCommands on RunProjection {
   void deleteThread(String id) {
     final draft = _commands.turnFor(id);
     if (_thread(id) == null && draft != null && draft.failed) {
-      _coordinator.remove(id);
       _forgetThread(id);
-      if (id == _selected) _select(null);
       _publish();
       return;
     }
@@ -152,6 +150,10 @@ extension RunCommands on RunProjection {
     String? value,
   }) {
     if (!_coordinator.isCurrent || _coordinator.isRemoved(thread)) return;
+    if ((type == 'thread.delete' || type == 'thread.rename') &&
+        snapshot.byThread[thread]?.awaitingCreation == true) {
+      return;
+    }
     final row = RunSummary(_thread(thread));
     final listed = row.latestRunId == runId ? row.eventSeq : null;
     final cursor = snapshot.byThread[thread]?.runs[runId]?.cursor ?? 0;
@@ -245,6 +247,11 @@ extension RunCommands on RunProjection {
       return false;
     }
     if (op.phase == OperationPhase.accepted) return false;
+    if (op.turn != null && payload['code'] == 'THREAD_DELETED') {
+      _applyWorkspace(_workspace, {op.threadId});
+      _coordinator.fetchThreads();
+      return true;
+    }
     final message = (payload['message'] ?? payload['error'])?.toString();
     if (!_failCommand(op, OperationPhase.rejected, message ?? '请求已被拒绝。')) {
       return false;
@@ -268,6 +275,8 @@ extension RunCommands on RunProjection {
   }
 
   void _forgetThread(String thread) {
+    _coordinator.remove(thread);
+    if (thread == _selected) _select(null);
     for (final op in _commands.all) {
       if (op.threadId == thread) _commands.remove(op);
     }

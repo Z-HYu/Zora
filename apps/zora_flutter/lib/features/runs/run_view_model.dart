@@ -55,7 +55,8 @@ class RunViewModel extends ChangeNotifier {
     final id = selectedThreadId;
     if (id == null) return null;
     final turn = timelineFor(id).pendingTurn;
-    return turn != null && turn.busy ? turn.runId : confirmedActiveRunId;
+    return confirmedActiveRunId ??
+        (turn != null && turn.busy ? turn.runId : null);
   }
 
   bool get canSend => _snapshot.canSend && _repository.isConnected;
@@ -76,6 +77,12 @@ class RunViewModel extends ChangeNotifier {
 
   /// Idempotent for callers that attach after bootstrap.
   void start() => _projection.start();
+
+  /// Reserve the new conversation for the user's unsent input.
+  void claimDraft() => _projection.claimDraft();
+
+  /// Returns true only for a confirmed removal in this Runtime scope.
+  bool wasThreadRemoved(String id) => _projection.wasThreadRemoved(id);
 
   void selectThread(String? threadId) => _projection.selectThread(threadId);
 

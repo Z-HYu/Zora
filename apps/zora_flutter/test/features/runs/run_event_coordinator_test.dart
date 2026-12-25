@@ -330,9 +330,13 @@ void main() {
     s,
   ) async {
     final dispatch = s.reconnectDuringCreate();
+    final pendingRequest = s.replayId;
     s.openActive();
-    s.lifecycle('r', 'run.started');
+    final activeRequest = s.replayId;
+    expect(activeRequest, isNot(pendingRequest));
+    s.lifecycle('r', 'run.started', commandId: activeRequest);
     s.lifecycle('r', 'run.completed', seq: 2);
+    s.receipt(activeRequest);
     expect(s.vm.canSend, isFalse);
     dispatch.complete(false);
     await tester.pump();

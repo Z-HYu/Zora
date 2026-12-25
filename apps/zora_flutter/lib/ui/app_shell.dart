@@ -202,6 +202,16 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
       previous,
       next,
     ) {
+      if (previous != null &&
+          previous.values.any(
+            (op) =>
+                op.turn != null &&
+                op.busy &&
+                !next.containsKey(op.commandId) &&
+                _runVm.wasThreadRemoved(op.threadId),
+          )) {
+        AppToast.info(context, '发送期间会话已删除。若要继续，请在新会话中重新发送。');
+      }
       for (final op in next.values) {
         final message = op.message;
         if (message != null &&

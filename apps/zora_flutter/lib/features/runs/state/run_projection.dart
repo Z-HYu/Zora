@@ -59,7 +59,7 @@ class RunProjection extends _$RunProjection {
           if (row['thread_id'] case final String id) yield id;
         }
       },
-      activeFor: _activeFor,
+      summaryFor: (id) => RunSummary(_thread(id)),
       onAccepted: _accept,
       onControl: _control,
       pendingFor: _commands.turnFor,
@@ -111,19 +111,12 @@ class RunProjection extends _$RunProjection {
       runRows: _runRows,
       byThread: _coordinator.project(
         state.scope == _scope ? state.byThread : const {},
-        _thread,
       ),
     );
   }
 
   Map<String, dynamic>? _thread(String id) =>
       _workspace.threads.where((row) => row['id'] == id).firstOrNull;
-
-  String? _activeFor(String id) {
-    final pending = _commands.turnFor(id);
-    if (pending != null && pending.busy) return pending.runId;
-    return RunSummary(_thread(id)).activeRunId;
-  }
 
   // A first send needs a selectable row even before the Runtime creates it.
   // Refreshing the confirmed list cannot drop this local-only conversation.
@@ -221,44 +214,48 @@ class RunProjection extends _$RunProjection {
     }
   }
 
+  // A delete broadcast, reconnect snapshot and rejected stale send all
+  // invalidate the same local state, including outstanding read cursors.
+  void _applyWorkspace(WorkspaceEventState next, Set<String> removed) {
+    for (final id in removed) {
+      _forgetThread(id);
+    }
+    _workspace = WorkspaceEventState(
+      threads: removed.isEmpty && identical(next.threads, _workspace.threads)
+          ? _workspace.threads
+          : List.unmodifiable(
+              next.threads
+                  .where(
+                    (row) =>
+                        row['id'] is String &&
+                        !_coordinator.isRemoved(row['id'] as String),
+                  )
+                  .map(_mergeSummary),
+            ),
+      approvals:
+          removed.isEmpty && identical(next.approvals, _workspace.approvals)
+          ? _workspace.approvals
+          : List.unmodifiable(
+              next.approvals
+                  .where((row) {
+                    final owner = row['thread_id'];
+                    return !_settledApprovals.contains(row['id']) &&
+                        (owner is! String || !_coordinator.isRemoved(owner));
+                  })
+                  .map(freezeRow),
+            ),
+    );
+  }
+
   bool _control(ZoraEvent event) {
     final payload = event.payload as Map;
     final id = payload['thread_id'] ?? event.threadId;
     final next = _reducer.reduceWorkspace(_workspace, event);
     if (next != null) {
       final removed = event.type == 'thread.list_response'
-          ? _coordinator.reconcileThreads(next.threads, _thread)
+          ? _coordinator.reconcileThreads(next.threads)
           : _reducer.removedThreadIds(event);
-      for (final id in removed) {
-        _coordinator.remove(id);
-        _forgetThread(id);
-        if (id == _selected) _select(null);
-      }
-      _workspace = WorkspaceEventState(
-        threads: identical(next.threads, _workspace.threads)
-            ? _workspace.threads
-            : List.unmodifiable(
-                next.threads
-                    .where(
-                      (row) =>
-                          row['id'] is String &&
-                          !_coordinator.isRemoved(row['id'] as String),
-                    )
-                    .map(_mergeSummary),
-              ),
-        approvals:
-            removed.isEmpty && identical(next.approvals, _workspace.approvals)
-            ? _workspace.approvals
-            : List.unmodifiable(
-                next.approvals
-                    .where((row) {
-                      final owner = row['thread_id'];
-                      return !_settledApprovals.contains(row['id']) &&
-                          (owner is! String || !_coordinator.isRemoved(owner));
-                    })
-                    .map(freezeRow),
-              ),
-      );
+      _applyWorkspace(next, removed);
     }
     switch (event.type) {
       case 'model.list_response':
@@ -290,12 +287,13 @@ class RunProjection extends _$RunProjection {
 
   void _replaySelected() {
     final id = _selected;
-    if (id == null || _commands.turnFor(id)?.busy == true) return;
-    final runId = _activeFor(id);
+    if (id == null) return;
+    final runId = RunSummary(_thread(id)).activeRunId;
     if (runId != null) _coordinator.replayUnseen(id, runId);
   }
 
   void _select(String? id) {
+    _explicitDraft = id == null;
     _selected = id;
     _runRows = const [];
     _draftModel = null;
@@ -305,9 +303,17 @@ class RunProjection extends _$RunProjection {
     }
   }
 
+  /// Keeps a new conversation under user control after the first edit.
+  void claimDraft() {
+    if (_selected == null) _explicitDraft = true;
+  }
+
+  /// Whether the current Runtime scope has confirmed this thread's removal.
+  bool wasThreadRemoved(String id) => _coordinator.isRemoved(id);
+
   /// Opens a conversation once, independently of its live execution.
   void selectThread(String? id) {
-    _explicitDraft = id == null;
+    if (id == null) claimDraft();
     if (_selected == id || (id != null && _coordinator.isRemoved(id))) return;
     _select(id);
     _publish();
@@ -321,6 +327,7 @@ class RunProjection extends _$RunProjection {
 
   /// Selects a draft model without changing an active execution.
   void selectDraftModel(String id) {
+    claimDraft();
     _draftModel = id;
     _publish();
   }
