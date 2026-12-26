@@ -7,8 +7,10 @@ import '../../../agent_client/event_reducer.dart';
 import '../../../agent_client/models.dart';
 import '../../../agent_client/replay_protocol.dart';
 import '../../../agent_client/run_operation.dart';
+import '../../../app/runtime_events.dart';
 import '../run_repository.dart';
 import '../thread_timeline.dart';
+import 'run_scheduling.dart';
 import 'runs_snapshot.dart';
 import 'workspace_models.dart';
 
@@ -21,6 +23,10 @@ import 'workspace_models.dart';
 final class RunEventCoordinator {
   RunEventCoordinator({
     required this.repository,
+    required this.source,
+    required this.scheduleFrame,
+    required this.budget,
+    required this.isPinned,
     required this.workspaceIds,
     required this.summaryFor,
     required this.onAccepted,
@@ -36,6 +42,11 @@ final class RunEventCoordinator {
   }) : _scope = repository.runScope;
 
   final RunRepository repository;
+  final RuntimeEvents source;
+  final RunFrameScheduler? scheduleFrame;
+  final RunCacheBudget budget;
+  final bool Function(String id) isPinned;
+  Object? _scheduled;
   final Iterable<String> Function() workspaceIds;
   final RunSummary Function(String threadId) summaryFor;
   final void Function(ZoraEvent event, RunTimelineState run) onAccepted;
@@ -70,8 +81,8 @@ final class RunEventCoordinator {
 
   void start() {
     if (_disposed || _events != null) return;
-    _events = repository.events.listen(_receive);
-    _connections = repository.connectionStatus.listen(_connection);
+    _events = source.events.listen(_receive);
+    _connections = source.connectionStatus.listen(_connection);
     if (repository.isConnected) _connection(true, initial: true);
   }
 
@@ -143,6 +154,26 @@ final class RunEventCoordinator {
     if (!initial || _dirty.isNotEmpty) publish();
   }
 
+  // Only presentation deltas may wait for the next frame. User messages
+  // confirm pending input, so they always reach the command tracker now.
+  bool _canBatch(ZoraEvent event) => switch (event.type) {
+    'message.delta' => event.payload is Map && event.payload['role'] != 'user',
+    'reasoning.message.delta' || 'tool.args_delta' || 'activity.delta' => true,
+    _ => false,
+  };
+
+  void _publishOnFrame() {
+    final schedule = scheduleFrame;
+    if (schedule == null) return publish();
+    if (_scheduled != null) return;
+    final token = _scheduled = Object();
+    schedule(() {
+      if (!isCurrent || !identical(token, _scheduled)) return;
+      _scheduled = null;
+      if (_dirty.isNotEmpty) publish();
+    });
+  }
+
   void _receive(ZoraEvent event) {
     if (!isCurrent) return;
     if (event.seq > 0) {
@@ -168,9 +199,27 @@ final class RunEventCoordinator {
         // own positions before that merge, including already-live events.
         if (event.isReplay) page!.sequences.add(event.seq);
         var changed = false;
+        final hadGap = timeline.hasGap(runId);
+        var batch = timeline.nextSeq(runId) > 1;
         for (final accepted in timeline.accept(event)) {
+          changed = true;
+          if (accepted.isReplay) thread.historyRevision++;
+          if (accepted.seq == 1) sync.awaitingLifecycle = true;
+          if (_canBatch(accepted)) continue;
+          batch = false;
           final run = timeline.run(runId)!;
+          if (run.runStatus != null) sync.awaitingLifecycle = false;
           onAccepted(accepted, run);
+          if (!accepted.isReplay) {
+            if (accepted.type == 'tool.requested' &&
+                accepted.payload is Map &&
+                accepted.payload['tool_name'] == 'image.generate') {
+              thread.latestLiveTool = accepted;
+            }
+            if (accepted.type.startsWith('run.') && run.isTerminal) {
+              thread.latestLiveTerminal = accepted;
+            }
+          }
           // The Runtime commits the input with run.started. A cancellation
           // can preempt its first delta even when another device submitted it.
           if (accepted.type == 'run.cancelled' &&
@@ -184,15 +233,22 @@ final class RunEventCoordinator {
               !timeline.hasSavedInput(runId)) {
             refreshHistory(id);
           }
-          changed = true;
         }
         final error = timeline.syncError(runId);
         if (error != null) {
           sync.fail(error);
-        } else if (timeline.hasGap(runId)) {
-          _replay(id, runId);
-        } else if (!changed) {
-          return;
+        } else {
+          final gap = timeline.hasGap(runId);
+          if (gap && sync.page == null) _replay(id, runId);
+          // Starting or closing a gap is observable. While replay catches up
+          // to an already buffered live tail, only the accepted prefix matters.
+          if (hadGap == gap && identical(page, sync.page)) {
+            if (!changed) return;
+            if (batch) {
+              _dirty.add(id);
+              return _publishOnFrame();
+            }
+          }
         }
       }
       _dirty.add(id);
@@ -249,6 +305,10 @@ final class RunEventCoordinator {
   void open(String id) {
     if (isRemoved(id)) return;
     final thread = _thread(id);
+    // The insertion order of this map is the recency order. Live background
+    // traffic does not take priority over conversations the user has opened.
+    _threads.remove(id);
+    _threads[id] = thread;
     if (thread.timeline.pageState == HistoryPageState.initial) {
       _load(id, thread);
     }
@@ -360,6 +420,13 @@ final class RunEventCoordinator {
   void remove(String id) {
     _removed.add(id);
     _checking.remove(id);
+    _release(id);
+    _dirty.add(id);
+  }
+
+  // Evicting a cold timeline drops its read cursors and receipt ownership
+  // together. Only confirmed deletion is permitted to install a tombstone.
+  void _release(String id) {
     final thread = _threads.remove(id);
     if (thread != null) {
       for (final runId in thread.runs.keys) {
@@ -367,7 +434,6 @@ final class RunEventCoordinator {
       }
       thread.dispose();
     }
-    _dirty.add(id);
   }
 
   /// Invalidate a presentation slice without injecting an event or sequence.
@@ -479,6 +545,7 @@ final class RunEventCoordinator {
             refresh: thread.refreshing,
             replaceThrough: thread.replaceThrough,
           );
+          thread.historyRevision++;
           thread.refreshing = false;
           thread.replaceThrough = null;
           final op = pendingFor(id);
@@ -578,8 +645,7 @@ final class RunEventCoordinator {
 
   /// Reuse unaffected timeline identities and publish only immutable values.
   Map<String, ThreadSnapshot> project(Map<String, ThreadSnapshot> previous) {
-    if (_dirty.isEmpty) return previous;
-    final next = {...previous};
+    final next = _dirty.isEmpty ? previous : {...previous};
     for (final id in _dirty) {
       final thread = _threads[id];
       if (thread == null) {
@@ -589,6 +655,9 @@ final class RunEventCoordinator {
       final row = summaryFor(id);
       final timeline = thread.timeline;
       next[id] = ThreadSnapshot(
+        latestLiveTool: thread.latestLiveTool,
+        latestLiveTerminal: thread.latestLiveTerminal,
+        historyRevision: thread.historyRevision,
         timeline: timeline.stateFor(
           activeRunId: row.activeRunId,
           pendingTurn: pendingFor(id),
@@ -610,10 +679,55 @@ final class RunEventCoordinator {
       );
     }
     _dirty.clear();
-    return UnmodifiableMapView(next);
+    final cold = _coldThreads(next);
+    if (cold.isEmpty && identical(next, previous)) return previous;
+    final retained = identical(next, previous) ? {...next} : next;
+    for (final id in cold) {
+      _release(id);
+      retained.remove(id);
+    }
+    return UnmodifiableMapView(retained);
+  }
+
+  List<String> _coldThreads(Map<String, ThreadSnapshot> snapshots) {
+    var events = 0;
+    var bytes = 0;
+    final candidates = <String>[];
+    for (final entry in _threads.entries) {
+      final id = entry.key;
+      final thread = entry.value;
+      final snapshot = snapshots[id];
+      if (snapshot == null ||
+          isPinned(id) ||
+          _checking.contains(id) ||
+          thread.history != null ||
+          thread.reloadOnList ||
+          thread.runs.values.any(
+            (sync) => sync.page != null || sync.stale || sync.awaitingLifecycle,
+          ) ||
+          snapshot.timeline.pendingApprovals.isNotEmpty ||
+          snapshot.timeline.activeRunId != null ||
+          summaryFor(id).activeRunId != null) {
+        continue;
+      }
+      candidates.add(id);
+      events += thread.timeline.eventCount;
+      bytes += thread.timeline.estimatedBytes;
+    }
+    var count = 0;
+    while (count < candidates.length &&
+        (candidates.length - count > budget.threads ||
+            events > budget.events ||
+            bytes > budget.bytes)) {
+      final timeline = _threads[candidates[count++]]!.timeline;
+      events -= timeline.eventCount;
+      bytes -= timeline.estimatedBytes;
+    }
+    return candidates.take(count).toList();
   }
 
   void _clear() {
+    _scheduled = null;
     for (final thread in _threads.values) {
       thread.dispose();
     }
@@ -637,6 +751,9 @@ final class RunEventCoordinator {
 
 final class _ThreadSync {
   final timeline = ThreadTimeline(const EventReducer());
+  ZoraEvent? latestLiveTool;
+  ZoraEvent? latestLiveTerminal;
+  int historyRevision = 0;
   bool reloadOnList = false;
   int? replaceThrough;
   bool localOnly = false;
@@ -659,6 +776,7 @@ final class _RunSync {
   String? error;
   int? through;
   bool stale = false;
+  bool awaitingLifecycle = false;
 
   void cancel() {
     page?.timer.cancel();

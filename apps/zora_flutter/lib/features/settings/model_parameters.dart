@@ -1,3 +1,5 @@
+import '../runs/immutable_json.dart';
+
 /// Only the controls supplied by the current endpoint are editable.
 class ModelParameters {
   final Map<String, Map<String, dynamic>> fields;
@@ -25,7 +27,7 @@ class ModelParameters {
           (key == 'thinking' ? metadata['default_thinking'] : null) ??
           field['default'];
       if (choices is List && choices.isEmpty) continue;
-      fields[key] = Map<String, dynamic>.from(field);
+      fields[key] = freezeRow(field);
       values[key] = choices is List && !choices.contains(value)
           ? field['default'] ?? choices.first
           : value;

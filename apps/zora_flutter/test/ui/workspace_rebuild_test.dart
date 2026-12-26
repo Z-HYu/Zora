@@ -14,6 +14,7 @@ import 'package:zora_flutter/features/runs/widgets/thread_list_sidebar.dart';
 import 'package:zora_flutter/theme.dart';
 import 'package:zora_flutter/ui/app_shell.dart';
 import 'package:zora_flutter/ui/components/buttons.dart';
+import 'package:zora_flutter/ui/components/select.dart';
 import 'package:zora_flutter/ui/widgets/compact_nav_bar.dart';
 import 'package:zora_flutter/ui/widgets/top_header.dart';
 
@@ -90,6 +91,11 @@ void main() {
         ],
       });
       fake.connect();
+      emit('model.list_response', {
+        'models': [
+          {'id': 'chat', 'name': 'Chat', 'isActive': true},
+        ],
+      });
       emit('run.started', {}, thread: 'a', seq: 1);
       emit('thread.messages_response', {
         'thread_id': 'a',
@@ -102,14 +108,17 @@ void main() {
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.byType(RunDetailPane), findsOneWidget);
       expect(find.byType(RunTimeline), findsOneWidget);
-      final timeline = tester.element(
-        find
-            .descendant(
-              of: find.byType(RunTimeline),
-              matching: find.byType(Consumer),
-            )
-            .first,
+      expect(find.byType(ZoraSelect<String>), findsOneWidget);
+      var backgroundChanges = 0;
+      final background = container.listen(
+        threadTimelineProvider((
+          scope: container.read(runProjectionProvider).scope,
+          threadId: 'b',
+        )),
+        (_, _) => backgroundChanges++,
       );
+      addTearDown(background.close);
+      final timeline = tester.element(find.byType(RunTimeline));
       final header = tester.element(
         find
             .descendant(
@@ -130,14 +139,15 @@ void main() {
       };
       addTearDown(() => debugOnRebuildDirtyWidget = original);
       final chrome = compact ? CompactNavBar : TopHeader;
-      for (var seq = 2; seq < 12; seq++) {
+      for (var seq = 2; seq < 102; seq++) {
         delta('b', seq);
+        await tester.pump();
       }
       await tester.pump();
       await tester.pump();
       expect(
         container.read(runProjectionProvider).timelineFor('b').messages['m'],
-        'text' * 10,
+        'text' * 100,
       );
       for (final type in [
         ZoraAppShell,
@@ -155,15 +165,26 @@ void main() {
       }
       expect(headerBuilds, 0);
       expect(timelineBuilds, 0);
+      expect(builds, isNot(contains(ZoraSelect<String>)));
+      expect(backgroundChanges, greaterThan(0));
+      backgroundChanges = 0;
       builds.clear();
-      delta('a', 2);
-      await tester.pump();
+      for (var seq = 2; seq < 102; seq++) {
+        delta('a', seq);
+        await tester.pump();
+      }
+      expect(
+        container.read(runProjectionProvider).timelineFor('a').messages['m'],
+        'text' * 100,
+      );
       await tester.pump();
       expect(timelineBuilds, greaterThan(0));
       expect(headerBuilds, 0);
       expect(builds, isNot(contains(chrome)));
       expect(builds, isNot(contains(ThreadListSidebar)));
       expect(builds, isNot(contains(RunComposer)));
+      expect(builds, isNot(contains(ZoraSelect<String>)));
+      expect(backgroundChanges, 0);
       approval('one');
       await tester.pump();
       await tester.pump();

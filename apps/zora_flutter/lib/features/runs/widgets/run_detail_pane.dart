@@ -7,37 +7,15 @@ import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../run_providers.dart';
-import '../run_view_model.dart';
+import '../run_actions.dart';
 import '../workspace_providers.dart';
 import 'run_timeline.dart';
 
 /// Selected thread header + event timeline.
-class RunDetailPane extends StatelessWidget {
-  final RunViewModel viewModel;
+class RunDetailPane extends ConsumerWidget {
+  const RunDetailPane({super.key, required this.threadId});
+
   final String threadId;
-  final bool _connected;
-
-  const RunDetailPane({
-    super.key,
-    required this.viewModel,
-    required this.threadId,
-  }) : _connected = false;
-
-  /// A scope-backed workspace. Standalone previews can supply the adapter only.
-  const RunDetailPane.connected({
-    super.key,
-    required this.viewModel,
-    required this.threadId,
-  }) : _connected = true;
-
-  Map<String, dynamic>? _findThread() {
-    for (final r in viewModel.threads) {
-      if (r['id'] == threadId) {
-        return r;
-      }
-    }
-    return null;
-  }
 
   ZoraTone _statusTone(String status) => switch (status) {
     'running' => ZoraTone.info,
@@ -78,53 +56,35 @@ class RunDetailPane extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return Column(
       children: [
-        if (_connected)
-          Consumer(
-            builder: (context, ref, _) {
-              final summary = ref.watch(selectedThreadSummaryProvider);
-              final active = summary.activeRunId;
-              final busy =
-                  active != null &&
-                  ref.watch(
-                    runProjectionProvider.select(
-                      (s) =>
-                          s.isBusy('run.pause', active) ||
-                          s.isBusy('run.resume', active) ||
-                          s.isBusy('run.cancel', active),
-                    ),
-                  );
-              return _header(
-                context,
-                summary.title,
-                summary.status,
-                active,
-                busy,
-              );
-            },
-          )
-        else
-          _header(
-            context,
-            _findThread()?['title']?.toString(),
-            _findThread()?['status']?.toString(),
-            viewModel.confirmedActiveRunId,
-            false,
-          ),
+        Consumer(
+          builder: (context, ref, _) {
+            final summary = ref.watch(selectedThreadSummaryProvider);
+            final active = summary.activeRunId;
+            final busy =
+                active != null &&
+                ref.watch(
+                  runProjectionProvider.select(
+                    (s) =>
+                        s.isBusy('run.pause', active) ||
+                        s.isBusy('run.resume', active) ||
+                        s.isBusy('run.cancel', active),
+                  ),
+                );
+            return _header(
+              context,
+              ref.watch(runActionsProvider),
+              summary.title,
+              summary.status,
+              active,
+              busy,
+            );
+          },
+        ),
         Expanded(
-          child: _connected
-              ? RunTimeline.connected(
-                  key: ValueKey(threadId),
-                  viewModel: viewModel,
-                  filterThreadId: threadId,
-                )
-              : RunTimeline(
-                  key: ValueKey(threadId),
-                  viewModel: viewModel,
-                  filterThreadId: threadId,
-                ),
+          child: RunTimeline(key: ValueKey(threadId), filterThreadId: threadId),
         ),
       ],
     );
@@ -132,6 +92,7 @@ class RunDetailPane extends StatelessWidget {
 
   Widget _header(
     BuildContext context,
+    RunActions actions,
     String? title,
     String? rawStatus,
     String? active,
@@ -191,8 +152,8 @@ class RunDetailPane extends StatelessWidget {
         onPressed: busy
             ? null
             : isRunning
-            ? () => viewModel.pauseRun(runId)
-            : () => viewModel.resumeRun(runId),
+            ? () => actions.pauseRun(runId)
+            : () => actions.resumeRun(runId),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -213,7 +174,7 @@ class RunDetailPane extends StatelessWidget {
         icon: Icons.close_rounded,
         iconSize: 17,
         size: 28,
-        onPressed: () => viewModel.selectThread(null),
+        onPressed: () => actions.selectThread(null),
       );
     }
 

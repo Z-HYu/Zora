@@ -15,7 +15,7 @@ import '../../agent_client/models.dart';
 /// pending until the Runtime confirms them. See [AgentTransport] for failures.
 class RunRepository {
   /// Injects the application-owned or test-provided transport.
-  RunRepository({required AgentTransport client}) : _client = client;
+  RunRepository({required this._client});
 
   final AgentTransport _client;
 

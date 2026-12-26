@@ -65,7 +65,7 @@ void main() {
   test(
     'the bridge and selectors share a single writer even with no page',
     () async {
-      final vm = container.read(runBindingProvider).viewModel;
+      final vm = container.read(runActionsProvider);
       vm.start();
       final key = (scope: snapshot().scope, threadId: 'a');
       final provider = threadTimelineProvider(key);
@@ -174,7 +174,7 @@ void main() {
   });
 
   test('reconnect evicts offline deletions and keeps other cached threads', () {
-    final vm = container.read(runBindingProvider).viewModel;
+    final vm = container.read(runActionsProvider);
     event('thread.list_response', {
       'command_id': transport.lastThreadsCommandId,
       'threads': [

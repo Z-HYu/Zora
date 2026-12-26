@@ -16,7 +16,7 @@ void main() {
     container = ProviderContainer(
       overrides: [agentTransportProvider.overrideWithValue(transport)],
     );
-    container.read(runBindingProvider);
+    container.read(runActionsProvider).start();
     transport.connect();
   });
   tearDown(() {
@@ -39,7 +39,7 @@ void main() {
   test(
     'draft edits do not publish a Runs snapshot or retain an IME session',
     () {
-      final vm = container.read(runBindingProvider).viewModel;
+      final vm = container.read(runActionsProvider);
       final before = container.read(runProjectionProvider);
       final home = (vm.scope, null);
       const value = TextEditingValue(
@@ -61,7 +61,7 @@ void main() {
   test(
     'clearing a recovered draft leaves the editor blank until navigation',
     () {
-      final vm = container.read(runBindingProvider).viewModel;
+      final vm = container.read(runActionsProvider);
       final home = (vm.scope, null);
       vm.drafts.edit(home, const TextEditingValue(text: 'original'));
       vm.selectThread('a');
@@ -80,7 +80,7 @@ void main() {
   );
 
   test('deletions and scope changes apply with no editor mounted', () {
-    final vm = container.read(runBindingProvider).viewModel;
+    final vm = container.read(runActionsProvider);
     final scope = vm.scope;
     vm.drafts.edit((scope, null), const TextEditingValue(text: 'home'));
     vm.selectThread('a');

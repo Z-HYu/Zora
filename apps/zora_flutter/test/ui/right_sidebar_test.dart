@@ -22,25 +22,32 @@ import 'package:zora_flutter/ui/widgets/right_sidebar.dart';
 
 import '../support/fake_agent_transport.dart';
 
+const _owner = 'test-sidebar';
+
 Widget shell(
-  RightSidebarController controller, {
+  ProviderContainer container, {
+  Map<SidebarPanel, WidgetBuilder> extensions = const {},
   RunTimelineState? timeline,
   String id = 'r',
   ValueChanged<List<PlatformFile>>? onAttach,
   bool dark = false,
-}) => ShadApp(
-  theme: ZoraTheme.lightTheme,
-  darkTheme: ZoraTheme.darkTheme,
-  themeMode: dark ? ThemeMode.dark : ThemeMode.light,
-  home: Scaffold(
-    body: RightSidebar(
-      controller: controller,
-      child: SizedBox(
-        width: 280,
-        child: RightSidebarHost(
-          selectedThreadId: id,
-          timelineState: timeline,
-          onAttach: onAttach,
+}) => UncontrolledProviderScope(
+  container: container,
+  child: ShadApp(
+    theme: ZoraTheme.lightTheme,
+    darkTheme: ZoraTheme.darkTheme,
+    themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+    home: Scaffold(
+      body: RightSidebar(
+        owner: _owner,
+        extensions: extensions,
+        child: SizedBox(
+          width: 280,
+          child: RightSidebarHost(
+            selectedThreadId: id,
+            timelineState: timeline,
+            onAttach: onAttach,
+          ),
         ),
       ),
     ),
@@ -69,8 +76,15 @@ ZoraEvent event(
 
 void main() {
   late RightSidebarController controller;
-  setUp(() => controller = RightSidebarController());
-  tearDown(() => controller.dispose());
+  late ProviderContainer container;
+  SidebarState sidebar() =>
+      container.read(rightSidebarControllerProvider(_owner));
+  setUp(() {
+    container = ProviderContainer.test();
+    final provider = rightSidebarControllerProvider(_owner);
+    container.listen(provider, (_, _) {});
+    controller = container.read(provider.notifier);
+  });
 
   test('only a new live generation request switches an open trace once', () {
     ZoraEvent request(int n, {bool replay = false}) => event(
@@ -79,34 +93,26 @@ void main() {
       {'tool_name': 'image.generate', 'tool_call_id': 't$n'},
       replay: replay,
     );
-    final events = [request(1)];
-    void observe() => controller.observeThread(
-      'r',
-      RunTimelineState(events: List.of(events)),
-    );
-    observe();
-    events.add(request(2, replay: true));
-    observe();
-    expect(controller.panel, SidebarPanel.trace);
-    events.addAll([
-      request(3),
-      event(4, 'tool.started', {'tool_call_id': 't3'}),
-    ]);
-    observe();
-    expect(controller.panel, SidebarPanel.media);
-    expect(controller.isPinned, isFalse);
+    controller.observeThread('t', request(1));
+    controller.observeThread('t', request(2, replay: true));
+    expect(sidebar().panel, SidebarPanel.trace);
+    controller.observeThread('t', request(3));
+    expect(sidebar().panel, SidebarPanel.media);
+    expect(sidebar().isPinned, isFalse);
     controller.show(SidebarPanel.trace);
-    events.add(event(5, 'tool.completed', {'tool_call_id': 't3'}));
-    observe();
-    expect(controller.panel, SidebarPanel.trace);
+    controller.observeThread('t', null);
+    controller.observeThread('t', request(3));
+    expect(sidebar().panel, SidebarPanel.trace);
     controller.close();
-    events.add(request(6));
-    observe();
-    expect(controller.isOpen, isFalse);
-    controller.show(controller.panel);
-    observe();
-    expect(controller.panel, SidebarPanel.trace);
-    expect(controller.isPinned, isTrue);
+    controller.observeThread('t', request(6));
+    expect(sidebar().isOpen, isFalse);
+    controller.show(sidebar().panel);
+    controller.observeThread('t', request(6));
+    expect(sidebar().panel, SidebarPanel.trace);
+    expect(sidebar().isPinned, isTrue);
+    controller.observeThread('other', null);
+    controller.observeThread('t', request(7));
+    expect(sidebar().panel, SidebarPanel.trace);
   });
 
   testWidgets('switches from the real trace, returns via the menu and closes', (
@@ -117,7 +123,7 @@ void main() {
       events: [event(1, 'run.started', {}), event(2, 'run.completed', {})],
       runStatus: 'completed',
     );
-    await tester.pumpWidget(shell(controller, timeline: state));
+    await tester.pumpWidget(shell(container, timeline: state));
     expect(find.byType(RunTraceInspector), findsOneWidget);
     expect(find.byTooltip('复制完整 Trace JSON'), findsOneWidget);
     await tester.tap(find.text('Run Turn'));
@@ -138,7 +144,7 @@ void main() {
     expect(find.byTooltip('复制节点详情'), findsOneWidget);
     await tester.tap(find.byTooltip('收起侧栏'));
     await tester.pumpAndSettle();
-    expect(controller.isOpen, isFalse);
+    expect(sidebar().isOpen, isFalse);
     expect(find.byType(RunTraceInspector), findsNothing);
     controller.show(SidebarPanel.media);
     await tester.pumpAndSettle();
@@ -149,16 +155,16 @@ void main() {
   testWidgets(
     'registered extensions can switch the host and no hidden panel stays active',
     (tester) async {
-      final extended = RightSidebarController(
-        extensions: {
-          SidebarPanel.plugin: (context) => TextButton(
-            onPressed: () => RightSidebar.of(context).show(SidebarPanel.media),
-            child: const Text('插件入口'),
-          ),
-        },
-      )..show(SidebarPanel.plugin);
-      addTearDown(extended.dispose);
-      await tester.pumpWidget(shell(extended, dark: true));
+      final extensions = <SidebarPanel, WidgetBuilder>{
+        SidebarPanel.plugin: (context) => TextButton(
+          onPressed: () => RightSidebar.of(context).show(SidebarPanel.media),
+          child: const Text('插件入口'),
+        ),
+      };
+      controller.show(SidebarPanel.plugin);
+      await tester.pumpWidget(
+        shell(container, dark: true, extensions: extensions),
+      );
       await tester.tap(find.text('插件入口'));
       await tester.pumpAndSettle();
       expect(find.text('插件入口'), findsNothing);
@@ -167,9 +173,9 @@ void main() {
         tester.widget<DropTarget>(find.byType(DropTarget)).enable,
         isFalse,
       );
-      extended.show(SidebarPanel.plugin);
+      controller.show(SidebarPanel.plugin);
       await tester.pump();
-      extended.updateExtensions(const {});
+      await tester.pumpWidget(shell(container, dark: true));
       await tester.pump();
       expect(find.byType(RunTraceInspector), findsOneWidget);
     },
@@ -203,13 +209,13 @@ void main() {
       ],
     );
     await tester.pumpWidget(
-      shell(controller, timeline: state, onAttach: files.addAll),
+      shell(container, timeline: state, onAttach: files.addAll),
     );
     expect(find.text('本会话媒体 (1)'), findsOneWidget);
     expect(find.text('p.csv'), findsOneWidget);
     await tester.tap(find.byTooltip('粘贴图片或文件'));
     await tester.pumpWidget(
-      shell(controller, id: 'new', onAttach: files.addAll),
+      shell(container, id: 'new', onAttach: files.addAll),
     );
     pending.complete([File('pubspec.yaml').absolute.path]);
     await tester.runAsync(
@@ -224,9 +230,9 @@ void main() {
     'the desktop shell follows generation and reopens the same panel',
     (tester) async {
       SharedPreferences.setMockInitialValues({});
-      AgentClient().debugReset();
+      final client = AgentClient();
       addTearDown(() {
-        AgentClient().debugReset();
+        client.dispose();
         tester.view.resetPhysicalSize();
         tester.view.resetDevicePixelRatio();
       });
@@ -235,7 +241,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            agentTransportProvider.overrideWithValue(AgentClient()),
+            agentTransportProvider.overrideWithValue(client),
             sharedPreferencesProvider.overrideWithValue(
               await SharedPreferences.getInstance(),
             ),
@@ -248,9 +254,9 @@ void main() {
       );
       await tester.pump();
       expect(find.byType(RunTraceInspector), findsOneWidget);
-      AgentClient().eventController.add(event(1, 'run.started', {}));
+      client.eventController.add(event(1, 'run.started', {}));
       await tester.pump();
-      AgentClient().eventController.add(
+      client.eventController.add(
         event(2, 'tool.requested', {
           'tool_name': 'image.generate',
           'tool_call_id': 't',
@@ -319,10 +325,7 @@ void main() {
 
       fake.emit(event(1, 'run.started', {}));
       await tester.pump();
-      expect(
-        boot.container.read(runBindingProvider).viewModel.selectedThreadId,
-        't',
-      );
+      expect(boot.container.read(runActionsProvider).selectedThreadId, 't');
 
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1310, 800);
@@ -382,7 +385,7 @@ void main() {
       late Completer<List<PlatformFile>> received;
       await tester.pumpWidget(
         shell(
-          controller,
+          container,
           timeline: timeline,
           onAttach: (files) => received.complete(files),
         ),

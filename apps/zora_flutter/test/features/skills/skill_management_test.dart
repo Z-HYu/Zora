@@ -1,28 +1,39 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:zora_flutter/features/skills/skill_models.dart';
 import 'package:zora_flutter/features/skills/skill_picker.dart';
 import 'package:zora_flutter/features/skills/skills_page.dart';
 import 'package:zora_flutter/features/skills/skills_repository.dart';
-import 'package:zora_flutter/features/skills/skills_view_model.dart';
+import 'package:zora_flutter/features/skills/skill_catalog.dart';
 import 'package:zora_flutter/theme.dart';
 
-class _Repository extends SkillsRepository {
-  final controller = StreamController<List<dynamic>>.broadcast(sync: true);
+class _Repository implements SkillsRepository {
+  final controller = StreamController<void>.broadcast(sync: true);
+  List<SkillData> rows = [];
+  void publish(List<SkillData> rows) {
+    this.rows = rows;
+    controller.add(null);
+  }
+
+  @override
+  final scope = Object();
+  @override
+  bool get connected => true;
   final details = <String, Completer<SkillData>>{};
   bool desktop = true;
   SkillData? configured;
   @override
   bool get local => desktop;
   @override
-  Stream<List<dynamic>> get skillsStream => controller.stream;
-  @override
-  void fetchSkills() {}
+  Stream<void> get changes => controller.stream;
   @override
   Future<SkillData> request(String type, [SkillData payload = const {}]) async {
+    if (type == 'skill.list') return {'skills': rows};
     if (type == 'skill.detail') {
       return (details[payload['id']] ??= Completer<SkillData>()).future;
     }
@@ -45,56 +56,73 @@ SkillData row(String id) => {
 };
 void main() {
   late _Repository repo;
-  late SkillsViewModel vm;
+  late ProviderContainer container;
   setUp(() {
     repo = _Repository();
-    vm = SkillsViewModel(repository: repo);
+    container = ProviderContainer(
+      retry: (_, _) => null,
+      overrides: [skillsRepositoryProvider.overrideWithValue(repo)],
+    );
   });
   tearDown(() async {
-    vm.dispose();
+    container.dispose();
     await repo.controller.close();
   });
-  test(
-    'stale detail, rollback of failed toggle and removal of selection',
-    () async {
-      repo.controller.add([row('one'), row('two')]);
-      expect(repo.details, isEmpty);
-      vm.selectSkill('one');
-      vm.selectSkill('two');
-      repo.details['two']!.complete({'instructions': 'current'});
-      repo.details['one']!.complete({'instructions': 'late'});
-      await Future<void>.delayed(Duration.zero);
-      expect(vm.detail?.instructions, 'current');
-      await vm.toggleSkill('two', false);
-      expect(vm.selected?.enabled, isTrue);
-      expect(vm.error, '版本冲突');
-      repo.controller.add([row('one')]);
-      expect(vm.selectedSkillId, 'one');
-      repo.controller.add([]);
-      expect(vm.selectedSkillId, isNull);
-      expect(vm.detail, isNull);
-    },
+  Future<void> mount(WidgetTester tester, Widget child) => tester.pumpWidget(
+    UncontrolledProviderScope(container: container, child: child),
   );
+  SkillDetailKey key(String id, {String? digest}) =>
+      (scope: repo.scope, id: id, revision: 1, digest: digest);
+
+  test('independent detail reads, toggle rollback and removal', () async {
+    repo.publish([row('one'), row('two')]);
+    final vm = container.read(skillCatalogProvider.notifier);
+    await vm.refresh();
+    expect(repo.details, isEmpty);
+    final first = container.listen(skillDetailProvider(key('one')), (_, _) {});
+    final current = container.listen(
+      skillDetailProvider(key('two')),
+      (_, _) {},
+    );
+    first.close();
+    repo.details['two']!.complete({'instructions': 'current'});
+    repo.details['one']!.complete({'instructions': 'late'});
+    await Future<void>.delayed(Duration.zero);
+    expect(current.read().value?.instructions, 'current');
+    final pending = vm.toggleSkill('two', false);
+    expect(container.read(skillCatalogProvider).find('two')?.enabled, isFalse);
+    await pending;
+    expect(container.read(skillCatalogProvider).find('two')?.enabled, isTrue);
+    expect(container.read(skillCatalogProvider).error, '版本冲突');
+    repo.publish([row('one')]);
+    await vm.refresh();
+    expect(container.read(skillCatalogProvider).skills.single.id, 'one');
+    repo.publish([]);
+    await vm.refresh();
+    expect(container.read(skillCatalogProvider).skills, isEmpty);
+  });
+
   testWidgets('desktop page and narrow read-only control', (tester) async {
     await tester.runAsync(() async {
-      repo.controller.add([row('notes')]);
+      repo.publish([row('notes')]);
       repo.details['notes'] = Completer<SkillData>()
         ..complete({'instructions': 'Only use pasted notes'});
       await Future<void>.delayed(Duration.zero);
     });
-    await tester.pumpWidget(
-      ShadApp(
-        theme: ZoraTheme.lightTheme,
-        home: SkillsPage(viewModel: vm),
-      ),
+    await mount(
+      tester,
+      ShadApp(theme: ZoraTheme.lightTheme, home: const SkillsPage()),
     );
     await tester.pumpAndSettle();
     expect(find.text('导入技能'), findsOneWidget);
     expect(find.text('本地智能体技能'), findsOneWidget);
-    expect(vm.detail, isNull);
+    expect(container.read(skillDetailProvider(key('notes')).exists), isFalse);
     await tester.tap(find.text('详情'));
     await tester.pumpAndSettle();
-    expect(vm.detail?.instructions, 'Only use pasted notes');
+    expect(
+      container.read(skillDetailProvider(key('notes'))).value?.instructions,
+      'Only use pasted notes',
+    );
     expect(
       find.byWidgetPredicate(
         (w) => w is SelectableText && w.data == 'Only use pasted notes',
@@ -106,7 +134,7 @@ void main() {
     repo.desktop = false;
     await tester.binding.setSurfaceSize(const Size(340, 600));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    repo.controller.add([row('notes')]);
+    repo.publish([row('notes')]);
     await tester.pumpAndSettle();
     expect(find.text('导入技能'), findsNothing);
     expect(find.byType(ShadSwitch), findsNothing);
@@ -145,7 +173,7 @@ void main() {
       const source =
           '# File Organizer\n\n1. **Infer Target Directory** from the list.\n2. Return a plan.\n';
       const id = 'file-organizer';
-      repo.controller.add([
+      repo.publish([
         {
           ...row(id),
           'name': 'File Organizer',
@@ -159,13 +187,11 @@ void main() {
           'triggers': ['organize files', '整理文件'],
         });
       SkillChoice? chosen;
-      await tester.pumpWidget(
+      await mount(
+        tester,
         ShadApp(
           theme: ZoraTheme.lightTheme,
-          home: SkillsPage(
-            viewModel: vm,
-            onUseSkill: (choice) => chosen = choice,
-          ),
+          home: SkillsPage(onUseSkill: (choice) => chosen = choice),
         ),
       );
       await tester.pumpAndSettle();
@@ -209,7 +235,7 @@ void main() {
       await tester.tap(find.text('在对话中使用'));
       await tester.pumpAndSettle();
       expect(chosen?.payload, {'mode': 'explicit', 'id': id});
-      expect(vm.inspected, isNull);
+      expect(container.read(skillDetailProvider(key(id)).exists), isFalse);
       expect(find.byType(Dialog), findsNothing);
     },
   );
@@ -219,7 +245,7 @@ void main() {
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(340, 580));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      repo.controller.add([
+      repo.publish([
         {
           ...row('notes'),
           'enabled': false,
@@ -247,13 +273,11 @@ void main() {
             {'version': '0.1', 'digest': 'previous'},
           ],
         });
-      await tester.pumpWidget(
+      await mount(
+        tester,
         ShadApp(
           theme: ZoraTheme.darkTheme,
-          home: SkillsPage(
-            viewModel: vm,
-            onUseSkill: (_) => fail('Disabled skill selected'),
-          ),
+          home: SkillsPage(onUseSkill: (_) => fail('Disabled skill selected')),
         ),
       );
       await tester.pumpAndSettle();
@@ -281,7 +305,12 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.tap(find.text('关闭'));
       await tester.pumpAndSettle();
-      expect(vm.detail, isNull);
+      expect(
+        container.read(
+          skillDetailProvider(key('notes', digest: 'current')).exists,
+        ),
+        isFalse,
+      );
     },
   );
 
@@ -291,7 +320,7 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(726, 550));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       var closed = false;
-      repo.controller.add([
+      repo.publish([
         {
           ...row('zora-self-management'),
           'name': 'Zora 自管理',
@@ -304,10 +333,11 @@ void main() {
         },
         {...row('shell-ops'), 'enabled': false, 'permission_profile': 'high'},
       ]);
-      await tester.pumpWidget(
+      await mount(
+        tester,
         ShadApp(
           theme: ZoraTheme.lightTheme,
-          home: SkillsPage(viewModel: vm, onClose: () => closed = true),
+          home: SkillsPage(onClose: () => closed = true),
         ),
       );
       await tester.pumpAndSettle();
@@ -322,7 +352,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('toggle-shell-ops')));
       await tester.pumpAndSettle();
       expect(find.text('版本冲突'), findsOneWidget);
-      expect(vm.skills.last.enabled, isFalse);
+      expect(container.read(skillCatalogProvider).skills.last.enabled, isFalse);
       await tester.tap(find.byTooltip('关闭提示'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('筛选与更多操作'));
@@ -344,7 +374,7 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(340, 640));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final name = '很长的技能名称' * 6;
-      repo.controller.add([
+      repo.publish([
         {
           ...row('one'),
           'name': name,
@@ -353,10 +383,11 @@ void main() {
         },
         row('two'),
       ]);
-      await tester.pumpWidget(
+      await mount(
+        tester,
         ShadApp(
           theme: ZoraTheme.darkTheme,
-          home: SkillsPage(viewModel: vm, onClose: () {}),
+          home: SkillsPage(onClose: () {}),
         ),
       );
       await tester.pumpAndSettle();
@@ -372,12 +403,13 @@ void main() {
   testWidgets(
     'picker searches by description and returns an explicit selection',
     (tester) async {
-      repo.controller.add([
+      repo.publish([
         row('notes'),
         {...row('other'), 'description': '其他'},
       ]);
       SkillChoice? picked;
-      await tester.pumpWidget(
+      await mount(
+        tester,
         MaterialApp(
           home: Builder(
             builder: (context) => Scaffold(
@@ -385,7 +417,7 @@ void main() {
                 onPressed: () async {
                   picked = await showDialog<SkillChoice>(
                     context: context,
-                    builder: (_) => SkillPicker(vm),
+                    builder: (_) => const SkillPicker(),
                   );
                 },
                 child: const Text('选择'),

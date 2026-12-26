@@ -19,11 +19,6 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
-    AgentClient().debugReset();
-  });
-
-  tearDown(() {
-    AgentClient().debugReset();
   });
 
   Future<void> pumpShell(
@@ -36,10 +31,12 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
+    final client = transport ?? FakeAgentTransport();
+    if (transport == null) addTearDown(client.dispose);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          agentTransportProvider.overrideWithValue(transport ?? AgentClient()),
+          agentTransportProvider.overrideWithValue(client),
           sharedPreferencesProvider.overrideWithValue(
             await SharedPreferences.getInstance(),
           ),

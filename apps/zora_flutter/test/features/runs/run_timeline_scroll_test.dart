@@ -3,14 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
-import 'package:zora_flutter/features/runs/run_repository.dart';
 import 'package:zora_flutter/features/runs/widgets/run_timeline.dart';
 import 'package:zora_flutter/theme.dart';
 
-import '../../support/test_run_view_model.dart';
+import '../../support/fake_agent_transport.dart';
+import '../../support/test_run_actions.dart';
 
-class _TimelineModel extends TestRunViewModel {
-  _TimelineModel() : super(repository: RunRepository(client: AgentClient()));
+class _TimelineModel extends TestRunActions {
+  _TimelineModel() : super(customTimeline: true);
 
   RunTimelineState state = const RunTimelineState();
 
@@ -33,7 +33,7 @@ class _TimelineModel extends TestRunViewModel {
         payload: payload,
       ),
     )!;
-    notifyListeners();
+    updateFixture();
   }
 
   void append(int paragraphs, {bool replay = false}) {
@@ -47,9 +47,9 @@ class _TimelineModel extends TestRunViewModel {
 
 void main() {
   late _TimelineModel model;
-  final list = find.byType(ListView);
+  final list = find.byType(CustomScrollView);
   ScrollPosition position(WidgetTester tester) =>
-      tester.widget<ListView>(list).controller!.position;
+      tester.widget<CustomScrollView>(list).controller!.position;
 
   setUp(() => model = _TimelineModel());
   tearDown(() => model.dispose());
@@ -62,12 +62,87 @@ void main() {
           body: SizedBox(
             width: 480,
             height: 240,
-            child: RunTimeline(viewModel: model, filterThreadId: 'r'),
+            child: model.wrap(const RunTimeline(filterThreadId: 'r')),
           ),
         ),
       ),
     );
   }
+
+  testWidgets(
+    'prepending an older page keeps the first visible turn in place',
+    (tester) async {
+      final client = FakeAgentTransport()..connect();
+      final actions = TestRunActions(transport: client)
+        ..start()
+        ..selectThread('thread');
+      addTearDown(client.dispose);
+      addTearDown(actions.dispose);
+      void page(int first, bool more) {
+        client.emit(
+          ZoraEvent(
+            eventId: 'p$first',
+            type: 'thread.messages_response',
+            seq: 0,
+            createdAt: 1,
+            source: 'system',
+            scope: 'local',
+            payload: {
+              'thread_id': 'thread',
+              'command_id': client.messageCommandIds['thread'],
+              'has_more': more,
+              if (more) 'next_before_id': 'm$first',
+              'messages': [
+                for (var i = first; i < first + 10; i++)
+                  {
+                    'thread_id': 'thread',
+                    'run_id': 'r$i',
+                    'run_seq': i,
+                    'id': 'm$i',
+                    'role': 'user',
+                    'created_at': i,
+                    'content_json': [
+                      {'id': 'm$i', 'role': 'user', 'content': 'Turn #$i'},
+                    ],
+                  },
+              ],
+            },
+          ),
+        );
+      }
+
+      page(11, true);
+      await tester.pumpWidget(
+        actions.wrap(
+          ShadApp(
+            theme: ZoraTheme.lightTheme,
+            home: const Scaffold(
+              body: SizedBox(
+                height: 260,
+                child: RunTimeline(filterThreadId: 'thread'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final scroll = position(tester);
+      scroll.jumpTo(scroll.minScrollExtent);
+      await tester.pumpAndSettle();
+      final first = find.text('Turn #11');
+      final origin = tester.getTopLeft(first);
+      await tester.tap(find.text('加载更早的消息'));
+      await tester.pump();
+      page(1, false);
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(first).dy, closeTo(origin.dy, 1));
+      expect(scroll.extentBefore, greaterThan(200));
+      scroll.jumpTo(scroll.minScrollExtent);
+      await tester.pumpAndSettle();
+      expect(find.text('Turn #1'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   // The streaming cursor animates continuously, so advance only the size transition.
   Future<void> layout(WidgetTester tester) async {

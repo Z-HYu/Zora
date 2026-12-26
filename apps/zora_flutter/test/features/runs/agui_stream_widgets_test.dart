@@ -1,17 +1,15 @@
-import 'package:zora_flutter/agent_client/agent_client.dart';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
-import 'package:zora_flutter/features/runs/run_repository.dart';
 import 'package:zora_flutter/features/runs/widgets/agui_stream_widgets.dart';
 import 'package:zora_flutter/features/runs/widgets/run_detail_pane.dart';
 import 'package:zora_flutter/features/runs/widgets/timeline_builder.dart';
 import 'package:zora_flutter/theme.dart';
 
-import '../../support/test_run_view_model.dart';
+import '../../support/test_run_actions.dart';
 
 void main() {
   Widget wrap(Widget child) {
@@ -73,8 +71,9 @@ void main() {
     expect(style.height, 1.625);
   });
 
-  testWidgets('renders all Stitch AG-UI flat stream widgets cleanly',
-      (WidgetTester tester) async {
+  testWidgets('renders all Stitch AG-UI flat stream widgets cleanly', (
+    WidgetTester tester,
+  ) async {
     var resumed = false;
     var retried = false;
 
@@ -171,9 +170,7 @@ void main() {
               ),
             ),
             const SizedBox(height: 12),
-            const AgUiModelChangedDivider(
-              modelLabel: 'gemini-2.5-pro',
-            ),
+            const AgUiModelChangedDivider(modelLabel: 'gemini-2.5-pro'),
             const SizedBox(height: 12),
             const AgUiGenUiCard(
               card: TimelineGenUiCard(
@@ -196,9 +193,7 @@ void main() {
               ),
             ),
             const SizedBox(height: 12),
-            AgUiPausedBanner(
-              onResume: () => resumed = true,
-            ),
+            AgUiPausedBanner(onResume: () => resumed = true),
             const SizedBox(height: 12),
             AgUiErrorBanner(
               item: const TimelineMetaFailed(
@@ -248,76 +243,79 @@ void main() {
     expect(retried, isTrue);
   });
 
-  testWidgets('RunDetailPane header does not overflow on narrow desktop panes',
-      (WidgetTester tester) async {
-    final vm = TestRunViewModel(repository: RunRepository(client: AgentClient()));
-    for (final width in [360.0, 480.0, 620.0, 900.0]) {
-      await tester.pumpWidget(
-        ShadApp(
-          theme: ZoraTheme.lightTheme,
-          darkTheme: ZoraTheme.darkTheme,
-          themeMode: ThemeMode.light,
-          home: Scaffold(
-            body: SizedBox(
-              width: width,
-              height: 600,
-              child: RunDetailPane(
-                viewModel: vm,
-                threadId: 'thread_llw74vei_very_long_id',
+  testWidgets(
+    'RunDetailPane header does not overflow on narrow desktop panes',
+    (WidgetTester tester) async {
+      final vm = TestRunActions();
+      for (final width in [360.0, 480.0, 620.0, 900.0]) {
+        await tester.pumpWidget(
+          ShadApp(
+            theme: ZoraTheme.lightTheme,
+            darkTheme: ZoraTheme.darkTheme,
+            themeMode: ThemeMode.light,
+            home: Scaffold(
+              body: SizedBox(
+                width: width,
+                height: 600,
+                child: vm.wrap(
+                  const RunDetailPane(threadId: 'thread_llw74vei_very_long_id'),
+                ),
               ),
             ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      vm.dispose();
+    },
+  );
+
+  testWidgets(
+    'AgUiUserBubble renders Image thumbnail for existing local image and chip fallback otherwise',
+    (WidgetTester tester) async {
+      final tmpDir = Directory.systemTemp.createTempSync('zora_bubble_test_');
+      addTearDown(() {
+        if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+      });
+      final imgFile = File('${tmpDir.path}/sample.png');
+      imgFile.writeAsBytesSync(
+        base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        ),
+      );
+
+      await tester.pumpWidget(
+        wrap(
+          Column(
+            children: [
+              AgUiUserBubble(
+                text: '图片中有什么',
+                timeLabel: '22:34:00',
+                attachments: [
+                  MessageAttachment(
+                    name: 'sample.png',
+                    path: imgFile.path,
+                    isImage: true,
+                  ),
+                  const MessageAttachment(
+                    name: 'missing.jpg',
+                    path: '/nonexistent/missing.jpg',
+                    isImage: true,
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       );
       await tester.pump();
-      expect(tester.takeException(), isNull);
-    }
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump();
-    vm.dispose();
-  });
 
-  testWidgets('AgUiUserBubble renders Image thumbnail for existing local image and chip fallback otherwise',
-      (WidgetTester tester) async {
-    final tmpDir = Directory.systemTemp.createTempSync('zora_bubble_test_');
-    addTearDown(() {
-      if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
-    });
-    final imgFile = File('${tmpDir.path}/sample.png');
-    imgFile.writeAsBytesSync(
-      base64Decode(
-        'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
-      ),
-    );
-
-    await tester.pumpWidget(
-      wrap(
-        Column(
-          children: [
-            AgUiUserBubble(
-              text: '图片中有什么',
-              timeLabel: '22:34:00',
-              attachments: [
-                MessageAttachment(
-                  name: 'sample.png',
-                  path: imgFile.path,
-                  isImage: true,
-                ),
-                const MessageAttachment(
-                  name: 'missing.jpg',
-                  path: '/nonexistent/missing.jpg',
-                  isImage: true,
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-    await tester.pump();
-
-    expect(find.byType(Image), findsOneWidget);
-    expect(find.text('missing.jpg'), findsOneWidget);
-    expect(find.text('图片中有什么'), findsOneWidget);
-  });
+      expect(find.byType(Image), findsOneWidget);
+      expect(find.text('missing.jpg'), findsOneWidget);
+      expect(find.text('图片中有什么'), findsOneWidget);
+    },
+  );
 }

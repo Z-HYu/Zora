@@ -22,12 +22,12 @@ void main() {
       );
       final commands = StreamController<Map<String, dynamic>>.broadcast();
       final sent = <String>[];
-      final client = AgentClient()..debugReset();
+      final client = AgentClient();
       final container = ProviderContainer.test(
         overrides: [agentTransportProvider.overrideWithValue(client)],
       );
       addTearDown(() async {
-        client.debugReset();
+        client.dispose();
         await sockets.cancel();
         await server.close(force: true);
         await commands.close();
@@ -234,7 +234,7 @@ void main() {
       final third = await accept();
       final latest = await refresh;
       expect(latest['command_id'], isNot(list['command_id']));
-      final vm = container.read(runBindingProvider).viewModel;
+      final vm = container.read(runActionsProvider);
       expect(vm.canSend, isFalse);
       vm.createRun('before refresh', threadId: 't');
       send(third, 0, 'thread.list_response', {

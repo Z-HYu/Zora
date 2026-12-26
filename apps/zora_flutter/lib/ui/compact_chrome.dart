@@ -5,7 +5,7 @@
 /// - IndexedStack：助手 / 会话 / 审批 / 技能 / 设置
 /// - 键盘弹出时隐藏 [CompactNavBar]
 ///
-/// 桌面三栏仍在 [ZoraAppShell]；本组件不持有 [RunViewModel]。
+/// 桌面三栏仍在 [ZoraAppShell]；本组件不持有 [RunActions]。
 library;
 
 import 'package:flutter/material.dart';
@@ -15,7 +15,7 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../features/approvals/widgets/approvals_panel.dart';
 import '../features/runs/run_page.dart';
-import '../features/runs/run_view_model.dart';
+import '../features/runs/run_actions.dart';
 import '../features/runs/workspace_providers.dart';
 import '../features/runs/widgets/run_composer.dart';
 import '../features/runs/widgets/thread_list_sidebar.dart';
@@ -27,26 +27,26 @@ import 'widgets/compact_nav_bar.dart';
 import 'widgets/connection_status_label.dart';
 
 class CompactChrome extends StatelessWidget {
-  final RunViewModel runVm;
+  final RunActions actions;
   final GlobalKey<RunComposerState> composerKey;
   final CompactTab tab;
   final ValueChanged<CompactTab> onTabChanged;
 
   const CompactChrome({
     super.key,
-    required this.runVm,
+    required this.actions,
     required this.composerKey,
     required this.tab,
     required this.onTabChanged,
   });
 
   void _openThread(String threadId) {
-    runVm.selectThread(threadId);
+    actions.selectThread(threadId);
     onTabChanged(CompactTab.control);
   }
 
   void _newChat() {
-    runVm.selectThread(null);
+    actions.selectThread(null);
     onTabChanged(CompactTab.control);
   }
 
@@ -68,7 +68,7 @@ class CompactChrome extends StatelessWidget {
                 index: tab.index,
                 sizing: StackFit.expand,
                 children: [
-                  RunPage(viewModel: runVm, composerKey: composerKey),
+                  RunPage(composerKey: composerKey),
                   _buildRunsTab(theme),
                   _buildApprovalsTab(),
                   SkillsPage(
@@ -106,19 +106,19 @@ class CompactChrome extends StatelessWidget {
         isSkillsOpen: false,
         showChromeLinks: false,
         onThreadSelected: _openThread,
-        onThreadDeleted: runVm.deleteThread,
-        onThreadRenamed: runVm.renameThread,
+        onThreadDeleted: actions.deleteThread,
+        onThreadRenamed: actions.renameThread,
         onNewChatTap: _newChat,
         onSettingsTap: () => onTabChanged(CompactTab.settings),
         onSkillsTap: () => onTabChanged(CompactTab.skills),
-        onFormatTimeLabel: runVm.formatTimeLabel,
+        onFormatTimeLabel: actions.formatTimeLabel,
       ),
     );
   }
 
   Widget _buildApprovalsTab() {
     return WorkspaceApprovals(
-      onResolve: runVm.resolveApproval,
+      onResolve: actions.resolveApproval,
       onOpenThread: _openThread,
     );
   }

@@ -1,10 +1,17 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zora_flutter/ui/components/components.dart';
-import 'skill_models.dart';
-import 'skills_view_model.dart';
 
-Future<void> importSkill(BuildContext context, SkillsViewModel vm) async {
+import 'skill_models.dart';
+import 'skill_catalog.dart';
+
+Future<void> importSkill(
+  BuildContext context,
+  SkillCatalog vm,
+  Object scope,
+) async {
+  if (!vm.owns(scope)) return;
   String? folder;
   try {
     folder = await FilePicker.getDirectoryPath(
@@ -12,15 +19,14 @@ Future<void> importSkill(BuildContext context, SkillsViewModel vm) async {
     );
   } catch (_) {
     if (context.mounted) {
-      ScaffoldMessenger.maybeOf(
-        context,
-      )?.showSnackBar(const SnackBar(content: Text('无法打开文件选择器')));
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(const SnackBar(content: Text('无法打开文件选择器')));
     }
     return;
   }
-  if (folder == null || !context.mounted) return;
+  if (folder == null || !context.mounted || !vm.owns(scope)) return;
   final result = await vm.command('skill.import.preview', {'path': folder});
-  if (result == null || !context.mounted) return;
+  if (result == null || !context.mounted || !vm.owns(scope)) return;
   final pack = SkillDetail(result);
   final old = result['previous'] is Map
       ? SkillDetail(SkillData.from(result['previous'] as Map))
@@ -97,7 +103,7 @@ Future<void> importSkill(BuildContext context, SkillsViewModel vm) async {
       ],
     ),
   );
-  if (!context.mounted) return;
+  if (!context.mounted || !vm.owns(scope)) return;
   if (enabled == null) {
     await vm.command('skill.import.cancel');
   } else {
@@ -122,10 +128,12 @@ Widget _declarations(SkillDetail detail) => Column(
 
 Future<void> confirmSkillChange(
   BuildContext context,
-  SkillsViewModel vm,
+  SkillCatalog vm,
   SkillSummary skill, {
+  required Object scope,
   SkillData? version,
 }) async {
+  if (!vm.owns(scope)) return;
   final remove = version == null;
   final label = remove ? '卸载' : '回滚';
   final ok = await showDialog<bool>(
@@ -162,7 +170,7 @@ Future<void> confirmSkillChange(
       ],
     ),
   );
-  if (ok == true && context.mounted) {
+  if (ok == true && context.mounted && vm.owns(scope)) {
     await vm.command(remove ? 'skill.uninstall' : 'skill.rollback', {
       ...skill.target,
       if (!remove) 'digest': version['digest'],
@@ -170,68 +178,77 @@ Future<void> confirmSkillChange(
   }
 }
 
-class MatchPreview extends StatefulWidget {
-  const MatchPreview(this.vm, {super.key});
-  final SkillsViewModel vm;
+class MatchPreview extends ConsumerStatefulWidget {
+  const MatchPreview(this.vm, this.scope, {super.key});
+  final Object scope;
+  final SkillCatalog vm;
   @override
-  State<MatchPreview> createState() => _MatchPreviewState();
+  ConsumerState<MatchPreview> createState() => _MatchPreviewState();
 }
 
-class _MatchPreviewState extends State<MatchPreview> {
+class _MatchPreviewState extends ConsumerState<MatchPreview> {
   String text = '';
   String? result;
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('测试自动匹配'),
-    content: SizedBox(
-      width: 420,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ZoraField(
-            autofocus: true,
-            hint: '输入示例消息，不会执行任务',
-            onChanged: (v) => text = v,
-          ),
-          if (result != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(result!),
+  Widget build(BuildContext context) {
+    final scope = ref.watch(
+      skillCatalogProvider.select((state) => state.scope),
+    );
+    if (scope != widget.scope) {
+      return const AlertDialog(content: Text('连接已切换，请重新打开技能管理'));
+    }
+    return AlertDialog(
+      title: const Text('测试自动匹配'),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ZoraField(
+              autofocus: true,
+              hint: '输入示例消息，不会执行任务',
+              onChanged: (v) => text = v,
             ),
-        ],
+            if (result != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(result!),
+              ),
+          ],
+        ),
       ),
-    ),
-    actions: [
-      ZoraButton(
-        variant: ZoraButtonVariant.ghost,
-        onPressed: () => Navigator.pop(context),
-        child: const Text('关闭'),
-      ),
-      ZoraButton(
-        onPressed: () async {
-          if (text.trim().isEmpty) return;
-          final reply = await widget.vm.command('skill.match.preview', {
-            'input': text,
-          });
-          if (!mounted) return;
-          final data = SkillDetail(reply ?? {});
-          final hits = data.records('candidates');
-          setState(
-            () => result = [
-              if (reply == null)
-                widget.vm.error ?? '请重试'
-              else if (hits.isEmpty)
-                '没有匹配的技能'
-              else if (hits.length > 1)
-                '匹配到多个技能，请手动选择',
-              for (final hit in hits) '${hit["skillId"]} · ${hit["reason"]}',
-              ...data.strings('blocked'),
-            ].join('\n'),
-          );
-        },
-        child: const Text('测试'),
-      ),
-    ],
-  );
+      actions: [
+        ZoraButton(
+          variant: ZoraButtonVariant.ghost,
+          onPressed: () => Navigator.pop(context),
+          child: const Text('关闭'),
+        ),
+        ZoraButton(
+          onPressed: () async {
+            if (text.trim().isEmpty || !widget.vm.owns(widget.scope)) return;
+            final reply = await widget.vm.command('skill.match.preview', {
+              'input': text,
+            });
+            if (!mounted || !widget.vm.owns(widget.scope)) return;
+            final data = SkillDetail(reply ?? {});
+            final hits = data.records('candidates');
+            setState(
+              () => result = [
+                if (reply == null)
+                  ref.read(skillCatalogProvider).error ?? '请重试'
+                else if (hits.isEmpty)
+                  '没有匹配的技能'
+                else if (hits.length > 1)
+                  '匹配到多个技能，请手动选择',
+                for (final hit in hits) '${hit["skillId"]} · ${hit["reason"]}',
+                ...data.strings('blocked'),
+              ].join('\n'),
+            );
+          },
+          child: const Text('测试'),
+        ),
+      ],
+    );
+  }
 }

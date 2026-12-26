@@ -1,22 +1,23 @@
 /// Settings 数据访问：本机 Agent URL + 模型 endpoint CRUD。
 library;
 
-import 'dart:async';
-
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../agent_client/agent_client.dart';
+import '../../agent_client/agent_endpoint.dart';
 import '../../agent_client/agent_transport.dart';
 
+/// Settings persistence and command gateway. Runtime responses are reduced
+/// by the application providers, independently of the settings route.
 class SettingsRepository {
-  SettingsRepository({AgentTransport? transport, this._preferences})
-    : _transport = transport ?? AgentClient();
+  SettingsRepository({required this._transport, required this._preferences});
 
   final AgentTransport _transport;
-  final SharedPreferences? _preferences;
+  final SharedPreferences _preferences;
+
+  bool get isConnected => _transport.isConnected;
 
   Future<String> loadAgentUrl() async {
-    final prefs = _preferences ?? await SharedPreferences.getInstance();
+    final prefs = _preferences;
     final stored = prefs.getString(AgentEndpoint.prefsKey);
     if (stored == null || stored.trim().isEmpty) {
       return AgentEndpoint.defaultUrl();
@@ -26,29 +27,23 @@ class SettingsRepository {
 
   Future<String> saveAgentUrl(String url) async {
     final normalized = AgentEndpoint.normalize(url);
-    final prefs = _preferences ?? await SharedPreferences.getInstance();
+    final prefs = _preferences;
     if (!await prefs.setString(AgentEndpoint.prefsKey, normalized)) {
       throw StateError('Could not save the Agent endpoint');
     }
     return normalized;
   }
 
-  void reconnectAgent(String url) {
+  /// Persists the normalized address before starting an explicit handshake.
+  /// The returned URL confirms persistence only.
+  Future<String> applyAgentUrl(String raw) async {
+    final url = await saveAgentUrl(raw);
     _transport.connect(url: url);
+    return url;
   }
 
-  Stream<ZoraEvent> get securityStatusStream => _transport.events.where(
-    (event) =>
-        event.type == 'security.status_response' ||
-        event.type == 'security.kill_changed' ||
-        event.type == 'security.policy_response',
-  );
-
-  Stream<ZoraEvent> get auditExportStream =>
-      _transport.events.where((event) => event.type == 'audit.export_response');
-
-  Stream<ZoraEvent> get securityErrorStream =>
-      _transport.events.where((event) => event.type == 'security.error');
+  /// Requests the current directory without changing the active model.
+  void fetchModels() => _transport.fetchModels();
 
   void fetchSecurityStatus() {
     _transport.fetchSecurityStatus();
@@ -62,21 +57,8 @@ class SettingsRepository {
     _transport.exportAudit();
   }
 
-  Stream<List<dynamic>> get modelsStream => _transport.events
-      .where((event) => event.type == 'model.list_response')
-      .map((event) => event.payload['models'] as List<dynamic>);
-
-  Stream<ZoraEvent> get modelTestStream =>
-      _transport.events.where((event) => event.type == 'model.test_response');
-
-  Stream<ZoraEvent> get modelAddErrorStream =>
-      _transport.events.where((event) => event.type == 'model.add_response');
-
-  void fetchModels() {
-    _transport.fetchModels();
-  }
-
   void testModel({
+    String? commandId,
     required String name,
     required String endpoint,
     required String apiKey,
@@ -87,6 +69,7 @@ class SettingsRepository {
     String? existingId,
   }) {
     _transport.testModel(
+      commandId: commandId,
       name: name,
       endpoint: endpoint,
       apiKey: apiKey,
@@ -99,6 +82,7 @@ class SettingsRepository {
   }
 
   void addModel({
+    String? commandId,
     required String name,
     required String endpoint,
     required String apiKey,
@@ -109,6 +93,7 @@ class SettingsRepository {
     Map<String, dynamic>? capability,
   }) {
     _transport.addModel(
+      commandId: commandId,
       name: name,
       endpoint: endpoint,
       apiKey: apiKey,
@@ -121,6 +106,7 @@ class SettingsRepository {
   }
 
   void updateModel({
+    String? commandId,
     required String id,
     required String name,
     required String endpoint,
@@ -132,6 +118,7 @@ class SettingsRepository {
     Map<String, dynamic>? capability,
   }) {
     _transport.updateModel(
+      commandId: commandId,
       id: id,
       name: name,
       endpoint: endpoint,

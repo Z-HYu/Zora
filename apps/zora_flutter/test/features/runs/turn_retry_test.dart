@@ -3,12 +3,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:zora_flutter/agent_client/models.dart';
 import 'package:zora_flutter/features/runs/run_repository.dart';
-import 'package:zora_flutter/features/runs/run_view_model.dart';
 import 'package:zora_flutter/features/runs/widgets/run_timeline.dart';
 import 'package:zora_flutter/theme.dart';
 
 import '../../support/fake_agent_transport.dart';
-import '../../support/test_run_view_model.dart';
+import '../../support/test_run_actions.dart';
 
 class _Repository extends RunRepository {
   _Repository(this.transport) : super(client: transport);
@@ -74,12 +73,12 @@ class _Repository extends RunRepository {
 
 void main() {
   late _Repository repo;
-  late RunViewModel vm;
+  late TestRunActions vm;
   final retry = find.byTooltip('重试');
 
   setUp(() {
     repo = _Repository(FakeAgentTransport()..connect());
-    vm = TestRunViewModel(repository: repo);
+    vm = TestRunActions(repository: repo, transport: repo.transport);
   });
   tearDown(() {
     vm.dispose();
@@ -119,7 +118,7 @@ void main() {
         home: Scaffold(
           body: SizedBox(
             width: 320,
-            child: RunTimeline(viewModel: vm, filterThreadId: 't'),
+            child: vm.wrap(const RunTimeline(filterThreadId: 't')),
           ),
         ),
       ),

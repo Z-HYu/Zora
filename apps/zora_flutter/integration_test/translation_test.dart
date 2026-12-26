@@ -16,14 +16,15 @@ void main() {
     'WKWebView → SDK → Flutter → Bun → streaming model → translation',
     (tester) async {
       final client = AgentClient();
-      addTearDown(client.debugReset);
+      addTearDown(client.dispose);
       final connected = client.connectionStatus.firstWhere((ok) => ok);
       client.connect(url: 'ws://127.0.0.1:$port');
       await connected.timeout(const Duration(seconds: 5));
       await tester.pumpWidget(
         MaterialApp(
           home: TranslationPage(
-            createRepository: () => PluginRepository(stateDirectory: state),
+            createRepository: () =>
+                PluginRepository(client: client, stateDirectory: state),
           ),
         ),
       );

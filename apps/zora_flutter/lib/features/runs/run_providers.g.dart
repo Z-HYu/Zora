@@ -8,54 +8,54 @@ part of 'run_providers.dart';
 
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
-/// Bridges the single application projection to existing Listenable widgets.
-/// Disposing an adapter never stops the underlying projection.
+/// Shares stateless command handlers. Watches notifier identities only, so a
+/// new event never rebuilds the callers that merely dispatch actions.
 
-@ProviderFor(runBinding)
-final runBindingProvider = RunBindingProvider._();
+@ProviderFor(runActions)
+final runActionsProvider = RunActionsProvider._();
 
-/// Bridges the single application projection to existing Listenable widgets.
-/// Disposing an adapter never stops the underlying projection.
+/// Shares stateless command handlers. Watches notifier identities only, so a
+/// new event never rebuilds the callers that merely dispatch actions.
 
-final class RunBindingProvider
-    extends $FunctionalProvider<RunBinding, RunBinding, RunBinding>
-    with $Provider<RunBinding> {
-  /// Bridges the single application projection to existing Listenable widgets.
-  /// Disposing an adapter never stops the underlying projection.
-  RunBindingProvider._()
+final class RunActionsProvider
+    extends $FunctionalProvider<RunActions, RunActions, RunActions>
+    with $Provider<RunActions> {
+  /// Shares stateless command handlers. Watches notifier identities only, so a
+  /// new event never rebuilds the callers that merely dispatch actions.
+  RunActionsProvider._()
     : super(
         from: null,
         argument: null,
         retry: null,
-        name: r'runBindingProvider',
+        name: r'runActionsProvider',
         isAutoDispose: false,
         dependencies: null,
         $allTransitiveDependencies: null,
       );
 
   @override
-  String debugGetCreateSourceHash() => _$runBindingHash();
+  String debugGetCreateSourceHash() => _$runActionsHash();
 
   @$internal
   @override
-  $ProviderElement<RunBinding> $createElement($ProviderPointer pointer) =>
+  $ProviderElement<RunActions> $createElement($ProviderPointer pointer) =>
       $ProviderElement(pointer);
 
   @override
-  RunBinding create(Ref ref) {
-    return runBinding(ref);
+  RunActions create(Ref ref) {
+    return runActions(ref);
   }
 
   /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(RunBinding value) {
+  Override overrideWithValue(RunActions value) {
     return $ProviderOverride(
       origin: this,
-      providerOverride: $SyncValueProvider<RunBinding>(value),
+      providerOverride: $SyncValueProvider<RunActions>(value),
     );
   }
 }
 
-String _$runBindingHash() => r'91c70d2fd32aa1dad7e15e80045c53c503ba9052';
+String _$runActionsHash() => r'62a808089b66fcf9a2932c399bcf14d0cabb885c';
 
 /// Reads one immutable thread timeline without starting I/O. A reader retained
 /// across an endpoint switch cannot accidentally follow a reused thread ID.

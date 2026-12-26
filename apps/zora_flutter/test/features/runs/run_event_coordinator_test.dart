@@ -15,7 +15,7 @@ class _Session {
     overrides: [agentTransportProvider.overrideWithValue(transport)],
   );
   late final notifier = container.read(runProjectionProvider.notifier);
-  late final vm = container.read(runBindingProvider).viewModel;
+  late final vm = container.read(runActionsProvider);
 
   _Session() {
     notifier.start();

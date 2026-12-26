@@ -2,7 +2,7 @@
 ///
 /// # 本文件包含
 /// - 文本输入 + 多文件选择预览
-/// - 组装 `input` ContentPart 列表并调用 [RunViewModel.createRun]
+/// - 组装 `input` ContentPart 列表并调用 [RunActions.createRun]
 /// - [RunComposerState.setPrompt]：欢迎页建议词回填
 ///
 /// # 未来扩展
@@ -15,6 +15,7 @@ library;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 import 'package:flutter/services.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -22,25 +23,25 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 import '../../../ui/widgets/app_toast.dart';
 import '../../skills/skill_models.dart';
 import '../../skills/skill_picker.dart';
-import '../../skills/skills_view_model.dart';
+import '../../skills/skill_catalog.dart';
 import '../media_input.dart';
-import '../run_view_model.dart';
+import '../run_actions.dart';
 import '../state/run_drafts.dart';
 import '../state/workspace_models.dart';
 import 'composer_add_menu.dart';
 import 'composer_attachments.dart';
 import 'composer_text_field.dart';
 
-/// Bottom prompt bar: attachments + send via [RunViewModel.createRun].
+/// Bottom prompt bar: attachments + send via [RunActions.createRun].
 class RunComposer extends StatefulWidget {
-  final RunViewModel viewModel;
+  final RunActions actions;
   final TextEditingController? controller;
   final bool cancelling;
   final bool changingModel;
 
   const RunComposer({
     super.key,
-    required this.viewModel,
+    required this.actions,
     this.controller,
     this.cancelling = false,
     this.changingModel = false,
@@ -59,28 +60,27 @@ class RunComposerState extends State<RunComposer>
   bool _imageMode = false;
   bool _pasting = false;
   final _focus = FocusNode();
-  SkillsViewModel? _skills;
   SkillChoice? _choice;
 
   late DraftOwner _owner;
   int _revision = 0;
   DraftOwner get _target =>
-      (widget.viewModel.scope, widget.viewModel.selectedThreadId);
+      (widget.actions.scope, widget.actions.selectedThreadId);
 
   bool _current(int revision) => revision == _revision && _target == _owner;
 
   void _claimDraft() {
-    if (_owner.$2 == null && _target == _owner) widget.viewModel.claimDraft();
+    if (_owner.$2 == null && _target == _owner) widget.actions.claimDraft();
   }
 
   void _onEdit() {
     if (_target != _owner) return;
     if (_controller.text.isNotEmpty) _claimDraft();
-    widget.viewModel.drafts.edit(_owner, _controller.value);
+    widget.actions.drafts.edit(_owner, _controller.value);
   }
 
   void _attachController() {
-    final saved = widget.viewModel.drafts.read(_owner);
+    final saved = widget.actions.drafts.read(_owner);
     _controller = widget.controller ?? TextEditingController.fromValue(saved);
     if (widget.controller != null) {
       if (saved.text.isNotEmpty || _controller.text.isEmpty) {
@@ -109,7 +109,7 @@ class RunComposerState extends State<RunComposer>
     final next = _target;
     final replaced = oldWidget.controller != widget.controller;
     final switched =
-        next != _owner || oldWidget.viewModel.drafts != widget.viewModel.drafts;
+        next != _owner || oldWidget.actions.drafts != widget.actions.drafts;
     if (!switched && !replaced) return;
     _revision++;
     _owner = next;
@@ -119,12 +119,10 @@ class RunComposerState extends State<RunComposer>
     } else {
       // Restoring the incoming owner is not an edit to either draft.
       _controller.removeListener(_onEdit);
-      _controller.value = widget.viewModel.drafts.read(next);
+      _controller.value = widget.actions.drafts.read(next);
       _controller.addListener(_onEdit);
     }
     _choice = null;
-    _skills?.dispose();
-    _skills = null;
     _selectedFiles.clear();
     _imageMode = false;
     _sending = false;
@@ -134,11 +132,9 @@ class RunComposerState extends State<RunComposer>
   Future<void> _pickSkill() async {
     _claimDraft();
     final revision = _revision;
-    final vm = _skills ??= SkillsViewModel(summaryOnly: true);
-    vm.refresh();
     final choice = await showDialog<SkillChoice>(
       context: context,
-      builder: (_) => SkillPicker(vm),
+      builder: (_) => const SkillPicker(),
     );
     if (!mounted || !_current(revision) || choice == null) return;
     useSkill(choice);
@@ -147,7 +143,6 @@ class RunComposerState extends State<RunComposer>
   void useSkill(SkillChoice choice) {
     if (_target != _owner) return;
     _claimDraft();
-    _skills ??= SkillsViewModel(summaryOnly: true);
     setState(() {
       _choice = choice.id == '' ? null : choice;
       if (_choice != null) _imageMode = false;
@@ -171,7 +166,6 @@ class RunComposerState extends State<RunComposer>
 
   @override
   void dispose() {
-    _skills?.dispose();
     _focus.dispose();
     _sendPulse.dispose();
     _detachController(widget);
@@ -260,7 +254,7 @@ class RunComposerState extends State<RunComposer>
   }
 
   bool get _canSend =>
-      widget.viewModel.canSend &&
+      widget.actions.canSend &&
       !_sending &&
       !_pasting &&
       _selectedFiles.every((item) => item.status == AttachmentStatus.ready);
@@ -314,15 +308,19 @@ class RunComposerState extends State<RunComposer>
     _sendPulse.forward(from: 0);
 
     final choice = _choice;
-    final threadId = widget.viewModel.selectedThreadId;
+    final threadId = widget.actions.selectedThreadId;
     if (choice == null) {
-      widget.viewModel.createRun(prompt, threadId: threadId, input: inputList);
+      widget.actions.createRun(prompt, threadId: threadId, input: inputList);
     } else {
       if (choice.id != null) {
-        final available = await _skills!.available(choice.id!);
+        final skills = ProviderScope.containerOf(
+          context,
+          listen: false,
+        ).read(skillCatalogProvider.notifier);
+        final available = await skills.available(choice.id!);
         if (!mounted || !_current(revision)) return;
         if (!available ||
-            !widget.viewModel.canSend ||
+            !widget.actions.canSend ||
             choice != _choice ||
             original != _controller.text ||
             !listEquals(attachments, _selectedFiles)) {
@@ -331,7 +329,7 @@ class RunComposerState extends State<RunComposer>
           return;
         }
       }
-      widget.viewModel.createSkillRun(
+      widget.actions.createSkillRun(
         prompt,
         threadId: threadId,
         input: inputList,
@@ -344,7 +342,7 @@ class RunComposerState extends State<RunComposer>
       _imageMode = false;
       _selectedFiles.clear();
     });
-    if (original.isNotEmpty) widget.viewModel.drafts.submitted(_owner);
+    if (original.isNotEmpty) widget.actions.drafts.submitted(_owner);
     _controller.clear();
 
     // Brief send feedback so the user feels the action registered.
@@ -356,12 +354,12 @@ class RunComposerState extends State<RunComposer>
   Widget build(BuildContext context) {
     final colors = ShadTheme.of(context).colorScheme;
     final hasFiles = _selectedFiles.isNotEmpty;
-    final active = widget.viewModel.confirmedActiveRunId;
+    final active = widget.actions.confirmedActiveRunId;
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 460;
         final models = {
-          for (final model in widget.viewModel.models.map(ModelConfig.new))
+          for (final model in widget.actions.models.map(ModelConfig.new))
             if (model.id case final String id) id: model,
         };
         final stackTools = models.isNotEmpty && constraints.maxWidth < 350;
@@ -370,7 +368,7 @@ class RunComposerState extends State<RunComposer>
         final modelPicker = SizedBox(
           width: 214,
           child: _ComposerModelPicker(
-            viewModel: widget.viewModel,
+            actions: widget.actions,
             models: models,
             changingModel: widget.changingModel,
           ),
@@ -388,7 +386,7 @@ class RunComposerState extends State<RunComposer>
                   ? () => setState(() => _imageMode = false)
                   : _generateImage,
             ),
-            if (widget.viewModel.supportsSkillSelection)
+            if (widget.actions.supportsSkillSelection)
               ZoraIconButton(
                 icon: Icons.extension_outlined,
                 tooltip: '选择技能',
@@ -498,7 +496,7 @@ class RunComposerState extends State<RunComposer>
                       ZoraButton(
                         onPressed: widget.cancelling
                             ? null
-                            : () => widget.viewModel.cancelRun(active),
+                            : () => widget.actions.cancelRun(active),
                         child: const Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -521,7 +519,7 @@ class RunComposerState extends State<RunComposer>
                           ),
                         ]).animate(_sendPulse),
                         child: Tooltip(
-                          message: !widget.viewModel.canSend
+                          message: !widget.actions.canSend
                               ? '会话尚未就绪'
                               : _canSend || _sending
                               ? '发送'
@@ -557,22 +555,22 @@ class RunComposerState extends State<RunComposer>
 
 class _ComposerModelPicker extends StatelessWidget {
   const _ComposerModelPicker({
-    required this.viewModel,
+    required this.actions,
     required this.models,
     required this.changingModel,
   });
 
   final bool changingModel;
 
-  final RunViewModel viewModel;
+  final RunActions actions;
   final Map<String, ModelConfig> models;
 
   String _label(String id) => models[id]?.label ?? '未命名模型';
 
   @override
   Widget build(BuildContext context) {
-    final current = viewModel.composerModelId;
-    final target = (viewModel.scope, viewModel.selectedThreadId);
+    final current = actions.composerModelId;
+    final target = (actions.scope, actions.selectedThreadId);
     return Tooltip(
       message: current != null && models.containsKey(current)
           ? '切换此会话的模型 · ${_label(current)}'
@@ -588,10 +586,10 @@ class _ComposerModelPicker extends StatelessWidget {
         onChanged: changingModel
             ? null
             : (id) {
-                if (target == (viewModel.scope, viewModel.selectedThreadId) &&
+                if (target == (actions.scope, actions.selectedThreadId) &&
                     id != null &&
                     id != current) {
-                  viewModel.selectComposerModel(id);
+                  actions.selectComposerModel(id);
                 }
               },
       ),

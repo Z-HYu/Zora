@@ -7,10 +7,12 @@ import '../../../agent_client/event_reducer.dart';
 import '../../../agent_client/models.dart';
 import '../../../agent_client/run_operation.dart';
 import '../../../app/app_providers.dart';
+import '../../../app/runtime_events.dart';
 import '../immutable_json.dart';
 import '../run_repository.dart';
 import 'run_event_coordinator.dart';
 import 'run_operation_tracker.dart';
+import 'run_scheduling.dart';
 import 'runs_snapshot.dart';
 import 'workspace_models.dart';
 
@@ -37,8 +39,9 @@ class RunProjection extends _$RunProjection {
   late final _commands = RunOperationTracker(_uncertain);
   final _settledApprovals = <String>{};
   WorkspaceEventState? _lastWorkspace;
+  List<Map<String, dynamic>>? _indexedRows;
+  Map<String, Map<String, dynamic>> _rowById = const {};
   WorkspaceEventState _workspace = const WorkspaceEventState();
-  List<Map<String, dynamic>> _models = const [];
   List<Map<String, dynamic>> _runRows = const [];
   String? _selected;
   bool _explicitDraft = false;
@@ -51,6 +54,15 @@ class RunProjection extends _$RunProjection {
     _reset();
     _coordinator = RunEventCoordinator(
       repository: _repository,
+      source: ref.watch(runtimeEventsProvider),
+      scheduleFrame: ref.watch(runFrameSchedulerProvider),
+      budget: ref.watch(runCacheBudgetProvider),
+      isPinned: (id) =>
+          id == _selected ||
+          _commands.all.any(
+            (op) => op.threadId == id && (op.busy || op.turn != null),
+          ) ||
+          _workspace.approvals.any((row) => row['thread_id'] == id),
       workspaceIds: () sync* {
         for (final row in _workspace.threads) {
           yield row['id'] as String;
@@ -78,23 +90,20 @@ class RunProjection extends _$RunProjection {
   /// Idempotently opens the sole Runs subscription before the first handshake.
   void start() => _coordinator.start();
 
-  /// Current snapshot for the temporary Listenable bridge.
+  /// The last published workspace for synchronous command validation.
   RunsSnapshot get snapshot => state;
-
-  /// Registers a bridge listener. Its owner removes it before disposal.
-  void Function() listenForChanges(void Function() listener) =>
-      listenSelf((_, _) => listener());
 
   void _reset() {
     _scope++;
     _workspace = const WorkspaceEventState();
     _commands.clear();
     _lastWorkspace = null;
+    _indexedRows = null;
+    _rowById = const {};
     _settledApprovals.clear();
     _selected = null;
     _explicitDraft = false;
     _draftModel = null;
-    _models = const [];
     _runRows = const [];
   }
 
@@ -107,7 +116,6 @@ class RunProjection extends _$RunProjection {
       operations: _commands.snapshot,
       selectedThreadId: _selected,
       draftModelId: _draftModel,
-      models: _models,
       runRows: _runRows,
       byThread: _coordinator.project(
         state.scope == _scope ? state.byThread : const {},
@@ -115,8 +123,19 @@ class RunProjection extends _$RunProjection {
     );
   }
 
-  Map<String, dynamic>? _thread(String id) =>
-      _workspace.threads.where((row) => row['id'] == id).firstOrNull;
+  // Both full-list reconciliation and eviction consult this index. Frozen
+  // rows only change when a different list is installed, never on a token.
+  Map<String, dynamic>? _thread(String id) {
+    final rows = _workspace.threads;
+    if (!identical(rows, _indexedRows)) {
+      _rowById = {
+        for (final row in rows)
+          if (row['id'] case final String key) key: row,
+      };
+      _indexedRows = rows;
+    }
+    return _rowById[id];
+  }
 
   // A first send needs a selectable row even before the Runtime creates it.
   // Refreshing the confirmed list cannot drop this local-only conversation.
@@ -258,10 +277,6 @@ class RunProjection extends _$RunProjection {
       _applyWorkspace(next, removed);
     }
     switch (event.type) {
-      case 'model.list_response':
-        final models = payload['models'];
-        if (models is! List) return false;
-        _models = List.unmodifiable(models.whereType<Map>().map(freezeRow));
       case 'thread.created':
       case 'thread.renamed':
         if (id is String) _renamed(id, payload['title']);

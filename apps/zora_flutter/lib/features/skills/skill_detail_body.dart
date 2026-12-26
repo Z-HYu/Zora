@@ -1,23 +1,30 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import 'skill_dialogs.dart';
 import 'skill_instructions.dart';
 import 'skill_models.dart';
-import 'skills_view_model.dart';
+import 'skill_catalog.dart';
 
 class SkillDetailBody extends StatelessWidget {
   const SkillDetailBody({
     super.key,
     required this.vm,
+    required this.catalog,
+    required this.details,
+    required this.retry,
     required this.skill,
     required this.issue,
     required this.inset,
     required this.surface,
   });
 
-  final SkillsViewModel vm;
+  final SkillCatalog vm;
+  final SkillCatalogState catalog;
+  final AsyncValue<SkillDetail>? details;
+  final VoidCallback retry;
   final SkillSummary skill;
   final String issue;
   final double inset;
@@ -26,7 +33,7 @@ class SkillDetailBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = ShadTheme.of(context).colorScheme;
-    final detail = vm.detail;
+    final detail = details?.value;
     final panel = BoxDecoration(
       color: surface,
       borderRadius: BorderRadius.circular(16),
@@ -38,9 +45,9 @@ class SkillDetailBody extends StatelessWidget {
         spacing: 16,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (vm.error != null)
+          if (catalog.error != null)
             ZoraAlert(
-              vm.error!,
+              catalog.error!,
               tone: ZoraTone.danger,
               trailing: ZoraIconButton(
                 tooltip: '关闭提示',
@@ -49,20 +56,22 @@ class SkillDetailBody extends StatelessWidget {
                 size: 24,
               ),
             ),
+          if (details?.error case final error?)
+            ZoraAlert(skillError(error), tone: ZoraTone.danger),
           if (skill.description.isNotEmpty)
             Text(
               skill.description,
               style: const TextStyle(fontSize: 13, height: 1.625),
             ),
           if (issue.isNotEmpty) ZoraAlert(issue, tone: ZoraTone.danger),
-          if (!vm.canManage)
+          if (!catalog.canManage)
             const Text('请在运行 Agent 的桌面端管理技能。')
-          else if (vm.loadingDetail)
+          else if (details?.isLoading == true)
             const ZoraProgress(minHeight: 2)
           else if (detail == null && skill['revision'] != null)
             ZoraButton(
               variant: ZoraButtonVariant.ghost,
-              onPressed: () => vm.selectSkill(skill.id),
+              onPressed: retry,
               child: const Text('重试加载详情'),
             )
           else if (detail != null) ...[
@@ -70,11 +79,15 @@ class SkillDetailBody extends StatelessWidget {
               panel: panel,
               triggers: detail.strings('triggers'),
               value: skill.automatic,
-              onChanged: !vm.busy && issue.isEmpty
-                  ? (value) => vm.command('skill.configure', {
-                      ...skill.target,
-                      'auto': value,
-                    })
+              onChanged: !catalog.busy && issue.isEmpty
+                  ? (value) {
+                      if (vm.owns(catalog.scope)) {
+                        vm.command('skill.configure', {
+                          ...skill.target,
+                          'auto': value,
+                        });
+                      }
+                    }
                   : null,
             ),
             ..._records(context, detail, panel),
@@ -98,12 +111,13 @@ class SkillDetailBody extends StatelessWidget {
                         else
                           ZoraButton(
                             variant: ZoraButtonVariant.ghost,
-                            onPressed: vm.busy
+                            onPressed: catalog.busy
                                 ? null
                                 : () => confirmSkillChange(
                                     context,
                                     vm,
                                     skill,
+                                    scope: catalog.scope,
                                     version: version,
                                   ),
                             child: const Text('回滚'),
@@ -117,9 +131,14 @@ class SkillDetailBody extends StatelessWidget {
                 child: ZoraButton(
                   variant: ZoraButtonVariant.danger,
                   small: true,
-                  onPressed: vm.busy
+                  onPressed: catalog.busy
                       ? null
-                      : () => confirmSkillChange(context, vm, skill),
+                      : () => confirmSkillChange(
+                          context,
+                          vm,
+                          skill,
+                          scope: catalog.scope,
+                        ),
                   icon: const Icon(LucideIcons.trash2, size: 16),
                   child: const Text('卸载技能'),
                 ),

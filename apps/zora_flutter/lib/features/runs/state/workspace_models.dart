@@ -1,5 +1,4 @@
-/// Typed read views over frozen workspace rows. They share the existing
-/// storage with the compatibility bridge and cannot mutate it.
+/// Typed read views over immutable workspace and model catalog rows.
 library;
 
 import '../../../agent_client/run_operation.dart';

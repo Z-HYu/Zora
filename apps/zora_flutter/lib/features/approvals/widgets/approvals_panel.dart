@@ -51,7 +51,7 @@ class WorkspaceApprovals extends ConsumerWidget {
   }
 }
 
-/// Renders pending approvals; data owned by workspace state (e.g. RunViewModel).
+/// Renders pending approvals; data owned by workspace state (e.g. RunActions).
 class ApprovalsPanel extends StatelessWidget {
   final List<Map<String, dynamic>> approvals;
   final Set<String> resolving;

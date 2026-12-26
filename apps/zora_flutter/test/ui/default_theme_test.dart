@@ -35,9 +35,11 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     final dynamic = ColorScheme.fromSeed(seedColor: Colors.deepPurple);
     final prefs = await SharedPreferences.getInstance();
+    final client = AgentClient();
+    addTearDown(client.dispose);
     final container = ProviderContainer.test(
       overrides: [
-        agentTransportProvider.overrideWithValue(AgentClient()),
+        agentTransportProvider.overrideWithValue(client),
         sharedPreferencesProvider.overrideWithValue(prefs),
         themeImageLoaderProvider.overrideWithValue(
           (_) async => (

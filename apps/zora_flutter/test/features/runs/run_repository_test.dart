@@ -146,6 +146,7 @@ void main() {
     'workspace cleanup events reach the repository without a run id',
     () async {
       final client = AgentClient();
+      addTearDown(client.dispose);
       final repository = RunRepository(client: client);
       final next = repository.events.first;
       client.eventController.add(

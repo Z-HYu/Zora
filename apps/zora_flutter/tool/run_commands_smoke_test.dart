@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:uuid/uuid.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
 import 'package:zora_flutter/app/app_providers.dart';
+import 'package:zora_flutter/app/runtime_events.dart';
+import 'package:zora_flutter/features/settings/settings_providers.dart';
 import 'package:zora_flutter/features/runs/run_providers.dart';
 
 Future<void> _until(String condition, bool Function() ready) async {
@@ -73,10 +75,12 @@ void main() {
         overrides: [agentTransportProvider.overrideWithValue(client)],
       );
       addTearDown(container.dispose);
+      container.read(modelCatalogProvider);
+      final events = container.read(runtimeEventsProvider).events;
       final projection = container.read(runProjectionProvider.notifier)
         ..start();
       final accepted = <String, String>{};
-      final receipts = client.events.listen((event) {
+      final receipts = events.listen((event) {
         if (event.seq == 0 &&
             event.type == 'command.ack' &&
             event.payload['command_type'] == 'run.create') {
@@ -87,6 +91,38 @@ void main() {
       RunsSnapshot read() => container.read(runProjectionProvider);
       client.connect(url: url);
       await _until('loopback connection', () => read().connected);
+
+      // The production catalog and the Runs coordinator share one subscription.
+      // Exercise successful and rejected responses without contacting a model.
+      for (final (type, reply) in const [
+        ('model.list', 'model.list_response'),
+        ('model.test', 'model.test_response'),
+        ('model.update', 'model.add_response'),
+      ]) {
+        final id = const Uuid().v4();
+        final response = events.firstWhere(
+          (event) => event.type == reply && event.payload['command_id'] == id,
+        );
+        expect(
+          client.sendCommand(
+            type: type,
+            commandId: id,
+            actorId: client.actorId,
+            targetDeviceId: client.targetDeviceId,
+            payload: {},
+          ),
+          isTrue,
+        );
+        final result = await response.timeout(const Duration(seconds: 5));
+        if (type == 'model.list') {
+          expect(
+            container.read(modelCatalogProvider).rows,
+            result.payload['models'],
+          );
+        } else {
+          expect(result.payload['ok'], isFalse);
+        }
+      }
 
       void submit({List<Map<String, dynamic>>? input}) => projection.submit(
         'Hello Zora',

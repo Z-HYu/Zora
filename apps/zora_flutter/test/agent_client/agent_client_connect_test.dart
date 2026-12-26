@@ -3,14 +3,17 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zora_flutter/app/app_providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
 import 'package:zora_flutter/agent_client/agent_transport.dart';
 import 'package:zora_flutter/agent_client/command_envelope.dart';
 import 'package:zora_flutter/features/devices/devices_repository.dart';
-import 'package:zora_flutter/features/devices/devices_view_model.dart';
+import 'package:zora_flutter/features/devices/devices_providers.dart';
 
 class _DeferredPairingKeys extends DevicesRepository {
+  _DeferredPairingKeys({required super.client, required super.preferences});
   final preparing = Completer<void>();
   final resume = Completer<void>();
 
@@ -27,8 +30,30 @@ class _DeferredPairingKeys extends DevicesRepository {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUp(AgentClient().debugReset);
-  tearDown(AgentClient().debugReset);
+  late AgentClient client;
+
+  Future<ProviderContainer> deviceContainer({
+    DevicesRepository? repository,
+  }) async {
+    final container = ProviderContainer(
+      overrides: [
+        agentTransportProvider.overrideWithValue(client),
+        sharedPreferencesProvider.overrideWithValue(
+          await SharedPreferences.getInstance(),
+        ),
+        if (repository != null)
+          devicesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
+    container.read(deviceSessionProvider);
+    return container;
+  }
+
+  setUp(() {
+    client = AgentClient();
+    addTearDown(client.dispose);
+  });
 
   Future<void> waitUntil(
     bool Function() ok, {
@@ -42,6 +67,66 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
   }
+
+  test('two clients isolate pairing, events and socket lifetime', () async {
+    final first = client;
+    final second = AgentClient();
+    addTearDown(second.dispose);
+    first.setPairing(clientId: 'phone', token: 'private', deviceId: 'node');
+    expect(second.isPaired, isFalse);
+    expect(second.runScope, isNot(first.runScope));
+
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final requests = <Map<String, dynamic>>[];
+    server.listen((request) async {
+      final socket = await WebSocketTransformer.upgrade(request);
+      socket.listen((frame) {
+        final command = jsonDecode(frame as String) as Map<String, dynamic>;
+        requests.add(command);
+        if (command['type'] != 'thread.list') return;
+        socket.add(
+          jsonEncode({
+            'type': 'CUSTOM',
+            'name': 'thread.list_response',
+            'timestamp': 1,
+            'metadata': {
+              'eventId': command['command_id'],
+              'seq': 0,
+              'scope': 'local',
+              'source': 'system',
+            },
+            'value': {'threads': []},
+          }),
+        );
+      });
+    });
+    final url = 'ws://127.0.0.1:${server.port}';
+    final firstEvents = <ZoraEvent>[];
+    final listener = first.events.listen(firstEvents.add);
+    addTearDown(listener.cancel);
+    first.connect(url: url);
+    await waitUntil(() => requests.isNotEmpty);
+    expect(requests.single['type'], 'device.hello');
+    second.connect(url: url);
+    await waitUntil(() => second.isConnected);
+    expect(first.isConnected, isTrue);
+    final scope = second.runScope;
+    for (final id in ['before', 'after']) {
+      if (id == 'after') first.dispose();
+      final reply = second.events.first;
+      second.fetchThreads(commandId: id);
+      expect((await reply.timeout(const Duration(seconds: 3))).eventId, id);
+      expect(requests.last['actor_id'], 'user_local');
+      expect(second.runScope, scope);
+      expect(firstEvents, isEmpty);
+    }
+    expect(requests.map((request) => request['type']), [
+      'device.hello',
+      'thread.list',
+      'thread.list',
+    ]);
+  });
 
   test('stale handshake does not replace a newer connection', () async {
     final slowReady = Completer<HttpRequest>();
@@ -62,32 +147,31 @@ void main() {
     });
 
     addTearDown(() async {
-      AgentClient().debugReset();
       await slow.close(force: true);
       await fast.close(force: true);
     });
 
     final snapshots = <AgentConnection>[];
     final statuses = <bool>[];
-    final changes = AgentClient().connectionChanges.listen(snapshots.add);
-    final statusChanges = AgentClient().connectionStatus.listen(statuses.add);
+    final changes = client.connectionChanges.listen(snapshots.add);
+    final statusChanges = client.connectionStatus.listen(statuses.add);
     addTearDown(changes.cancel);
     addTearDown(statusChanges.cancel);
 
-    AgentClient().connect(url: 'ws://127.0.0.1:${slow.port}');
+    client.connect(url: 'ws://127.0.0.1:${slow.port}');
     final held = await slowReady.future.timeout(const Duration(seconds: 2));
 
-    AgentClient().connect(url: 'ws://127.0.0.1:${fast.port}');
+    client.connect(url: 'ws://127.0.0.1:${fast.port}');
     await fastConnected.future.timeout(const Duration(seconds: 2));
-    await waitUntil(() => AgentClient().isConnected);
+    await waitUntil(() => client.isConnected);
 
-    expect(AgentClient().serverUrl, contains('${fast.port}'));
+    expect(client.serverUrl, contains('${fast.port}'));
 
     await WebSocketTransformer.upgrade(held);
     await Future<void>.delayed(const Duration(milliseconds: 80));
 
-    expect(AgentClient().isConnected, isTrue);
-    expect(AgentClient().serverUrl, contains('${fast.port}'));
+    expect(client.isConnected, isTrue);
+    expect(client.serverUrl, contains('${fast.port}'));
 
     expect(snapshots, [
       (url: 'ws://127.0.0.1:${slow.port}', phase: ConnectionPhase.connecting),
@@ -96,7 +180,7 @@ void main() {
     ]);
     expect(statuses, [true]);
 
-    final sent = AgentClient().sendCommand(
+    final sent = client.sendCommand(
       type: 'ping',
       actorId: 'a',
       targetDeviceId: 'b',
@@ -118,7 +202,6 @@ void main() {
       );
     });
     addTearDown(() => server.close(force: true));
-    final client = AgentClient();
     client.connect(url: 'ws://127.0.0.1:${server.port}');
     await waitUntil(() => client.isConnected);
     client.fetchThreads(commandId: 'sidebar');
@@ -225,7 +308,6 @@ void main() {
   test(
     'offline mutation dispatch returns false without a synthetic receipt',
     () async {
-      final client = AgentClient();
       final replies = <ZoraEvent>[];
       final subscription = client.events.listen(replies.add);
       addTearDown(subscription.cancel);
@@ -278,8 +360,11 @@ void main() {
           }
         });
       });
-      final client = AgentClient()
-        ..setPairing(clientId: 'phone', token: 'test-token', deviceId: 'node');
+      client.setPairing(
+        clientId: 'phone',
+        token: 'test-token',
+        deviceId: 'node',
+      );
       final hello = client.events.first;
       client.connect(url: 'ws://127.0.0.1:${server.port}');
       expect(
@@ -369,7 +454,6 @@ void main() {
             );
           });
         });
-        final client = AgentClient();
         client.setPairing(
           clientId: 'phone',
           token: 'test-token',
@@ -444,7 +528,6 @@ void main() {
         if (!accepted.isCompleted) accepted.complete(peer);
       });
 
-      final client = AgentClient();
       final url = 'ws://127.0.0.1:${server.port}';
       final statuses = <bool>[];
       final subscription = client.connectionStatus.listen(statuses.add);
@@ -479,7 +562,6 @@ void main() {
   test(
     'the run scope survives reconnects but not a different identity',
     () async {
-      final client = AgentClient();
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       final peers = <WebSocket>[];
@@ -531,7 +613,6 @@ void main() {
     SharedPreferences.setMockInitialValues({
       DevicesRepository.clientIdKey: 'phone',
     });
-    final client = AgentClient();
     client.setPairing(clientId: 'phone', token: 'old', deviceId: 'node');
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
@@ -550,8 +631,8 @@ void main() {
     });
     client.connect(url: url);
     await waitUntil(() => tokens.isNotEmpty);
-    final vm = DevicesViewModel();
-    addTearDown(vm.dispose);
+    final container = await deviceContainer();
+    final vm = container.read(deviceSessionProvider.notifier);
     final previous = client.runScope;
     peers.single.add(
       jsonEncode({
@@ -588,9 +669,11 @@ void main() {
       DevicesRepository.tokenKey: 'old',
       DevicesRepository.nodeIdKey: 'old-node',
     });
-    final repository = _DeferredPairingKeys();
+    final repository = _DeferredPairingKeys(
+      client: client,
+      preferences: await SharedPreferences.getInstance(),
+    );
     await repository.restore();
-    final client = AgentClient();
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
     final url = 'ws://127.0.0.1:${server.port}';
@@ -629,13 +712,13 @@ void main() {
     await waitUntil(
       () => connections.isNotEmpty && connections.first.isNotEmpty,
     );
-    final vm = DevicesViewModel(repository: repository);
-    addTearDown(vm.dispose);
+    final container = await deviceContainer(repository: repository);
+    final vm = container.read(deviceSessionProvider.notifier);
     final oldScope = client.runScope;
     final pending = vm.submitCode('123456');
     await repository.preparing.future.timeout(const Duration(seconds: 3));
     await vm.forgetPairing();
-    expect(vm.isPaired, isFalse);
+    expect(container.read(deviceSessionProvider).isPaired, isFalse);
     expect(client.isConnected, isFalse);
     expect(client.runScope, isNot(oldScope));
     final prefs = await SharedPreferences.getInstance();
@@ -647,8 +730,8 @@ void main() {
     await waitUntil(() => connections.length == 2 && client.isConnected);
     repository.resume.complete();
     await pending;
-    expect(vm.error, isNotNull);
-    expect(vm.isPaired, isFalse);
+    expect(container.read(deviceSessionProvider).error, isNull);
+    expect(container.read(deviceSessionProvider).isPaired, isFalse);
     await vm.submitCode('654321');
     await waitUntil(
       () => connections.last.any((c) => c['type'] == 'device.hello'),
@@ -663,8 +746,8 @@ void main() {
         .single;
     expect(hello['payload']['token'], 'new');
     expect(hello['target_device_id'], 'new-node');
-    expect(vm.isPaired, isTrue);
-    expect(vm.error, isNull);
+    expect(container.read(deviceSessionProvider).isPaired, isTrue);
+    expect(container.read(deviceSessionProvider).error, isNull);
     expect(prefs.getString(DevicesRepository.tokenKey), 'new');
     expect(connections, hasLength(2));
   });
@@ -673,7 +756,6 @@ void main() {
     SharedPreferences.setMockInitialValues({
       DevicesRepository.clientIdKey: 'phone',
     });
-    final client = AgentClient();
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
     server.listen((request) async {
@@ -683,8 +765,10 @@ void main() {
     client.connect(url: 'ws://127.0.0.1:${server.port}');
     await waitUntil(() => client.isConnected);
     final scope = client.runScope;
-    final save = DevicesRepository(client: client)
-        .savePairing(token: 'stale', deviceId: 'node');
+    final save = DevicesRepository(
+      client: client,
+      preferences: await SharedPreferences.getInstance(),
+    ).savePairing(token: 'stale', deviceId: 'node');
     client.connect();
     await save;
     await waitUntil(() => client.isConnected);
@@ -716,7 +800,6 @@ void main() {
         }),
       );
     });
-    final client = AgentClient();
     final received = <String>[];
     final subscription = client.events.listen(
       (event) => received.add(event.eventId),
@@ -740,7 +823,6 @@ void main() {
   });
 
   test('changing the local actor retires the previous pairing', () {
-    final client = AgentClient();
     client.setPairing(clientId: 'a', token: 'old', deviceId: 'remote');
     final previous = client.runScope;
     client.setPairing(clientId: 'a', token: 'renewed', deviceId: 'remote');
@@ -755,7 +837,7 @@ void main() {
     final nodePub = await CommandEnvelope.publicEcdhKeyHexFromSeed(
       List<int>.filled(32, 4),
     );
-    AgentClient().setPairing(
+    client.setPairing(
       clientId: 'phone_1',
       token: 'tok',
       deviceId: 'node_abc',
@@ -763,7 +845,7 @@ void main() {
       ecdhSeed: List<int>.filled(32, 3),
       nodeEcdhPublicKey: hexToBytes(nodePub),
     );
-    final sent = await AgentClient().createRun(
+    final sent = await client.createRun(
       'hello',
       threadId: 'thread',
       runId: 'run',

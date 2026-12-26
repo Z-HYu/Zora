@@ -9,32 +9,34 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 
 import '../../../ui/widgets/app_toast.dart';
-import '../settings_view_model.dart';
+import '../settings_providers.dart';
 import 'model_parameter_fields.dart';
 import 'settings_surfaces.dart';
 
 typedef _ProviderPreset = ({String provider, String endpoint, String modelId});
 
-class ModelsSettingsPanel extends StatefulWidget {
-  final SettingsViewModel viewModel;
+class ModelsSettingsPanel extends ConsumerStatefulWidget {
   final bool pinnedHeader;
   final bool compact;
 
   const ModelsSettingsPanel({
     super.key,
-    required this.viewModel,
     this.pinnedHeader = false,
     this.compact = false,
   });
 
   @override
-  State<ModelsSettingsPanel> createState() => _ModelsSettingsPanelState();
+  ConsumerState<ModelsSettingsPanel> createState() =>
+      _ModelsSettingsPanelState();
 }
 
-class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
+class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
+  ModelProbe get _probe => ref.read(modelProbeProvider.notifier);
+  ModelCatalog get _catalog => ref.read(modelCatalogProvider.notifier);
   static const Map<String, _ProviderPreset> _providerPresets = {
     'OpenAI': (
       provider: 'openai',
@@ -238,13 +240,13 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
 
   void _onCredentialsChanged() {
     if (!_suppressFormChange) {
-      widget.viewModel.invalidateProbe(keepParameters: true);
+      _probe.invalidateProbe(keepParameters: true);
     }
   }
 
   void _onFormChanged() {
     if (_suppressFormChange) return;
-    widget.viewModel.invalidateProbe();
+    _probe.invalidateProbe();
   }
 
   String _providerKeyForUi(String? label) {
@@ -363,7 +365,7 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
       _suppressFormChange = false;
     }
     if (invalidate) {
-      widget.viewModel.invalidateProbe();
+      _probe.invalidateProbe();
     }
   }
 
@@ -381,7 +383,7 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
       }
     });
     if (_editingModelId == null) {
-      widget.viewModel.invalidateProbe();
+      _probe.invalidateProbe();
     }
   }
 
@@ -399,7 +401,7 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
         _formPurpose = purpose;
       }
     });
-    widget.viewModel.invalidateProbe();
+    _probe.invalidateProbe();
   }
 
   void _beginEditModel(Map<String, dynamic> model) {
@@ -432,11 +434,11 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
         _suppressFormChange = false;
       }
     });
-    widget.viewModel.invalidateProbe(editing: model);
+    _probe.invalidateProbe(editing: model);
     _scrollToForm();
   }
 
-  void _cancelEdit({String? keepPurpose}) {
+  void _cancelEdit({String? keepPurpose, bool invalidate = true}) {
     final targetPurpose = keepPurpose ?? _activePurposeFilter;
     setState(() {
       _suppressFormChange = true;
@@ -453,7 +455,7 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
         _suppressFormChange = false;
       }
     });
-    widget.viewModel.invalidateProbe();
+    if (invalidate) _probe.invalidateProbe();
   }
 
   void _scrollToForm() {
@@ -497,7 +499,7 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
       return;
     }
 
-    widget.viewModel.testModel(
+    _probe.testModel(
       name: name,
       endpoint: endpoint,
       apiKey: apiKey,
@@ -524,7 +526,7 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
       AppToast.info(context, '请填写所有必要字段。');
       return;
     }
-    if (!widget.viewModel.testPassed || widget.viewModel.probeId == null) {
+    if (!ref.read(modelProbeProvider).canSaveModel) {
       AppToast.info(
         context,
         editing != null ? '请先点击「测试」并通过后再保存。' : '请先点击「测试」并通过后再添加。',
@@ -532,170 +534,154 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
       return;
     }
 
-    if (editing != null) {
-      widget.viewModel.updateModel(
-        id: editing,
-        name: name,
-        endpoint: endpoint,
-        apiKey: apiKey,
-        modelId: modelId,
-        provider: provider,
-        purpose: _formPurpose,
-      );
-      AppToast.loading(context, '正在保存模型 "$name"...');
-      _cancelEdit(keepPurpose: _formPurpose);
-    } else {
-      widget.viewModel.addModel(
-        name: name,
-        endpoint: endpoint,
-        apiKey: apiKey,
-        modelId: modelId,
-        provider: provider,
-        purpose: _formPurpose,
-      );
-      AppToast.loading(context, '正在添加模型 "$name"...');
-    }
+    final sent = _probe.saveModel(
+      id: editing,
+      name: name,
+      endpoint: endpoint,
+      apiKey: apiKey,
+      modelId: modelId,
+      provider: provider,
+      purpose: _formPurpose,
+    );
+    if (!sent) return;
+    AppToast.loading(
+      context,
+      editing == null ? '正在添加模型 "$name"...' : '正在保存模型 "$name"...',
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = SettingsSurfacePalette.of(context);
-    final vm = widget.viewModel;
+    final catalog = ref.watch(modelCatalogProvider);
+    ref.listen(modelProbeProvider, (previous, next) {
+      if (previous?.saving == true && next.saved) {
+        _cancelEdit(keepPurpose: _formPurpose, invalidate: false);
+      }
+    });
+    final chatList = catalog.chatModels;
+    final imageList = catalog.imageModels;
 
-    return ListenableBuilder(
-      listenable: vm,
-      builder: (context, _) {
-        final chatList = vm.chatModels
-            .map((m) => Map<String, dynamic>.from(m as Map))
-            .toList(growable: false);
-        final imageList = vm.imageModels
-            .map((m) => Map<String, dynamic>.from(m as Map))
-            .toList(growable: false);
+    final currentList = _activePurposeFilter == 'image_generation'
+        ? imageList
+        : chatList;
 
-        final currentList = _activePurposeFilter == 'image_generation'
-            ? imageList
-            : chatList;
+    Map<String, dynamic>? activeModel;
+    final standbyModels = <Map<String, dynamic>>[];
+    for (final item in currentList) {
+      if (activeModel == null &&
+          (item['isActive'] == 1 || item['isActive'] == true)) {
+        activeModel = item;
+      } else {
+        standbyModels.add(item);
+      }
+    }
 
-        Map<String, dynamic>? activeModel;
-        final standbyModels = <Map<String, dynamic>>[];
-        for (final item in currentList) {
-          if (activeModel == null && item['isActive'] == 1) {
-            activeModel = item;
-          } else {
-            standbyModels.add(item);
-          }
-        }
+    final bodyColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildPurposeSwitcher(
+          chatCount: chatList.length,
+          imageCount: imageList.length,
+        ),
+        const SizedBox(height: 22),
 
-        final bodyColumn = Column(
+        if (catalog.error case final message?) Text(message),
+        if (catalog.isLoading && catalog.rows.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 32),
+            child: Center(
+              child: SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: palette.primary,
+                ),
+              ),
+            ),
+          )
+        else ...[
+          _buildSpotlightSection(palette: palette, activeModel: activeModel),
+          const SizedBox(height: 22),
+          _buildStandbySection(
+            palette: palette,
+            standbyModels: standbyModels,
+            hasActive: activeModel != null,
+          ),
+        ],
+
+        const SizedBox(height: 24),
+        Divider(height: 1, color: palette.outline.withValues(alpha: 0.7)),
+        const SizedBox(height: 18),
+
+        Container(key: _formSectionKey, child: _buildFormSection(palette)),
+      ],
+    );
+
+    if (!widget.pinnedHeader) {
+      return Material(
+        type: MaterialType.transparency,
+        child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _buildPurposeSwitcher(
-              chatCount: chatList.length,
-              imageCount: imageList.length,
-            ),
-            const SizedBox(height: 22),
-
-            if (vm.isLoadingModels)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 32),
-                child: Center(
-                  child: SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: palette.primary,
-                    ),
-                  ),
-                ),
-              )
-            else ...[
-              _buildSpotlightSection(
-                palette: palette,
-                activeModel: activeModel,
-              ),
-              const SizedBox(height: 22),
-              _buildStandbySection(
-                palette: palette,
-                standbyModels: standbyModels,
-                hasActive: activeModel != null,
-              ),
-            ],
-
-            const SizedBox(height: 24),
-            Divider(height: 1, color: palette.outline.withValues(alpha: 0.7)),
-            const SizedBox(height: 18),
-
-            Container(key: _formSectionKey, child: _buildFormSection(palette)),
+            _buildHeader(palette),
+            const SizedBox(height: 16),
+            bodyColumn,
           ],
-        );
+        ),
+      );
+    }
 
-        if (!widget.pinnedHeader) {
-          return Material(
-            type: MaterialType.transparency,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _buildHeader(palette),
-                const SizedBox(height: 16),
-                bodyColumn,
-              ],
+    final hPad = widget.compact ? 16.0 : 28.0;
+    final topPad = widget.compact ? 16.0 : 24.0;
+    final bottomPad = widget.compact ? 16.0 : 24.0;
+
+    return Material(
+      type: MaterialType.transparency,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            padding: EdgeInsets.fromLTRB(hPad, topPad, hPad, 16),
+            decoration: BoxDecoration(
+              color: palette.surface,
+              border: Border(
+                bottom: BorderSide(
+                  color: palette.outline.withValues(
+                    alpha: _isScrolled ? 0.7 : 0.0,
+                  ),
+                ),
+              ),
             ),
-          );
-        }
-
-        final hPad = widget.compact ? 16.0 : 28.0;
-        final topPad = widget.compact ? 16.0 : 24.0;
-        final bottomPad = widget.compact ? 16.0 : 24.0;
-
-        return Material(
-          type: MaterialType.transparency,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 140),
-                padding: EdgeInsets.fromLTRB(hPad, topPad, hPad, 16),
-                decoration: BoxDecoration(
-                  color: palette.surface,
-                  border: Border(
-                    bottom: BorderSide(
-                      color: palette.outline.withValues(
-                        alpha: _isScrolled ? 0.7 : 0.0,
-                      ),
-                    ),
-                  ),
-                ),
-                child: _buildHeader(palette),
-              ),
-              Expanded(
-                child: RawScrollbar(
-                  controller: _bodyScrollController,
-                  thumbColor: palette.mutedForeground.withValues(
-                    alpha: Theme.of(context).brightness == Brightness.dark
-                        ? 0.45
-                        : 0.65,
-                  ),
-                  thickness: 6.0,
-                  radius: const Radius.circular(3.0),
-                  padding: const EdgeInsets.only(right: 2.0),
-                  interactive: true,
-                  child: ScrollConfiguration(
-                    behavior: ScrollConfiguration.of(
-                      context,
-                    ).copyWith(scrollbars: false),
-                    child: SingleChildScrollView(
-                      controller: _bodyScrollController,
-                      padding: EdgeInsets.fromLTRB(hPad, 4, hPad, bottomPad),
-                      child: bodyColumn,
-                    ),
-                  ),
-                ),
-              ),
-            ],
+            child: _buildHeader(palette),
           ),
-        );
-      },
+          Expanded(
+            child: RawScrollbar(
+              controller: _bodyScrollController,
+              thumbColor: palette.mutedForeground.withValues(
+                alpha: Theme.of(context).brightness == Brightness.dark
+                    ? 0.45
+                    : 0.65,
+              ),
+              thickness: 6.0,
+              radius: const Radius.circular(3.0),
+              padding: const EdgeInsets.only(right: 2.0),
+              interactive: true,
+              child: ScrollConfiguration(
+                behavior: ScrollConfiguration.of(context)
+                    .copyWith(scrollbars: false),
+                child: SingleChildScrollView(
+                  controller: _bodyScrollController,
+                  padding: EdgeInsets.fromLTRB(hPad, 4, hPad, bottomPad),
+                  child: bodyColumn,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -815,8 +801,7 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
             palette: palette,
             isEditing: _editingModelId == activeModel['id']?.toString(),
             onEdit: () => _beginEditModel(activeModel),
-            onDelete: () =>
-                widget.viewModel.deleteModel(activeModel['id'] as String),
+            onDelete: () => _catalog.deleteModel(activeModel['id'] as String),
           )
         else
           Container(
@@ -948,11 +933,11 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
                       palette: palette,
                       isEditing:
                           _editingModelId == standbyModels[i]['id']?.toString(),
-                      onActivate: () => widget.viewModel.activateModel(
+                      onActivate: () => _catalog.activateModel(
                         standbyModels[i]['id'] as String,
                       ),
                       onEdit: () => _beginEditModel(standbyModels[i]),
-                      onDelete: () => widget.viewModel.deleteModel(
+                      onDelete: () => _catalog.deleteModel(
                         standbyModels[i]['id'] as String,
                       ),
                     ),
@@ -967,7 +952,7 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
 
   Widget _buildFormSection(SettingsSurfacePalette palette) {
     final isEditing = _editingModelId != null;
-    final vm = widget.viewModel;
+    final vm = ref.watch(modelProbeProvider);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1064,7 +1049,7 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
                           invalidate: false,
                         );
                       });
-                      widget.viewModel.invalidateProbe();
+                      _probe.invalidateProbe();
                     },
                   );
                   final baseUrlField = _FormFieldBlock(
@@ -1144,7 +1129,7 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
                 key: ValueKey(_editingModelId ?? 'new'),
                 parameters: vm.parameters,
                 notice: vm.parameterNotice,
-                onChanged: vm.setModelParameter,
+                onChanged: _probe.setModelParameter,
               ),
 
               if (_formPurpose == 'image_generation') ...[
@@ -1154,7 +1139,7 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
                   label: '测试时生成一张样例图验证（可能产生生图计费，默认仅检查鉴权）',
                   onChanged: (value) {
                     setState(() => _generateSampleImage = value);
-                    widget.viewModel.invalidateProbe(keepParameters: true);
+                    _probe.invalidateProbe(keepParameters: true);
                   },
                 ),
               ],
@@ -1162,12 +1147,13 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
               const SizedBox(height: 14),
               LayoutBuilder(
                 builder: (context, constraints) {
-                  final statusWidget = vm.testMessage != null
+                  final status = vm.saveError ?? vm.testMessage;
+                  final statusWidget = status != null
                       ? ZoraAlert(
-                          vm.testMessage!,
+                          status,
                           tone: vm.isTesting
                               ? ZoraTone.info
-                              : vm.testPassed
+                              : vm.testPassed && vm.saveError == null
                               ? ZoraTone.success
                               : ZoraTone.danger,
                         )
@@ -1179,7 +1165,9 @@ class _ModelsSettingsPanelState extends State<ModelsSettingsPanel> {
                       ZoraButton(
                         variant: ZoraButtonVariant.ghost,
                         loading: vm.isTesting,
-                        onPressed: vm.isTesting ? null : _testModel,
+                        onPressed: vm.isTesting || vm.saving
+                            ? null
+                            : _testModel,
                         child: Text(vm.isTesting ? '测试中…' : '测试连通性'),
                       ),
                       const SizedBox(width: 8),

@@ -1,5 +1,6 @@
 import '../../../agent_client/event_reducer.dart';
 import '../../../agent_client/run_operation.dart';
+import '../../../agent_client/models.dart';
 import '../thread_timeline.dart';
 
 /// A contiguous live stream need not have a confirmed replay boundary.
@@ -25,8 +26,16 @@ final class ThreadSnapshot {
     required this.hasOlder,
     required this.localOnly,
     required this.runs,
+    this.latestLiveTool,
+    this.latestLiveTerminal,
+    this.historyRevision = 0,
   });
 
+  /// Live-only effects survive intervening history pages and never originate
+  /// from replay. A newly mounted consumer establishes its own baseline.
+  final ZoraEvent? latestLiveTool;
+  final ZoraEvent? latestLiveTerminal;
+  final int historyRevision;
   final RunTimelineState timeline;
   final HistoryPageState history;
   final ThreadListCheck listCheck;
@@ -68,7 +77,6 @@ final class RunsSnapshot {
     this.operations = const {},
     this.selectedThreadId,
     this.draftModelId,
-    this.models = const [],
     this.runRows = const [],
   });
 
@@ -84,7 +92,6 @@ final class RunsSnapshot {
   );
   final String? selectedThreadId;
   final String? draftModelId;
-  final List<Map<String, dynamic>> models;
   final List<Map<String, dynamic>> runRows;
 
   RunTimelineState timelineFor(String threadId) =>

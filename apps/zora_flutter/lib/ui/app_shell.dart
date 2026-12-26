@@ -5,7 +5,7 @@
 /// - 窄屏：[CompactChrome] 底栏五个 Control tab
 /// - 中栏槽位：Skills / [RunPage]
 /// - 右侧 helper 栏（窄窗按 [ShellLayout] 自动收起）；审批弹层入口
-/// - Borrows the root [RunViewModel] adapter for the shared Runs projection.
+/// - Dispatches workspace commands through the container-owned [RunActions].
 ///
 /// # 状态更新
 /// - 本地 UI 标志（settings/skills）用 [setState]，右栏由 [RightSidebarController] 管理
@@ -21,7 +21,7 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 import '../features/approvals/approvals_sheet.dart';
 import '../features/runs/run_page.dart';
 import '../features/runs/run_providers.dart';
-import '../features/runs/run_view_model.dart';
+import '../features/runs/run_actions.dart';
 import '../features/runs/workspace_providers.dart';
 import '../features/runs/widgets/run_composer.dart';
 import '../features/runs/widgets/thread_list_sidebar.dart';
@@ -49,31 +49,33 @@ class ZoraAppShell extends ConsumerStatefulWidget {
 }
 
 class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
-  late final RunViewModel _runVm;
+  late final RunActions _actions;
   final _composerKey = GlobalKey<RunComposerState>();
 
   bool _isSettingsOpen = false;
   bool _isSkillsOpen = false;
-  late final _sidebar = RightSidebarController(
-    extensions: widget.sidebarPanels,
-  );
+  final _sidebarKey = Object();
+  SidebarState get _sidebarState =>
+      ref.read(rightSidebarControllerProvider(_sidebarKey));
+  RightSidebarController get _sidebar =>
+      ref.read(rightSidebarControllerProvider(_sidebarKey).notifier);
 
   CompactTab _compactTab = CompactTab.control;
 
   @override
   void initState() {
     super.initState();
-    _runVm = ref.read(runBindingProvider).viewModel;
+    _actions = ref.read(runActionsProvider)..start();
     // Establish the baseline even for events delivered before the shell mounted.
     ref.listenManual(
       runProjectionProvider.select((s) {
         final id = s.selectedThreadId;
-        return (s.scope, id, id == null ? null : s.timelineFor(id));
+        return (s.scope, id, s.byThread[id]?.latestLiveTool);
       }),
       (previous, next) {
-        final (scope, id, timeline) = next;
+        final (scope, id, liveTool) = next;
         if (previous?.$1 != scope) _sidebar.observeThread(null, null);
-        _sidebar.observeThread(id, timeline);
+        _sidebar.observeThread(id, liveTool);
         if (id != null &&
             previous?.$2 != id &&
             (_isSettingsOpen || _isSkillsOpen)) {
@@ -82,20 +84,6 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
       },
       fireImmediately: true,
     );
-  }
-
-  @override
-  void didUpdateWidget(ZoraAppShell oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.sidebarPanels != widget.sidebarPanels) {
-      _sidebar.updateExtensions(widget.sidebarPanels);
-    }
-  }
-
-  @override
-  void dispose() {
-    _sidebar.dispose();
-    super.dispose();
   }
 
   void _showSettingsDialog() {
@@ -146,10 +134,10 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
   }
 
   void _useSkill(SkillChoice choice) {
-    final target = (_runVm.scope, _runVm.selectedThreadId);
+    final target = (_actions.scope, _actions.selectedThreadId);
     _goHome();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && target == (_runVm.scope, _runVm.selectedThreadId)) {
+      if (mounted && target == (_actions.scope, _actions.selectedThreadId)) {
         _composerKey.currentState?.useSkill(choice);
       }
     });
@@ -160,39 +148,39 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
       _isSkillsOpen = true;
       _isSettingsOpen = false;
     });
-    _runVm.selectThread(null);
+    _actions.selectThread(null);
   }
 
   void _showApprovalsSheet() {
     showApprovalsSheet(
       context: context,
-      onResolve: _runVm.resolveApproval,
+      onResolve: _actions.resolveApproval,
       onOpenThread: (threadId) {
         setState(() {
           _isSettingsOpen = false;
           _isSkillsOpen = false;
         });
-        _runVm.selectThread(threadId);
+        _actions.selectThread(threadId);
       },
     );
   }
 
   void _onDebugTap() {
     debugPrint('[Zora] Debug button pressed');
-    showSessionDebugSheet(context: context, viewModel: _runVm);
+    showSessionDebugSheet(context: context, actions: _actions);
   }
 
   void _toggleInspector() {
     final width = MediaQuery.sizeOf(context).width;
     final showing = ShellLayout.showInspector(
       width: width,
-      userOpen: _sidebar.isOpen,
-      userPinned: _sidebar.isPinned,
+      userOpen: _sidebarState.isOpen,
+      userPinned: _sidebarState.isPinned,
     );
     if (showing) {
       _sidebar.close();
     } else {
-      _sidebar.show(_sidebar.panel);
+      _sidebar.show(_sidebarState.panel);
     }
   }
 
@@ -208,7 +196,7 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
                 op.turn != null &&
                 op.busy &&
                 !next.containsKey(op.commandId) &&
-                _runVm.wasThreadRemoved(op.threadId),
+                _actions.wasThreadRemoved(op.threadId),
           )) {
         AppToast.info(context, '发送期间会话已删除。若要继续，请在新会话中重新发送。');
       }
@@ -225,8 +213,10 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
         }
       }
     });
+    ref.watch(rightSidebarControllerProvider(_sidebarKey));
     return RightSidebar(
-      controller: _sidebar,
+      owner: _sidebarKey,
+      extensions: widget.sidebarPanels,
       child: Builder(builder: _buildChrome),
     );
   }
@@ -237,13 +227,13 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
     final width = MediaQuery.sizeOf(context).width;
     if (ShellLayout.isCompact(width)) {
       return CompactChrome(
-        runVm: _runVm,
+        actions: _actions,
         composerKey: _composerKey,
         tab: _compactTab,
         onTabChanged: (tab) => setState(() => _compactTab = tab),
       );
     }
-    final sidebar = RightSidebar.of(context);
+    final sidebar = _sidebarState;
     final showInspector = ShellLayout.showInspector(
       width: width,
       userOpen: sidebar.isOpen,
@@ -335,20 +325,20 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
             _isSettingsOpen = false;
             _isSkillsOpen = false;
           });
-          _runVm.selectThread(threadId);
+          _actions.selectThread(threadId);
         },
-        onThreadDeleted: _runVm.deleteThread,
-        onThreadRenamed: _runVm.renameThread,
+        onThreadDeleted: _actions.deleteThread,
+        onThreadRenamed: _actions.renameThread,
         onNewChatTap: () {
           setState(() {
             _isSettingsOpen = false;
             _isSkillsOpen = false;
           });
-          _runVm.selectThread(null);
+          _actions.selectThread(null);
         },
         onSettingsTap: _showSettingsDialog,
         onSkillsTap: _goSkills,
-        onFormatTimeLabel: _runVm.formatTimeLabel,
+        onFormatTimeLabel: _actions.formatTimeLabel,
       ),
     );
   }
@@ -369,11 +359,7 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
     theme,
     _isSkillsOpen
         ? SkillsPage(onClose: _goHome, onUseSkill: _useSkill)
-        : RunPage(
-            viewModel: _runVm,
-            composerKey: _composerKey,
-            showComposer: !_isSettingsOpen,
-          ),
+        : RunPage(composerKey: _composerKey, showComposer: !_isSettingsOpen),
   );
 
   Widget _buildRightSidebarCard(ShadThemeData theme) {
@@ -401,12 +387,12 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
                         )),
                       )
                     : null,
-                onReveal: _runVm.revealArtifact,
+                onReveal: _actions.revealArtifact,
                 onAttach: _isSkillsOpen || _isSettingsOpen
                     ? null
                     : (files) {
-                        if (scope == _runVm.scope &&
-                            selectedId == _runVm.selectedThreadId) {
+                        if (scope == _actions.scope &&
+                            selectedId == _actions.selectedThreadId) {
                           _composerKey.currentState?.addFiles(files);
                         }
                       },
@@ -459,7 +445,7 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
                 RotatedBox(
                   quarterTurns: 3,
                   child: Text(
-                    _sidebar.panel.name.toUpperCase(),
+                    _sidebarState.panel.name.toUpperCase(),
                     style: TextStyle(
                       fontSize: 9,
                       fontWeight: FontWeight.bold,

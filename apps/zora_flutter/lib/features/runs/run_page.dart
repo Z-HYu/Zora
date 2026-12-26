@@ -7,20 +7,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../ui/pages/pages.dart';
 import 'run_providers.dart';
-import 'run_view_model.dart';
+import '../settings/settings_providers.dart';
 import 'workspace_providers.dart';
 import 'widgets/run_composer.dart';
 import 'widgets/run_detail_pane.dart';
 
 /// Central workspace for the runs feature: home / detail + composer.
 class RunPage extends ConsumerWidget {
-  final RunViewModel viewModel;
   final GlobalKey<RunComposerState> composerKey;
   final bool showComposer;
 
   const RunPage({
     super.key,
-    required this.viewModel,
     required this.composerKey,
     this.showComposer = true,
   });
@@ -40,9 +38,8 @@ class RunPage extends ConsumerWidget {
                     composerKey.currentState?.setPrompt(prompt);
                   },
                 )
-              : RunDetailPane.connected(
+              : RunDetailPane(
                   key: ValueKey((scope, selectedId)),
-                  viewModel: viewModel,
                   threadId: selectedId,
                 ),
         ),
@@ -54,10 +51,10 @@ class RunPage extends ConsumerWidget {
                   (row) => (row.activeRunId, row.modelId),
                 ),
               );
+              ref.watch(modelCatalogProvider.select((state) => state.rows));
               final controls = ref.watch(
                 runProjectionProvider.select(
                   (s) => (
-                    models: s.models,
                     draftModelId: s.draftModelId,
                     canSend: s.canSend,
                     cancelling:
@@ -69,7 +66,7 @@ class RunPage extends ConsumerWidget {
               );
               return RunComposer(
                 key: composerKey,
-                viewModel: viewModel,
+                actions: ref.watch(runActionsProvider),
                 cancelling: controls.cancelling,
                 changingModel: controls.changingModel,
               );

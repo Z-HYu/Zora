@@ -1,22 +1,20 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zora_flutter/agent_client/agent_transport.dart';
 import 'package:zora_flutter/agent_client/models.dart';
-import 'package:zora_flutter/features/runs/run_repository.dart';
-import 'package:zora_flutter/features/runs/run_view_model.dart';
+import 'package:zora_flutter/features/runs/run_actions.dart';
 import 'package:zora_flutter/features/runs/widgets/timeline_builder.dart';
 import 'package:zora_flutter/features/runs/widgets/trace_builder.dart';
 
 import '../../support/fake_agent_transport.dart';
-import '../../support/test_run_view_model.dart';
+import '../../support/test_run_actions.dart';
 
 void main() {
   late FakeAgentTransport transport;
-  late RunViewModel vm;
+  late TestRunActions vm;
 
   setUp(() {
     transport = FakeAgentTransport();
-    vm = TestRunViewModel(repository: RunRepository(client: transport))
-      ..start();
+    vm = TestRunActions(transport: transport)..start();
     transport.connect();
   });
   tearDown(() {

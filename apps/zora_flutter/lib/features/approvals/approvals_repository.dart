@@ -1,25 +1,14 @@
-/// Approvals feature 的命令封装。
-///
-/// # 本文件包含
-/// - fetchPending / resolve → [AgentClient]
-///
-/// # 说明
-/// The shared Runs projection owns the list and its event subscription.
-/// 本 Repository 供「只做审批、不进 runs」的场景或测试注入。
-///
-/// # 未来扩展
-/// - Derive approval readers from the existing projection.
-/// - 批量 resolve、远程审批 actor：在此加 API
+/// Approval-only commands. The shared Runs projection owns the list, matching
+/// receipts and event subscription. Borrow the same application transport.
 library;
 
-import '../../agent_client/agent_client.dart';
+import '../../agent_client/agent_transport.dart';
 
 /// Commands for the approvals feature (transport only).
 class ApprovalsRepository {
-  ApprovalsRepository({AgentClient? client})
-    : _client = client ?? AgentClient();
+  ApprovalsRepository({required this._client});
 
-  final AgentClient _client;
+  final AgentTransport _client;
 
   void fetchPending() => _client.fetchPendingApprovals();
 

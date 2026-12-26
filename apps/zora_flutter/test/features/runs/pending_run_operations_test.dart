@@ -25,7 +25,7 @@ void main() {
     container = ProviderContainer(
       overrides: [agentTransportProvider.overrideWithValue(transport)],
     );
-    container.read(runBindingProvider);
+    container.read(runActionsProvider).start();
     transport.connect();
   });
   tearDown(() {
@@ -97,7 +97,7 @@ void main() {
 
   test('deleting the selection leaves a draft that live runs cannot claim', () {
     existing();
-    final vm = container.read(runBindingProvider).viewModel;
+    final vm = container.read(runActionsProvider);
     transport.connect();
     emit('thread.list_response', {
       'command_id': transport.lastThreadsCommandId,
@@ -115,7 +115,7 @@ void main() {
     'a correlated deleted-thread rejection retires the stale send target',
     () {
       existing();
-      final vm = container.read(runBindingProvider).viewModel;
+      final vm = container.read(runActionsProvider);
       vm.createRun('stale');
       final op = snapshot().operations.values.single;
       void reject(String command) => emit('error', {
@@ -192,7 +192,7 @@ void main() {
 
   test('reconnect retries a failed turn with the saved input only', () {
     existing();
-    final vm = container.read(runBindingProvider).viewModel;
+    final vm = container.read(runActionsProvider);
     emit('run.started', {}, run: 'failed', turn: 2, seq: 1);
     emit(
       'message.delta',
@@ -272,7 +272,7 @@ void main() {
       'reconnect fills the gap before a paused run, live first=$liveFirst',
       () {
         existing(withHistory: true);
-        final vm = container.read(runBindingProvider).viewModel;
+        final vm = container.read(runActionsProvider);
         final old = transport.lastMessagesCommandId;
         transport.connect();
         if (liveFirst) {
@@ -308,7 +308,7 @@ void main() {
     'reconnect fills newer turns even when an older page was interrupted',
     () {
       existing(withHistory: true, hasMore: true);
-      final vm = container.read(runBindingProvider).viewModel;
+      final vm = container.read(runActionsProvider);
       vm.loadOlderMessages('t');
       expect(transport.commands.last, 'messages:t:m1');
       final older = transport.lastMessagesCommandId;
@@ -337,7 +337,7 @@ void main() {
       'reconnect follows both pending and confirmed runs, local first=$localFirst',
       () {
         existing(withHistory: true);
-        final vm = container.read(runBindingProvider).viewModel;
+        final vm = container.read(runActionsProvider);
         vm.createRun('turn 2');
         final local = vm.activeRunId!;
         transport.connect();
@@ -371,7 +371,7 @@ void main() {
   test(
     'a local first send has no remote deletion target while dispatching',
     () async {
-      final vm = container.read(runBindingProvider).viewModel;
+      final vm = container.read(runActionsProvider);
       final dispatch = Completer<bool>();
       transport.createRunResult = dispatch.future;
       vm.createRun('first');
@@ -404,7 +404,7 @@ void main() {
     'a failed dispatch cannot rewrite a previous terminal execution',
     () async {
       existing();
-      final vm = container.read(runBindingProvider).viewModel;
+      final vm = container.read(runActionsProvider);
       transport.createRunResult = false;
       vm.createRun('same text');
       expect(vm.canSend, isFalse);
@@ -424,7 +424,7 @@ void main() {
 
   test('identical retries ignore the previous command and replace only their own echo', () async {
     existing();
-    final vm = container.read(runBindingProvider).viewModel;
+    final vm = container.read(runActionsProvider);
     final selection = {'mode': 'explicit', 'skill_id': 'abc'};
     vm.createSkillRun(
       'same',
@@ -519,7 +519,7 @@ void main() {
   testWidgets(
     'ack timeout issues reads only and a late receipt cannot retry a write',
     (tester) async {
-      final vm = container.read(runBindingProvider).viewModel;
+      final vm = container.read(runActionsProvider);
       vm.createRun('once');
       final op = snapshot().operations.values.single;
       await tester.pump(const Duration(seconds: 31));
@@ -552,7 +552,7 @@ void main() {
     'disconnect after acceptance and a scope change retire all pending work',
     () async {
       existing();
-      final vm = container.read(runBindingProvider).viewModel;
+      final vm = container.read(runActionsProvider);
       final sending = Completer<bool>();
       transport.createRunResult = sending.future;
       vm.createRun('once');
@@ -576,7 +576,7 @@ void main() {
 
   test('control confirmations beat late errors and stale thread summaries', () {
     existing();
-    final vm = container.read(runBindingProvider).viewModel;
+    final vm = container.read(runActionsProvider);
     emit('run.started', {}, run: 'second', turn: 2, seq: 1);
     emit(
       'message.delta',
@@ -643,7 +643,7 @@ void main() {
 
   test('an expired approval cannot reappear from a pre-decision list', () {
     existing();
-    final vm = container.read(runBindingProvider).viewModel;
+    final vm = container.read(runActionsProvider);
     emit('run.started', {}, run: 'second', turn: 2, seq: 1);
     emit(
       'approval.requested',
@@ -688,7 +688,7 @@ void main() {
     'delete rejection preserves history and a later confirmed deletion wins',
     () {
       existing();
-      final vm = container.read(runBindingProvider).viewModel;
+      final vm = container.read(runActionsProvider);
       vm.deleteThread('t');
       expect(vm.canSend, isFalse);
       final first = transport.commandIds['thread.delete'];
@@ -734,7 +734,7 @@ void main() {
     'an idle cached conversation receives the turn completed on another device',
     () {
       existing();
-      final vm = container.read(runBindingProvider).viewModel;
+      final vm = container.read(runActionsProvider);
       final previous = transport.lastMessagesCommandId;
       transport.transition(ConnectionPhase.disconnected);
       transport.connect();
@@ -760,7 +760,7 @@ void main() {
 
   test('an interrupted remote turn recovers input committed before its first delta', () {
     existing(withHistory: true);
-    final vm = container.read(runBindingProvider).viewModel;
+    final vm = container.read(runActionsProvider);
     emit('run.started', {}, run: 'remote', seq: 1, turn: 2);
     final previous = transport.lastMessagesCommandId;
     transport.connect();
@@ -812,7 +812,7 @@ void main() {
     'stop immediately after start recovers saved input without a user delta',
     () {
       existing();
-      final vm = container.read(runBindingProvider).viewModel;
+      final vm = container.read(runActionsProvider);
       vm.createRun('stop now');
       final run = vm.activeRunId!;
       emit('run.started', {}, run: run, seq: 1, turn: 2);
@@ -845,7 +845,7 @@ void main() {
 
   test('choosing a new conversation keeps focus when the previous start arrives late', () {
     existing();
-    final vm = container.read(runBindingProvider).viewModel;
+    final vm = container.read(runActionsProvider);
     vm.createRun('old thread');
     final run = vm.activeRunId!;
     vm.selectThread(null);
@@ -856,7 +856,7 @@ void main() {
   test(
     'a historical pause cannot acknowledge a new pause during initial replay',
     () {
-      final vm = container.read(runBindingProvider).viewModel;
+      final vm = container.read(runActionsProvider);
       emit('thread.list_response', {
         'command_id': transport.lastThreadsCommandId,
         'threads': [
@@ -903,12 +903,7 @@ void main() {
         container: container,
         child: ShadApp(
           theme: ZoraTheme.lightTheme,
-          home: Scaffold(
-            body: RunTimeline.connected(
-              filterThreadId: 't',
-              viewModel: container.read(runBindingProvider).viewModel,
-            ),
-          ),
+          home: Scaffold(body: RunTimeline(filterThreadId: 't')),
         ),
       ),
     );
@@ -919,7 +914,7 @@ void main() {
     'the failed echo offers one explicit retry and keeps its key on confirmation',
     (tester) async {
       existing();
-      final vm = container.read(runBindingProvider).viewModel;
+      final vm = container.read(runActionsProvider);
       transport.createRunResult = false;
       vm.createRun('only once');
       await tester.pump();
@@ -957,7 +952,7 @@ void main() {
     'inline approvals follow the pending decision from the workspace',
     (tester) async {
       existing();
-      final vm = container.read(runBindingProvider).viewModel;
+      final vm = container.read(runActionsProvider);
       emit('run.started', {}, run: 'r', seq: 1, turn: 2);
       emit(
         'approval.requested',
