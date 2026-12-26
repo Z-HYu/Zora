@@ -618,7 +618,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
           created_at: Date.now(),
           source: "system",
           scope: "local",
-          payload: { models }
+          payload: { command_id: cmd.command_id, models }
         })
       );
       break;
@@ -647,7 +647,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
             created_at: Date.now(),
             source: "system",
             scope: "local",
-            payload: result.payload
+            payload: { ...result.payload, command_id: cmd.command_id }
           })
         );
       } catch (err: unknown) {
@@ -662,6 +662,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
             source: "system",
             scope: "local",
             payload: {
+              command_id: cmd.command_id,
               ok: false,
               error: { code: "TEST_ERROR", message }
             }
@@ -703,6 +704,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
             source: "system",
             scope: "local",
             payload: {
+              command_id: cmd.command_id,
               ok: false,
               error: { code: added.code, message: added.message }
             }
@@ -720,7 +722,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
           created_at: Date.now(),
           source: "system",
           scope: "local",
-          payload: { models, added_id: added.id }
+          payload: { command_id: cmd.command_id, models, added_id: added.id }
         })
       );
       break;
@@ -739,6 +741,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
             source: "system",
             scope: "local",
             payload: {
+              command_id: cmd.command_id,
               ok: false,
               error: { code: "INVALID_INPUT", message: "id required" }
             }
@@ -779,6 +782,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
             source: "system",
             scope: "local",
             payload: {
+              command_id: cmd.command_id,
               ok: false,
               error: { code: updated.code, message: updated.message }
             }
@@ -796,7 +800,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
           created_at: Date.now(),
           source: "system",
           scope: "local",
-          payload: { models, updated_id: updated.id }
+          payload: { command_id: cmd.command_id, models, updated_id: updated.id }
         })
       );
       break;
@@ -814,7 +818,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
           created_at: Date.now(),
           source: "system",
           scope: "local",
-          payload: { models }
+          payload: { command_id: cmd.command_id, models }
         })
       );
       break;
@@ -832,7 +836,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
           created_at: Date.now(),
           source: "system",
           scope: "local",
-          payload: { models }
+          payload: { command_id: cmd.command_id, models }
         })
       );
       break;

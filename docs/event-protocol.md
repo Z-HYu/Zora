@@ -272,6 +272,17 @@ The run terminal event supplies `terminal` in history. A stop with visible text 
 - `COMMAND_OUTCOME_UNKNOWN`、超时或断线表示结果尚未核实。客户端先重新查询会话、审批或按原 Run 回放，不自动重发写命令。`thread.list_response`、`approval.list_response`、`thread.messages_response` 均带有请求的 `payload.command_id`。
 - 会话摘要的 `latest_event_seq` 表示快照中 `latest_run_id` 的最大持久化事件序号，无事件或无 Run 时为 0。先比较轮次 `latest_run_seq`，再在同一 Run 内比较事件序号。旧摘要不能逆转更新的执行状态。摘要不推进回放游标。
 
+### Model management replies
+
+Model commands return control frames with the originating `payload.command_id`.
+`model.test_response` reports the probe result. A successful add or update
+returns `model.list_response` with `added_id` or `updated_id`. Validation
+failures use `model.add_response`. Listing, activation and deletion return the
+full catalog. The catalog consumes confirmed lists independently of the form.
+A form must match its own request before accepting a probe or closing on save.
+Deploy the matching Runtime with this client. Older uncorrelated replies
+cannot confirm an in-flight form operation.
+
 ## 8. Event 类型
 
 ### 8.1 Run 生命周期
