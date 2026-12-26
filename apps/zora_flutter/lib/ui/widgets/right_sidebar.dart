@@ -1,5 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
@@ -30,7 +31,7 @@ extension SidebarPanelLabel on SidebarPanel {
 
 /// Build only the visible panel. In particular, a hidden trace should not
 /// compile spans on every streaming delta, or a hidden gallery accept drops.
-class RightSidebarHost extends StatelessWidget {
+class RightSidebarHost extends ConsumerWidget {
   const RightSidebarHost({
     super.key,
     this.selectedThreadId,
@@ -47,14 +48,24 @@ class RightSidebarHost extends StatelessWidget {
   final ValueChanged<String>? onReveal;
 
   @override
-  Widget build(BuildContext context) {
-    final sidebar = RightSidebar.of(context);
-    if (!sidebar.isOpen) return const SizedBox.shrink();
-    final panel = sidebar.isPinned
-        ? sidebar.panel
-        : preferredPanel ?? sidebar.panel;
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scope = RightSidebar.scopeOf(context);
+    final provider = rightSidebarControllerProvider(scope.owner);
+    final state = ref.watch(provider);
+    if (!state.isOpen) return const SizedBox.shrink();
+    final sidebar = ref.read(provider.notifier);
+    final panels = SidebarPanel.values.where(
+      (p) =>
+          p == SidebarPanel.trace ||
+          p == SidebarPanel.media ||
+          scope.extensions.containsKey(p),
+    );
+    final selected = state.isPinned
+        ? state.panel
+        : preferredPanel ?? state.panel;
+    final panel = panels.contains(selected) ? selected : SidebarPanel.trace;
     final key = PageStorageKey((panel, selectedThreadId));
-    final title = _PanelMenu(sidebar: sidebar, current: panel);
+    final title = _PanelMenu(sidebar: sidebar, current: panel, panels: panels);
     return switch (panel) {
       SidebarPanel.trace => RunTraceInspector(
         key: key,
@@ -89,7 +100,7 @@ class RightSidebarHost extends StatelessWidget {
             ),
           ),
           const Divider(height: 1),
-          Expanded(child: Builder(builder: sidebar.extensions[panel]!)),
+          Expanded(child: Builder(builder: scope.extensions[panel]!)),
         ],
       ),
     };
@@ -97,7 +108,13 @@ class RightSidebarHost extends StatelessWidget {
 }
 
 class _PanelMenu extends StatelessWidget {
-  const _PanelMenu({required this.sidebar, required this.current});
+  const _PanelMenu({
+    required this.sidebar,
+    required this.current,
+    required this.panels,
+  });
+
+  final Iterable<SidebarPanel> panels;
 
   final SidebarPanel current;
 
@@ -112,7 +129,7 @@ class _PanelMenu extends StatelessWidget {
         tooltip: '切换侧栏面板',
         onSelected: sidebar.show,
         itemBuilder: (context) => [
-          for (final panel in sidebar.panels)
+          for (final panel in panels)
             PopupMenuItem(
               value: panel,
               height: 36,

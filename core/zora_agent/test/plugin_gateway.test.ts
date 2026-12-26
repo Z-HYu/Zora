@@ -1,7 +1,8 @@
+import { observeFrame } from "./support/observeFrame";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { createHmac, randomBytes } from "node:crypto";
 import { noteSocketOpen, resetPresence } from "../src/devices";
-import { ZoraEventSchema, type ZoraEvent } from "../src/events/protocol";
+import { type ZoraEvent } from "../src/events/protocol";
 import { MockBackend } from "../src/models/mock";
 import { modelRouter } from "../src/models/router";
 import type { ModelBackend, ModelRequest } from "../src/models/types";
@@ -14,7 +15,7 @@ function socket(browser = false, remoteAddress = "127.0.0.1") {
   const events: ZoraEvent[] = [];
   const ws = {
     remoteAddress, data: { browser },
-    send(raw: string) { events.push(ZoraEventSchema.parse(JSON.parse(raw))); }
+    send(raw: string) { events.push(observeFrame(raw)); }
   };
   noteSocketOpen(ws);
   function call(type: string, payload: unknown) {

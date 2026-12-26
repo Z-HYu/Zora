@@ -10,9 +10,12 @@ import '../../agent_client/models.dart';
 /// The application owns the injected transport. This repository borrows it;
 /// constructing a gateway neither connects nor subscribes. Command dispatch
 /// does not confirm execution, retry effects, or change authorization.
+/// Mutation futures report local dispatch only. Supply a fresh `commandId`
+/// for each action to correlate its reply on [events]. Keep uncertain outcomes
+/// pending until the Runtime confirms them. See [AgentTransport] for failures.
 class RunRepository {
   /// Injects the application-owned or test-provided transport.
-  RunRepository({required AgentTransport client}) : _client = client;
+  RunRepository({required this._client});
 
   final AgentTransport _client;
 
@@ -39,15 +42,22 @@ class RunRepository {
       _client.fetchThreads(commandId: commandId);
 
   /// Creates an empty thread. The first message may also create it implicitly.
-  void createThread(String threadId, {String? title}) =>
-      _client.createThread(threadId, title: title);
+  Future<bool> createThread(
+    String threadId, {
+    String? title,
+    String? commandId,
+  }) => _client.createThread(threadId, title: title, commandId: commandId);
 
   /// Requests a title change without modifying execution history.
-  void renameThread(String threadId, String title) =>
-      _client.renameThread(threadId, title);
+  Future<bool> renameThread(
+    String threadId,
+    String title, {
+    String? commandId,
+  }) => _client.renameThread(threadId, title, commandId: commandId);
 
   /// Requests deletion. Wait for confirmation before removing the timeline.
-  void deleteThread(String threadId) => _client.deleteThread(threadId);
+  Future<bool> deleteThread(String threadId, {String? commandId}) =>
+      _client.deleteThread(threadId, commandId: commandId);
 
   /// Requests execution summaries for one conversation.
   void fetchRuns(String threadId) => _client.fetchRuns(threadId);
@@ -65,7 +75,9 @@ class RunRepository {
   );
 
   /// Requests pending approvals; missing response is not an empty list.
-  void fetchPendingApprovals() => _client.fetchPendingApprovals();
+  /// [commandId] distinguishes the current list from an obsolete reply.
+  void fetchPendingApprovals({String? commandId}) =>
+      _client.fetchPendingApprovals(commandId: commandId);
 
   /// Requests one V2 page. The reducer tracks the contiguous sequence.
   void replayRun(
@@ -81,20 +93,23 @@ class RunRepository {
   );
 
   /// Requests cancellation without marking the run complete.
-  void cancelRun(String runId) => _client.cancelRun(runId);
+  Future<bool> cancelRun(String runId, {String? commandId}) =>
+      _client.cancelRun(runId, commandId: commandId);
 
   /// Requests the model catalogue without activation.
   void fetchModels() => _client.fetchModels();
 
   /// Requests pause; observe Runtime-confirmed status.
-  void pauseRun(String runId) => _client.pauseRun(runId);
+  Future<bool> pauseRun(String runId, {String? commandId}) =>
+      _client.pauseRun(runId, commandId: commandId);
 
   /// Requests resume; never automatically repeat uncertain execution.
-  void resumeRun(String runId) => _client.resumeRun(runId);
+  Future<bool> resumeRun(String runId, {String? commandId}) =>
+      _client.resumeRun(runId, commandId: commandId);
 
   /// Requests a configured model; observe resulting model-change events.
-  void setRunModel(String runId, String modelId) =>
-      _client.setRunModel(runId, modelId);
+  Future<bool> setRunModel(String runId, String modelId, {String? commandId}) =>
+      _client.setRunModel(runId, modelId, commandId: commandId);
 
   /// Forwards input and options; see [AgentTransport.createRun] for dispatch,
   /// asynchronous failure, parameter, and retry semantics. True is not completion.
@@ -102,6 +117,7 @@ class RunRepository {
     String prompt, {
     required String runId,
     required String threadId,
+    String? commandId,
     List<Map<String, dynamic>>? input,
     String? modelId,
     Map<String, dynamic>? skillSelection,
@@ -111,6 +127,7 @@ class RunRepository {
       prompt,
       runId: runId,
       threadId: threadId,
+      commandId: commandId,
       input: input,
       modelId: modelId,
       skillSelection: skillSelection,
@@ -119,17 +136,19 @@ class RunRepository {
   }
 
   /// Submits explicit approval/denial; confirm through Runtime resolution.
-  void resolveApproval(
+  Future<bool> resolveApproval(
     String approvalId,
     String decision, {
     required String runId,
     required String toolCallId,
+    String? commandId,
   }) {
-    _client.resolveApproval(
+    return _client.resolveApproval(
       approvalId,
       decision,
       runId: runId,
       toolCallId: toolCallId,
+      commandId: commandId,
     );
   }
 

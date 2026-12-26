@@ -23,11 +23,15 @@ class RunMedia {
   RunMedia._(this.slots, this.files)
     : images = slots.map((slot) => slot.image).whereType<RunImage>().toList();
 
-  factory RunMedia.fromTimeline(RunTimelineState state) {
+  factory RunMedia.fromTimeline(RunTimelineState state) =>
+      RunMedia.fromItems(buildTimelineItems(state));
+
+  /// Derives attachments from the already projected presentation items.
+  factory RunMedia.fromItems(List<TimelineItem> items) {
     final slots = <Object, RunMediaSlot>{};
     final files = <MessageAttachment>[];
     final paths = <String>{};
-    for (final item in buildTimelineItems(state)) {
+    for (final item in items) {
       if (item is TimelineUserMessage) {
         for (final file in item.attachments) {
           final path = item.isRemote ? null : localMediaPath(file.path);

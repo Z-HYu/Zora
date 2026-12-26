@@ -1,17 +1,7 @@
-/// 设置页（View）：常规、设备、模型大脑与安全与隐私。
-///
-/// # 本文件包含
-/// - 左侧设置目录 / 窄屏顶部胶囊导航 + 右侧设置面板路由
-/// - 状态与模型列表经 [SettingsViewModel]
-///
-/// # 同目录
-/// - `settings_view_model.dart`
-/// - `settings_repository.dart`
-/// - `widgets/models_settings_panel.dart`
-/// - `widgets/settings_surfaces.dart`
+/// Settings navigation and local form controllers. Shared model, device and
+/// security state is scoped to the application container.
 library;
 
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
@@ -31,22 +21,20 @@ import '../../ui/widgets/connection_status_label.dart';
 import '../devices/widgets/devices_panel.dart';
 import '../security/security_panel.dart';
 import 'settings_providers.dart';
-import 'settings_view_model.dart';
 import 'widgets/models_settings_panel.dart';
 import 'widgets/settings_surfaces.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   final VoidCallback? onClose;
-  final SettingsViewModel? viewModel;
 
-  const SettingsPage({super.key, this.onClose, this.viewModel});
+  const SettingsPage({super.key, this.onClose});
 
   @override
   ConsumerState<SettingsPage> createState() => _SettingsPageState();
 }
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
-  late final SettingsViewModel _viewModel;
+  String _activeTab = 'general';
   final _scrollController = ScrollController();
   String? _hoveredTab;
 
@@ -55,21 +43,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   void initState() {
     super.initState();
-    _viewModel =
-        widget.viewModel ??
-        SettingsViewModel(repository: ref.read(settingsRepositoryProvider));
     _agentUrlController = TextEditingController(
       text: ref.read(connectionProvider).url,
     );
-    _viewModel.addListener(_onViewModelChanged);
     ref.listenManual(connectionProvider, (previous, current) {
       // Keep an unsaved draft intact if another feature switches endpoints.
       if (previous?.url != current.url &&
           _agentUrlController.text == previous?.url) {
         _agentUrlController.text = current.url;
       }
-      if (current.phase == ConnectionPhase.connected) {
-        _viewModel.onConnected(initial: previous == null);
+      if (_activeTab == 'security' &&
+          current.phase == ConnectionPhase.connected) {
+        ref.read(securitySettingsProvider.notifier).fetchSecurityStatus();
       }
     }, fireImmediately: true);
   }
@@ -77,23 +62,25 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   void dispose() {
     _scrollController.dispose();
-    _viewModel.removeListener(_onViewModelChanged);
-    if (widget.viewModel == null) {
-      _viewModel.dispose();
-    }
     _agentUrlController.dispose();
     super.dispose();
   }
 
-  void _onViewModelChanged() {
-    if (!mounted) return;
-    final export = _viewModel.lastAuditExport;
-    if (export != null) {
-      final snapshot = Map<String, dynamic>.from(export);
-      _viewModel.clearLastAuditExport();
-      unawaited(_saveAuditExport(snapshot));
+  void _changeTab(String tab) {
+    if (_activeTab == tab) return;
+    setState(() => _activeTab = tab);
+    if (tab == 'models') {
+      ref.read(modelCatalogProvider.notifier).refresh();
+    } else if (tab == 'security') {
+      ref.read(securitySettingsProvider.notifier).fetchSecurityStatus();
     }
-    setState(() {});
+  }
+
+  Future<void> _exportAudit() async {
+    final export = await ref
+        .read(securitySettingsProvider.notifier)
+        .requestAuditExport();
+    if (mounted && export != null) await _saveAuditExport(export);
   }
 
   Future<void> _saveAuditExport(Map<String, dynamic> data) async {
@@ -119,7 +106,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Future<void> _applyAgentUrl() async {
     final draft = _agentUrlController.text;
     try {
-      final url = await _viewModel.applyAgentUrl(draft);
+      final url = await ref
+          .read(settingsRepositoryProvider)
+          .applyAgentUrl(draft);
       if (mounted && _agentUrlController.text == draft) {
         _agentUrlController.text = url;
       }
@@ -135,12 +124,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final theme = ShadTheme.of(context);
     final palette = SettingsSurfacePalette.of(context);
 
-    final isModelsTab = _viewModel.activeTab == 'models';
+    final isModelsTab = _activeTab == 'models';
     final pane = isModelsTab
         ? Container(
             color: palette.surface,
             child: ModelsSettingsPanel(
-              viewModel: _viewModel,
+              key: ValueKey(
+                ref.watch(modelCatalogProvider.select((s) => s.scope)),
+              ),
               pinnedHeader: true,
               compact: _compact,
             ),
@@ -339,7 +330,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     required SettingsSurfacePalette palette,
     bool expand = true,
   }) {
-    final isSelected = _viewModel.activeTab == tab;
+    final isSelected = _activeTab == tab;
     final hoverBase = palette.surfaceContainer;
     final bg = isSelected
         ? palette.primaryContainer
@@ -352,7 +343,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       onEnter: (_) => setState(() => _hoveredTab = tab),
       onExit: (_) => setState(() => _hoveredTab = null),
       child: GestureDetector(
-        onTap: () => _viewModel.changeTab(tab),
+        onTap: () => _changeTab(tab),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 140),
           curve: Curves.easeOut,
@@ -394,7 +385,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   Widget _buildRightContentPane() {
     Widget content;
-    switch (_viewModel.activeTab) {
+    switch (_activeTab) {
       case 'general':
         content = _buildGeneralSettings();
         break;
@@ -402,17 +393,31 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         content = _buildDevicesSettings();
         break;
       case 'models':
-        content = ModelsSettingsPanel(viewModel: _viewModel);
+        content = const ModelsSettingsPanel();
         break;
       case 'security':
-        content = SecurityPanel(
-          killEngaged: _viewModel.killEngaged,
-          denylist: _viewModel.denylist,
-          allowlist: _viewModel.allowlist,
-          loading: _viewModel.securityLoading,
-          exporting: _viewModel.exporting,
-          onToggleKill: _viewModel.setKillSwitch,
-          onExport: _viewModel.requestAuditExport,
+        final security = ref.watch(securitySettingsProvider);
+        final actions = ref.read(securitySettingsProvider.notifier);
+        content = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (security.error case final message?)
+              Text(
+                message,
+                style: TextStyle(
+                  color: ShadTheme.of(context).colorScheme.destructive,
+                ),
+              ),
+            SecurityPanel(
+              killEngaged: security.killEngaged,
+              denylist: security.denylist,
+              allowlist: security.allowlist,
+              loading: security.loading,
+              exporting: security.exporting,
+              onToggleKill: actions.setKillSwitch,
+              onExport: _exportAudit,
+            ),
+          ],
         );
         break;
       default:

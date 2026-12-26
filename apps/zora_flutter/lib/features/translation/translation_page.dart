@@ -1,11 +1,13 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 import 'package:zora_web_host/zora_web_host.dart';
 
 import '../../workspace_host/plugin_bridge.dart';
 import '../../workspace_host/plugin_repository.dart';
+import '../../workspace_host/plugin_providers.dart';
 
 /// Only the macOS desktop currently has both a native WebView adapter and a
 /// local sidecar. Never pass a page URL or external HTML into this route.
@@ -42,7 +44,12 @@ class _TranslationPageState extends State<TranslationPage> {
     return PluginBridge(
       workspaceId: _id,
       reply: reply,
-      repository: widget.createRepository?.call() ?? PluginRepository(),
+      repository:
+          widget.createRepository?.call() ??
+          ProviderScope.containerOf(
+            context,
+            listen: false,
+          ).read(pluginRepositoryFactoryProvider)(),
       // Same default as a new desktop chat. The page cannot override it.
       privacyMode: () => 'allow_cloud',
     );

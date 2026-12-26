@@ -2,14 +2,15 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../../ui/widgets/app_toast.dart';
+import '../run_providers.dart';
+import '../state/workspace_models.dart';
 
-class ThreadListSidebar extends StatefulWidget {
-  final List<Map<String, dynamic>> threads;
-  final String? selectedThreadId;
+class ThreadListSidebar extends ConsumerStatefulWidget {
   final bool isSettingsOpen;
   final bool isSkillsOpen;
   final void Function(String) onThreadSelected;
@@ -25,8 +26,6 @@ class ThreadListSidebar extends StatefulWidget {
 
   const ThreadListSidebar({
     super.key,
-    required this.threads,
-    required this.selectedThreadId,
     required this.isSettingsOpen,
     required this.isSkillsOpen,
     required this.onThreadSelected,
@@ -40,10 +39,10 @@ class ThreadListSidebar extends StatefulWidget {
   });
 
   @override
-  State<ThreadListSidebar> createState() => _ThreadListSidebarState();
+  ConsumerState<ThreadListSidebar> createState() => _ThreadListSidebarState();
 }
 
-class _ThreadListSidebarState extends State<ThreadListSidebar> {
+class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
   String _searchQuery = '';
   final Map<String, bool> _folderExpanded = {
     'zora': true,
@@ -64,20 +63,26 @@ class _ThreadListSidebarState extends State<ThreadListSidebar> {
     final activeTextColor = theme.colorScheme.foreground;
     final inactiveTextColor = theme.colorScheme.mutedForeground;
 
+    final (threads, selectedId) = ref.watch(
+      runProjectionProvider.select(
+        (s) => (s.workspace.threads, s.selectedThreadId),
+      ),
+    );
+
     // Group threads dynamically
-    final filteredThreads = widget.threads.where((r) {
+    final filteredThreads = threads.where((r) {
       if (_searchQuery.isEmpty) return true;
       final title = r['title']?.toString().toLowerCase() ?? '';
       return title.contains(_searchQuery.toLowerCase());
     }).toList();
 
     final securityThreads = filteredThreads
-        .where((r) => r['status'] == 'waiting_for_approval')
+        .where((r) => RunSummary(r).status == RunStatus.waitingForApproval)
         .toList();
     final cleanupThreads = filteredThreads
         .where(
           (r) =>
-              r['status'] != 'waiting_for_approval' &&
+              RunSummary(r).status != RunStatus.waitingForApproval &&
               ((r['title']?.toString().toLowerCase().contains('测试') ?? false) ||
                   (r['title']?.toString().toLowerCase().contains('清理') ??
                       false) ||
@@ -90,15 +95,13 @@ class _ThreadListSidebarState extends State<ThreadListSidebar> {
     final coreThreads = filteredThreads
         .where(
           (r) =>
-              r['status'] != 'waiting_for_approval' &&
+              RunSummary(r).status != RunStatus.waitingForApproval &&
               !cleanupThreads.contains(r),
         )
         .toList();
 
     final isHomeActive =
-        widget.selectedThreadId == null &&
-        !widget.isSettingsOpen &&
-        !widget.isSkillsOpen;
+        selectedId == null && !widget.isSettingsOpen && !widget.isSkillsOpen;
 
     return Container(
       color: sidebarBg,
@@ -214,11 +217,21 @@ class _ThreadListSidebarState extends State<ThreadListSidebar> {
                 const SizedBox(height: 8),
 
                 // Folder 1: Zora Core Threads
-                _buildFolderSection('zora', 'Zora 核心会话', coreThreads),
+                _buildFolderSection(
+                  'zora',
+                  'Zora 核心会话',
+                  coreThreads,
+                  selectedId,
+                ),
                 const SizedBox(height: 8),
 
                 // Folder 2: Cleanup Tasks
-                _buildFolderSection('test', '测试与清理任务', cleanupThreads),
+                _buildFolderSection(
+                  'test',
+                  '测试与清理任务',
+                  cleanupThreads,
+                  selectedId,
+                ),
                 const SizedBox(height: 8),
 
                 // Folder 3: Security Approvals
@@ -226,6 +239,7 @@ class _ThreadListSidebarState extends State<ThreadListSidebar> {
                   'security',
                   '安全隔离审批 (待授权)',
                   securityThreads,
+                  selectedId,
                 ),
               ],
             ),
@@ -386,6 +400,7 @@ class _ThreadListSidebarState extends State<ThreadListSidebar> {
     String key,
     String title,
     List<Map<String, dynamic>> threads,
+    String? selectedId,
   ) {
     final isExpanded = _folderExpanded[key] ?? true;
 
@@ -397,7 +412,7 @@ class _ThreadListSidebarState extends State<ThreadListSidebar> {
             padding: const EdgeInsets.only(left: 12, top: 2),
             child: Column(
               children: threads
-                  .map((thread) => _buildThreadItem(thread))
+                  .map((thread) => _buildThreadItem(thread, selectedId))
                   .toList(),
             ),
           ),
@@ -467,6 +482,7 @@ class _ThreadListSidebarState extends State<ThreadListSidebar> {
   }
 
   Future<void> _renameThread(Map<String, dynamic> thread) async {
+    final scope = ref.read(runProjectionProvider).scope;
     String title = thread['title'] as String? ?? '';
     final result = await showDialog<String>(
       context: context,
@@ -491,12 +507,15 @@ class _ThreadListSidebarState extends State<ThreadListSidebar> {
         ],
       ),
     );
-    if (result != null && mounted) {
+    if (result != null &&
+        mounted &&
+        scope == ref.read(runProjectionProvider).scope) {
       widget.onThreadRenamed(thread['id'] as String, result);
     }
   }
 
   Future<void> _confirmDeleteThread(Map<String, dynamic> thread) async {
+    final scope = ref.read(runProjectionProvider).scope;
     final id = thread['id']?.toString();
     if (id == null || widget.onThreadDeleted == null) return;
     final title = thread['title']?.toString() ?? '未命名会话';
@@ -537,13 +556,15 @@ class _ThreadListSidebarState extends State<ThreadListSidebar> {
         );
       },
     );
-    if (ok == true && mounted) {
+    if (ok == true &&
+        mounted &&
+        scope == ref.read(runProjectionProvider).scope) {
       widget.onThreadDeleted!(id);
     }
   }
 
-  Widget _buildThreadItem(Map<String, dynamic> thread) {
-    final isSelected = thread['id'] == widget.selectedThreadId;
+  Widget _buildThreadItem(Map<String, dynamic> thread, String? selectedId) {
+    final isSelected = thread['id'] == selectedId;
     final theme = ShadTheme.of(context);
     final textSelected = theme.colorScheme.primary;
     final textNormal = theme.colorScheme.mutedForeground;
@@ -554,26 +575,19 @@ class _ThreadListSidebarState extends State<ThreadListSidebar> {
               ? theme.colorScheme.accent.withValues(alpha: 0.65)
               : theme.colorScheme.accent.withValues(alpha: 0.0));
 
-    Color bulletColor;
-    switch (thread['status']?.toString().toLowerCase()) {
-      case 'running':
-        bulletColor = Colors.blue;
-        break;
-      case 'paused':
-        bulletColor = Colors.orange;
-        break;
-      case 'completed':
-        bulletColor = Colors.green;
-        break;
-      case 'waiting_for_approval':
-        bulletColor = Colors.amber;
-        break;
-      case 'failed':
-        bulletColor = Colors.red;
-        break;
-      default:
-        bulletColor = Colors.grey;
-    }
+    final summary = RunSummary(thread);
+    final bulletColor = switch (summary.status) {
+      RunStatus.running => Colors.blue,
+      RunStatus.paused => Colors.orange,
+      RunStatus.completed => Colors.green,
+      RunStatus.waitingForApproval => Colors.amber,
+      RunStatus.failed => Colors.red,
+      _
+          when summary.label == 'dispatch_failed' ||
+              summary.label == 'rejected' =>
+        Colors.red,
+      _ => Colors.grey,
+    };
 
     // One hover background only (AnimatedContainer). No Material/InkWell splash.
     return MouseRegion(
@@ -625,21 +639,43 @@ class _ThreadListSidebarState extends State<ThreadListSidebar> {
               ),
             ),
             if (isHovered || isSelected || !widget.showChromeLinks)
-              PopupMenuButton<String>(
-                tooltip: '会话操作',
-                onSelected: (action) {
-                  if (action == 'rename') _renameThread(thread);
-                  if (action == 'delete') _confirmDeleteThread(thread);
+              Consumer(
+                builder: (context, ref, _) {
+                  final id = thread['id'] as String;
+                  final (renaming, deleting, creating) = ref.watch(
+                    runProjectionProvider.select(
+                      (s) => (
+                        s.isBusy('thread.rename', id),
+                        s.isBusy('thread.delete', id),
+                        s.byThread[id]?.awaitingCreation == true,
+                      ),
+                    ),
+                  );
+                  return PopupMenuButton<String>(
+                    tooltip: '会话操作',
+                    onSelected: (action) {
+                      if (action == 'rename') _renameThread(thread);
+                      if (action == 'delete') _confirmDeleteThread(thread);
+                    },
+                    itemBuilder: (context) => [
+                      PopupMenuItem(
+                        enabled: !renaming && !deleting && !creating,
+                        value: 'rename',
+                        child: const Text('重命名会话'),
+                      ),
+                      if (widget.onThreadDeleted != null)
+                        PopupMenuItem(
+                          enabled: !deleting && !creating,
+                          value: 'delete',
+                          child: const Text('删除会话'),
+                        ),
+                    ],
+                    child: const Padding(
+                      padding: EdgeInsets.only(left: 6),
+                      child: Icon(Icons.more_horiz, size: 16),
+                    ),
+                  );
                 },
-                itemBuilder: (context) => [
-                  const PopupMenuItem(value: 'rename', child: Text('重命名会话')),
-                  if (widget.onThreadDeleted != null)
-                    const PopupMenuItem(value: 'delete', child: Text('删除会话')),
-                ],
-                child: const Padding(
-                  padding: EdgeInsets.only(left: 6),
-                  child: Icon(Icons.more_horiz, size: 16),
-                ),
               )
             else
               Text(

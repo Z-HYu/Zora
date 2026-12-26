@@ -2,12 +2,11 @@
 ///
 /// # 本文件包含
 /// - 文本输入 + 多文件选择预览
-/// - 组装 `input` ContentPart 列表并调用 [RunViewModel.createRun]
+/// - 组装 `input` ContentPart 列表并调用 [RunActions.createRun]
 /// - [RunComposerState.setPrompt]：欢迎页建议词回填
 ///
 /// # 未来扩展
 /// - 支持语音：[VoiceInputWidget] 结果写入 controller
-/// - 草稿持久化、@文件 提及：状态放本 State 或抽 ComposerViewModel
 /// - 提交策略（隐私模式 allow_cloud）应从 Settings 注入，勿写死在 AgentClient  alone
 ///
 /// 禁止：在此解析 ZoraEvent 或实现审批逻辑。
@@ -16,6 +15,7 @@ library;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 import 'package:flutter/services.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -23,19 +23,29 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 import '../../../ui/widgets/app_toast.dart';
 import '../../skills/skill_models.dart';
 import '../../skills/skill_picker.dart';
-import '../../skills/skills_view_model.dart';
+import '../../skills/skill_catalog.dart';
 import '../media_input.dart';
-import '../run_view_model.dart';
+import '../run_actions.dart';
+import '../state/run_drafts.dart';
+import '../state/workspace_models.dart';
 import 'composer_add_menu.dart';
 import 'composer_attachments.dart';
 import 'composer_text_field.dart';
 
-/// Bottom prompt bar: attachments + send via [RunViewModel.createRun].
+/// Bottom prompt bar: attachments + send via [RunActions.createRun].
 class RunComposer extends StatefulWidget {
-  final RunViewModel viewModel;
+  final RunActions actions;
   final TextEditingController? controller;
+  final bool cancelling;
+  final bool changingModel;
 
-  const RunComposer({super.key, required this.viewModel, this.controller});
+  const RunComposer({
+    super.key,
+    required this.actions,
+    this.controller,
+    this.cancelling = false,
+    this.changingModel = false,
+  });
 
   @override
   State<RunComposer> createState() => RunComposerState();
@@ -43,30 +53,96 @@ class RunComposer extends StatefulWidget {
 
 class RunComposerState extends State<RunComposer>
     with SingleTickerProviderStateMixin {
-  late final TextEditingController _controller;
-  late final bool _ownsController;
+  late TextEditingController _controller;
   final List<ComposerAttachment> _selectedFiles = [];
   late final AnimationController _sendPulse;
   bool _sending = false;
   bool _imageMode = false;
   bool _pasting = false;
   final _focus = FocusNode();
-  SkillsViewModel? _skills;
   SkillChoice? _choice;
 
+  late DraftOwner _owner;
+  int _revision = 0;
+  DraftOwner get _target =>
+      (widget.actions.scope, widget.actions.selectedThreadId);
+
+  bool _current(int revision) => revision == _revision && _target == _owner;
+
+  void _claimDraft() {
+    if (_owner.$2 == null && _target == _owner) widget.actions.claimDraft();
+  }
+
+  void _onEdit() {
+    if (_target != _owner) return;
+    if (_controller.text.isNotEmpty) _claimDraft();
+    widget.actions.drafts.edit(_owner, _controller.value);
+  }
+
+  void _attachController() {
+    final saved = widget.actions.drafts.read(_owner);
+    _controller = widget.controller ?? TextEditingController.fromValue(saved);
+    if (widget.controller != null) {
+      if (saved.text.isNotEmpty || _controller.text.isEmpty) {
+        _controller.value = saved;
+      } else {
+        // An injected, prefilled controller can seed a new editor. Riverpod
+        // writes must wait until this widget finishes mounting.
+        final revision = _revision;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _current(revision)) _onEdit();
+        });
+      }
+    }
+    _controller.addListener(_onEdit);
+    if (_controller.text.isNotEmpty) _claimDraft();
+  }
+
+  void _detachController(RunComposer owner) {
+    _controller.removeListener(_onEdit);
+    if (owner.controller == null) _controller.dispose();
+  }
+
+  @override
+  void didUpdateWidget(RunComposer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = _target;
+    final replaced = oldWidget.controller != widget.controller;
+    final switched =
+        next != _owner || oldWidget.actions.drafts != widget.actions.drafts;
+    if (!switched && !replaced) return;
+    _revision++;
+    _owner = next;
+    if (replaced) {
+      _detachController(oldWidget);
+      _attachController();
+    } else {
+      // Restoring the incoming owner is not an edit to either draft.
+      _controller.removeListener(_onEdit);
+      _controller.value = widget.actions.drafts.read(next);
+      _controller.addListener(_onEdit);
+    }
+    _choice = null;
+    _selectedFiles.clear();
+    _imageMode = false;
+    _sending = false;
+    _pasting = false;
+  }
+
   Future<void> _pickSkill() async {
-    final vm = _skills ??= SkillsViewModel(summaryOnly: true);
-    vm.refresh();
+    _claimDraft();
+    final revision = _revision;
     final choice = await showDialog<SkillChoice>(
       context: context,
-      builder: (_) => SkillPicker(vm),
+      builder: (_) => const SkillPicker(),
     );
-    if (!mounted || choice == null) return;
+    if (!mounted || !_current(revision) || choice == null) return;
     useSkill(choice);
   }
 
   void useSkill(SkillChoice choice) {
-    _skills ??= SkillsViewModel(summaryOnly: true);
+    if (_target != _owner) return;
+    _claimDraft();
     setState(() {
       _choice = choice.id == '' ? null : choice;
       if (_choice != null) _imageMode = false;
@@ -77,9 +153,9 @@ class RunComposerState extends State<RunComposer>
   @override
   void initState() {
     super.initState();
+    _owner = _target;
     _focus.addListener(_onFocusChanged);
-    _ownsController = widget.controller == null;
-    _controller = widget.controller ?? TextEditingController();
+    _attachController();
     _sendPulse = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 420),
@@ -90,12 +166,9 @@ class RunComposerState extends State<RunComposer>
 
   @override
   void dispose() {
-    _skills?.dispose();
     _focus.dispose();
     _sendPulse.dispose();
-    if (_ownsController) {
-      _controller.dispose();
-    }
+    _detachController(widget);
     super.dispose();
   }
 
@@ -107,6 +180,8 @@ class RunComposerState extends State<RunComposer>
   }
 
   Future<void> _pickFiles({bool imagesOnly = false}) async {
+    _claimDraft();
+    final revision = _revision;
     try {
       final result = await FilePicker.pickFiles(
         allowMultiple: true,
@@ -115,40 +190,58 @@ class RunComposerState extends State<RunComposer>
             ? const ['jpg', 'jpeg', 'png', 'webp', 'gif']
             : null,
       );
-      if (result != null && mounted) await addFiles(result.files);
+      if (mounted && result != null && _current(revision)) {
+        await addFiles(result.files);
+      }
     } catch (_) {
-      if (mounted) AppToast.error(context, '无法选择文件，请检查访问权限');
+      if (mounted && _current(revision)) {
+        AppToast.error(context, '无法选择文件，请检查访问权限');
+      }
     }
   }
 
   Future<void> addFiles(List<PlatformFile> files) async {
+    if (_target != _owner || files.isEmpty) return;
+    _claimDraft();
     final added = files.map(ComposerAttachment.new).toList();
     setState(() => _selectedFiles.addAll(added));
     await Future.wait(added.map(_prepare));
   }
 
-  Future<void> _paste(VoidCallback pasteText) async {
-    if (_pasting) return;
-    final threadId = widget.viewModel.selectedThreadId;
+  Future<List<PlatformFile>> _clipboardFiles() async {
+    try {
+      return await MediaInput.paste();
+    } on MissingPluginException {
+      return const [];
+    } on PlatformException {
+      return const [];
+    }
+  }
+
+  Future<void> _paste(ValueChanged<String> insert) async {
+    if (_pasting || _target != _owner) return;
+    _claimDraft();
+    final revision = _revision;
     setState(() => _pasting = true);
     try {
-      final files = await MediaInput.paste();
-      if (!mounted || threadId != widget.viewModel.selectedThreadId) return;
+      final files = await _clipboardFiles();
+      if (!mounted || !_current(revision)) return;
       final images = files.where((f) => ComposerAttachment(f).isImage).toList();
-      if (images.isEmpty) {
-        pasteText();
-      } else {
+      if (images.isNotEmpty) {
         await addFiles(images);
+        return;
       }
-    } catch (error) {
-      if (!mounted || threadId != widget.viewModel.selectedThreadId) return;
-      if (error is MissingPluginException || error is PlatformException) {
-        pasteText();
-      } else {
-        AppToast.error(context, '无法粘贴图片，请重试');
+      // Check ownership after the asynchronous clipboard read, before editing
+      // the controller. A native paste action would do this read internally.
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      if (!mounted || !_current(revision)) return;
+      if (data?.text case final text?) insert(text);
+    } catch (_) {
+      if (mounted && _current(revision)) {
+        AppToast.error(context, '无法粘贴，请重试');
       }
     } finally {
-      if (mounted) setState(() => _pasting = false);
+      if (mounted && revision == _revision) setState(() => _pasting = false);
     }
   }
 
@@ -161,12 +254,13 @@ class RunComposerState extends State<RunComposer>
   }
 
   bool get _canSend =>
-      widget.viewModel.canSend &&
+      widget.actions.canSend &&
       !_sending &&
       !_pasting &&
       _selectedFiles.every((item) => item.status == AttachmentStatus.ready);
 
   void _generateImage() {
+    _claimDraft();
     setState(() {
       _choice = null;
       _imageMode = true;
@@ -175,7 +269,8 @@ class RunComposerState extends State<RunComposer>
   }
 
   Future<void> _submit() async {
-    if (!_canSend) return;
+    if (!_canSend || _target != _owner) return;
+    final revision = _revision;
     final original = _controller.text;
     final attachments = List.of(_selectedFiles);
     if (_imageMode &&
@@ -213,16 +308,19 @@ class RunComposerState extends State<RunComposer>
     _sendPulse.forward(from: 0);
 
     final choice = _choice;
-    final threadId = widget.viewModel.selectedThreadId;
+    final threadId = widget.actions.selectedThreadId;
     if (choice == null) {
-      widget.viewModel.createRun(prompt, threadId: threadId, input: inputList);
+      widget.actions.createRun(prompt, threadId: threadId, input: inputList);
     } else {
       if (choice.id != null) {
-        final available = await _skills!.available(choice.id!);
-        if (!mounted) return;
+        final skills = ProviderScope.containerOf(
+          context,
+          listen: false,
+        ).read(skillCatalogProvider.notifier);
+        final available = await skills.available(choice.id!);
+        if (!mounted || !_current(revision)) return;
         if (!available ||
-            !widget.viewModel.canSend ||
-            threadId != widget.viewModel.selectedThreadId ||
+            !widget.actions.canSend ||
             choice != _choice ||
             original != _controller.text ||
             !listEquals(attachments, _selectedFiles)) {
@@ -231,7 +329,7 @@ class RunComposerState extends State<RunComposer>
           return;
         }
       }
-      widget.viewModel.createSkillRun(
+      widget.actions.createSkillRun(
         prompt,
         threadId: threadId,
         input: inputList,
@@ -244,24 +342,25 @@ class RunComposerState extends State<RunComposer>
       _imageMode = false;
       _selectedFiles.clear();
     });
+    if (original.isNotEmpty) widget.actions.drafts.submitted(_owner);
     _controller.clear();
 
     // Brief send feedback so the user feels the action registered.
     await Future<void>.delayed(const Duration(milliseconds: 280));
-    if (mounted) setState(() => _sending = false);
+    if (mounted && revision == _revision) setState(() => _sending = false);
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = ShadTheme.of(context).colorScheme;
     final hasFiles = _selectedFiles.isNotEmpty;
-    final active = widget.viewModel.activeRunId;
+    final active = widget.actions.confirmedActiveRunId;
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 460;
         final models = {
-          for (final model in widget.viewModel.models)
-            if (model['id'] != null) model['id'].toString(): model,
+          for (final model in widget.actions.models.map(ModelConfig.new))
+            if (model.id case final String id) id: model,
         };
         final stackTools = models.isNotEmpty && constraints.maxWidth < 350;
         final showShortcuts =
@@ -269,8 +368,9 @@ class RunComposerState extends State<RunComposer>
         final modelPicker = SizedBox(
           width: 214,
           child: _ComposerModelPicker(
-            viewModel: widget.viewModel,
+            actions: widget.actions,
             models: models,
+            changingModel: widget.changingModel,
           ),
         );
         final tools = Row(
@@ -286,7 +386,7 @@ class RunComposerState extends State<RunComposer>
                   ? () => setState(() => _imageMode = false)
                   : _generateImage,
             ),
-            if (widget.viewModel.supportsSkillSelection)
+            if (widget.actions.supportsSkillSelection)
               ZoraIconButton(
                 icon: Icons.extension_outlined,
                 tooltip: '选择技能',
@@ -354,6 +454,8 @@ class RunComposerState extends State<RunComposer>
                     ),
                   ),
                 ComposerTextField(
+                  // The editor owns undo history independently of controller text.
+                  key: ValueKey(_owner),
                   controller: _controller,
                   focusNode: _focus,
                   onSubmit: _submit,
@@ -392,7 +494,9 @@ class RunComposerState extends State<RunComposer>
                     const SizedBox(width: 8),
                     if (active != null)
                       ZoraButton(
-                        onPressed: () => widget.viewModel.cancelRun(active),
+                        onPressed: widget.cancelling
+                            ? null
+                            : () => widget.actions.cancelRun(active),
                         child: const Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -415,7 +519,7 @@ class RunComposerState extends State<RunComposer>
                           ),
                         ]).animate(_sendPulse),
                         child: Tooltip(
-                          message: !widget.viewModel.canSend
+                          message: !widget.actions.canSend
                               ? '会话尚未就绪'
                               : _canSend || _sending
                               ? '发送'
@@ -450,41 +554,44 @@ class RunComposerState extends State<RunComposer>
 }
 
 class _ComposerModelPicker extends StatelessWidget {
-  const _ComposerModelPicker({required this.viewModel, required this.models});
+  const _ComposerModelPicker({
+    required this.actions,
+    required this.models,
+    required this.changingModel,
+  });
 
-  final RunViewModel viewModel;
-  final Map<String, Map<String, dynamic>> models;
+  final bool changingModel;
 
-  String _label(String id) {
-    final model = models[id]!;
-    for (final key in const ['modelId', 'model_id', 'name']) {
-      final label = model[key]?.toString().trim();
-      if (label != null && label.isNotEmpty) return label;
-    }
-    return '未命名模型';
-  }
+  final RunActions actions;
+  final Map<String, ModelConfig> models;
+
+  String _label(String id) => models[id]?.label ?? '未命名模型';
 
   @override
   Widget build(BuildContext context) {
-    final current = viewModel.composerModelId;
+    final current = actions.composerModelId;
+    final target = (actions.scope, actions.selectedThreadId);
     return Tooltip(
       message: current != null && models.containsKey(current)
           ? '切换此会话的模型 · ${_label(current)}'
           : '切换此会话的模型',
       child: ZoraSelect<String>(
-        key: ValueKey(viewModel.selectedThreadId),
+        key: ValueKey(target),
         small: true,
         options: models.keys.toList(),
         value: models.containsKey(current) ? current : null,
         placeholder: '选择模型',
         label: _label,
-        tag: (id) =>
-            models[id]?['isActive'] == 1 || models[id]?['isActive'] == true
-            ? '默认'
-            : null,
-        onChanged: (id) {
-          if (id != null && id != current) viewModel.selectComposerModel(id);
-        },
+        tag: (id) => models[id]?.isActive == true ? '默认' : null,
+        onChanged: changingModel
+            ? null
+            : (id) {
+                if (target == (actions.scope, actions.selectedThreadId) &&
+                    id != null &&
+                    id != current) {
+                  actions.selectComposerModel(id);
+                }
+              },
       ),
     );
   }

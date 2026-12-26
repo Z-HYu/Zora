@@ -1,7 +1,9 @@
+import '../runs/immutable_json.dart';
+
 typedef SkillData = Map<String, dynamic>;
 
 class SkillSummary {
-  SkillSummary(SkillData data) : data = Map.unmodifiable(data);
+  SkillSummary(Map data) : data = freezeRow(data);
   final SkillData data;
   String get id => data['id'] as String;
   String get name => data['name'] as String? ?? id;
@@ -30,7 +32,7 @@ class SkillSummary {
 }
 
 class SkillDetail {
-  SkillDetail(this.data);
+  SkillDetail(SkillData data) : data = freezeRow(data);
   final SkillData data;
   String get instructions => data['instructions'] as String? ?? '';
   String get issue => data['issue'] as String? ?? '';

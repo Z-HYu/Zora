@@ -1,0 +1,134 @@
+part of 'settings_providers.dart';
+
+/// One immutable snapshot for the composer, timeline and model settings.
+/// A missing purpose denotes a chat endpoint on older Runtimes.
+final class ModelCatalogState {
+  ModelCatalogState({
+    required this.scope,
+    this.rows = const [],
+    this.isLoading = false,
+    this.error,
+  }) : chatModels = List.unmodifiable(
+         rows.where((row) => ModelConfig(row).purpose == 'chat'),
+       ),
+       imageModels = List.unmodifiable(
+         rows.where((row) => ModelConfig(row).purpose == 'image_generation'),
+       );
+
+  final Object scope;
+  final List<Map<String, dynamic>> rows;
+  final List<Map<String, dynamic>> chatModels;
+  final List<Map<String, dynamic>> imageModels;
+  final bool isLoading;
+  final String? error;
+
+  /// A removed endpoint or an image endpoint cannot own a chat turn.
+  String? resolveChat({String? draft, String? pinned}) {
+    for (final id in [draft, pinned]) {
+      if (id != null && chatModels.any((row) => ModelConfig(row).id == id)) {
+        return id;
+      }
+    }
+    for (final row in chatModels) {
+      final model = ModelConfig(row);
+      if (model.isActive && model.id != null) return model.id;
+    }
+    return null;
+  }
+}
+
+/// Reduces the Runtime's complete model lists. Install before connecting.
+/// The workspace coordinator alone requests a list on each connection.
+@Riverpod(keepAlive: true)
+class ModelCatalog extends _$ModelCatalog {
+  @override
+  ModelCatalogState build() {
+    final transport = ref.watch(agentTransportProvider);
+    _listen(
+      ref,
+      onEvent: _receive,
+      onConnection: (connected, scope) {
+        if (scope != state.scope || state.isLoading != connected) {
+          state = ModelCatalogState(
+            scope: scope,
+            rows: scope == state.scope ? state.rows : const [],
+            isLoading: connected,
+          );
+        }
+      },
+    );
+    return ModelCatalogState(
+      scope: transport.runScope,
+      isLoading: transport.isConnected,
+    );
+  }
+
+  void _receive(ZoraEvent event, Map payload) {
+    if (event.type == 'model.list_response') {
+      final rows = payload['models'];
+      if (rows is! List ||
+          rows.any((row) => row is! Map || row['id'] is! String)) {
+        _fail('模型目录格式错误。');
+        return;
+      }
+      state = ModelCatalogState(
+        scope: state.scope,
+        rows: List.unmodifiable(
+          rows.cast<Map>().map((raw) {
+            // Never retain credentials, even if a faulty endpoint returns one.
+            final row = Map<String, dynamic>.from(raw)
+              ..remove('apiKey')
+              ..remove('api_key');
+            return freezeRow(row);
+          }),
+        ),
+      );
+    } else if (event.type == 'error' &&
+        const {
+          'model.list',
+          'model.activate',
+          'model.delete',
+        }.contains(payload['command_type'])) {
+      _fail(_errorMessage(payload, '无法更新模型目录。'));
+    }
+  }
+
+  void _fail(String message) {
+    state = ModelCatalogState(
+      scope: state.scope,
+      rows: state.rows,
+      error: message,
+    );
+  }
+
+  /// Revalidates the catalog when the user opens model settings. A different
+  /// device's edits are visible only on the next list request. Reuse any
+  /// outstanding connection refresh and keep the last valid rows on screen.
+  void refresh() {
+    if (state.isLoading) return;
+    final repository = ref.read(settingsRepositoryProvider);
+    if (!repository.isConnected) return;
+    state = ModelCatalogState(
+      scope: state.scope,
+      rows: state.rows,
+      isLoading: true,
+    );
+    repository.fetchModels();
+  }
+
+  /// Activation is visible only after a Runtime snapshot confirms it.
+  void activateModel(String id) => _mutate(id, true);
+
+  /// A lost response must never cause an automatic second deletion.
+  void deleteModel(String id) => _mutate(id, false);
+
+  void _mutate(String id, bool activate) {
+    final repository = ref.read(settingsRepositoryProvider);
+    if (!repository.isConnected) return _fail('请先连接到桌面 Node。');
+    if (activate) {
+      repository.activateModel(id);
+    } else {
+      repository.deleteModel(id);
+    }
+  }
+}

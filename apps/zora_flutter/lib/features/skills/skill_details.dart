@@ -1,54 +1,63 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import 'skill_controls.dart';
 import 'skill_detail_body.dart';
 import 'skill_models.dart';
-import 'skills_view_model.dart';
+import 'skill_catalog.dart';
 
 Future<void> showSkillDetails(
   BuildContext context,
-  SkillsViewModel vm,
+  SkillCatalog vm,
   SkillSummary skill, {
+  required Object scope,
   ValueChanged<SkillChoice>? onUseSkill,
 }) async {
   final theme = ShadTheme.of(context, listen: false);
   final barrier = theme.brightness == Brightness.dark
       ? Colors.black54
       : theme.colorScheme.foreground.withValues(alpha: .35);
-  vm.selectSkill(skill.id);
-  try {
-    final choice = await showDialog<SkillChoice>(
-      context: context,
-      barrierColor: barrier,
-      builder: (_) => BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 2, sigmaY: 2),
-        child: ListenableBuilder(
-          listenable: vm,
-          builder: (_, _) => _SkillDialog(vm, onUseSkill != null),
-        ),
-      ),
-    );
-    if (choice != null && context.mounted) onUseSkill?.call(choice);
-  } finally {
-    vm.closeDetails();
+  if (!vm.owns(scope)) return;
+  final choice = await showDialog<SkillChoice>(
+    context: context,
+    barrierColor: barrier,
+    builder: (_) => BackdropFilter(
+      filter: ui.ImageFilter.blur(sigmaX: 2, sigmaY: 2),
+      child: _SkillDialog(scope, skill.id, onUseSkill != null),
+    ),
+  );
+  if (choice != null && context.mounted && vm.owns(scope)) {
+    onUseSkill?.call(choice);
   }
 }
 
-class _SkillDialog extends StatelessWidget {
-  const _SkillDialog(this.vm, this.hasComposer);
-  final SkillsViewModel vm;
+class _SkillDialog extends ConsumerWidget {
+  const _SkillDialog(this.scope, this.id, this.hasComposer);
+  final Object scope;
+  final String id;
   final bool hasComposer;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = ShadTheme.of(context);
     final colors = theme.colorScheme;
-    final skill = vm.inspected;
-    final detail = vm.detail;
+    final catalog = ref.watch(skillCatalogProvider);
+    final vm = ref.read(skillCatalogProvider.notifier);
+    final skill = catalog.scope == scope ? catalog.find(id) : null;
+    final provider = skillDetailProvider((
+      scope: scope,
+      id: id,
+      revision: skill?['revision'],
+      digest: skill?['digest'],
+    ));
+    final loading = catalog.canManage && skill?['revision'] != null
+        ? ref.watch(provider)
+        : null;
+    final detail = loading?.value;
     final issue = detail?.issue.isNotEmpty == true
         ? detail!.issue
         : skill?.issue ?? '';
@@ -76,10 +85,14 @@ class _SkillDialog extends StatelessWidget {
             final header = _Header(
               skill: skill,
               inset: inset,
-              showToggle: vm.canManage,
+              showToggle: catalog.canManage,
               onToggle:
-                  skill != null && !vm.busy && (issue.isEmpty || skill.enabled)
-                  ? (value) => vm.toggleSkill(skill.id, value)
+                  skill != null &&
+                      !catalog.busy &&
+                      (issue.isEmpty || skill.enabled)
+                  ? (value) {
+                      if (vm.owns(scope)) vm.toggleSkill(skill.id, value);
+                    }
                   : null,
             );
             final body = skill == null
@@ -89,6 +102,9 @@ class _SkillDialog extends StatelessWidget {
                   )
                 : SkillDetailBody(
                     vm: vm,
+                    catalog: catalog,
+                    details: loading,
+                    retry: () => ref.invalidate(provider),
                     skill: skill,
                     issue: issue,
                     inset: inset,
@@ -100,14 +116,14 @@ class _SkillDialog extends StatelessWidget {
               caption: skill == null || detail == null
                   ? ''
                   : '${skill.sourceLabel}技能 · ${detail.strings('triggers').isEmpty ? '仅手动选择' : '支持自动意图匹配'}',
-              showUse: vm.canManage && hasComposer && skill != null,
+              showUse: catalog.canManage && hasComposer && skill != null,
               onUse:
                   skill != null &&
                       skill.available &&
                       issue.isEmpty &&
-                      !vm.busy &&
+                      !catalog.busy &&
                       (detail != null || skill['revision'] == null) &&
-                      !vm.loadingDetail
+                      loading?.isLoading != true
                   ? () => Navigator.pop(
                       context,
                       SkillChoice(skill.id, skill.name),

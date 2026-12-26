@@ -82,6 +82,28 @@ describe("thread persistence", () => {
     expect(runRepository.getRun(createRun(threadId))?.runSeq).toBe(3);
   });
 
+  test("a late turn cannot implicitly recreate a deleted conversation", () => {
+    const threadId = createThread();
+    const previous = createRun(threadId);
+    runRepository.updateRunStatus(previous, "completed");
+    const queued = { threadId, runId: crypto.randomUUID(), input: [{ type: "text" as const, text: "late" }] };
+    expect(threadRepository.deleteThread(threadId)).toBe(true);
+    initDatabase();
+
+    const store = new RunStore();
+    expect(() => store.create(queued)).toThrow("THREAD_DELETED");
+    expect(() => threadRepository.createThread(threadId, "reuse")).toThrow("THREAD_DELETED");
+    expect(store.get(queued.runId)).toBeUndefined();
+    expect(threadRepository.getThread(threadId)).toBeNull();
+    expect(runRepository.getRuns(threadId)).toEqual([]);
+    expect(eventRepository.getEventsForRun(queued.runId)).toEqual([]);
+
+    const fresh = crypto.randomUUID();
+    threadIds.push(fresh);
+    expect(threadRepository.deleteThread(fresh)).toBe(false);
+    expect(store.create({ ...queued, threadId: fresh }).runSeq).toBe(1);
+  });
+
   test("message pages use an exclusive thread-local cursor across turns", () => {
     const threadId = createThread();
     const first = createRun(threadId);
@@ -117,9 +139,11 @@ describe("thread persistence", () => {
       const runSeq = i + 1;
       const start = createZoraEvent("run.started", 1, {}, { runId, threadId, runSeq, traceId: "trace" });
       const end = createZoraEvent("run.completed", 2, {}, { runId, threadId, runSeq });
+      expect(threadRepository.getThread(threadId)?.latestEventSeq).toBe(0);
       expect(eventRepository.getNextPosition(runId)).toEqual({ threadId, runSeq, seq: 1 });
       eventRepository.addEvent(start);
       eventRepository.addEvent(end);
+      expect(threadRepository.getThread(threadId)?.latestEventSeq).toBe(2);
       expect(() => eventRepository.addEvent({ ...end, event_id: crypto.randomUUID() })).toThrow();
       expect(eventRepository.getNextPosition(runId)).toEqual({ threadId, runSeq, seq: 3 });
       expect(eventRepository.getRunStart(runId)).toEqual({ event_id: start.event_id, trace_id: "trace" });

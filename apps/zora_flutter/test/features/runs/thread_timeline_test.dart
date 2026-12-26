@@ -29,6 +29,76 @@ void main() {
   List<int> receive(ZoraEvent event) =>
       timeline.accept(event).map((e) => e.seq).toList();
 
+  test(
+    'saved AG-UI messages preserve whitespace and do not advance replay',
+    () {
+      receive(_event(1));
+      timeline.addPage('thread', {
+        'messages': [
+          {
+            'thread_id': 'thread',
+            'run_id': 'a',
+            'id': 'a',
+            'run_seq': 1,
+            'role': 'assistant',
+            'created_at': 9,
+            'last_seq': 7,
+            'content_json': [
+              {'id': 'a', 'role': 'assistant', 'content': 'first\n  second '},
+              {'id': 'thought', 'role': 'reasoning', 'content': 'analysis'},
+            ],
+          },
+        ],
+      });
+      final merged = timeline.stateFor(
+        activeRunId: null,
+        latestRunId: 'a',
+        status: 'completed',
+      );
+      expect(merged.messages, {'a': 'first\n  second '});
+      expect(timeline.nextSeq('a'), 2);
+      final saved = merged.events.singleWhere(
+        (e) => e.type == 'message.completed',
+      );
+      expect(saved.payload['parts'], hasLength(1));
+      expect(() => saved.payload['parts'].clear(), throwsUnsupportedError);
+    },
+  );
+
+  test(
+    'active history yields to the complete replay prefix, then live tokens',
+    () {
+      receive(_event(1));
+      timeline.addPage('thread', {
+        'messages': [
+          {
+            'thread_id': 'thread',
+            'run_id': 'a',
+            'id': 'a',
+            'run_seq': 1,
+            'role': 'assistant',
+            'created_at': 1,
+            'last_seq': 3,
+            'content_json': [
+              {'id': 'a', 'role': 'assistant', 'content': '123'},
+            ],
+          },
+        ],
+      });
+      String? visible() => timeline
+          .stateFor(activeRunId: 'a', latestRunId: 'a', status: 'running')
+          .messages['a'];
+      expect(visible(), '123');
+      expect(receive(_event(4)), isEmpty);
+      expect(receive(_event(2, replay: true)), [2]);
+      expect(visible(), '123');
+      expect(receive(_event(3, replay: true)), [3, 4]);
+      expect(visible(), '1234');
+      expect(receive(_event(3, replay: true)), isEmpty);
+      expect(visible(), '1234');
+    },
+  );
+
   test('only contiguous live and replay events advance each run', () {
     expect(receive(_event(1)), [1]);
     expect(receive(_event(2)), [2]);
@@ -105,8 +175,6 @@ void main() {
   test('cursor snapshots include runs with gaps but exclude local events', () {
     receive(_event(0));
     expect(timeline.cursors, isEmpty);
-    timeline.addLocal(_event(0));
-    expect(timeline.cursors, isEmpty);
     receive(_event(40));
     receive(_event(1, run: 'b'));
     final cursors = timeline.cursors;
@@ -119,7 +187,7 @@ void main() {
     expect(timeline.run('a')!.events, hasLength(40));
   });
 
-  test('pending, local and saved events retain detached JSON snapshots', () {
+  test('buffered and saved events retain detached JSON snapshots', () {
     final delayed = _event(2);
     delayed.payload['parts'] = [
       {'text': 'original'},
@@ -135,7 +203,6 @@ void main() {
     );
     expect(() => live.payload['parts'].clear(), throwsUnsupportedError);
 
-    timeline.addLocal(_event(0, run: 'b'));
     timeline.addPage('thread', {
       'messages': [
         {
@@ -144,7 +211,10 @@ void main() {
           'id': 'saved',
           'run_seq': 3,
           'role': 'assistant',
-          'content_json': '{"text":"example","parts":[{"text":"saved"}]}',
+          'content_json': [
+            {'id': 'saved', 'role': 'assistant', 'content': 'example'},
+            {'id': 'thought', 'role': 'reasoning', 'content': 'saved'},
+          ],
           'created_at': 1,
         },
       ],
@@ -154,9 +224,9 @@ void main() {
       latestRunId: 'b',
       status: 'running',
     );
-    final local = merged.events.singleWhere((e) => e.runId == 'b');
-    final saved = merged.events.singleWhere((e) => e.runId == 'history');
-    expect(() => local.payload['delta'] = 'x', throwsUnsupportedError);
+    final saved = merged.events.singleWhere(
+      (e) => e.runId == 'history' && e.type == 'message.completed',
+    );
     expect(() => saved.payload['parts'].clear(), throwsUnsupportedError);
   });
 

@@ -54,6 +54,9 @@ export class PromptBuilder {
     if (state.privacyMode === "local_only") {
       parts.push("Keep private data on this device. Do not suggest cloud uploads.");
     }
+    if (state.messages.at(-2)?.status === "interrupted" && state.messages.at(-1)?.role === "user") {
+      parts.push("The previous assistant reply was interrupted. If the user asks to continue, resume from its exact ending without repeating the existing text.");
+    }
     if (tools.length) {
       parts.push(PROTOCOL, toolDirectory(tools, contextWindow <= 4096));
     } else {

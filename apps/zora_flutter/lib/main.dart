@@ -27,7 +27,7 @@ Future<void> main() async {
     );
   }
   final client = AgentClient();
-  await DevicesRepository(client: client).restore();
+  await DevicesRepository(client: client, preferences: prefs).restore();
   final bootstrap = AppBootstrap.initialize(
     prefs: prefs,
     transport: client,

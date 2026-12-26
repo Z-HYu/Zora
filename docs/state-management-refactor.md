@@ -6,7 +6,7 @@
 - **建议落盘路径**：`docs/state-management-refactor.md`
 - **范围**：Flutter 客户端应用级状态（Runs / Timeline / Models / Settings / Devices / Skills / Theme / Workspace）及 Bun Runtime 事件同步契约。
 - **来源**：用户提供的《Zora 当前状态管理方案分析》（基于 761a514），v1.0 已在云端更新到 c4e68f1，v2.0 在同一固定源码基线重新核对迁移路径。两提交之间的改动为 Skill 格式标准化，未改变本 RFC 所分析的状态管理路径。
-- **验证口径**：R0 已落地根容器、DI、注解生成、lint 和旧 ViewModel 单写者桥接。R1.1 已迁移主题，R1.2 已统一连接状态展示，R1.3 已落地 Runtime 持久化序号约束、能力协商与 Replay V2 契约。R2 已在 Flutter 接入单一 Runs 投影与同步协调器，见 §9。R3–R6 仍为方案设计，性能指标尚未实测。
+- **验证口径**：R0 已落地根容器、DI、注解生成、lint 和旧 ViewModel 单写者桥接。R1.1 已迁移主题，R1.2 已统一连接状态展示，R1.3 已落地 Runtime 持久化序号约束、能力协商与 Replay V2 契约。R2 已在 Flutter 接入单一 Runs 投影与同步协调器。R3 已接入写命令回执、独立的发送状态和工作区组件订阅，见 §9。R4–R6 的实现和验证记录见 §9。§2 的问题表仅描述迁移前基线。
 
 ## 1. 结论与决策
 
@@ -254,7 +254,7 @@ onReplayResponse(response):
   else: preserve the cursor and wait for an explicit retry
 ```
 
-用户点击「重新连接」并成功建连后，已知活跃 Run 从最后连续接收的 `seq + 1` 开始回放。每个 Run 同时只发起一次回放，按回执继续分页。重连保留历史消息和分页游标，不重新请求 `thread.messages`。历史加载或回放失败后，用户点击「重试同步」才会再次请求。
+用户点击「重新连接」并成功建连后，已知活跃 Run 从最后连续接收的 `seq + 1` 开始回放。每个 Run 同时只发起一次回放，按回执继续分页。同源重连后，客户端根据 `thread.list` 确认已打开的会话仍存在，再为每个会话请求不带 `before_id` 的 `thread.messages`。新页通过校验后，客户端用它整体替换原历史列表和翻页游标。用户点击「加载更早的消息」时，才以新游标向前翻页。消息分页与 Run 事件回放各自维护游标。历史加载或回放失败后，用户点击「重试同步」才会再次请求。
 
 ### 4.4 示例：重连时补齐且不重复
 
@@ -517,7 +517,40 @@ Flutter 用 `selectedThreadId` 选择会话并拉取历史。每次发送创建�
 - 同源重连从已知活跃 Run 的第一个缺失序号补齐，即使没有后续实时事件。每个 Run 同时最多一页回放。只有命令、范围、分页水位和本地连续前缀均通过校验才确认该页。历史页与回放页分别关联请求，单页超时 30 秒。单 Run 最多暂存 1,000 条乱序事件。发生冲突、溢出或读取失败后保留已归约前缀，等待用户重试同步，禁止重发输入。
 - [协调器测试](../apps/zora_flutter/test/features/runs/run_event_coordinator_test.dart)、[投影测试](../apps/zora_flutter/test/features/runs/run_projection_provider_test.dart) 和 [本地 WebSocket 断线测试](../apps/zora_flutter/test/features/runs/run_reconnect_test.dart) 覆盖乱序、空回放、离线终态、迟到回执、切换作用域、读者释放与请求超时。WebSocket 测试使用模拟服务端。
 - 本次 Flutter 全量回归通过 257 项，代码生成成功。`dart analyze` 无错误或警告，保留 105 条 info。尚未验证真实 Bun 双端联调、各平台原生构建和 profile 性能。
-- 后续按 R3 迁移命令回执、乐观状态及页面订阅。R4 仍需解决历史复制、帧级发布和完成会话缓存预算。本阶段的乱序上限仅约束缺口等待队列。
+- 本阶段的乱序上限仅约束缺口等待队列。历史复制、帧级发布和完成会话缓存预算留给 R4。
+
+### R3 命令确认与工作区订阅（2026-12-25）
+
+- [RunCommands](../apps/zora_flutter/lib/features/runs/state/run_commands.dart) 在发出写命令前分配唯一 ID。[RunOperationTracker](../apps/zora_flutter/lib/features/runs/state/run_operation_tracker.dart) 跟踪本地派发、等待回执、受理、确认、拒绝和结果未知。配对创建保留签名内外一致的 ID。[命令回执协议](event-protocol.md#71-命令回执与状态确认) 允许业务事件先到。超过 30 秒未确认、断线或收到 `COMMAND_OUTCOME_UNKNOWN` 时只做读取校准。只有用户再次操作才会创建新的写请求。
+- 发送中的用户消息独立于 Runtime 事件和历史正文。确认前后按本轮 `run_id` 保持气泡标识稳定。发送失败保留上一轮的真实状态，用户可在失败提示旁重试。启动后立即停止导致用户正文事件缺失时，客户端重新读取已保存的消息。重连时单独核对本机待确认的执行和服务端当前执行。即使最新轮次未变，重连后也会重新读取已打开会话的最新消息页。
+- 会话摘要按 `latest_run_seq` 和 `latest_event_seq` 比较版本。暂停、恢复、切换模型等命令记录发出时已知的事件序号，旧回放不能确认新请求。审批面板和时间线按同一个审批 ID 禁止重复提交，已解决或过期的审批不会被旧列表恢复。
+- [工作区选择器](../apps/zora_flutter/lib/features/runs/workspace_providers.dart) 和按会话读取的时间线驱动桌面与紧凑布局。Shell 借用根容器的命令适配器。会话选择、草稿模型和数据源代次在同一投影中，选择文件、粘贴或校验技能的异步结果须匹配原会话与代次。收到 `THREAD_DELETED` 后，客户端清除原会话的待处理命令和回放游标。
+- [RunDrafts](../apps/zora_flutter/lib/features/runs/state/run_drafts.dart) 在应用的 Riverpod 容器中按会话 ID 保存未发送文字和选区，`null` 对应首页。打开设置或技能页后仍可恢复草稿。当前会话被删除时，未发送的文字转到首页。多次恢复时先显示最近一份，发送后再点「新对话」可取回上一份。后台任务不会接管正在编辑的草稿。草稿只存在内存中，切换数据源或身份后清空。
+- 设备页从客户端读取当前配对凭据，连接状态另行显示。解除配对会关闭已认证的连接，用户在设备页手动重连后可以重新输入配对码。连接或身份变化后不会自动转发原先的配对码。
+- [命令测试](../apps/zora_flutter/test/features/runs/pending_run_operations_test.dart) 和 [布局测试](../apps/zora_flutter/test/ui/workspace_rebuild_test.dart) 覆盖命令乱序、连续相同输入、双击重试、审批、断线和后台输出。安装 Bun 及 Runtime 依赖后，在 `apps/zora_flutter` 运行 `flutter test --no-pub tool/run_commands_smoke_test.dart`，可用独立的本地 Runtime 和模拟模型验证两轮发送、拒绝、删除以及删除后迟到的发送请求。该测试使用临时用户目录和回环端口，独立于 Flutter 常规套件。
+- R3 保留 `RunViewModel` 兼容接口和现有传输层的布尔派发结果。客户端在命令层区分派发和执行。运行中消息的增量计算、缓存回收、实机性能测试与其他领域迁移仍按 R4–R6 计划推进。
+
+### R4–R6 实施与验证（2026-12-26）
+
+- R4 按运行追加事件，使用事件 ID 索引、不可变前缀和文本缓冲区。时间线和追踪面板复用未变化的轮次。普通增量按帧发布，生命周期、用户输入确认、审批和缺口状态立即发布。重连时重新拉取并替换最近消息页，仅主动加载更早的消息时向上插入并保留滚动锚点。
+- 当前、活跃、有待确认操作、待审批及同步中的会话保持驻留。其余会话按最近访问顺序淘汰，软上限为 8 个会话、20,000 条事件或估算 16 MiB。淘汰时同时释放事件与游标，保留侧栏摘要。100 个已完成会话的测试验证了驻留数量和冷启动补拉。
+- R5 通过 `runtimeEventsProvider` 共享传输订阅。模型目录、配对身份、安全状态与技能目录分别管理。打开模型设置时复用在途请求。探测和保存按 `command_id` 关联，请先升级 Runtime。配对码随面板释放或到期清除，配对响应继续由应用级会话处理。侧栏只响应当前会话的实时生图事件。
+- R6 删除应用级和功能级 ChangeNotifier 桥接。无状态的 `RunActions` 转发操作，仓库通过根容器注入。每个 WebView 单独释放插件网关。
+
+[CPU 基准](../apps/zora_flutter/tool/timeline_projection_benchmark_test.dart) 每个会话包含 4 轮，每批 50 个事件。预热后测量 5 次，核对游标、展示条目摘要、终态及审批结果。该测试不包含组件布局、光栅化和网络耗时。
+
+| Events per thread | One thread median / p95 (ms) | Three threads median / p95 (ms) |
+| --- | --- | --- |
+| 1,000 | 6.37 / 9.23 | 3.21 / 4.86 |
+| 5,000 | 10.98 / 15.76 | 18.41 / 19.35 |
+| 10,000 | 14.08 / 18.27 | 40.19 / 46.14 |
+| 50,000 | 72.51 / 74.55 | 219.84 / 256.11 |
+
+从 1 万增至 5 万事件，单会话和三会话并发的中位耗时分别为原来的 5.15 倍和 5.47 倍。另有[混合历史测试](../apps/zora_flutter/test/features/runs/timeline_projection_test.dart)覆盖部分回放中带推理、工具和活动卡片的历史页。同一轮 1,000 条事件分 40 批投影时，索引处理次数从 20,667 降至 1,004，逐批结果与完整投影一致。
+
+[macOS Profile 对照](../tasks/plan.md#验证与回退)使用相同的模拟输入和 60 Hz 桌面窗口。R3 和本轮各采集 505 帧，均无超预算帧。当前 UI 和光栅化 P95 中位数为 5.359 ms 与 3.237 ms，R3 为 5.104 ms 与 3.171 ms。进程峰值 RSS 从 203.30 MiB 变为 215.45 MiB。该数据只描述本次模拟，未测量回收后的保留堆，也没有覆盖真实模型输出或移动端原生渲染。
+
+本轮 Flutter 全量测试通过 359 项，Bun Runtime 通过 303 项，插件 SDK 通过 2 项。代码生成、真实 Bun 命令联调、macOS 调试构建、首帧主题恢复和桌面 Profile 通过。原生 WKWebView 翻译测试使用隔离数据库和模拟模型，确认一次调用且无聊天任务写入。静态分析无错误或警告，保留 92 条提示。尚未验证 Windows、Linux、Android 或 iOS 的原生构建。
 
 ## 10. 测试与验收
 
@@ -562,11 +595,17 @@ Flutter 用 `selectedThreadId` 选择会话并拉取历史。每次发送创建�
 ```bash
 make test-agent
 make test-dart
+bun scripts/test_translation.ts
 cd apps/zora_flutter
 flutter analyze
 flutter test test/features/runs test/agent_client test/features/settings
+flutter test tool/run_commands_smoke_test.dart
+flutter test tool/timeline_projection_benchmark_test.dart
+flutter drive --profile -d macos --driver=test_driver/integration_test.dart \
+  --target=integration_test/stream_profile_test.dart \
+  --dart-define=INTEGRATION_TEST_SHOULD_REPORT_RESULTS_TO_NATIVE=false
 ```
-云端本次未检测到 Flutter CLI，实施验证需准备 Flutter SDK 与 Linux 桌面测试依赖；macOS 原生插件/Windows/移动设备行为需对应平台 CI 或用户批准的独立测试环境验证。禁止使用用户本地 Mac 作为 fallback。
+原方案的云端环境未检测到 Flutter CLI，云端验证需准备 Flutter SDK 与 Linux 桌面测试依赖。原生插件和移动设备行为需在对应平台验证。禁止使用用户本地 Mac 作为云端环境的 fallback。
 
 ### 10.2 性能基准（目标，不是已测结果）
 

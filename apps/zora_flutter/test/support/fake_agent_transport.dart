@@ -4,6 +4,79 @@ import 'package:zora_flutter/agent_client/agent_transport.dart';
 import 'package:zora_flutter/agent_client/models.dart';
 
 class FakeAgentTransport implements AgentTransport {
+  @override
+  bool sendPluginCommand({
+    required String commandId,
+    required String type,
+    required Map<String, dynamic> payload,
+  }) {
+    if (!isConnected) return false;
+    commandIds[type] = commandId;
+    commands.add(type);
+    return true;
+  }
+
+  @override
+  bool isPaired = false;
+  Object _generation = Object();
+  String _actor = 'user_local';
+  @override
+  Object get connectionOrigin => (_generation, runScope);
+  @override
+  void setActor(String clientId) {
+    if (_actor != clientId) clearPairing(clientId: clientId);
+  }
+
+  @override
+  bool setPairing({
+    required String clientId,
+    required String token,
+    required String deviceId,
+    Object? pairedOn,
+    List<int>? signingSeed,
+    List<int>? ecdhSeed,
+    List<int>? nodeEcdhPublicKey,
+  }) {
+    if (pairedOn != null && pairedOn != connectionOrigin) return false;
+    _actor = clientId;
+    isPaired = true;
+    if (pairedOn == null && isConnected) {
+      transition(ConnectionPhase.disconnected);
+    }
+    changeRunScope();
+    return true;
+  }
+
+  @override
+  void clearPairing({String? clientId}) {
+    _actor = clientId ?? _actor;
+    isPaired = false;
+    _identity = Object();
+    transition(ConnectionPhase.disconnected);
+  }
+
+  @override
+  void fetchDevices() => commands.add('devices');
+  @override
+  void startPairing() => commands.add('pairing.start');
+  @override
+  bool pairDevice({
+    required String code,
+    required String clientId,
+    required String clientName,
+    String? clientPublicKey,
+    String? clientEcdhPublicKey,
+  }) {
+    if (!isConnected) return false;
+    commands.add('pair');
+    return true;
+  }
+
+  @override
+  void helloDevice() => commands.add('hello');
+  @override
+  void revokeDevice(String clientId) => commands.add('revoke:$clientId');
+
   final _events = StreamController<ZoraEvent>.broadcast(sync: true);
   final _snapshots = StreamController<AgentConnection>.broadcast(sync: true);
   final _connections = StreamController<bool>.broadcast(sync: true);
@@ -44,6 +117,7 @@ class FakeAgentTransport implements AgentTransport {
   }, isBroadcast: true);
 
   void transition(ConnectionPhase phase) {
+    if (phase != ConnectionPhase.connected) _generation = Object();
     final wasOpen = isConnected;
     _phase = phase;
     _snapshots.add(connection);
@@ -61,7 +135,22 @@ class FakeAgentTransport implements AgentTransport {
   int disposeCalls = 0;
   final commands = <String>[];
   ZoraEvent? firstEvent;
-  FutureOr<bool> createRunResult = true;
+  final commandIds = <String, String?>{};
+  FutureOr<bool> dispatchResult = true;
+  FutureOr<bool>? createRunResult;
+
+  Future<bool> _dispatch(
+    String type,
+    String? commandId,
+    String description,
+  ) async {
+    commandIds[type] = commandId;
+    commands.add(description);
+    return type == 'run.create'
+        ? createRunResult ?? dispatchResult
+        : dispatchResult;
+  }
+
   Map<String, Object?>? lastCreate;
   Map<String, Object?>? lastKillSwitch;
   Map<String, Object?>? lastAuditExport;
@@ -77,6 +166,18 @@ class FakeAgentTransport implements AgentTransport {
   bool get isConnected => _phase == ConnectionPhase.connected;
   @override
   bool get supportsSkillManagement => true;
+
+  @override
+  bool sendSkillCommand({
+    required String commandId,
+    required String type,
+    required Map<String, dynamic> payload,
+  }) {
+    commandIds[type] = commandId;
+    commands.add(type);
+    return isConnected;
+  }
+
   @override
   String serverUrl = 'ws://fake';
 
@@ -124,13 +225,20 @@ class FakeAgentTransport implements AgentTransport {
   }
 
   @override
-  void createThread(String threadId, {String? title}) =>
-      commands.add('thread.create:$threadId:$title');
+  Future<bool> createThread(
+    String threadId, {
+    String? title,
+    String? commandId,
+  }) => _dispatch('thread.create', commandId, 'thread.create:$threadId:$title');
   @override
-  void renameThread(String threadId, String title) =>
-      commands.add('thread.rename:$threadId:$title');
+  Future<bool> renameThread(
+    String threadId,
+    String title, {
+    String? commandId,
+  }) => _dispatch('thread.rename', commandId, 'thread.rename:$threadId:$title');
   @override
-  void deleteThread(String threadId) => commands.add('delete:$threadId');
+  Future<bool> deleteThread(String threadId, {String? commandId}) =>
+      _dispatch('thread.delete', commandId, 'delete:$threadId');
   String? lastMessagesCommandId;
   final messageCommandIds = <String, String?>{};
 
@@ -147,8 +255,14 @@ class FakeAgentTransport implements AgentTransport {
 
   @override
   void fetchRuns(String threadId) => commands.add('runs:$threadId');
+  String? get lastApprovalsCommandId => commandIds['approval.list'];
+
   @override
-  void fetchPendingApprovals() => commands.add('approvals');
+  void fetchPendingApprovals({String? commandId}) {
+    commandIds['approval.list'] = commandId;
+    commands.add('approvals');
+  }
+
   String? lastReplayCommandId;
   @override
   void replayRun(
@@ -162,29 +276,32 @@ class FakeAgentTransport implements AgentTransport {
   }
 
   @override
-  void cancelRun(String runId) => commands.add('cancel:$runId');
+  Future<bool> cancelRun(String runId, {String? commandId}) =>
+      _dispatch('run.cancel', commandId, 'cancel:$runId');
   @override
   void fetchModels() => commands.add('models');
   @override
   void fetchSecurityStatus() => commands.add('security');
   @override
-  void pauseRun(String runId) => commands.add('pause:$runId');
+  Future<bool> pauseRun(String runId, {String? commandId}) =>
+      _dispatch('run.pause', commandId, 'pause:$runId');
   @override
-  void resumeRun(String runId) => commands.add('resume:$runId');
+  Future<bool> resumeRun(String runId, {String? commandId}) =>
+      _dispatch('run.resume', commandId, 'resume:$runId');
   @override
-  void setRunModel(String runId, String modelId) =>
-      commands.add('model:$runId:$modelId');
+  Future<bool> setRunModel(String runId, String modelId, {String? commandId}) =>
+      _dispatch('run.model.set', commandId, 'model:$runId:$modelId');
   @override
   Future<bool> createRun(
     String prompt, {
     required String runId,
     required String threadId,
+    String? commandId,
     List<Map<String, dynamic>>? input,
     String? modelId,
     Map<String, dynamic>? skillSelection,
     String privacyMode = 'allow_cloud',
-  }) async {
-    commands.add('create:$prompt');
+  }) {
     lastCreate = {
       'prompt': prompt,
       'runId': runId,
@@ -194,16 +311,21 @@ class FakeAgentTransport implements AgentTransport {
       'skillSelection': skillSelection,
       'privacyMode': privacyMode,
     };
-    return createRunResult;
+    return _dispatch('run.create', commandId, 'create:$prompt');
   }
 
   @override
-  void resolveApproval(
+  Future<bool> resolveApproval(
     String approvalId,
     String decision, {
     required String runId,
     required String toolCallId,
-  }) => commands.add('approval:$runId:$toolCallId:$approvalId:$decision');
+    String? commandId,
+  }) => _dispatch(
+    'approval.resolve',
+    commandId,
+    'approval:$runId:$toolCallId:$approvalId:$decision',
+  );
   @override
   void revealArtifact(String path) => commands.add('reveal:$path');
 
@@ -221,6 +343,7 @@ class FakeAgentTransport implements AgentTransport {
 
   @override
   void testModel({
+    String? commandId,
     required String name,
     required String endpoint,
     required String apiKey,
@@ -230,6 +353,7 @@ class FakeAgentTransport implements AgentTransport {
     bool generateSample = false,
     String? existingId,
   }) {
+    commandIds['model.test'] = commandId;
     commands.add('model.test:$modelId');
     lastModelTest = {
       'name': name,
@@ -245,6 +369,7 @@ class FakeAgentTransport implements AgentTransport {
 
   @override
   void addModel({
+    String? commandId,
     required String name,
     required String endpoint,
     required String apiKey,
@@ -254,6 +379,7 @@ class FakeAgentTransport implements AgentTransport {
     String purpose = 'chat',
     Map<String, dynamic>? capability,
   }) {
+    commandIds['model.add'] = commandId;
     commands.add('model.add:$modelId');
     lastModelAdd = {
       'name': name,
@@ -269,6 +395,7 @@ class FakeAgentTransport implements AgentTransport {
 
   @override
   void updateModel({
+    String? commandId,
     required String id,
     required String name,
     required String endpoint,
@@ -279,6 +406,7 @@ class FakeAgentTransport implements AgentTransport {
     String purpose = 'chat',
     Map<String, dynamic>? capability,
   }) {
+    commandIds['model.update'] = commandId;
     commands.add('model.update:$id');
     lastModelUpdate = {
       'id': id,

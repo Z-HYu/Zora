@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zora_flutter/ui/components/components.dart';
+
 import 'skill_models.dart';
-import 'skills_view_model.dart';
+import 'skill_catalog.dart';
 
 class SkillPicker extends StatefulWidget {
-  const SkillPicker(this.vm, {super.key});
-  final SkillsViewModel vm;
+  const SkillPicker({super.key});
   @override
   State<SkillPicker> createState() => _SkillPickerState();
 }
@@ -28,9 +29,8 @@ class _SkillPickerState extends State<SkillPicker> {
                 setState(() => query = value.trim().toLowerCase()),
           ),
           Expanded(
-            child: ListenableBuilder(
-              listenable: widget.vm,
-              builder: (context, _) => ListView(
+            child: Consumer(
+              builder: (context, ref, _) => ListView(
                 children: [
                   if (query.isEmpty) ...[
                     ListTile(
@@ -49,7 +49,9 @@ class _SkillPickerState extends State<SkillPicker> {
                     ),
                     const Divider(),
                   ],
-                  for (final skill in widget.vm.skills)
+                  for (final skill in ref.watch(
+                    skillCatalogProvider.select((s) => s.skills),
+                  ))
                     if ('${skill.name} ${skill.description}'
                         .toLowerCase()
                         .contains(query))

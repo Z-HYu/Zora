@@ -4,6 +4,9 @@ library;
 import 'dart:collection';
 
 import 'models.dart';
+import 'run_operation.dart';
+
+part 'run_accumulator.dart';
 
 /// Immutable presentation state for a run or an ordered thread timeline.
 class RunTimelineState {
@@ -25,7 +28,15 @@ class RunTimelineState {
 
   /// Latest known run status (`running`, `paused`, `waiting_for_approval`, `completed`, `failed`, `cancelled`).
   final String? runStatus;
-  final bool isTerminal;
+
+  /// The local echo is separate from Runtime messages and replay cursors.
+  final RunOperation? pendingTurn;
+
+  bool get isTerminal =>
+      pendingTurn?.busy != true &&
+      (runStatus == null
+          ? activeRunId == null && events.isNotEmpty
+          : RunStatus.parse(runStatus).isTerminal);
   final Set<String> seenEventIds;
 
   const RunTimelineState({
@@ -37,7 +48,7 @@ class RunTimelineState {
     this.toolArgs = const {},
     this.pendingApprovals = const {},
     this.runStatus,
-    this.isTerminal = false,
+    this.pendingTurn,
     this.seenEventIds = const {},
   });
 
@@ -48,7 +59,7 @@ class RunTimelineState {
     Map<String, String>? toolArgs,
     Map<String, ZoraEvent>? pendingApprovals,
     String? runStatus,
-    bool? isTerminal,
+    RunOperation? pendingTurn,
     Set<String>? seenEventIds,
   }) {
     return RunTimelineState(
@@ -60,7 +71,7 @@ class RunTimelineState {
       toolArgs: toolArgs ?? this.toolArgs,
       pendingApprovals: pendingApprovals ?? this.pendingApprovals,
       runStatus: runStatus ?? this.runStatus,
-      isTerminal: isTerminal ?? this.isTerminal,
+      pendingTurn: pendingTurn ?? this.pendingTurn,
       seenEventIds: seenEventIds ?? this.seenEventIds,
     );
   }
@@ -106,111 +117,20 @@ class EventReducer {
     return Map<String, dynamic>.from(event.payload as Map);
   }
 
-  /// 归约单 run 时间线。重复 [event.eventId] 返回 null。
+  /// Creates one writer for a run's contiguous event prefix.
+  ///
+  /// The owning coordinator verifies run identity and order before appending.
+  RunAccumulator newRun() => RunAccumulator._();
+
+  /// Pure single-event reduction for detached states and one-shot consumers.
+  /// Streaming callers retain [newRun] and publish once per batch.
   RunTimelineState? reduceTimeline(RunTimelineState current, ZoraEvent event) {
-    if (current.seenEventIds.contains(event.eventId)) {
-      return null;
-    }
-
-    final seen = {...current.seenEventIds, event.eventId};
-    final events = [...current.events, event];
-    final messages = Map<String, String>.from(current.messages);
-    final reasoning = Map<String, String>.from(current.reasoning);
-    final toolArgs = Map<String, String>.from(current.toolArgs);
-    final pending = Map<String, ZoraEvent>.from(current.pendingApprovals);
-    var runStatus = current.runStatus;
-    var isTerminal = current.isTerminal;
-
-    // JSON payload is often Map (not always Map<String, dynamic>); use loose check.
-    final rawPayload = event.payload;
-    if (rawPayload is Map) {
-      final payload = Map<String, dynamic>.from(rawPayload);
-
-      if (event.type == 'message.started' ||
-          event.type == 'message.delta' ||
-          event.type == 'message.completed') {
-        final msgId = payload['message_id']?.toString();
-        if (msgId != null && msgId.isNotEmpty) {
-          // Only deltas carry text; started/completed still ensure the key exists.
-          final delta = payload['delta']?.toString() ?? '';
-          if (delta.isNotEmpty) {
-            messages[msgId] = (messages[msgId] ?? '') + delta;
-          } else {
-            messages.putIfAbsent(msgId, () => '');
-          }
-        }
-      } else if (event.type == 'reasoning.message.delta' ||
-          event.type == 'reasoning.message.started' ||
-          event.type == 'reasoning.started') {
-        final msgId = payload['message_id']?.toString();
-        if (msgId != null && msgId.isNotEmpty) {
-          final delta = payload['delta']?.toString() ?? '';
-          if (delta.isNotEmpty) {
-            reasoning[msgId] = (reasoning[msgId] ?? '') + delta;
-          } else {
-            reasoning.putIfAbsent(msgId, () => '');
-          }
-        }
-      } else if (event.type == 'tool.args_delta') {
-        final tid = payload['tool_call_id']?.toString();
-        if (tid != null && tid.isNotEmpty) {
-          final delta = payload['delta']?.toString() ?? '';
-          toolArgs[tid] = (toolArgs[tid] ?? '') + delta;
-        }
-      } else if (event.type == 'approval.requested') {
-        final approvalId = payload['approval_id']?.toString();
-        if (approvalId != null && approvalId.isNotEmpty) {
-          pending[approvalId] = event;
-        }
-      } else if (event.type == 'approval.resolved' ||
-          event.type == 'approval.expired') {
-        final approvalId = payload['approval_id']?.toString();
-        if (approvalId != null) {
-          pending.remove(approvalId);
-        }
-      } else if (event.type == 'run.status_changed') {
-        final status = payload['status']?.toString();
-        if (status != null && status.isNotEmpty) {
-          runStatus = status;
-          if (status == 'completed' ||
-              status == 'failed' ||
-              status == 'cancelled') {
-            isTerminal = true;
-          } else if (status == 'running') {
-            isTerminal = false;
-          }
-        }
-      }
-    }
-
-    // Each new run has its own sequence, starting at one.
-    if (event.type == 'run.started' || event.type == 'run.resumed') {
-      isTerminal = false;
-      runStatus = 'running';
-    } else if (event.type == 'run.paused') {
-      runStatus = 'paused';
-    } else if (event.type == 'run.completed') {
-      isTerminal = true;
-      runStatus = 'completed';
-    } else if (event.type == 'run.failed') {
-      isTerminal = true;
-      runStatus = 'failed';
-    } else if (event.type == 'run.cancelled') {
-      isTerminal = true;
-      runStatus = 'cancelled';
-    }
-
-    return RunTimelineState(
-      activeRunId: isTerminal ? null : event.runId,
-      displayRunId: event.runId,
-      events: UnmodifiableListView(events),
-      messages: UnmodifiableMapView(messages),
-      reasoning: UnmodifiableMapView(reasoning),
-      toolArgs: UnmodifiableMapView(toolArgs),
-      pendingApprovals: UnmodifiableMapView(pending),
-      runStatus: runStatus,
-      isTerminal: isTerminal,
-      seenEventIds: UnmodifiableSetView(seen),
+    if (current.seenEventIds.contains(event.eventId)) return null;
+    final values = _RunValues(current)..apply(event);
+    return values.snapshot(
+      event.runId,
+      UnmodifiableListView([...current.events, event]),
+      UnmodifiableSetView({...current.seenEventIds, event.eventId}),
     );
   }
 

@@ -264,6 +264,12 @@ export class RunStore {
     if (!row) return null;
     const root = eventRepository.getRunStart(runId);
     const history = threadStore.history(row.threadId);
+    // The staged assistant is visible to history readers. The runner supplies
+    // it separately for continuation and appends it to model history on finish.
+    if (row.status === "paused" || row.status === "running") {
+      const open = eventRepository.getOpenAssistantReply(runId);
+      if (open) history.messages = history.messages.filter(message => message.id !== open.id);
+    }
     const user = history.messages.findLast(m => m.runId === runId && m.role === "user");
     const status = row.status as RunStatus;
     const approvedToolCall =

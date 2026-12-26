@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 import 'package:flutter/services.dart';
 
-typedef ComposerPasteHandler = Future<void> Function(VoidCallback pasteText);
+/// Calls the text insertion callback only while the original draft is active.
+typedef ComposerPasteHandler = Future<void> Function(
+  ValueChanged<String> insert,
+);
 
 /// Keep keyboard and editing menu paste local to the message field.
 class ComposerTextField extends StatelessWidget {
@@ -30,8 +33,10 @@ class ComposerTextField extends StatelessWidget {
       type: ContextMenuButtonType.paste,
       onPressed: () {
         editor.hideToolbar();
-        onPaste(() {
-          if (editor.mounted) editor.pasteText(SelectionChangedCause.toolbar);
+        onPaste((text) {
+          if (editor.mounted) {
+            _replaceSelection(text, SelectionChangedCause.toolbar);
+          }
         });
       },
     );
@@ -73,23 +78,36 @@ class ComposerTextField extends StatelessWidget {
       onSubmit();
       return KeyEventResult.handled;
     }
+    _replaceSelection('\n', SelectionChangedCause.keyboard);
+    return KeyEventResult.handled;
+  }
+
+  void _replaceSelection(String text, SelectionChangedCause cause) {
+    final value = controller.value;
+    final context = focusNode.context;
+    if (context == null || !value.selection.isValid) return;
     final cursor = TextSelection.collapsed(offset: value.selection.end);
     Actions.invoke(
-      focusNode.context!,
+      context,
       ReplaceTextIntent(
         value.copyWith(selection: cursor),
-        '\n',
+        text,
         value.selection,
-        SelectionChangedCause.keyboard,
+        cause,
       ),
     );
-    return KeyEventResult.handled;
   }
 
   @override
   Widget build(BuildContext context) {
     return Actions(
-      actions: {PasteTextIntent: _ComposerPasteAction(onPaste)},
+      actions: {
+        PasteTextIntent: CallbackAction<PasteTextIntent>(
+          onInvoke: (_) => onPaste(
+            (text) => _replaceSelection(text, SelectionChangedCause.keyboard),
+          ),
+        ),
+      },
       child: Focus(
         canRequestFocus: false,
         onKeyEvent: _handleEnter,
@@ -104,18 +122,5 @@ class ComposerTextField extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-class _ComposerPasteAction extends Action<PasteTextIntent> {
-  _ComposerPasteAction(this.paste);
-
-  final ComposerPasteHandler paste;
-
-  @override
-  Future<void> invoke(PasteTextIntent intent) {
-    // Flutter only exposes callingAction during the synchronous invocation.
-    final textAction = callingAction;
-    return paste(() => textAction?.invoke(intent));
   }
 }

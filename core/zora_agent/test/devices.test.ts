@@ -112,7 +112,31 @@ describe("device command handler", () => {
     expect(runs).toHaveLength(1);
     expect(runs[0]?.["actorId"]).toBe("phone_1");
     expect(runs[0]?.["privacyMode"]).toBe("local_only");
+    expect(sent[0]).toMatchObject({
+      type: "command.ack", seq: 0, scope: "remote",
+      payload: {
+        command_id: env.commandId, command_type: "run.create",
+        run_id: env.runId, thread_id: env.threadId
+      }
+    });
     expect(sent.some((e) => e["type"] === "device.command_accepted")).toBe(true);
+    const uncertain = signEnvelope({
+      ...env, commandId: "uncertain", runId: crypto.randomUUID()
+    }, paired.payload.token);
+    sent.length = 0;
+    handleDeviceCommand(ws, cmd("device.command", uncertain), {
+      ...deps,
+      createRemoteRun: () => { throw new Error("unclassified failure"); }
+    });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      type: "error", seq: 0,
+      payload: {
+        command_id: "uncertain", command_type: "run.create",
+        run_id: uncertain.runId, thread_id: uncertain.threadId,
+        code: "COMMAND_OUTCOME_UNKNOWN"
+      }
+    });
   });
 
   test("rejects a tampered CommandEnvelope", () => {
@@ -242,6 +266,10 @@ describe("device command handler", () => {
     );
 
     handleDeviceCommand(ws, cmd("device.command", { ...env, threadId: crypto.randomUUID() }), deps);
+    expect(sent.at(-2)).toMatchObject({
+      type: "error", seq: 0,
+      payload: { command_id: env.commandId, command_type: "run.create", code: "BAD_SIGNATURE" }
+    });
     expect(sent.at(-1)).toMatchObject({
       type: "device.command_rejected",
       payload: { command_type: "device.command", error: "bad_signature", run_id: env.runId }
@@ -268,6 +296,7 @@ describe("device command handler", () => {
     expect(sent.filter((e) => e["type"] === "device.command_accepted")).toHaveLength(
       2
     );
+    expect(sent.filter(e => e["type"] === "command.ack")).toHaveLength(2);
   });
 
   test("unknown pairing token fails hello", () => {

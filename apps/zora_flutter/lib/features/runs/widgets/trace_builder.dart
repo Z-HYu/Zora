@@ -4,6 +4,8 @@
 library;
 
 import '../../../agent_client/event_reducer.dart';
+import '../../../agent_client/models.dart';
+import '../thread_timeline.dart';
 
 enum TraceSpanKind {
   run,
@@ -120,7 +122,12 @@ class _SpanAcc {
     this.depth = 1,
   });
 
+  TraceSpan? _frozen;
+
+  // Each status transition merges the confirming event. Other spans can share
+  // the previously published, immutable payload even while text is streaming.
   void mergePayload(dynamic raw) {
+    _frozen = null;
     if (raw is Map) {
       for (final entry in raw.entries) {
         payload[entry.key.toString()] = entry.value;
@@ -129,9 +136,11 @@ class _SpanAcc {
   }
 
   TraceSpan toSpan() {
-    final dur = durationMs ??
+    if (_frozen case final value?) return value;
+    final dur =
+        durationMs ??
         (endAt != null ? (endAt! - startAt).clamp(0, 1 << 30) : null);
-    return TraceSpan(
+    return _frozen = TraceSpan(
       id: id,
       parentId: parentId,
       traceId: traceId,
@@ -154,24 +163,51 @@ int? _asInt(dynamic v) => v is num ? v.toInt() : null;
 Map<String, dynamic> _asMap(dynamic v) =>
     v is Map ? Map<String, dynamic>.from(v) : const <String, dynamic>{};
 
-RunTraceSummary buildRunTrace(RunTimelineState state) {
-  final ordered = state.events
-      .where((e) => e.runId == state.displayRunId)
-      .toList();
-  if (ordered.isEmpty) {
-    return const RunTraceSummary(
-      traceId: null,
-      totalDurationMs: null,
-      ttftMs: null,
-      modelCalls: 0,
-      toolCalls: 0,
-      eventCount: 0,
-      windowStartAt: 0,
-      windowEndAt: 0,
-      spans: [],
-    );
-  }
+/// One-shot projection for reports and tests. Mounted inspectors keep their
+/// own [RunTraceProjector] so a new token never scans the journal again.
+RunTraceSummary buildRunTrace(RunTimelineState state) =>
+    RunTraceProjector().project(state);
 
+/// Retains indexes only for the displayed run. A history replacement, run
+/// change or unrelated journal invalidates the accumulator as a unit.
+final class RunTraceProjector {
+  _TraceIndex _index = _TraceIndex();
+  List<ZoraEvent>? _previous;
+  String? _runId;
+  RunTraceSummary? _summary;
+
+  RunTraceSummary project(RunTimelineState state) {
+    final id = state.displayRunId;
+    final journal = state.events;
+    final events = journal is ThreadEvents
+        ? journal.turns.lastWhere(
+            (part) => part.isNotEmpty && part.first.runId == id,
+            orElse: () => const <ZoraEvent>[],
+          )
+        : journal;
+    final previous = _previous;
+    if (id == _runId && identical(previous, events)) return _summary!;
+    final range = id == _runId && previous != null
+        ? turnUpdateRange(events, previous)
+        : null;
+    if (range == null) _index = _TraceIndex();
+    _runId = id;
+    _previous = events;
+    final end = range?.end ?? events.length;
+    for (var i = range?.start ?? 0; i < end; i++) {
+      final event = events[i];
+      if (event.runId == id) _index.add(event);
+    }
+    // Saved parts still follow any newly inserted text in the public journal.
+    if (end < events.length) _index.lastAt = events.last.createdAt;
+    return _summary = _index.snapshot();
+  }
+}
+
+final class _TraceIndex {
+  int count = 0;
+  int firstAt = 0;
+  int lastAt = 0;
   String? latestTraceId;
   int? contextTokens;
   int? contextWindow;
@@ -181,7 +217,7 @@ RunTraceSummary buildRunTrace(RunTimelineState state) {
   final spans = <_SpanAcc>[];
   final byKey = <String, _SpanAcc>{};
   final byEventId = <String, _SpanAcc>{};
-  _SpanAcc? activeRunSpan;
+  _SpanAcc? _run;
 
   void register(String key, _SpanAcc acc, String eventId) {
     spans.add(acc);
@@ -189,7 +225,10 @@ RunTraceSummary buildRunTrace(RunTimelineState state) {
     byEventId[eventId] = acc;
   }
 
-  for (final e in ordered) {
+  void add(ZoraEvent e) {
+    if (count++ == 0) firstAt = e.createdAt;
+    lastAt = e.createdAt;
+    final activeRunSpan = _run;
     if (e.traceId != null && e.traceId!.isNotEmpty) {
       latestTraceId = e.traceId;
     }
@@ -208,8 +247,21 @@ RunTraceSummary buildRunTrace(RunTimelineState state) {
           startAt: e.createdAt,
           depth: 0,
         )..mergePayload({'event_id': e.eventId, ...p});
-        activeRunSpan = acc;
+        _run = acc;
         register('run_${e.eventId}', acc, e.eventId);
+        break;
+
+      case 'run.status_changed':
+        if (activeRunSpan != null) {
+          activeRunSpan.status = switch (p['status']) {
+            'running' => TraceSpanStatus.running,
+            'paused' ||
+            'waiting_for_approval' ||
+            'waiting_for_user_input' => TraceSpanStatus.waiting,
+            _ => activeRunSpan.status,
+          };
+          activeRunSpan.mergePayload(p);
+        }
         break;
 
       case 'run.paused':
@@ -260,20 +312,21 @@ RunTraceSummary buildRunTrace(RunTimelineState state) {
       case 'skill.activated':
         final name = p['skill_name']?.toString() ?? 'Skill';
         final score = p['match_score'];
-        final acc = _SpanAcc(
-          id: e.eventId,
-          parentId: e.parentEventId ?? activeRunSpan?.id,
-          traceId: e.traceId,
-          kind: TraceSpanKind.skill,
-          name: 'Skill · $name',
-          detail: score != null ? '匹配 $score%' : p['reason']?.toString(),
-          status: TraceSpanStatus.ok,
-          startAt: e.createdAt,
-          depth: 1,
-        )
-          ..endAt = e.createdAt
-          ..durationMs = 0
-          ..mergePayload(p);
+        final acc =
+            _SpanAcc(
+                id: e.eventId,
+                parentId: e.parentEventId ?? activeRunSpan?.id,
+                traceId: e.traceId,
+                kind: TraceSpanKind.skill,
+                name: 'Skill · $name',
+                detail: score != null ? '匹配 $score%' : p['reason']?.toString(),
+                status: TraceSpanStatus.ok,
+                startAt: e.createdAt,
+                depth: 1,
+              )
+              ..endAt = e.createdAt
+              ..durationMs = 0
+              ..mergePayload(p);
         register('skill_${e.eventId}', acc, e.eventId);
         break;
 
@@ -318,20 +371,25 @@ RunTraceSummary buildRunTrace(RunTimelineState state) {
           if (detailParts.isNotEmpty) existing.detail = detailParts.join(' · ');
           existing.mergePayload(p);
         } else {
-          final acc = _SpanAcc(
-            id: e.eventId,
-            parentId: e.parentEventId ?? activeRunSpan?.id,
-            traceId: e.traceId,
-            kind: TraceSpanKind.step,
-            name: stepName == 'task_route' ? 'Route · 任务路由' : 'Step · $stepName',
-            detail: detailParts.isNotEmpty ? detailParts.join(' · ') : null,
-            status: TraceSpanStatus.ok,
-            startAt: e.createdAt,
-            depth: 1,
-          )
-            ..endAt = e.createdAt
-            ..durationMs = _asInt(p['duration_ms'])
-            ..mergePayload(p);
+          final acc =
+              _SpanAcc(
+                  id: e.eventId,
+                  parentId: e.parentEventId ?? activeRunSpan?.id,
+                  traceId: e.traceId,
+                  kind: TraceSpanKind.step,
+                  name: stepName == 'task_route'
+                      ? 'Route · 任务路由'
+                      : 'Step · $stepName',
+                  detail: detailParts.isNotEmpty
+                      ? detailParts.join(' · ')
+                      : null,
+                  status: TraceSpanStatus.ok,
+                  startAt: e.createdAt,
+                  depth: 1,
+                )
+                ..endAt = e.createdAt
+                ..durationMs = _asInt(p['duration_ms'])
+                ..mergePayload(p);
           register('step_fin_${e.eventId}', acc, e.eventId);
         }
         break;
@@ -381,8 +439,9 @@ RunTraceSummary buildRunTrace(RunTimelineState state) {
         final rid = p['message_id']?.toString() ?? e.eventId;
         final key = 'reason_$rid';
         if (!byKey.containsKey(key)) {
-          final parent =
-              e.parentEventId != null ? byEventId[e.parentEventId!] : null;
+          final parent = e.parentEventId != null
+              ? byEventId[e.parentEventId!]
+              : null;
           final acc = _SpanAcc(
             id: e.eventId,
             parentId: e.parentEventId ?? activeRunSpan?.id,
@@ -471,19 +530,20 @@ RunTraceSummary buildRunTrace(RunTimelineState state) {
           existing.mergePayload(p);
         } else {
           final toolName = p['tool_name']?.toString() ?? tcId ?? 'tool';
-          final acc = _SpanAcc(
-            id: e.eventId,
-            parentId: e.parentEventId ?? activeRunSpan?.id,
-            traceId: e.traceId,
-            kind: TraceSpanKind.tool,
-            name: 'Tool · $toolName',
-            status: nextStatus,
-            startAt: e.createdAt,
-            depth: 1,
-          )
-            ..endAt = e.createdAt
-            ..durationMs = _asInt(p['duration_ms'])
-            ..mergePayload(p);
+          final acc =
+              _SpanAcc(
+                  id: e.eventId,
+                  parentId: e.parentEventId ?? activeRunSpan?.id,
+                  traceId: e.traceId,
+                  kind: TraceSpanKind.tool,
+                  name: 'Tool · $toolName',
+                  status: nextStatus,
+                  startAt: e.createdAt,
+                  depth: 1,
+                )
+                ..endAt = e.createdAt
+                ..durationMs = _asInt(p['duration_ms'])
+                ..mergePayload(p);
           register('tool_${tcId ?? e.eventId}', acc, e.eventId);
         }
         break;
@@ -510,7 +570,10 @@ RunTraceSummary buildRunTrace(RunTimelineState state) {
         final existing = apId != null ? byKey['appr_$apId'] : null;
         if (existing != null) {
           final dec = p['decision']?.toString();
-          existing.status = e.type == 'approval.expired' || dec == 'denied'
+          existing.status =
+              e.type == 'approval.expired' ||
+                  dec == 'denied' ||
+                  dec == 'cancelled'
               ? TraceSpanStatus.denied
               : TraceSpanStatus.ok;
           existing.endAt = e.createdAt;
@@ -522,20 +585,24 @@ RunTraceSummary buildRunTrace(RunTimelineState state) {
       case 'security.injection_hint':
       case 'policy.violation':
         final isViolation = e.type == 'policy.violation';
-        final acc = _SpanAcc(
-          id: e.eventId,
-          parentId: e.parentEventId ?? activeRunSpan?.id,
-          traceId: e.traceId,
-          kind: TraceSpanKind.security,
-          name: isViolation ? 'Policy Violation' : 'Injection Hint',
-          detail: (p['message'] ?? p['privacy_mode'] ?? 'security')?.toString(),
-          status: isViolation ? TraceSpanStatus.error : TraceSpanStatus.waiting,
-          startAt: e.createdAt,
-          depth: 1,
-        )
-          ..endAt = e.createdAt
-          ..durationMs = 0
-          ..mergePayload(p);
+        final acc =
+            _SpanAcc(
+                id: e.eventId,
+                parentId: e.parentEventId ?? activeRunSpan?.id,
+                traceId: e.traceId,
+                kind: TraceSpanKind.security,
+                name: isViolation ? 'Policy Violation' : 'Injection Hint',
+                detail: (p['message'] ?? p['privacy_mode'] ?? 'security')
+                    ?.toString(),
+                status: isViolation
+                    ? TraceSpanStatus.error
+                    : TraceSpanStatus.waiting,
+                startAt: e.createdAt,
+                depth: 1,
+              )
+              ..endAt = e.createdAt
+              ..durationMs = 0
+              ..mergePayload(p);
         register('sec_${e.eventId}', acc, e.eventId);
         break;
 
@@ -553,85 +620,106 @@ RunTraceSummary buildRunTrace(RunTimelineState state) {
         final beforeTok = _asInt(p['before_tokens']) ?? 0;
         final afterTok = _asInt(p['after_tokens']) ?? 0;
         final strat = p['strategy']?.toString() ?? 'compacted';
-        final acc = _SpanAcc(
-          id: e.eventId,
-          parentId: e.parentEventId ?? activeRunSpan?.id,
-          traceId: e.traceId,
-          kind: TraceSpanKind.context,
-          name: 'Context · $strat',
-          detail: '$beforeTok → $afterTok tok',
-          status: TraceSpanStatus.ok,
-          startAt: e.createdAt,
-          depth: 1,
-        )
-          ..endAt = e.createdAt
-          ..durationMs = 0
-          ..mergePayload(p);
+        final acc =
+            _SpanAcc(
+                id: e.eventId,
+                parentId: e.parentEventId ?? activeRunSpan?.id,
+                traceId: e.traceId,
+                kind: TraceSpanKind.context,
+                name: 'Context · $strat',
+                detail: '$beforeTok → $afterTok tok',
+                status: TraceSpanStatus.ok,
+                startAt: e.createdAt,
+                depth: 1,
+              )
+              ..endAt = e.createdAt
+              ..durationMs = 0
+              ..mergePayload(p);
         register('ctx_${e.eventId}', acc, e.eventId);
         break;
 
       case 'memory.injected':
         final rawIds = p['memory_ids'];
         final ids = rawIds is List
-            ? rawIds.map((x) => x.toString()).where((s) => s.isNotEmpty).toList()
+            ? rawIds
+                  .map((x) => x.toString())
+                  .where((s) => s.isNotEmpty)
+                  .toList()
             : const <String>[];
         for (final id in ids) {
           if (!injectedMemoryIds.contains(id)) {
             injectedMemoryIds.add(id);
           }
         }
-        final acc = _SpanAcc(
-          id: e.eventId,
-          parentId: e.parentEventId ?? activeRunSpan?.id,
-          traceId: e.traceId,
-          kind: TraceSpanKind.memory,
-          name: 'Memory Recalled (${ids.length})',
-          detail: ids.take(3).join(', '),
-          status: TraceSpanStatus.ok,
-          startAt: e.createdAt,
-          depth: 1,
-        )
-          ..endAt = e.createdAt
-          ..durationMs = 0
-          ..mergePayload(p);
+        final acc =
+            _SpanAcc(
+                id: e.eventId,
+                parentId: e.parentEventId ?? activeRunSpan?.id,
+                traceId: e.traceId,
+                kind: TraceSpanKind.memory,
+                name: 'Memory Recalled (${ids.length})',
+                detail: ids.take(3).join(', '),
+                status: TraceSpanStatus.ok,
+                startAt: e.createdAt,
+                depth: 1,
+              )
+              ..endAt = e.createdAt
+              ..durationMs = 0
+              ..mergePayload(p);
         register('mem_${e.eventId}', acc, e.eventId);
         break;
     }
   }
 
-  final built = spans.map((s) => s.toSpan()).toList(growable: false);
-  final minStart = built.isEmpty
-      ? ordered.first.createdAt
-      : built.map((s) => s.startAt).reduce((a, b) => a < b ? a : b);
-  final maxEnd = built.isEmpty
-      ? ordered.last.createdAt
-      : built
-            .map((s) => s.endAt ?? (s.startAt + s.effectiveDurationMs))
-            .reduce((a, b) => a > b ? a : b);
+  RunTraceSummary snapshot() {
+    if (count == 0) {
+      return const RunTraceSummary(
+        traceId: null,
+        totalDurationMs: null,
+        ttftMs: null,
+        modelCalls: 0,
+        toolCalls: 0,
+        eventCount: 0,
+        windowStartAt: 0,
+        windowEndAt: 0,
+        spans: [],
+      );
+    }
 
-  final lastRun = built.where((s) => s.kind == TraceSpanKind.run).lastOrNull;
-  final totalDurationMs =
-      lastRun?.durationMs ?? (maxEnd >= minStart ? maxEnd - minStart : null);
-  final lastTtft = built
-      .where((s) => s.kind == TraceSpanKind.model && s.ttftMs != null)
-      .lastOrNull
-      ?.ttftMs;
+    final built = spans.map((s) => s.toSpan()).toList(growable: false);
+    final minStart = built.isEmpty
+        ? firstAt
+        : built.map((s) => s.startAt).reduce((a, b) => a < b ? a : b);
+    final maxEnd = built.isEmpty
+        ? lastAt
+        : built
+              .map((s) => s.endAt ?? (s.startAt + s.effectiveDurationMs))
+              .reduce((a, b) => a > b ? a : b);
 
-  return RunTraceSummary(
-    traceId: latestTraceId,
-    totalDurationMs: totalDurationMs,
-    ttftMs: lastTtft,
-    modelCalls: built.where((s) => s.kind == TraceSpanKind.model).length,
-    toolCalls: built.where((s) => s.kind == TraceSpanKind.tool).length,
-    eventCount: ordered.length,
-    windowStartAt: minStart,
-    windowEndAt: maxEnd > minStart ? maxEnd : minStart + 1,
-    contextTokens: contextTokens,
-    contextWindow: contextWindow,
-    contextUtilization: contextUtilization,
-    compactionCount: compactionCount,
-    injectedMemoryCount: injectedMemoryIds.length,
-    injectedMemoryIds: List<String>.unmodifiable(injectedMemoryIds),
-    spans: built,
-  );
+    final lastRun = built.where((s) => s.kind == TraceSpanKind.run).lastOrNull;
+    final totalDurationMs =
+        lastRun?.durationMs ?? (maxEnd >= minStart ? maxEnd - minStart : null);
+    final lastTtft = built
+        .where((s) => s.kind == TraceSpanKind.model && s.ttftMs != null)
+        .lastOrNull
+        ?.ttftMs;
+
+    return RunTraceSummary(
+      traceId: latestTraceId,
+      totalDurationMs: totalDurationMs,
+      ttftMs: lastTtft,
+      modelCalls: built.where((s) => s.kind == TraceSpanKind.model).length,
+      toolCalls: built.where((s) => s.kind == TraceSpanKind.tool).length,
+      eventCount: count,
+      windowStartAt: minStart,
+      windowEndAt: maxEnd > minStart ? maxEnd : minStart + 1,
+      contextTokens: contextTokens,
+      contextWindow: contextWindow,
+      contextUtilization: contextUtilization,
+      compactionCount: compactionCount,
+      injectedMemoryCount: injectedMemoryIds.length,
+      injectedMemoryIds: List<String>.unmodifiable(injectedMemoryIds),
+      spans: List.unmodifiable(built),
+    );
+  }
 }

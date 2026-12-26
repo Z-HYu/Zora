@@ -57,12 +57,15 @@ test("R4 an audit write failure rolls back the whole decision and permits a safe
   sqlite.run(`CREATE TEMP TRIGGER reject_approval_audit BEFORE INSERT ON audit_events
     WHEN NEW.event_type = 'approval.resolved'
     BEGIN SELECT RAISE(ABORT, 'simulated audit failure'); END`);
+  let accepted = 0;
+  const onResolved = () => { accepted++; };
   try {
-    await expect(runner.resolveApproval(approvalId, "approved")).rejects.toThrow();
+    await expect(runner.resolveApproval(approvalId, "approved", onResolved)).rejects.toThrow();
   } finally {
     sqlite.run("DROP TRIGGER reject_approval_audit");
   }
 
+  expect(accepted).toBe(0);
   expect(delivered).toEqual([]);
   expect(state.status).toBe("waiting_for_approval");
   expect(state.pendingApprovalId).toBe(approvalId);
@@ -71,7 +74,8 @@ test("R4 an audit write failure rolls back the whole decision and permits a safe
   expect(runRepository.getRun(state.id)?.status).toBe("waiting_for_approval");
   expect(eventRepository.getEventsForRun(state.id)).toEqual(before);
 
-  await runner.resolveApproval(approvalId, "denied");
+  await runner.resolveApproval(approvalId, "denied", onResolved);
+  expect(accepted).toBe(1);
   expect(state.status).toBe("completed");
   expect(delivered).not.toContain("tool.started");
   const resolved = eventRepository.getEventsForRun(state.id).filter(e => e.type === "approval.resolved");

@@ -10,7 +10,9 @@
     "build": "bun build.ts"
   },
   "dependencies": {
+    "@ag-ui/core": "1.0.8",
     "drizzle-orm": "^0.45.2",
+    "fast-json-patch": "3.1.1",
     "zod": "^3.23.8"
   },
   "devDependencies": {

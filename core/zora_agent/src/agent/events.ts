@@ -5,15 +5,16 @@ import {
   type ZoraEventType
 } from "../events/protocol";
 import { auditRepository, eventRepository } from "../database/repository";
+import { toAgUi } from "../events/agui";
 import { sqlite } from "../database/db";
 import { logger } from "../host/logger";
 import { redactValue } from "../security/redact";
 
-export type EventListener = (event: ZoraEvent) => void | Promise<void>;
+export type EventListener = (event: ZoraEvent, encoded: string) => void | Promise<void>;
 
 export interface EventTransition {
   /** Synchronous SQLite mutations committed together with the event and audit. */
-  persist: () => void;
+  persist?: () => void;
   /** Mirror the committed state before notifying listeners or yielding. */
   apply?: () => void;
 }
@@ -46,6 +47,7 @@ export class EventBus {
       transition?: EventTransition;
     }
   ): Promise<ZoraEvent> {
+    if (sqlite.inTransaction) throw new Error("Cannot publish inside an outer transaction");
     const shouldAudit =
       options.audit === true ||
       type.startsWith("skill.") ||
@@ -65,21 +67,24 @@ export class EventBus {
         traceId: options.traceId,
         parentEventId: options.parentEventId
       });
-      transition?.persist();
-      if (persist) eventRepository.addEvent(event);
+      const frame = toAgUi(event);
+      const encoded = JSON.stringify(frame);
+      if (event.thread_id !== threadId) throw new Error("Invalid event thread");
+      transition?.persist?.();
+      if (persist) eventRepository.append(event, frame, encoded);
       if (shouldAudit) {
         auditRepository.addAuditEvent(runId, "user_local", type, redactValue(payload));
       }
-      return event;
+      return { event, encoded };
     };
-    const event = persist || transition || shouldAudit
+    const { event, encoded } = persist || transition || shouldAudit
       ? sqlite.transaction(publishEvent).immediate()
       : publishEvent();
     transition?.apply?.();
 
     for (const listener of this.listeners) {
       try {
-        await listener(event);
+        await listener(event, encoded);
       } catch {
         // Delivery failures must not roll back an already committed decision.
         logger.warn("events", "Event delivery to subscriber failed", {

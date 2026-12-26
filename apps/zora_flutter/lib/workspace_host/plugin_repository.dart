@@ -5,7 +5,9 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:uuid/uuid.dart';
 
-import '../agent_client/agent_client.dart';
+import '../agent_client/agent_transport.dart';
+import '../agent_client/models.dart';
+import '../app/runtime_events.dart';
 import '../sidecar/sidecar_paths.dart';
 
 class PluginError implements Exception {
@@ -17,18 +19,24 @@ typedef PluginData = Map<String, dynamic>;
 
 /// Only this native adapter knows the sidecar credential and WS commands.
 class PluginRepository {
-  PluginRepository({AgentClient? client, String? stateDirectory})
-    : _client = client ?? AgentClient(),
-      _stateDirectory = stateDirectory ?? zoraStateDir();
+  PluginRepository({
+    required AgentTransport client,
+    RuntimeEvents? runtime,
+    String? stateDirectory,
+  }) : _client = client,
+       _events = runtime?.events ?? client.events,
+       connections = runtime?.connectionStatus ?? client.connectionStatus,
+       _stateDirectory = stateDirectory ?? zoraStateDir();
 
-  final AgentClient _client;
+  final AgentTransport _client;
+  final Stream<ZoraEvent> _events;
   final String _stateDirectory;
   bool _disposed = false;
   int _generation = 0;
   String? _workspaceId;
 
-  Stream<bool> get connections => _client.connectionStatus;
-  Stream<ZoraEvent> get updates => _client.events.where(
+  final Stream<bool> connections;
+  Stream<ZoraEvent> get updates => _events.where(
     (e) => e.type == 'plugin.stream' && !e.isReplay && e.payload is PluginData,
   );
 
@@ -51,9 +59,8 @@ class PluginRepository {
     });
     final session = grant['session_id'];
     if (session is! String) throw const PluginError('API_INCOMPATIBLE');
-    final key = await File(
-      joinPath([_stateDirectory, 'plugin-host.key']),
-    ).readAsBytes();
+    final key = await File(joinPath([_stateDirectory, 'plugin-host.key']))
+        .readAsBytes();
     if (generation != _generation || _disposed) {
       throw const PluginError('HOST_DISCONNECTED');
     }
@@ -77,21 +84,11 @@ class PluginRepository {
   }
 
   bool _send(String method, String id, PluginData params) {
-    final host = Uri.tryParse(_client.serverUrl)?.host;
-    if (_disposed ||
-        _client.isPaired ||
-        !const {'127.0.0.1', 'localhost', '::1'}.contains(host)) {
-      return false;
-    }
-    return _client.sendCommand(
-      commandId: id,
-      type: method,
-      payload: params,
-      actorId: _client.actorId,
-      targetDeviceId: _client.targetDeviceId,
-    );
+    return !_disposed &&
+        _client.sendPluginCommand(commandId: id, type: method, payload: params);
   }
 
+  StreamSubscription<ZoraEvent>? _replies;
   final _waiting = <String, Completer<PluginData>>{};
 
   Future<PluginData> _request(
@@ -99,15 +96,16 @@ class PluginRepository {
     String id,
     PluginData params,
   ) async {
+    if (_disposed) throw const PluginError('HOST_DISCONNECTED');
     final pending = _waiting[id] = Completer<PluginData>();
-    final sub = _client.events.listen((event) {
+    _replies ??= _events.listen((event) {
       final data = event.payload;
       if (event.type == 'plugin.reply' &&
           !event.isReplay &&
           data is PluginData &&
-          data['command_id'] == id &&
-          !pending.isCompleted) {
-        pending.complete(data);
+          data['command_id'] is String) {
+        final target = _waiting[data['command_id']];
+        if (target != null && !target.isCompleted) target.complete(data);
       }
     });
     try {
@@ -122,7 +120,6 @@ class PluginRepository {
       return result;
     } finally {
       _waiting.remove(id);
-      await sub.cancel();
     }
   }
 
@@ -151,6 +148,7 @@ class PluginRepository {
 
   void dispose() {
     _disposed = true;
+    unawaited(_replies?.cancel());
     disconnect();
   }
 }

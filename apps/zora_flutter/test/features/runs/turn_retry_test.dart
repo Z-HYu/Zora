@@ -3,12 +3,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:zora_flutter/agent_client/models.dart';
 import 'package:zora_flutter/features/runs/run_repository.dart';
-import 'package:zora_flutter/features/runs/run_view_model.dart';
 import 'package:zora_flutter/features/runs/widgets/run_timeline.dart';
 import 'package:zora_flutter/theme.dart';
 
 import '../../support/fake_agent_transport.dart';
-import '../../support/test_run_view_model.dart';
+import '../../support/test_run_actions.dart';
 
 class _Repository extends RunRepository {
   _Repository(this.transport) : super(client: transport);
@@ -25,6 +24,7 @@ class _Repository extends RunRepository {
     String prompt, {
     required String runId,
     required String threadId,
+    String? commandId,
     List<Map<String, dynamic>>? input,
     String? modelId,
     Map<String, dynamic>? skillSelection,
@@ -73,19 +73,22 @@ class _Repository extends RunRepository {
 
 void main() {
   late _Repository repo;
-  late RunViewModel vm;
+  late TestRunActions vm;
   final retry = find.byTooltip('重试');
 
   setUp(() {
     repo = _Repository(FakeAgentTransport()..connect());
-    vm = TestRunViewModel(repository: repo);
+    vm = TestRunActions(repository: repo, transport: repo.transport);
   });
   tearDown(() {
     vm.dispose();
     repo.transport.dispose();
   });
 
-  void openThread({bool loaded = true}) {
+  void openThread({
+    bool loaded = true,
+    List<Map<String, Object>> rows = const [],
+  }) {
     vm
       ..start()
       ..selectThread('t');
@@ -101,7 +104,7 @@ void main() {
         payload: {
           'command_id': repo.transport.messageCommandIds['t'],
           'thread_id': 't',
-          'messages': [],
+          'messages': rows,
           'has_more': false,
         },
       ),
@@ -115,7 +118,7 @@ void main() {
         home: Scaffold(
           body: SizedBox(
             width: 320,
-            child: RunTimeline(viewModel: vm, filterThreadId: 't'),
+            child: vm.wrap(const RunTimeline(filterThreadId: 't')),
           ),
         ),
       ),
@@ -123,6 +126,57 @@ void main() {
     // The pending approval indicator animates continuously.
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
+  }
+
+  for (final fromHistory in [false, true]) {
+    testWidgets('a stopped reply is marked once, history=$fromHistory', (
+      tester,
+    ) async {
+      if (fromHistory) {
+        openThread(
+          rows: [
+            {
+              'id': 'a1',
+              'thread_id': 't',
+              'run_id': 'r1',
+              'run_seq': 1,
+              'role': 'assistant',
+              'created_at': 4,
+              'content_json': [
+                {
+                  'id': 'a1',
+                  'role': 'assistant',
+                  'content': 'unfinished reply',
+                },
+              ],
+              'terminal': {
+                'status': 'cancelled',
+                'interrupted_message_id': 'a1',
+              },
+            },
+          ],
+        );
+      } else {
+        openThread();
+        repo.turn('question');
+        repo.emit('message.delta', {
+          'message_id': 'a1',
+          'role': 'assistant',
+          'delta': 'unfinished reply',
+        });
+        repo.emit('run.cancelled', {
+          'status': 'cancelled',
+          'interrupted_message_id': 'a1',
+        });
+      }
+      await mount(tester);
+      expect(vm.timelineFor('t').messages['a1'], 'unfinished reply');
+      expect(find.textContaining('回复已中断'), findsOneWidget);
+      expect(find.textContaining('任务已取消'), findsNothing);
+      expect(vm.canSend, isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      vm.dispose();
+    });
   }
 
   testWidgets('a failed history page waits for a click, even on remount', (
@@ -187,6 +241,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(retry, findsNothing);
     expect(find.text('second'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    vm.dispose();
   });
 
   testWidgets(
@@ -229,6 +285,8 @@ void main() {
             'mime': 'image/png',
           },
       ]);
+      await tester.pumpWidget(const SizedBox.shrink());
+      vm.dispose();
     },
   );
 
@@ -247,6 +305,8 @@ void main() {
     expect(repo.skill, choice);
     expect(repo.sentPrivacyMode, 'local_only');
     expect(repo.sent.single.single, {'type': 'text', 'text': 'organize'});
+    await tester.pumpWidget(const SizedBox.shrink());
+    vm.dispose();
   });
 
   testWidgets('retry waits for pending approvals to resolve', (tester) async {

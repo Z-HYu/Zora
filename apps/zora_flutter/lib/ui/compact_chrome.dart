@@ -5,16 +5,18 @@
 /// - IndexedStack：助手 / 会话 / 审批 / 技能 / 设置
 /// - 键盘弹出时隐藏 [CompactNavBar]
 ///
-/// 桌面三栏仍在 [ZoraAppShell]；本组件不持有 [RunViewModel]。
+/// 桌面三栏仍在 [ZoraAppShell]；本组件不持有 [RunActions]。
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../features/approvals/widgets/approvals_panel.dart';
 import '../features/runs/run_page.dart';
-import '../features/runs/run_view_model.dart';
+import '../features/runs/run_actions.dart';
+import '../features/runs/workspace_providers.dart';
 import '../features/runs/widgets/run_composer.dart';
 import '../features/runs/widgets/thread_list_sidebar.dart';
 import '../features/settings/settings_page.dart';
@@ -25,26 +27,26 @@ import 'widgets/compact_nav_bar.dart';
 import 'widgets/connection_status_label.dart';
 
 class CompactChrome extends StatelessWidget {
-  final RunViewModel runVm;
+  final RunActions actions;
   final GlobalKey<RunComposerState> composerKey;
   final CompactTab tab;
   final ValueChanged<CompactTab> onTabChanged;
 
   const CompactChrome({
     super.key,
-    required this.runVm,
+    required this.actions,
     required this.composerKey,
     required this.tab,
     required this.onTabChanged,
   });
 
   void _openThread(String threadId) {
-    runVm.selectThread(threadId);
+    actions.selectThread(threadId);
     onTabChanged(CompactTab.control);
   }
 
   void _newChat() {
-    runVm.selectThread(null);
+    actions.selectThread(null);
     onTabChanged(CompactTab.control);
   }
 
@@ -62,26 +64,21 @@ class CompactChrome extends StatelessWidget {
           children: [
             _CompactStatusBar(onNewChat: _newChat),
             Expanded(
-              child: ListenableBuilder(
-                listenable: runVm,
-                builder: (context, _) {
-                  return IndexedStack(
-                    index: tab.index,
-                    sizing: StackFit.expand,
-                    children: [
-                      RunPage(viewModel: runVm, composerKey: composerKey),
-                      _buildRunsTab(theme),
-                      _buildApprovalsTab(),
-                      SkillsPage(
-                        onUseSkill: (choice) {
-                          onTabChanged(CompactTab.control);
-                          composerKey.currentState?.useSkill(choice);
-                        },
-                      ),
-                      const SettingsPage(),
-                    ],
-                  );
-                },
+              child: IndexedStack(
+                index: tab.index,
+                sizing: StackFit.expand,
+                children: [
+                  RunPage(composerKey: composerKey),
+                  _buildRunsTab(theme),
+                  _buildApprovalsTab(),
+                  SkillsPage(
+                    onUseSkill: (choice) {
+                      onTabChanged(CompactTab.control);
+                      composerKey.currentState?.useSkill(choice);
+                    },
+                  ),
+                  const SettingsPage(),
+                ],
               ),
             ),
           ],
@@ -89,12 +86,11 @@ class CompactChrome extends StatelessWidget {
       ),
       bottomNavigationBar: keyboardOpen
           ? null
-          : ListenableBuilder(
-              listenable: runVm,
-              builder: (context, _) {
+          : Consumer(
+              builder: (context, ref, _) {
                 return CompactNavBar(
                   tab: tab,
-                  approvalsCount: runVm.approvals.length,
+                  approvalsCount: ref.watch(approvalCountProvider),
                   onChanged: onTabChanged,
                 );
               },
@@ -103,31 +99,26 @@ class CompactChrome extends StatelessWidget {
   }
 
   Widget _buildRunsTab(ShadThemeData theme) {
-    final threadsList = runVm.threads;
-
     return ColoredBox(
       color: theme.colorScheme.card,
       child: ThreadListSidebar(
-        threads: threadsList,
-        selectedThreadId: runVm.selectedThreadId,
         isSettingsOpen: false,
         isSkillsOpen: false,
         showChromeLinks: false,
         onThreadSelected: _openThread,
-        onThreadDeleted: runVm.deleteThread,
-        onThreadRenamed: runVm.renameThread,
+        onThreadDeleted: actions.deleteThread,
+        onThreadRenamed: actions.renameThread,
         onNewChatTap: _newChat,
         onSettingsTap: () => onTabChanged(CompactTab.settings),
         onSkillsTap: () => onTabChanged(CompactTab.skills),
-        onFormatTimeLabel: runVm.formatTimeLabel,
+        onFormatTimeLabel: actions.formatTimeLabel,
       ),
     );
   }
 
   Widget _buildApprovalsTab() {
-    return ApprovalsPanel(
-      approvals: runVm.approvals,
-      onResolve: runVm.resolveApproval,
+    return WorkspaceApprovals(
+      onResolve: actions.resolveApproval,
       onOpenThread: _openThread,
     );
   }

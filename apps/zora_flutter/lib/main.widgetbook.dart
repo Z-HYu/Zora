@@ -19,7 +19,11 @@ Future<void> main() async {
   runApp(
     ProviderScope(
       overrides: [
-        agentTransportProvider.overrideWithValue(AgentClient()),
+        agentTransportProvider.overrideWith((ref) {
+          final client = AgentClient();
+          ref.onDispose(client.dispose);
+          return client;
+        }),
         sharedPreferencesProvider.overrideWithValue(prefs),
       ],
       child: const WidgetbookApp(),

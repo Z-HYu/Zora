@@ -159,6 +159,10 @@ test("preview before approval, recheck recency, exclude active chats and keep in
   expect(runRepository.getRun(oldest.runId)).toBeNull();
   expect(runStore.get(old.runId)).toBeUndefined();
   expect(removed).toEqual([old.threadId]);
+  expect(() => runner.createRun({
+    threadId: old.threadId, input: [{ type: "text", text: "delayed request" }]
+  })).toThrow("THREAD_DELETED");
+  expect(threadRepository.getThread(old.threadId)).toBeNull();
   expect(messageRepository.getMessagesForThread(old.threadId)).toHaveLength(0);
   for (const { runId } of [changed, prior, active, paused, pending, recent, current, late]) {
     expect(runRepository.getRun(runId)).not.toBeNull();
@@ -213,6 +217,8 @@ test("a storage failure rolls back the entire deletion batch", async () => {
   expect(runRepository.getRun(first.runId)).not.toBeNull();
   expect(messageRepository.getMessagesForRun(first.runId)).toHaveLength(1);
   expect(runRepository.getRun(second.runId)).not.toBeNull();
+  expect(sqlite.query("SELECT id FROM deleted_threads WHERE id IN (?, ?)").all(first.threadId, second.threadId))
+    .toEqual([]);
   expect(removed).toEqual([]);
 });
 

@@ -1,17 +1,18 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zora_flutter/features/runs/run_providers.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:zora_flutter/agent_client/models.dart';
 import 'package:zora_flutter/features/runs/run_repository.dart';
-import 'package:zora_flutter/features/runs/run_view_model.dart';
 import 'package:zora_flutter/features/runs/widgets/run_composer.dart';
 import 'package:zora_flutter/features/runs/widgets/run_detail_pane.dart';
 import 'package:zora_flutter/theme.dart';
 import 'package:zora_flutter/ui/components/fields.dart';
 
 import '../../support/fake_agent_transport.dart';
-import '../../support/test_run_view_model.dart';
+import '../../support/test_run_actions.dart';
 
 class _Repository extends RunRepository {
   _Repository(FakeAgentTransport transport) : super(client: transport);
@@ -21,13 +22,17 @@ class _Repository extends RunRepository {
   String? cancelledRun;
 
   @override
-  void cancelRun(String runId) => cancelledRun = runId;
+  Future<bool> cancelRun(String runId, {String? commandId}) async {
+    cancelledRun = runId;
+    return true;
+  }
 
   @override
   Future<bool> createRun(
     String prompt, {
     required String runId,
     required String threadId,
+    String? commandId,
     List<Map<String, dynamic>>? input,
     String? modelId,
     Map<String, dynamic>? skillSelection,
@@ -39,8 +44,23 @@ class _Repository extends RunRepository {
   }
 }
 
-class _ModelPickerViewModel extends TestRunViewModel {
-  _ModelPickerViewModel({required super.repository});
+class _ModelPickerViewModel extends TestRunActions {
+  _ModelPickerViewModel({
+    required super.repository,
+    required FakeAgentTransport transport,
+  }) : super(transport: transport) {
+    transport.emit(
+      ZoraEvent(
+        eventId: 'catalog',
+        type: 'model.list_response',
+        seq: 0,
+        createdAt: 1,
+        source: 'system',
+        scope: 'local',
+        payload: {'models': models},
+      ),
+    );
+  }
 
   String? pinned;
   @override
@@ -68,7 +88,7 @@ class _ModelPickerViewModel extends TestRunViewModel {
   void setRunModel(String runId, String modelId) {
     expect(runId, 'run');
     pinned = modelId;
-    notifyListeners();
+    container.read(runProjectionProvider.notifier).selectDraftModel(modelId);
   }
 }
 
@@ -77,16 +97,20 @@ void main() {
   setUp(() => transport = FakeAgentTransport()..connect());
   tearDown(() => transport.dispose());
 
-  Widget app(RunViewModel vm, {double width = 780}) => ShadApp(
+  Widget app(TestRunActions vm, {double width = 780}) => ShadApp(
     theme: ZoraTheme.lightTheme,
     home: Scaffold(
       body: Align(
         alignment: Alignment.bottomCenter,
         child: SizedBox(
           width: width,
-          child: ListenableBuilder(
-            listenable: vm,
-            builder: (_, _) => RunComposer(viewModel: vm),
+          child: vm.wrap(
+            Consumer(
+              builder: (_, ref, _) {
+                ref.watch(runProjectionProvider);
+                return RunComposer(actions: vm);
+              },
+            ),
           ),
         ),
       ),
@@ -98,7 +122,7 @@ void main() {
   testWidgets('send and Enter wait for history without losing the draft', (
     tester,
   ) async {
-    final vm = TestRunViewModel(repository: RunRepository(client: transport))
+    final vm = TestRunActions(transport: transport)
       ..start()
       ..selectThread('t');
     addTearDown(vm.dispose);
@@ -141,14 +165,16 @@ void main() {
   testWidgets(
     'compact picker is left of Send and switches an existing run by endpoint ID',
     (tester) async {
-      final vm = _ModelPickerViewModel(repository: _Repository(transport))
-        ..selectThread('thread');
+      final vm = _ModelPickerViewModel(
+        transport: transport,
+        repository: _Repository(transport),
+      )..selectThread('thread');
       addTearDown(vm.dispose);
       await tester.pumpWidget(
         ShadApp(
           theme: ZoraTheme.lightTheme,
           home: Scaffold(
-            body: RunDetailPane(viewModel: vm, threadId: 'thread'),
+            body: vm.wrap(const RunDetailPane(threadId: 'thread')),
           ),
         ),
       );
@@ -190,7 +216,8 @@ void main() {
     'first send uses the draft model and leaves the next new chat on its default',
     (tester) async {
       final repo = _Repository(transport);
-      final vm = _ModelPickerViewModel(repository: repo);
+      final vm = _ModelPickerViewModel(transport: transport, repository: repo)
+        ..start();
       addTearDown(vm.dispose);
       await tester.pumpWidget(app(vm, width: 320));
       await tester.enterText(find.byType(TextField), '你好');
@@ -207,6 +234,22 @@ void main() {
       expect(repo.sentRun, isNotNull);
       expect(repo.sentRun, vm.activeRunId);
       expect(repo.sentRun, isNot(vm.selectedThreadId));
+      expect(find.text('停止'), findsNothing);
+      transport.emit(
+        ZoraEvent(
+          eventId: 'started',
+          type: 'run.started',
+          runId: repo.sentRun,
+          threadId: vm.selectedThreadId,
+          runSeq: 1,
+          seq: 1,
+          createdAt: 1,
+          source: 'agent',
+          scope: 'local',
+          payload: const {},
+        ),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('停止'));
       await tester.pump();
       expect(repo.cancelledRun, repo.sentRun);

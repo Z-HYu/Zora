@@ -2,6 +2,8 @@
 /// belong to their separate layers.
 library;
 
+import 'dart:convert';
+
 /// Decoded Runtime event envelope.
 ///
 /// Wire contract: docs/event-protocol.md and Runtime event schema. Parsing does
@@ -66,32 +68,135 @@ class ZoraEvent {
     this.isReplay = false,
   });
 
-  /// Decodes wire keys; invalid required types may throw.
+  /// Decode AG-UI once at the transport boundary. The reducer uses domain names.
   factory ZoraEvent.fromJson(Map<String, dynamic> json) {
-    final seq = json['seq'] as int;
-    final runSeq = json['run_seq'] as int?;
-    if (json['run_id'] != null && seq > 0 && (runSeq == null || runSeq < 1)) {
-      throw const FormatException('Run events require a positive run_seq');
+    final m = json['metadata'] as Map<String, dynamic>;
+    final seq = m['seq'] as int;
+    final runSeq = m['runSeq'] as int?;
+    final runId = (json['runId'] ?? m['runId']) as String?;
+    final threadId = (json['threadId'] ?? m['threadId']) as String?;
+    if (seq < 0 ||
+        (runId != null &&
+            seq > 0 &&
+            (runSeq == null || runSeq < 1 || threadId == null))) {
+      throw const FormatException('Invalid AG-UI sequence or owner');
     }
+    final type = json['type'] as String;
+    final id = json['messageId'];
+    final tool = json['toolCallId'] ?? m['toolCallId'];
+    final name = json['toolCallName'] ?? m['toolName'];
+    final message = {
+      'message_id': id,
+      'role': json['role'] ?? m['role'],
+      'delta': ?json['delta'],
+      'attachments': ?m['attachments'],
+      'remote': ?m['remote'],
+      'direct_image': ?m['directImage'],
+      'privacy_mode': ?m['privacyMode'],
+      'skill_selection': ?m['skillSelection'],
+      'tool_call_id': ?tool,
+      'tool_name': ?name,
+    };
+    final cancelled = json['outcome']?['type'] == 'cancelled';
+    final (kind, payload) = switch (type) {
+      'CUSTOM' => (json['name'] as String, json['value']),
+      'RUN_STARTED' => ('run.started', {'status': 'running'}),
+      'RUN_FINISHED' => (
+        cancelled ? 'run.cancelled' : 'run.completed',
+        {
+          'status': cancelled ? 'cancelled' : 'completed',
+          'duration_ms': ?m['durationMs'],
+          'reason': ?m['reason'],
+          'interrupted_message_id': ?m['interruptedMessageId'],
+        },
+      ),
+      'RUN_ERROR' => (
+        'run.failed',
+        {
+          'status': 'failed',
+          'error': json['message'],
+          'duration_ms': ?m['durationMs'],
+        },
+      ),
+      'STEP_STARTED' || 'STEP_FINISHED' => (
+        type == 'STEP_STARTED' ? 'step.started' : 'step.finished',
+        {...m, 'step_name': json['stepName'], 'source': m['routeSource']},
+      ),
+      'TEXT_MESSAGE_START' => ('message.started', message),
+      'TEXT_MESSAGE_CONTENT' => ('message.delta', message),
+      'TEXT_MESSAGE_END' => ('message.completed', message),
+      'REASONING_START' => ('reasoning.started', message),
+      'REASONING_END' => ('reasoning.completed', message),
+      'REASONING_MESSAGE_START' => ('reasoning.message.started', message),
+      'REASONING_MESSAGE_CONTENT' => ('reasoning.message.delta', message),
+      'REASONING_MESSAGE_END' => ('reasoning.message.completed', message),
+      'REASONING_ENCRYPTED_VALUE' => (
+        'reasoning.encrypted',
+        {
+          'message_id': json['entityId'],
+          'subtype': json['subtype'],
+          'encrypted_value': json['encryptedValue'],
+        },
+      ),
+      'TOOL_CALL_START' => (
+        'tool.requested',
+        {
+          'tool_call_id': tool,
+          'tool_name': name,
+          'message_id': json['parentMessageId'],
+          'preview': m['preview'],
+          'risk': m['risk'],
+          'skill_id': m['skillId'],
+          'requires_approval': m['requiresApproval'],
+          'image_layout': ?m['imageLayout'],
+        },
+      ),
+      'TOOL_CALL_ARGS' => (
+        'tool.args_delta',
+        {'tool_call_id': tool, 'delta': json['delta']},
+      ),
+      'TOOL_CALL_END' => ('tool.arguments_completed', {'tool_call_id': tool}),
+      'TOOL_CALL_RESULT' => (
+        'tool.${m['toolStatus']}',
+        {
+          'message_id': id,
+          'tool_call_id': tool,
+          'tool_name': name,
+          'duration_ms': ?m['durationMs'],
+          'reason': ?m['reason'],
+          'result': jsonDecode(json['content'] as String),
+        },
+      ),
+      'ACTIVITY_SNAPSHOT' || 'ACTIVITY_DELTA' => (
+        type == 'ACTIVITY_SNAPSHOT' ? 'activity.snapshot' : 'activity.delta',
+        {
+          'message_id': id,
+          'activity_type': json['activityType'],
+          'content': ?json['content'],
+          'patch': ?json['patch'],
+        },
+      ),
+      _ => throw FormatException('Unsupported AG-UI event $type'),
+    };
     return ZoraEvent(
-      eventId: json['event_id'] as String,
-      type: json['type'] as String,
-      runId: json['run_id'] as String?,
-      threadId: json['thread_id'] as String?,
+      eventId: m['eventId'] as String,
+      type: kind,
+      runId: runId,
+      threadId: threadId,
       runSeq: runSeq,
       seq: seq,
-      createdAt: json['created_at'] as int,
-      source: json['source'] as String,
-      scope: json['scope'] as String,
-      traceId: json['trace_id'] as String?,
-      parentEventId: json['parent_event_id'] as String?,
-      payload: json['payload'],
-      commandId: json['command_id'] as String?,
-      isReplay: json['is_replay'] as bool? ?? false,
+      createdAt: json['timestamp'] as int,
+      source: m['source'] as String,
+      scope: m['scope'] as String,
+      traceId: m['traceId'] as String?,
+      parentEventId: m['parentEventId'] as String?,
+      payload: payload,
+      commandId: m['commandId'] as String?,
+      isReplay: m['isReplay'] as bool? ?? false,
     );
   }
 
-  /// Wire-format map for explicit serialization; includes sensitive payload.
+  /// Local diagnostic export of the reduced event. Includes sensitive data.
   Map<String, dynamic> toJson() => {
     'event_id': eventId,
     'type': type,

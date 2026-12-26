@@ -4,22 +4,26 @@ library;
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../run_providers.dart';
+
 import 'package:zora_flutter/ui/components/components.dart';
 import 'package:flutter/services.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../../ui/widgets/app_toast.dart';
-import '../run_view_model.dart';
+import '../run_actions.dart';
 
-/// Opens a multi-tab debug dialog bound to [viewModel] (live updates).
+/// Opens a multi-tab debug dialog bound to [actions] (live updates).
 Future<void> showSessionDebugSheet({
   required BuildContext context,
-  required RunViewModel viewModel,
+  required RunActions actions,
 }) async {
   try {
     // Touch snapshot once so any crash happens before the route is pushed.
-    viewModel.debugSnapshot();
-    viewModel.loadRunRecords();
+    actions.debugSnapshot();
+    actions.loadRunRecords();
 
     if (!context.mounted) return;
 
@@ -37,11 +41,23 @@ Future<void> showSessionDebugSheet({
           ),
           child: Material(
             type: MaterialType.transparency,
-            child: ListenableBuilder(
-              listenable: viewModel,
-              builder: (context, _) {
+            child: Consumer(
+              builder: (context, ref, _) {
+                ref.watch(
+                  runProjectionProvider.select(
+                    (state) => (
+                      state.scope,
+                      state.selectedThreadId,
+                      state.connected,
+                      state.workspace,
+                      state.runRows,
+                      state.byThread.length,
+                      state.byThread[state.selectedThreadId],
+                    ),
+                  ),
+                );
                 return _SessionDebugPanel(
-                  viewModel: viewModel,
+                  actions: actions,
                   onClose: () => Navigator.of(ctx, rootNavigator: true).pop(),
                 );
               },
@@ -58,10 +74,10 @@ Future<void> showSessionDebugSheet({
 }
 
 class _SessionDebugPanel extends StatefulWidget {
-  final RunViewModel viewModel;
+  final RunActions actions;
   final VoidCallback onClose;
 
-  const _SessionDebugPanel({required this.viewModel, required this.onClose});
+  const _SessionDebugPanel({required this.actions, required this.onClose});
 
   @override
   State<_SessionDebugPanel> createState() => _SessionDebugPanelState();
@@ -87,7 +103,7 @@ class _SessionDebugPanelState extends State<_SessionDebugPanel>
 
   Map<String, dynamic> get _snap {
     try {
-      return widget.viewModel.debugSnapshot();
+      return widget.actions.debugSnapshot();
     } catch (e, st) {
       debugPrint('debugSnapshot failed: $e\n$st');
       return {
@@ -99,7 +115,7 @@ class _SessionDebugPanelState extends State<_SessionDebugPanel>
 
   String get _json {
     try {
-      return widget.viewModel.debugSnapshotJson();
+      return widget.actions.debugSnapshotJson();
     } catch (e) {
       return 'JSON encode failed: $e';
     }

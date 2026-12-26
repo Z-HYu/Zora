@@ -5,7 +5,13 @@ import 'dart:convert';
 
 import '../../../agent_client/event_reducer.dart';
 import '../../../agent_client/models.dart';
+import '../../../agent_client/run_operation.dart';
+import '../immutable_json.dart';
+import '../thread_timeline.dart';
 import '../tool_presentation.dart';
+import 'tool_surface.dart';
+
+part 'timeline_projection.dart';
 
 /// 时间线渲染单元。
 sealed class TimelineItem {
@@ -42,6 +48,11 @@ class TimelineUserMessage extends TimelineItem {
   final bool directImage;
   final String privacyMode;
   final Map<String, dynamic>? skillSelection;
+  final RunOperation? delivery;
+  final String? runId;
+
+  /// User input is unique per execution even before its message ID arrives.
+  String get stableId => runId ?? messageId;
 
   const TimelineUserMessage({
     required this.messageId,
@@ -52,6 +63,8 @@ class TimelineUserMessage extends TimelineItem {
     this.directImage = false,
     this.privacyMode = 'allow_cloud',
     this.skillSelection,
+    this.delivery,
+    this.runId,
   });
 
   bool get isRemote => scope == 'remote' || scope == 'relay';
@@ -72,6 +85,7 @@ class TimelineAssistantMessage extends TimelineItem {
 
 class TimelineMetaStarted extends TimelineItem {
   final int createdAt;
+
   /// True while this turn is still running — UI pulses the play icon (text stays「已开始」).
   final bool live;
   const TimelineMetaStarted({required this.createdAt, this.live = false});
@@ -93,7 +107,12 @@ class TimelineMetaCompleted extends TimelineItem {
 class TimelineMetaCancelled extends TimelineItem {
   final TimelineUserMessage? retryMessage;
   final int createdAt;
-  const TimelineMetaCancelled({required this.createdAt, this.retryMessage});
+  final bool interruptedReply;
+  const TimelineMetaCancelled({
+    required this.createdAt,
+    this.retryMessage,
+    this.interruptedReply = false,
+  });
 }
 
 class TimelineRunPaused extends TimelineItem {
@@ -208,7 +227,15 @@ class TimelineGenUiCard extends TimelineItem {
 
 enum ProcessStepKind { skill, tool, approval }
 
-enum ProcessStepStatus { pending, running, done, failed, denied, waiting, expired }
+enum ProcessStepStatus {
+  pending,
+  running,
+  done,
+  failed,
+  denied,
+  waiting,
+  expired,
+}
 
 class ToolImageItem {
   final String path;
@@ -236,7 +263,9 @@ class ToolImageItem {
     if (width != null && height != null && width! > 0 && height! > 0) {
       parts.add('${width}x$height');
     }
-    final shortMime = mime.contains('/') ? mime.split('/').last.toUpperCase() : mime;
+    final shortMime = mime.contains('/')
+        ? mime.split('/').last.toUpperCase()
+        : mime;
     if (shortMime.isNotEmpty) parts.add(shortMime);
     if (bytes != null && bytes! > 0) {
       if (bytes! < 1024) {
@@ -255,10 +284,12 @@ class ProcessStep {
   ToolPresentation get presentation => kind == ProcessStepKind.tool
       ? ToolPresentation.forName(toolName)
       : ToolPresentation.standard;
-  bool get isImageGeneration => presentation == ToolPresentation.imageGeneration;
+  bool get isImageGeneration =>
+      presentation == ToolPresentation.imageGeneration;
   bool get isCapture => presentation == ToolPresentation.screenCapture;
   bool get isInFlight =>
-      status == ProcessStepStatus.pending || status == ProcessStepStatus.running;
+      status == ProcessStepStatus.pending ||
+      status == ProcessStepStatus.running;
   final ImageGenerationLayout? plannedImageLayout;
   ImageGenerationLayout get imageLayout =>
       plannedImageLayout ?? ImageGenerationLayout.parse(argsJson);
@@ -275,17 +306,23 @@ class ProcessStep {
   final String? approvalCommand;
   final String? riskLevel;
   final bool isRemote;
+
   /// Structured tool arguments JSON (from tool.requested preview or tool.args_delta).
   final String? argsJson;
+
   /// Separate collapsible result preview for completed/failed tools.
   final String? resultPreview;
+
   /// Tool execution duration in milliseconds.
   final int? durationMs;
+
   /// Optional tool progress [0.0..1.0] and status message (from tool.progress).
   final double? progress;
   final String? progressMessage;
+
   /// Local PNG path from `screen.capture` or primary generated image.
   final String? imagePath;
+
   /// All images returned by `image.generate` or `screen.capture`.
   final List<ToolImageItem> images;
 
@@ -383,6 +420,7 @@ class TimelineProcess extends TimelineItem {
   final List<ProcessStep> steps;
   final bool isRunning;
   final bool forceExpand;
+
   /// Stable per-turn id (usually `run.started` createdAt) for enter animation keys.
   final String turnKey;
   const TimelineProcess({
@@ -411,19 +449,10 @@ class TimelineReasoning extends TimelineItem {
   });
 }
 
-/// 从 reducer 状态构建渲染列表。
-List<TimelineItem> buildTimelineItems(RunTimelineState state) {
-  final events = state.events;
-  if (events.isEmpty) return const [];
-
-  final segments = _splitTurns(events);
-  final items = <TimelineItem>[];
-
-  for (final segment in segments) {
-    items.addAll(_buildTurn(segment, state));
-  }
-  return items;
-}
+/// Projects a detached snapshot from scratch with the streaming renderer's rules.
+/// Long-lived consumers should retain a [TimelineProjector] between frames.
+List<TimelineItem> buildTimelineItems(RunTimelineState state) =>
+    TimelineProjector().project(state);
 
 /// Message history has no lifecycle events. Run identity delimits each turn.
 List<List<ZoraEvent>> _splitTurns(List<ZoraEvent> events) {
@@ -503,19 +532,19 @@ List<MessageAttachment> _parseMessageAttachments(dynamic raw) {
     final kind = item['kind']?.toString() ?? item['type']?.toString();
     final rawPath = item['path']?.toString();
     final rawUri = item['uri']?.toString();
-    final effectivePath =
-        (rawPath != null && rawPath.trim().isNotEmpty)
-            ? rawPath.trim()
-            : (rawUri != null && rawUri.trim().isNotEmpty ? rawUri.trim() : null);
+    final effectivePath = (rawPath != null && rawPath.trim().isNotEmpty)
+        ? rawPath.trim()
+        : (rawUri != null && rawUri.trim().isNotEmpty ? rawUri.trim() : null);
     final rawName = item['name']?.toString();
     final name = (rawName != null && rawName.trim().isNotEmpty)
         ? rawName.trim()
         : (effectivePath != null
-            ? effectivePath.split('/').last
-            : (kind == 'image' ? 'image' : 'file'));
+              ? effectivePath.split('/').last
+              : (kind == 'image' ? 'image' : 'file'));
     final mime = item['mime']?.toString();
     final lower = name.toLowerCase();
-    final isImage = kind == 'image' ||
+    final isImage =
+        kind == 'image' ||
         (mime != null && mime.startsWith('image/')) ||
         lower.endsWith('.png') ||
         lower.endsWith('.jpg') ||
@@ -534,7 +563,7 @@ List<MessageAttachment> _parseMessageAttachments(dynamic raw) {
       ),
     );
   }
-  return result;
+  return List.unmodifiable(result);
 }
 
 String? _formatJsonPretty(dynamic value) {
@@ -556,14 +585,15 @@ String? _formatJsonPretty(dynamic value) {
   }
 }
 
-List<TimelineItem> _buildTurn(
-  List<ZoraEvent> turnEvents,
-  RunTimelineState state,
-) {
-  final isActive =
-      state.activeRunId != null && turnEvents.first.runId == state.activeRunId;
+/// One turn's presentation indexes. Text and approval truth stay in the
+/// domain snapshot. Only newly appended events update these indexes.
+final class _TurnProjection {
+  List<ZoraEvent> turnEvents = const [];
+  List<TimelineItem> items = const [];
+  bool active = false;
   int? startedAt;
   int? completedAt;
+  int? durationMs;
   int? cancelledAt;
   int? pausedAt;
   String? failError;
@@ -573,7 +603,7 @@ List<TimelineItem> _buildTurn(
   var directImage = false;
   var privacyMode = 'allow_cloud';
   Map<String, dynamic>? skillSelection;
-  var isCancelled = false;
+  var interruptedReply = false;
 
   final messages = <String, _MsgAcc>{};
   final messageOrder = <String>[];
@@ -600,16 +630,88 @@ List<TimelineItem> _buildTurn(
   final stateDeltas = <TimelineStateDelta>[];
   final modelChanges = <TimelineModelChanged>[];
   final genUiCards = <TimelineGenUiCard>[];
+  final surfaces = <String, TimelineGenUiCard>{};
   final recoverableErrors = <TimelineMetaFailed>[];
 
-  // Reasoning blocks in this turn: id → firstAt / completedAt / completed / encrypted
+  // Reasoning blocks in this turn, in display order.
   final reasoningIds = <String>[];
   final reasoningFirstAt = <String, int>{};
   final reasoningEndAt = <String, int>{};
-  final reasoningCompleted = <String, bool>{};
   final reasoningEncrypted = <String, bool>{};
 
-  for (final e in turnEvents) {
+  void markPaused(int timestamp) {
+    pausedAt = timestamp;
+    // A resumed request continues the reply but starts fresh reasoning IDs.
+    for (final id in reasoningIds) {
+      reasoningEndAt[id] ??= timestamp;
+    }
+  }
+
+  final steps = <ZoraEvent>[];
+  bool hasReasoningDelta = false;
+
+  void _addStep(ZoraEvent e) {
+    if (e.payload is Map) {
+      final p = e.payload as Map;
+      final name = p['step_name']?.toString() ?? 'step';
+      final complexity = p['complexity']?.toString();
+      final thinking = p['thinking']?.toString();
+      final reason = p['reason']?.toString();
+      if (name == 'task_route' && reason == 'image_direct') {
+        directImage = true;
+      }
+      final parts = <String>[
+        ?complexity,
+        if (thinking != null)
+          switch (thinking) {
+            'off' when hasReasoningDelta => '请求关闭思考，仍收到推理',
+            'off' => '请求关闭思考',
+            'on' => '请求开启思考',
+            'auto' => '思考模式自动',
+            _ => 'thinking: $thinking',
+          },
+        if (reason != null && reason.isNotEmpty && reason != 'model_route')
+          reason,
+      ];
+      final summary = name != 'task_route'
+          ? parts.join(' · ')
+          : switch (reason) {
+              'image_direct' => '生图直连 · 已跳过主模型',
+              'self_management' when p['source'] == 'model' =>
+                '模型识别意图 · 自管理技能 · 本地执行',
+              'self_management' => '本地执行 · 自管理技能 · 未调用模型',
+              'history_help' => '本地帮助 · 未调用模型',
+              'history_clarify' when p['classifier'] == 'failed' =>
+                '模型路由失败 · 请补充指令',
+              'history_clarify' when p['classifier'] == 'clarify' =>
+                '模型识别意图 · 需要确认范围',
+              'history_clarify' => '本地检查 · 未调用模型',
+              'model_skill' => '模型选择技能 · ${p['skill_id'] ?? '自动匹配'}',
+              'model_route' => ['模型路由', ...parts].join(' · '),
+              'skill_unavailable' => '模型选择的技能不可用',
+              'route_clarify' when p['classifier'] == 'failed' =>
+                '模型路由失败 · 请补充指令',
+              'route_clarify' => '本地检查 · 需要确认操作',
+              _ when p['classifier'] == 'failed' => '模型路由失败 · 已回退',
+              _ => parts.join(' · '),
+            };
+      final isDup = stepPills.any(
+        (existing) => existing.stepName == name && existing.summary == summary,
+      );
+      if (!isDup) {
+        stepPills.add(
+          TimelineStepPill(
+            eventId: e.eventId,
+            stepName: name,
+            summary: summary,
+            createdAt: e.createdAt,
+          ),
+        );
+      }
+    }
+  }
+
+  void append(ZoraEvent e, RunTimelineState state) {
     // A partial replay can start at tool.started or tool.completed. Group
     // these by call id just like a full stream, never by the result's path.
     if (e.type.startsWith('tool.') && e.payload is Map) {
@@ -634,26 +736,31 @@ List<TimelineItem> _buildTurn(
         pausedAt = null;
         break;
       case 'run.paused':
-        pausedAt = e.createdAt;
+        markPaused(e.createdAt);
         break;
       case 'run.status_changed':
         if (e.payload is Map) {
           final st = (e.payload as Map)['status']?.toString();
           if (st == 'paused') {
-            pausedAt = e.createdAt;
+            markPaused(e.createdAt);
           } else if (st == 'running') {
             pausedAt = null;
           }
         }
         break;
       case 'run.completed':
+        if (e.payload case {'duration_ms': final int duration}) {
+          durationMs = duration;
+        }
         hasTerminal = true;
         pausedAt = null;
         completedAt = e.createdAt;
         break;
       case 'run.cancelled':
         hasTerminal = true;
-        isCancelled = true;
+        if (e.payload case {'interrupted_message_id': String()}) {
+          interruptedReply = true;
+        }
         pausedAt = null;
         cancelledAt = e.createdAt;
         break;
@@ -663,7 +770,8 @@ List<TimelineItem> _buildTurn(
         completedAt = e.createdAt;
         if (e.payload is Map) {
           final p = e.payload as Map;
-          failError = p['error']?.toString() ??
+          failError =
+              p['error']?.toString() ??
               p['message']?.toString() ??
               'Execution failed';
           failCode = p['code']?.toString();
@@ -675,7 +783,8 @@ List<TimelineItem> _buildTurn(
       case 'error':
         if (e.payload is Map) {
           final p = e.payload as Map;
-          final msg = p['message']?.toString() ??
+          final msg =
+              p['message']?.toString() ??
               p['error']?.toString() ??
               'Runtime error';
           final code = p['code']?.toString();
@@ -706,63 +815,8 @@ List<TimelineItem> _buildTurn(
         }
         break;
       case 'step.finished':
-        if (e.payload is Map) {
-          final p = e.payload as Map;
-          final name = p['step_name']?.toString() ?? 'step';
-          final complexity = p['complexity']?.toString();
-          final thinking = p['thinking']?.toString();
-          final reason = p['reason']?.toString();
-          if (name == 'task_route' && reason == 'image_direct') directImage = true;
-          final parts = <String>[
-            ?complexity,
-            if (thinking != null)
-              switch (thinking) {
-                'off' when turnEvents.any((e) => e.type == 'reasoning.message.delta') =>
-                  '请求关闭思考，仍收到推理',
-                'off' => '请求关闭思考',
-                'on' => '请求开启思考',
-                'auto' => '思考模式自动',
-                _ => 'thinking: $thinking',
-              },
-            if (reason != null && reason.isNotEmpty && reason != 'model_route') reason,
-          ];
-          final summary = name != 'task_route'
-              ? parts.join(' · ')
-              : switch (reason) {
-                  'image_direct' => '生图直连 · 已跳过主模型',
-                  'self_management' when p['source'] == 'model' =>
-                    '模型识别意图 · 自管理技能 · 本地执行',
-                  'self_management' => '本地执行 · 自管理技能 · 未调用模型',
-                  'history_help' => '本地帮助 · 未调用模型',
-                  'history_clarify' when p['classifier'] == 'failed' =>
-                    '模型路由失败 · 请补充指令',
-                  'history_clarify' when p['classifier'] == 'clarify' =>
-                    '模型识别意图 · 需要确认范围',
-                  'history_clarify' => '本地检查 · 未调用模型',
-                  'model_skill' => '模型选择技能 · ${p['skill_id'] ?? '自动匹配'}',
-                  'model_route' => ['模型路由', ...parts].join(' · '),
-                  'skill_unavailable' => '模型选择的技能不可用',
-                  'route_clarify' when p['classifier'] == 'failed' =>
-                    '模型路由失败 · 请补充指令',
-                  'route_clarify' => '本地检查 · 需要确认操作',
-                  _ when p['classifier'] == 'failed' => '模型路由失败 · 已回退',
-                  _ => parts.join(' · '),
-                };
-          final isDup = stepPills.any(
-            (existing) =>
-                existing.stepName == name && existing.summary == summary,
-          );
-          if (!isDup) {
-            stepPills.add(
-              TimelineStepPill(
-                eventId: e.eventId,
-                stepName: name,
-                summary: summary,
-                createdAt: e.createdAt,
-              ),
-            );
-          }
-        }
+        steps.add(e);
+        _addStep(e);
         break;
       case 'security.injection_hint':
         if (e.payload is Map) {
@@ -801,8 +855,7 @@ List<TimelineItem> _buildTurn(
               kind: SecurityAlertKind.policyViolation,
               title: '隐私边界拦截 ($mode)',
               detail:
-                  p['message']?.toString() ??
-                  '当前隐私模式禁止向云端模型 $backend 外传上下文。',
+                  p['message']?.toString() ?? '当前隐私模式禁止向云端模型 $backend 外传上下文。',
               ruleTag: 'policy.violation',
               createdAt: e.createdAt,
             ),
@@ -845,11 +898,34 @@ List<TimelineItem> _buildTurn(
               TimelineStateDelta(
                 eventId: e.eventId,
                 rev: rev,
-                entries: entries,
+                entries: List.unmodifiable(entries),
                 createdAt: e.createdAt,
               ),
             );
           }
+        }
+        break;
+      case 'activity.snapshot':
+      case 'activity.delta':
+        final payload = e.payload as Map;
+        final id = payload['message_id'] as String;
+        final previous = surfaces[id];
+        try {
+          surfaces[id] = TimelineGenUiCard(
+            eventId: id,
+            component: 'ToolSurface',
+            schema: 'a2ui-surface',
+            props: freezeRow(toolActivity(id, payload, previous?.props)),
+            createdAt: previous?.createdAt ?? e.createdAt,
+          );
+        } catch (_) {
+          surfaces[id] ??= TimelineGenUiCard(
+            eventId: id,
+            component: 'ToolSurface',
+            schema: 'a2ui-surface',
+            validationFailed: true,
+            createdAt: e.createdAt,
+          );
         }
         break;
       case 'ui.render_requested':
@@ -865,7 +941,7 @@ List<TimelineItem> _buildTurn(
               eventId: e.eventId,
               component: component,
               schema: schema,
-              props: props,
+              props: freezeRow(props),
               createdAt: e.createdAt,
             ),
           );
@@ -913,7 +989,7 @@ List<TimelineItem> _buildTurn(
           if (p['privacy_mode'] case final String mode) privacyMode = mode;
           if (p['remote'] == true) messages[id]!.scope = 'remote';
           if (p['skill_selection'] case final Map selection) {
-            skillSelection = Map<String, dynamic>.from(selection);
+            skillSelection = freezeRow(selection);
           }
         }
         final parsedAtts = _parseMessageAttachments(p['attachments']);
@@ -930,36 +1006,53 @@ List<TimelineItem> _buildTurn(
       case 'reasoning.message.completed':
       case 'reasoning.completed':
       case 'reasoning.encrypted':
+        // A later reasoning delta changes the wording of earlier route pills.
+        if (e.type == 'reasoning.message.delta' && !hasReasoningDelta) {
+          hasReasoningDelta = true;
+          stepPills.clear();
+          steps.forEach(_addStep);
+        }
         if (e.payload is! Map) break;
-        final rid = (e.payload as Map)['message_id']?.toString() ??
-            (reasoningIds.isNotEmpty ? reasoningIds.last : 'reason_${e.eventId}');
+        final rid =
+            (e.payload as Map)['message_id']?.toString() ??
+            (reasoningIds.isNotEmpty
+                ? reasoningIds.last
+                : 'reason_${e.eventId}');
         if (rid.isEmpty) break;
-        if (!reasoningIds.contains(rid)) {
+        if (!reasoningFirstAt.containsKey(rid)) {
           reasoningIds.add(rid);
           reasoningFirstAt[rid] = e.createdAt;
-          reasoningCompleted[rid] = false;
         }
         if (e.type == 'reasoning.encrypted') {
           reasoningEncrypted[rid] = true;
         }
         if (e.type == 'reasoning.message.completed' ||
             e.type == 'reasoning.completed') {
-          reasoningCompleted[rid] = true;
           reasoningEndAt[rid] = e.createdAt;
         }
         break;
       case 'skill.matched':
         if (e.payload is Map && e.payload['candidates'] is List) {
-          skillSteps.add(ProcessStep(id:'skill_${e.eventId}',kind:ProcessStepKind.skill,
-            status:ProcessStepStatus.done,title:'多个技能匹配，请手动选择',
-            detail:(e.payload['candidates'] as List).join(' · '),createdAt:e.createdAt));
+          skillSteps.add(
+            ProcessStep(
+              id: 'skill_${e.eventId}',
+              kind: ProcessStepKind.skill,
+              status: ProcessStepStatus.done,
+              title: '多个技能匹配，请手动选择',
+              detail: (e.payload['candidates'] as List).join(' · '),
+              createdAt: e.createdAt,
+            ),
+          );
         }
         break;
       case 'skill.activated':
         if (e.payload is! Map) break;
         final p = e.payload as Map;
         if (p['selection'] == 'explicit' && p['skill_id'] is String) {
-          skillSelection ??= {'mode': 'explicit', 'id': p['skill_id']};
+          skillSelection ??= freezeRow({
+            'mode': 'explicit',
+            'id': p['skill_id'],
+          });
         }
         final name = p['skill_name']?.toString() ?? 'Skill';
         final ver = p['version']?.toString() ?? '';
@@ -970,7 +1063,9 @@ List<TimelineItem> _buildTurn(
             kind: ProcessStepKind.skill,
             status: ProcessStepStatus.done,
             title: '已激活技能 · $name${ver.isNotEmpty ? ' v$ver' : ''}',
-            detail: p['reason']?.toString() ?? (score != null ? '匹配评分 $score%' : null),
+            detail:
+                p['reason']?.toString() ??
+                (score != null ? '匹配评分 $score%' : null),
             createdAt: e.createdAt,
           ),
         );
@@ -980,7 +1075,7 @@ List<TimelineItem> _buildTurn(
         final p = e.payload as Map;
         final tid = p['tool_call_id']?.toString() ?? e.eventId;
         final name = p['tool_name']?.toString() ?? toolTitles[tid] ?? 'tool';
-        if (!toolOrder.contains(tid)) toolOrder.add(tid);
+        if (!toolTitles.containsKey(tid)) toolOrder.add(tid);
         toolTitles[tid] = name;
         toolStatus[tid] = ProcessStepStatus.pending;
         toolAt[tid] = e.createdAt;
@@ -1000,7 +1095,7 @@ List<TimelineItem> _buildTurn(
         final p = e.payload as Map;
         final tid = p['tool_call_id']?.toString();
         if (tid == null || tid.isEmpty) break;
-        if (!toolOrder.contains(tid)) {
+        if (!toolTitles.containsKey(tid)) {
           toolOrder.add(tid);
           toolTitles[tid] = p['tool_name']?.toString() ?? 'tool';
           toolStatus[tid] = ProcessStepStatus.pending;
@@ -1013,7 +1108,8 @@ List<TimelineItem> _buildTurn(
         break;
       case 'tool.started':
         if (e.payload is! Map) break;
-        final tid = (e.payload as Map)['tool_call_id']?.toString() ??
+        final tid =
+            (e.payload as Map)['tool_call_id']?.toString() ??
             (toolOrder.isEmpty ? null : toolOrder.last);
         if (tid != null) {
           toolStatus[tid] = ProcessStepStatus.running;
@@ -1023,7 +1119,8 @@ List<TimelineItem> _buildTurn(
       case 'tool.progress':
         if (e.payload is! Map) break;
         final p = e.payload as Map;
-        final tid = p['tool_call_id']?.toString() ??
+        final tid =
+            p['tool_call_id']?.toString() ??
             (toolOrder.isEmpty ? null : toolOrder.last);
         if (tid == null) break;
         toolStatus[tid] = ProcessStepStatus.running;
@@ -1039,7 +1136,8 @@ List<TimelineItem> _buildTurn(
       case 'tool.completed':
         if (e.payload is! Map) break;
         final p = e.payload as Map;
-        final tid = p['tool_call_id']?.toString() ??
+        final tid =
+            p['tool_call_id']?.toString() ??
             (toolOrder.isEmpty ? null : toolOrder.last);
         if (tid == null) break;
         toolStatus[tid] = ProcessStepStatus.done;
@@ -1055,7 +1153,7 @@ List<TimelineItem> _buildTurn(
             ? const <ToolImageItem>[]
             : imagesFromToolResult(result);
         if (imgs.isNotEmpty) {
-          toolImages[tid] = imgs;
+          toolImages[tid] = List.unmodifiable(imgs);
           toolImage[tid] = imgs.first.path;
           if (presentation == ToolPresentation.screenCapture) {
             toolDetail[tid] = result is Map && result['bytes'] != null
@@ -1087,7 +1185,8 @@ List<TimelineItem> _buildTurn(
       case 'tool.failed':
         if (e.payload is! Map) break;
         final p = e.payload as Map;
-        final tid = p['tool_call_id']?.toString() ??
+        final tid =
+            p['tool_call_id']?.toString() ??
             (toolOrder.isEmpty ? null : toolOrder.last);
         if (tid == null) break;
         toolStatus[tid] = ProcessStepStatus.failed;
@@ -1101,7 +1200,8 @@ List<TimelineItem> _buildTurn(
       case 'tool.denied':
         if (e.payload is! Map) break;
         final p = e.payload as Map;
-        final tid = p['tool_call_id']?.toString() ??
+        final tid =
+            p['tool_call_id']?.toString() ??
             (toolOrder.isEmpty ? null : toolOrder.last);
         if (tid == null) break;
         toolStatus[tid] = ProcessStepStatus.denied;
@@ -1113,7 +1213,6 @@ List<TimelineItem> _buildTurn(
         final p = e.payload as Map;
         final approvalId = p['approval_id']?.toString();
         if (approvalId == null) break;
-        final pending = state.pendingApprovals.containsKey(approvalId);
         final details = p['details'];
         final cmd = details is Map
             ? (details['command'] ?? details['path'] ?? '').toString()
@@ -1123,9 +1222,8 @@ List<TimelineItem> _buildTurn(
           ProcessStep(
             id: 'appr_$approvalId',
             kind: ProcessStepKind.approval,
-            status:
-                pending ? ProcessStepStatus.waiting : ProcessStepStatus.done,
-            title: pending ? '等待审批' : '审批已处理',
+            status: ProcessStepStatus.waiting,
+            title: '等待审批',
             detail: p['summary']?.toString(),
             createdAt: e.createdAt,
             approvalId: approvalId,
@@ -1215,188 +1313,230 @@ List<TimelineItem> _buildTurn(
     }
   }
 
-  final isPausedNow = isActive &&
-      !hasTerminal &&
-      (pausedAt != null || state.runStatus == 'paused');
-  final isRunning =
-      isActive && !hasTerminal && !state.isTerminal && !isPausedNow;
-  final hasPendingApproval = isActive && state.pendingApprovals.isNotEmpty;
+  List<TimelineItem> render(RunTimelineState state) {
+    final isActive = active;
+    final startedAt = this.startedAt;
+    final cancelledAt = this.cancelledAt;
+    final failError = this.failError;
+    final completedAt = this.completedAt;
+    final isPausedNow =
+        isActive &&
+        !hasTerminal &&
+        (state.runStatus == null
+            ? pausedAt != null
+            : state.runStatus == 'paused');
+    final isRunning =
+        isActive && !hasTerminal && !state.isTerminal && !isPausedNow;
+    final hasPendingApproval = isActive && state.pendingApprovals.isNotEmpty;
 
-  // The timeline already orders messages by the server's page and event order.
-  final turnMsgs = messageOrder.map((id) => messages[id]!);
+    // The timeline already orders messages by the server's page and event order.
+    final turnMsgs = messageOrder.map((id) => messages[id]!);
 
-  final users = turnMsgs.where((m) => m.role == 'user').toList();
-  final assistants = turnMsgs.where((m) => m.role == 'assistant').toList();
+    final users = turnMsgs.where((m) => m.role == 'user').toList();
+    final assistants = turnMsgs.where((m) => m.role == 'assistant').toList();
 
-  final processSteps = <ProcessStep>[
-    ...skillSteps,
-    for (final tid in toolOrder)
-      ProcessStep(
-        id: tid,
-        kind: ProcessStepKind.tool,
-        status: toolStatus[tid] ?? ProcessStepStatus.pending,
-        title: '工具 · ${toolTitles[tid] ?? tid}',
-        toolName: toolTitles[tid],
-        detail: toolDetail[tid],
-        createdAt: toolAt[tid] ?? 0,
-        riskLevel: toolRisk[tid],
-        argsJson: toolArgs[tid],
-        resultPreview: toolResult[tid],
-        durationMs: toolDuration[tid],
-        progress: toolProgress[tid],
-        progressMessage: toolProgressMsg[tid],
-        plannedImageLayout: imageLayouts[tid],
-        imagePath: toolImage[tid],
-        images: toolImages[tid] ?? const [],
-      ),
-    ...approvalSteps,
-  ];
+    final processSteps = <ProcessStep>[
+      ...skillSteps,
+      for (final tid in toolOrder)
+        ProcessStep(
+          id: tid,
+          kind: ProcessStepKind.tool,
+          status: toolStatus[tid] ?? ProcessStepStatus.pending,
+          title: '工具 · ${toolTitles[tid] ?? tid}',
+          toolName: toolTitles[tid],
+          detail: toolDetail[tid],
+          createdAt: toolAt[tid] ?? 0,
+          riskLevel: toolRisk[tid],
+          argsJson: toolArgs[tid],
+          resultPreview: toolResult[tid],
+          durationMs: toolDuration[tid],
+          progress: toolProgress[tid],
+          progressMessage: toolProgressMsg[tid],
+          plannedImageLayout: imageLayouts[tid],
+          imagePath: toolImage[tid],
+          images: toolImages[tid] ?? const [],
+        ),
+      // A thread-list update can move the controls before an earlier
+      // approval's resolution arrives. Never freeze the old pending state.
+      for (final step in approvalSteps)
+        if (step.status == ProcessStepStatus.waiting &&
+            !state.pendingApprovals.containsKey(step.approvalId))
+          ProcessStep(
+            id: step.id,
+            kind: step.kind,
+            status: ProcessStepStatus.done,
+            title: '审批已处理',
+            detail: step.detail,
+            createdAt: step.createdAt,
+            approvalId: step.approvalId,
+            approvalSummary: step.approvalSummary,
+            approvalCommand: step.approvalCommand,
+            riskLevel: step.riskLevel,
+            isRemote: step.isRemote,
+          )
+        else
+          step,
+    ];
 
-  // Resolve message text: prefer reducer map, fall back to scanning this turn's events.
-  String textFor(String id) {
-    final fromState = state.messages[id];
-    if (fromState != null) return fromState;
-    final buf = StringBuffer();
-    for (final e in turnEvents) {
-      if (e.type != 'message.delta' && e.type != 'message.started') continue;
-      if (e.payload is! Map) continue;
-      final p = Map<String, dynamic>.from(e.payload as Map);
-      if (p['message_id']?.toString() != id) continue;
-      final d = p['delta']?.toString() ?? '';
-      if (d.isNotEmpty) buf.write(d);
+    // Resolve message text: prefer reducer map, fall back to scanning this turn's events.
+    String textFor(String id) {
+      final fromState = state.messages[id];
+      if (fromState != null) return fromState;
+      if (turnEvents is RunEventPrefix) return '';
+      final buf = StringBuffer();
+      for (final e in turnEvents) {
+        if (e.type != 'message.delta' && e.type != 'message.started') continue;
+        if (e.payload is! Map) continue;
+        final p = Map<String, dynamic>.from(e.payload as Map);
+        if (p['message_id']?.toString() != id) continue;
+        final d = p['delta']?.toString() ?? '';
+        if (d.isNotEmpty) buf.write(d);
+      }
+      return buf.toString();
     }
-    return buf.toString();
-  }
 
-  final items = <TimelineItem>[];
+    final items = <TimelineItem>[];
 
-  // 1) Users
-  TimelineUserMessage? retryMessage;
-  for (final m in users) {
-    final rawText = textFor(m.id);
-    if (rawText.trim().isEmpty && m.attachments.isEmpty) continue;
-    final message = TimelineUserMessage(
-      messageId: m.id,
-      text: rawText,
-      createdAt: m.firstAt,
-      scope: m.scope,
-      attachments: m.attachments,
-      directImage: directImage,
-      privacyMode: privacyMode,
-      skillSelection: skillSelection,
-    );
-    items.add(message);
-    retryMessage = message;
-  }
-
-  // 2) Started — copy「已开始」; [live] only drives icon pulse while turn runs.
-  if (startedAt != null) {
-    items.add(TimelineMetaStarted(createdAt: startedAt, live: isRunning));
-  }
-
-  // 2.5) Security / Policy alerts & lightweight Step pills
-  items.addAll(securityAlerts);
-  items.addAll(stepPills);
-
-  // 3) Process — only real skill / tool / approval steps from events
-  if (processSteps.isNotEmpty) {
-    final turnKey = turnEvents.first.runId ?? turnEvents.first.eventId;
-    items.add(
-      TimelineProcess(
-        steps: processSteps,
-        isRunning: isRunning || hasPendingApproval,
-        forceExpand: hasPendingApproval || isRunning,
-        turnKey: turnKey,
-      ),
-    );
-  }
-
-  // 4) Reasoning — only from real reasoning.* events
-  String reasoningTextFor(String id) {
-    final fromState = state.reasoning[id];
-    if (fromState != null && fromState.trim().isNotEmpty) return fromState;
-    final buf = StringBuffer();
-    for (final e in turnEvents) {
-      if (e.type != 'reasoning.message.delta' || e.payload is! Map) continue;
-      final p = Map<String, dynamic>.from(e.payload as Map);
-      if (p['message_id']?.toString() != id) continue;
-      final d = p['delta']?.toString() ?? '';
-      if (d.isNotEmpty) buf.write(d);
-    }
-    return buf.toString();
-  }
-
-  for (final rid in reasoningIds) {
-    final text = reasoningTextFor(rid);
-    final done = reasoningCompleted[rid] == true;
-    final encrypted = reasoningEncrypted[rid] == true;
-    // Show while streaming even if first chunks are empty after started.
-    if (text.trim().isEmpty && done && !encrypted) continue;
-    if (text.trim().isEmpty && !isRunning && !encrypted) continue;
-    final rStart = reasoningFirstAt[rid];
-    final rEnd = reasoningEndAt[rid];
-    final rDur = (rStart != null && rEnd != null && rEnd >= rStart)
-        ? rEnd - rStart
-        : null;
-    items.add(
-      TimelineReasoning(
-        messageId: rid,
-        text: text.isEmpty ? (encrypted ? '' : '…') : text,
-        createdAt: rStart ?? startedAt ?? 0,
-        streaming: !done && isRunning,
-        durationMs: rDur,
-        hasEncrypted: encrypted,
-      ),
-    );
-  }
-
-  // 5) Assistants — skip empty shells (no content yet)
-  for (final m in assistants) {
-    final streaming = !m.completed && isRunning;
-    final text = _assistantDisplayText(textFor(m.id), streaming: streaming);
-    if (text.trim().isEmpty) continue;
-    items.add(
-      TimelineAssistantMessage(
+    // 1) Users
+    TimelineUserMessage? retryMessage;
+    for (final m in users) {
+      final rawText = textFor(m.id);
+      if (rawText.trimLeft().isEmpty && m.attachments.isEmpty) continue;
+      final message = TimelineUserMessage(
         messageId: m.id,
-        text: text,
+        runId: m == users.first ? turnEvents.first.runId : null,
+        text: rawText,
         createdAt: m.firstAt,
-        streaming: streaming,
-      ),
-    );
+        scope: m.scope,
+        attachments: m.attachments,
+        directImage: directImage,
+        privacyMode: privacyMode,
+        skillSelection: skillSelection,
+      );
+      items.add(message);
+      retryMessage = message;
+    }
+
+    // 2) Started — copy「已开始」; [live] only drives icon pulse while turn runs.
+    if (startedAt != null) {
+      items.add(TimelineMetaStarted(createdAt: startedAt, live: isRunning));
+    }
+
+    // 2.5) Security / Policy alerts & lightweight Step pills
+    items.addAll(securityAlerts);
+    items.addAll(stepPills);
+
+    // 3) Process — only real skill / tool / approval steps from events
+    if (processSteps.isNotEmpty) {
+      final turnKey = turnEvents.first.runId ?? turnEvents.first.eventId;
+      items.add(
+        TimelineProcess(
+          steps: List.unmodifiable(processSteps),
+          isRunning: isRunning || hasPendingApproval,
+          forceExpand: hasPendingApproval || isRunning,
+          turnKey: turnKey,
+        ),
+      );
+    }
+
+    // 4) Reasoning — only from real reasoning.* events
+    String reasoningTextFor(String id) {
+      final fromState = state.reasoning[id];
+      if (turnEvents is RunEventPrefix) return fromState ?? '';
+      if (fromState != null && fromState.trimLeft().isNotEmpty) {
+        return fromState;
+      }
+      final buf = StringBuffer();
+      for (final e in turnEvents) {
+        if (e.type != 'reasoning.message.delta' || e.payload is! Map) continue;
+        final p = Map<String, dynamic>.from(e.payload as Map);
+        if (p['message_id']?.toString() != id) continue;
+        final d = p['delta']?.toString() ?? '';
+        if (d.isNotEmpty) buf.write(d);
+      }
+      return buf.toString();
+    }
+
+    for (final rid in reasoningIds) {
+      final text = reasoningTextFor(rid);
+      final rEnd = reasoningEndAt[rid];
+      final done = rEnd != null;
+      final encrypted = reasoningEncrypted[rid] == true;
+      // Show while streaming even if first chunks are empty after started.
+      if (text.trimLeft().isEmpty && done && !encrypted) continue;
+      if (text.trimLeft().isEmpty && !isRunning && !encrypted) continue;
+      final rStart = reasoningFirstAt[rid];
+      final rDur = (rStart != null && rEnd != null && rEnd >= rStart)
+          ? rEnd - rStart
+          : null;
+      items.add(
+        TimelineReasoning(
+          messageId: rid,
+          text: text.isEmpty ? (encrypted ? '' : '…') : text,
+          createdAt: rStart ?? startedAt ?? 0,
+          streaming: !done && isRunning,
+          durationMs: rDur,
+          hasEncrypted: encrypted,
+        ),
+      );
+    }
+
+    // 5) Assistants — skip empty shells (no content yet)
+    for (final m in assistants) {
+      final streaming = !m.completed && isRunning;
+      final text = _assistantDisplayText(textFor(m.id), streaming: streaming);
+      if (text.trimLeft().isEmpty) continue;
+      items.add(
+        TimelineAssistantMessage(
+          messageId: m.id,
+          text: text,
+          createdAt: m.firstAt,
+          streaming: streaming,
+        ),
+      );
+    }
+
+    // 5.5) Controlled A2UI surfaces, State Deltas, Recoverable Errors & Model Changes
+    items.addAll(genUiCards);
+    items.addAll(surfaces.values);
+    items.addAll(stateDeltas);
+    items.addAll(recoverableErrors);
+    items.addAll(modelChanges);
+
+    // 6) Paused / Terminal for THIS turn only
+    if (isPausedNow) {
+      items.add(TimelineRunPaused(createdAt: pausedAt ?? startedAt ?? 0));
+    } else if (cancelledAt != null) {
+      items.add(
+        TimelineMetaCancelled(
+          createdAt: cancelledAt,
+          retryMessage: retryMessage,
+          interruptedReply: interruptedReply,
+        ),
+      );
+    } else if (failError != null && completedAt != null) {
+      items.add(
+        TimelineMetaFailed(
+          retryMessage: retryMessage,
+          createdAt: completedAt,
+          error: failError,
+          code: failCode,
+          recoverable: failRecoverable,
+        ),
+      );
+    } else if (hasTerminal && completedAt != null && failError == null) {
+      final dur =
+          durationMs ?? (startedAt != null ? completedAt - startedAt : null);
+      items.add(
+        TimelineMetaCompleted(
+          retryMessage: retryMessage,
+          createdAt: completedAt,
+          durationMs: dur,
+          toolCount: toolOrder.length,
+        ),
+      );
+    }
+
+    return List.unmodifiable(items);
   }
-
-  // 5.5) Controlled A2UI surfaces, State Deltas, Recoverable Errors & Model Changes
-  items.addAll(genUiCards);
-  items.addAll(stateDeltas);
-  items.addAll(recoverableErrors);
-  items.addAll(modelChanges);
-
-  // 6) Paused / Terminal for THIS turn only
-  if (isPausedNow) {
-    items.add(TimelineRunPaused(createdAt: pausedAt ?? startedAt ?? 0));
-  } else if (isCancelled && cancelledAt != null) {
-    items.add(TimelineMetaCancelled(createdAt: cancelledAt, retryMessage: retryMessage));
-  } else if (failError != null && completedAt != null) {
-    items.add(
-      TimelineMetaFailed(
-        retryMessage: retryMessage,
-        createdAt: completedAt,
-        error: failError,
-        code: failCode,
-        recoverable: failRecoverable,
-      ),
-    );
-  } else if (hasTerminal && completedAt != null && failError == null) {
-    final dur = startedAt != null ? completedAt - startedAt : null;
-    items.add(
-      TimelineMetaCompleted(
-        retryMessage: retryMessage,
-        createdAt: completedAt,
-        durationMs: dur,
-        toolCount: toolOrder.length,
-      ),
-    );
-  }
-
-  return items;
 }

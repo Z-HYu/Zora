@@ -120,6 +120,8 @@ export interface ContextBuildOptions {
   isCloudModel?: boolean;
   contextWindow?: number;
   enableMemoryRecall?: boolean;
+  /** Committed visible text of an open reply. Only included in the next model request. */
+  replyPrefix?: string;
 }
 
 export interface ContextBudgetSnapshot {
@@ -146,6 +148,8 @@ export interface ContextBudgetSnapshot {
 
 export interface ModelContext {
   messages: ModelMessage[];
+  /** Exact text a fallback continuation request asks the model not to repeat. */
+  echoPrefix?: string;
   tools: Tool[];
   systemPrompt: string;
   budget: ContextBudgetSnapshot;
@@ -355,15 +359,28 @@ export class ContextBuilder {
       Math.max(512, Math.round(contextWindow * 0.12))
     );
     const availableInputBudget = Math.max(0, contextWindow - outputReserve);
-    if (systemTokens >= availableInputBudget) {
+    // Keep continuation instructions and unfinished text out of rolling summaries.
+    const continuation: ModelMessage[] = [];
+    if (options.replyPrefix && !options.backend?.supportsAssistantPrefill) {
+      continuation.push({
+        role: "user",
+        content: "Continue the unfinished assistant reply from its exact ending. Output only the continuation. Preserve formatting and do not repeat text or completed actions."
+      });
+    }
+    const fixedTokens = systemTokens + estimateMessagesTokens(continuation);
+    if (fixedTokens >= availableInputBudget) {
       throw new ContextBudgetExceededError(
-        systemTokens,
+        fixedTokens,
         availableInputBudget,
         contextWindow
       );
     }
 
-    const remainingAfterSystem = availableInputBudget - systemTokens;
+    // Initially reserve at most half the window for a long reply. Measure the
+    // actual room left once images and formatted tool results are accounted for.
+    const room = availableInputBudget - fixedTokens;
+    const replyTokens = options.replyPrefix ? 4 + estimateTokens(options.replyPrefix) : 0;
+    const remainingAfterSystem = room - Math.min(replyTokens, Math.floor(room / 2));
     const summaryCap = Math.min(Math.floor(remainingAfterSystem * 0.30), 1024);
 
     // The thread snapshot includes the current run. Keep direct image inputs private,
@@ -560,6 +577,18 @@ export class ContextBuilder {
     }
 
     messages.push(...conversationMessages);
+    let echoPrefix: string | undefined;
+    if (options.replyPrefix) {
+      const used = fixedTokens + estimateMessagesTokens(conversationMessages);
+      const limit = availableInputBudget - used;
+      // A truncated reply needs space for the truncation marker and a usable tail.
+      if (limit < Math.min(96, replyTokens)) {
+        throw new ContextBudgetExceededError(used + replyTokens, availableInputBudget, contextWindow);
+      }
+      const content = truncateTextToTokens(options.replyPrefix, limit);
+      if (!options.backend?.supportsAssistantPrefill) echoPrefix = content;
+      messages.push({ role: "assistant", content }, ...continuation);
+    }
 
     const estimatedTokens = estimateMessagesTokens(messages);
     if (estimatedTokens > availableInputBudget) {
@@ -584,6 +613,7 @@ export class ContextBuilder {
 
     return {
       messages,
+      echoPrefix,
       tools,
       systemPrompt,
       budget: {

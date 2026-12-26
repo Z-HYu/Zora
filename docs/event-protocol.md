@@ -1,7 +1,6 @@
 # Zora Event Protocol 方案
 
-日期：2026-05-29（修订：2026-07-19）  
-状态：v0.1.1 — 在 v0.1 方案上增量对齐 [AG-UI Events](https://docs.ag-ui.com/concepts/events)（Reasoning / Step / 映射补全）；**不推翻原架构**
+The Runtime and Flutter use AG-UI events on WebSocket connections. Commands and the SQLite event journal retain their domain schemas. See sections 5, 8.6, 9 and 11 for the transport contract.
 
 > 下一版通信方案见 [Gateway 网关设计](gateway.md)。业务调用计划切换到 JSON-RPC 2.0 over HTTP，`error.code` 保留整数，`error.data.code` 提供语义字符串。持久化事件的信封和 Replay V2 序号语义保持不变。
 
@@ -38,7 +37,7 @@ Event Semantics:
 
 Local Transport:
   local WebSocket / IPC typed command API
-  + Stream<ZoraEvent>
+  + Stream<AG-UI Event>
 
 Remote Transport:
   JSON-RPC 2.0 over WebSocket
@@ -123,51 +122,38 @@ Mobile/Web/Chat
 | Local WebSocket / IPC stream | 本机 Flutter 与 Bun sidecar 事件流 | yes |
 | SSE | 模型 provider token stream adapter | adapter only |
 | MCP-like tool schema | 工具描述和调用，不直接当 UI 协议 | yes, for tools |
-| A2UI/GenUI | 受控动态 UI payload | optional but planned |
+| A2UI | Tool status surfaces | v1.0 basic catalog |
 
 不要直接用 MCP 当 UI 事件协议。MCP 更适合 agent 和工具、资源、外部 context provider 之间通信；前端需要的是 run timeline、审批状态、token delta、UI patch、device 状态和错误恢复。
 
-## 5. Event Envelope
+## 5. AG-UI WebSocket events
 
-所有事件都必须包在统一 envelope 中。
+Every outgoing frame passes the `@ag-ui/core` 1.0.8 `EventSchema`. Runtime subscribers and SQLite use the domain event names described in section 8. Live WebSocket events, replay events and staged frames use the same projection. This is a breaking wire change. Upgrade the Runtime and Flutter together.
 
 ```json
 {
-  "schema_version": "zora.event.v1",
-  "event_id": "0b9b49f2-bbd6-4529-8481-08ef1c18d658",
-  "type": "message.delta",
-  "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
-  "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
-  "run_seq": 2,
-  "seq": 42,
-  "created_at": 1780000000000,
-  "source": "agent",
-  "scope": "local",
-  "trace_id": "trace_abc",
-  "parent_event_id": "197b0fd6-48c3-4be1-903f-53eb163b18bc",
-  "payload": {}
+  "type": "TEXT_MESSAGE_CONTENT",
+  "timestamp": 1780000000000,
+  "messageId": "6cd83ef4-65d5-4a19-a59b-7d02dfa15fe8",
+  "delta": "你好",
+  "metadata": {
+    "eventId": "0b9b49f2-bbd6-4529-8481-08ef1c18d658",
+    "runId": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
+    "threadId": "f0bb30a4-bc3a-4acd-8617-515505902053",
+    "runSeq": 2,
+    "seq": 42,
+    "source": "agent",
+    "scope": "local",
+    "role": "assistant",
+    "traceId": "trace_abc",
+    "parentEventId": "197b0fd6-48c3-4be1-903f-53eb163b18bc"
+  }
 }
 ```
 
-字段说明：
+Use top-level fields defined by the specific AG-UI event type. `RUN_STARTED` and `RUN_FINISHED` carry top-level `threadId` and `runId`. Other emitted events carry the run and thread identifiers in flat `metadata` when applicable. Use `metadata.eventId` for deduplication, `metadata.runSeq` for turn order, and contiguous `metadata.seq` for replay. The timestamp is in Unix milliseconds. Control events have sequence zero.
 
-| 字段 | 必填 | 说明 |
-|---|---|---|
-| `schema_version` | yes | 当前使用 `zora.event.v1` |
-| `event_id` | yes | 全局唯一事件 id |
-| `type` | yes | 事件类型 |
-| `run_id` | no | 所属 agent run |
-| `thread_id` | no | 所属对话线程 |
-| `run_seq` | 持久化 Run 事件必填 | 会话内的执行轮次，从 1 开始。同一轮的实时和回放事件共享该值 |
-| `seq` | yes | Run 内事件序号，从 1 开始。管理响应使用 0 |
-| `created_at` | yes | Unix timestamp milliseconds |
-| `source` | yes | `user`、`agent`、`tool`、`system`、`remote` |
-| `scope` | yes | `local`、`remote`、`relay` |
-| `trace_id` | no | 跨模块追踪 id |
-| `parent_event_id` | no | 父事件，用于 tool/result 关联 |
-| `payload` | yes | 事件数据 |
-
-UUID 只标识对象。服务端按会话分配 `run_seq`，按 Run 分配 `seq`。客户端按 `run_seq` 升序展示轮次，同一轮内按 `event_id` 去重并按 `seq` 连续处理。断线续传仍使用 `run_id` 和 `from_seq`。
+Domain-specific events use `CUSTOM` with the domain name in `name` and its data in `value`. This includes thread management, approvals, model telemetry, skills, plugins and device responses. Commands retain their current envelope. Examples with dotted event names and `payload` below describe the internal journal or reducer unless explicitly labeled as wire frames.
 
 ## 6. Command Envelope
 
@@ -226,7 +212,7 @@ Thread 保存会话标题、历史消息和上下文摘要。每次输入在同�
 | Command | 用途 |
 |---|---|
 | `thread.create` | 接受可选的 `thread_id` 和 `title`，广播 `thread.created` |
-| `thread.list` | 返回 `thread.list_response`，按更新时间倒序排列，包含 `active_run_id`、`latest_run_id` 和 `latest_run_seq` |
+| `thread.list` | 返回 `thread.list_response`，按更新时间倒序排列，包含 `active_run_id`、`latest_run_id`、`latest_run_seq` 和 `latest_event_seq` |
 | `thread.rename` | 按 `thread_id` 设置 `title`，广播 `thread.renamed` |
 | `thread.delete` | 取消当前执行，级联删除会话记录并广播 `thread.deleted` |
 | `thread.messages` | 按 `thread_id` 分页读取消息，可传 `before_id` 和 `limit`，默认 50 条，上限 500 条 |
@@ -235,6 +221,7 @@ Thread 保存会话标题、历史消息和上下文摘要。每次输入在同�
 | `run.cancel` | 按 `run_id` 取消执行 |
 | `run.pause` | 按 `run_id` 暂停执行。工具执行期间只允许取消，避免重复调用 |
 | `run.resume` | 按 `run_id` 恢复已暂停的执行，沿用原序列 |
+| `run.model.set` | 按 `run_id` 设置当前执行的 `model_id` |
 | `approval.resolve` | 一起校验 `run_id`、`tool_call_id`、`approval_id`，提交 `approved` 或 `denied` |
 | `events.replay` | 按 `run_id` 和 `from_seq` 回放，必须指定 `replay_version: 2` |
 | `device.list` | 列设备 |
@@ -242,9 +229,59 @@ Thread 保存会话标题、历史消息和上下文摘要。每次输入在同�
 
 同一会话只允许一个活跃 Run，暂停和等待审批也占用该位置。重复的执行 ID 返回 `RUN_ALREADY_EXISTS`，并发输入返回 `THREAD_BUSY`。拒绝命令时发送带 `command_id` 和 `command_type` 的 `error` 回执，序号为 0。已开始执行的 Run 通过事件流报告进度和结果。
 
+`thread.delete` 或历史清理成功后，Runtime 在当前用户的本地数据库中记录删除标记。标记仅包含 `thread_id`，与会话删除在同一事务提交，重启后仍生效。迟到的本地或配对 `run.create` 和显式 `thread.create` 不能复用已标记的 ID，Runtime 返回 `THREAD_DELETED`，不会启动执行。客户端应同步会话列表，用户主动新建会话时使用新 ID。删除不存在的会话返回 `THREAD_NOT_FOUND`，不占用新 ID。升级前已删除的 ID 无法补记。
+
 `thread.messages_response` 返回 `thread_id`、`messages`、`has_more` 和 `next_before_id`。首屏取最新一页，页内按 `run_seq` 升序排列，同轮消息按写入顺序排列。向前翻页时把 `next_before_id` 传给 `before_id`，游标对应的消息不重复返回。每条消息含 `id`、`thread_id`、`run_id`、`run_seq`、`role`、`content_json` 和 `created_at`。
 
+SQLite stores `messages.content_json` as TEXT containing an array of final AG-UI Message objects. The history API returns that array as JSON. The first entry owns the row ID and role. Additional entries carry visible reasoning and activity snapshots. A tool call belongs to its triggering assistant message. Tool results have their own rows. Only the primary message supplies model context.
+
+For each persisted event, one immediate transaction writes the journal and the validated AG-UI frame in `message_frames`, keyed by `(run_id, seq)`. For an associated message it advances `last_seq`, `frame_count` and `updated_at`. The assistant row starts with `[]`. History reads fold active frames on demand. Pauses and approvals keep staging intact. Completion, cancellation and failure fold the final arrays and clear staging in the same transaction. A missing stage is rebuilt from the contiguous journal. Invalid owners, missing journal entries and invalid activity patches fail the transaction. Publication follows commit.
+
+Pausing an assistant stream leaves its message open. Resume keeps the same `runId` and `messageId` and appends only new `TEXT_MESSAGE_CONTENT` deltas. The stream has one `TEXT_MESSAGE_START` and, on completion, one `TEXT_MESSAGE_END`. Continuation instructions are private to the model request and never enter conversation history.
+
+The run terminal event supplies `terminal` in history. A stop with visible text carries `metadata.interruptedMessageId` on `RUN_FINISHED` with `outcome.type = "cancelled"`. The journal stores the identifier as `interrupted_message_id`. The next turn receives the original text, including trailing whitespace. Saved messages never advance the replay cursor.
+
 客户端按消息行的 `id` 匹配事件中的 `message_id`。已持久化的消息以数据库正文为准，即使回放尚未到达该消息的完成事件。未持久化的消息继续累积实时增量。历史快照和本地回显都不推进回放游标。当前执行由 `active_run_id` 确定，旧轮次的迟到事件只更新对应轮次。
+
+### 7.1 命令回执与状态确认
+
+以下写操作通过 `command.ack` 或 `error` 报告受理结果。回执使用 `seq = 0`，只发给请求连接，不写入 `event_log`，也不会被 Replay V2 回放。业务事件可能先于回执到达。迟到或重复的回执不能覆盖已确认状态。
+
+| 命令 | 业务确认依据 |
+|---|---|
+| `thread.create`、`thread.rename`、`thread.delete` | 对应的 `thread.created`、`thread.renamed`、`thread.deleted` 或重新查询的会话快照 |
+| `run.create` | `run.started` 和同一 Run 的用户消息事件。每次提交使用新的 `run_id`，相同文本也按不同轮次处理 |
+| `run.pause`、`run.resume`、`run.cancel` | `run.paused`、状态为 `running` 的 `run.status_changed`、`run.cancelled` |
+| `run.model.set` | 同一 Run 且 `model_id` 匹配的 `run.model_changed` |
+| `approval.resolve` | 按 `run_id`、`approval_id` 和 `tool_call_id` 核对 `approval.resolved` 及其决定 |
+
+以下是创建请求受理后的 `command.ack` 载荷示例。后续执行仍可能失败或等待审批。
+
+```json
+{
+  "command_id": "cmd_001",
+  "command_type": "run.create",
+  "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
+  "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f"
+}
+```
+
+- 请求方在发送前分配 `command_id`，按当前数据源、命令 ID、命令类型和目标对象关联回执。审批回执额外携带 `approval_id`、`tool_call_id`。回放事件顶层的 `command_id` 专供分页请求使用。
+- 配对创建使用外层 `device.command`，客户端使外层 ID 与签名内的 `commandId` 一致。Runtime 使用信封中的 ID 和 `command_type = run.create`，并保留 `device.command_accepted` 或 `device.command_rejected` 兼容响应。授权检查在信封解析之前失败时，`error` 对应外层命令。已缓存的配对成功响应按签名主体与命令 ID 返回原始目标，避免再次执行。
+- 明确拒绝时，`error.payload` 带有可用关联字段、`code` 和 `message`。例如 `INVALID_RUN_STATE`、`APPROVAL_NOT_FOUND`、`FORBIDDEN`。命令被拒绝不会自行将已有 Run 标为执行失败。
+- `COMMAND_OUTCOME_UNKNOWN`、超时或断线表示结果尚未核实。客户端先重新查询会话、审批或按原 Run 回放，不自动重发写命令。`thread.list_response`、`approval.list_response`、`thread.messages_response` 均带有请求的 `payload.command_id`。
+- 会话摘要的 `latest_event_seq` 表示快照中 `latest_run_id` 的最大持久化事件序号，无事件或无 Run 时为 0。先比较轮次 `latest_run_seq`，再在同一 Run 内比较事件序号。旧摘要不能逆转更新的执行状态。摘要不推进回放游标。
+
+### Model management replies
+
+Model commands return control frames with the originating `payload.command_id`.
+`model.test_response` reports the probe result. A successful add or update
+returns `model.list_response` with `added_id` or `updated_id`. Validation
+failures use `model.add_response`. Listing, activation and deletion return the
+full catalog. The catalog consumes confirmed lists independently of the form.
+A form must match its own request before accepting a probe or closing on save.
+Deploy the matching Runtime with this client. Older uncorrelated replies
+cannot confirm an in-flight form operation.
 
 ## 8. Event 类型
 
@@ -452,45 +489,19 @@ reasoning.started
 
 这些事件对应 `docs/skills.md`，并映射为 AG-UI custom events。
 
-### 8.6 A2UI / GenUI events
+### 8.6 A2UI tool surfaces
 
-| Event | 用途 |
-|---|---|
-| `ui.render_requested` | 请求渲染受控 UI |
-| `ui.action_requested` | 用户点击受控 UI action |
-| `ui.validation_failed` | UI payload 校验失败 |
-| `ui.closed` | UI 面板关闭 |
+An executing tool emits `ACTIVITY_SNAPSHOT` with `replace: true`, `activityType: "a2ui-surface"`, and a stable `messageId` of `a2ui-surface-<toolCallId>`. The activity contains `content.a2ui_operations`, an array with an A2UI 1.0 `createSurface` message. The allowed basic catalog components are Card, Column and Text. The bound model is `dataModel.tool` with name and status fields.
 
-示例：
+An `ACTIVITY_DELTA` carries a JSON Patch in its top-level `patch`. The current renderer accepts string replacements of the tool name or status only. For example, the completed tool sends the following patch.
 
 ```json
-{
-  "type": "ui.render_requested",
-  "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
-  "thread_id": "f0bb30a4-bc3a-4acd-8617-515505902053",
-  "run_seq": 2,
-  "seq": 31,
-  "payload": {
-    "schema": "zora.ui.a2ui.v1",
-    "component": "ApprovalPanel",
-    "props": {
-      "title": "确认移动文件",
-      "risk": "high"
-    },
-    "actions": [
-      { "id": "approve", "label": "Approve" },
-      { "id": "deny", "label": "Deny" }
-    ]
-  }
-}
+[
+  {"op":"replace","path":"/a2ui_operations/0/createSurface/dataModel/tool/status","value":"已完成"}
+]
 ```
 
-规则：
-
-- 不能传可执行代码。
-- 只能渲染 Zora UI Catalog 中注册的组件。
-- props 必须通过 schema 校验。
-- 高风险 action 必须进入 approval flow。
+Flutter applies the patch to a copy and updates the native surface. History contains one final `activity` message per surface. Archived surfaces are read-only. Approvals continue through authenticated approval commands.
 
 ### 8.7 Remote 和 Device events
 
@@ -516,12 +527,12 @@ reasoning.started
 
 ## 9. AG-UI Mapping
 
-Zora 使用 AG-UI-compatible 语义。Wire 继续用 **点分名**；导出/对接 AG-UI client 时转为 **SCREAMING_SNAKE**。
+The following mapping applies at the socket boundary.
 
 | Zora Event | AG-UI 对应 | 备注 |
 |---|---|---|
 | `run.started` | `RUN_STARTED` | 可选扩展 `parentRunId` / `input`（AG-UI draft） |
-| `run.completed` | `RUN_FINISHED` | 可带 `outcome: success \| interrupt` |
+| `run.completed` / `run.cancelled` | `RUN_FINISHED` | `outcome.type` is `success` or `cancelled` |
 | `run.failed` | `RUN_ERROR` | `message` / `code` |
 | `step.started` | `STEP_STARTED` | 可选 |
 | `step.finished` | `STEP_FINISHED` | 可选 |
@@ -529,9 +540,10 @@ Zora 使用 AG-UI-compatible 语义。Wire 继续用 **点分名**；导出/对�
 | `message.delta` | `TEXT_MESSAGE_CONTENT` | `delta` 非空 |
 | `message.completed` | `TEXT_MESSAGE_END` | |
 | `tool.requested` | `TOOL_CALL_START` | |
-| `tool.args_delta`（可选） | `TOOL_CALL_ARGS` | 参数流式；MVP 可省略 |
+| `tool.args_delta` | `TOOL_CALL_ARGS` | JSON argument fragment |
+| `tool.arguments_completed` | `TOOL_CALL_END` | Arguments complete |
 | `tool.progress` | custom / activity | |
-| `tool.completed` | `TOOL_CALL_END` + `TOOL_CALL_RESULT` | 可合并实现 |
+| `tool.completed` / `tool.failed` / `tool.denied` | `TOOL_CALL_RESULT` | `metadata.toolStatus` distinguishes outcomes |
 | `reasoning.started` | `REASONING_START` | 见 §8.2.1；**勿用已废弃 THINKING_*** |
 | `reasoning.message.started` | `REASONING_MESSAGE_START` | |
 | `reasoning.message.delta` | `REASONING_MESSAGE_CONTENT` | |
@@ -540,13 +552,13 @@ Zora 使用 AG-UI-compatible 语义。Wire 继续用 **点分名**；导出/对�
 | `reasoning.encrypted` | `REASONING_ENCRYPTED_VALUE` | 客户端透传 |
 | `state.snapshot`（可选） | `STATE_SNAPSHOT` | 后续；MVP 用 replay |
 | `state.delta`（可选） | `STATE_DELTA` | JSON Patch |
-| `activity.*`（可选） | `ACTIVITY_*` | 结构化进度 |
+| `activity.snapshot` / `activity.delta` | `ACTIVITY_SNAPSHOT` / `ACTIVITY_DELTA` | A2UI v1.0 |
 | `skill.*` | AG-UI `CUSTOM` | `name` = zora 类型 |
-| `approval.*` | AG-UI custom / interrupt | HITL |
+| `approval.*` | `CUSTOM` | The existing run waits for a decision |
 | `ui.render_requested` | AG-UI custom | GenUI |
 | `device.*` | AG-UI custom | |
 
-实现时可以先在 TypeScript 内部使用 Zora event name，边界层再转换 AG-UI event name。这样能保留 Zora 语义，同时兼容 AG-UI 生态。
+Live delivery and Replay V2 use the same encoder.
 
 **过程卡 / 推理区展示原则（与 AG-UI 一致）：**
 
@@ -621,7 +633,7 @@ Event Store 规则：
     "max_replay_limit": 1000
   }
   ```
-- 重复事件通过 `event_id` 去重；命令通过 `command_id` 关联/幂等。
+- 重复事件通过 `event_id` 去重。命令按 `command_id` 关联回执，普通写操作不保证可重复执行。
 
 ### 11.1 Replay V2 分页与高水位确认
 
@@ -630,17 +642,20 @@ Event Store 规则：
 - **V2（`replay_version: 2`）**：
   - 请求 payload：`{ run_id, from_seq?: >=1 (默认 1), limit?: >=1 (默认 500，上限 1000), through_seq?: >=0 | null, replay_version: 2 }`。
   - 服务端在单个 SQLite 读快照内确定 `high_watermark`；首段 `through_seq` 为 `null` 时固定为当前 `high_watermark`，后续分页携带同一 `through_seq` 以避免无限追赶实时尾部。
-  - 先按 `seq ASC` 逐条下发连续事件（附带 `is_replay: true` 与 `command_id`），最后发送一条无顶层 `run_id`、`seq = 0` 的 `events.replay_response`：
+  - Replay sends events in ascending order with `metadata.isReplay` and `metadata.commandId`. A control frame reports the verified cursor.
     ```json
     {
-      "schema_version": "zora.event.v1",
-      "event_id": "8c45673f-d9cc-47eb-b36c-29ebf2516598",
-      "type": "events.replay_response",
-      "seq": 0,
-      "created_at": 1780000000000,
-      "source": "system",
-      "scope": "local",
-      "payload": {
+      "type": "CUSTOM",
+      "name": "events.replay_response",
+      "timestamp": 1780000000000,
+      "metadata": {
+        "eventId": "8c45673f-d9cc-47eb-b36c-29ebf2516598",
+        "seq": 0,
+        "source": "system",
+        "scope": "local",
+        "commandId": "cmd_replay_01"
+      },
+      "value": {
         "command_id": "cmd_replay_01",
         "run_id": "0a5f6fe6-612a-4182-bc1f-13df86a1a97f",
         "from_seq": 1,

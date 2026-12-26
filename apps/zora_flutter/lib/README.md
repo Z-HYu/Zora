@@ -14,11 +14,11 @@ Agent 编排 / Tool / Policy / Loop 全部在 Bun Runtime（core/zora_agent）�
 
 ```text
 Widget (View)
-  → ViewModel
+  → Riverpod Notifier / Actions
     → Repository
       → AgentClient  →  WebSocket  →  Bun Agent
            ↑
-      EventReducer（唯一把 ZoraEvent 收成 UI 状态的地方）
+      EventReducer（运行事件和会话投影的归约规则）
 ```
 
 ## 2. 目录地图
@@ -29,6 +29,7 @@ lib/
 ├── app/
 │   ├── app_bootstrap.dart    # 根容器与连接生命周期
 │   ├── app_providers.dart    # 偏好存储和传输层依赖
+│   ├── runtime_events.dart   # 每个根容器只订阅一次传输层事件和连接状态
 │   ├── connection_provider.dart  # 两种顶栏和设置页共享的连接地址与状态
 │   └── theme_provider.dart   # ThemeSettingsNotifier 管理主题偏好与异步图片取色
 ├── theme.dart                # 默认色板与 Material / Shad 主题构建
@@ -43,6 +44,7 @@ lib/
 ├── agent_client/             # ★ Runtime 通信边界（禁止在 Widget 里再造一套）
 │   ├── models.dart           # ZoraEvent 等协议模型
 │   ├── event_reducer.dart    # Event → TimelineState / WorkspaceState
+│   ├── run_accumulator.dart  # 单次运行的增量归约与只读历史前缀
 │   ├── agent_endpoint.dart   # 默认 URL（桌面 loopback / Android 模拟器 10.0.2.2）
 │   ├── command_envelope.dart # HMAC CommandEnvelope（与 Agent Runtime 对齐）
 │   └── agent_client.dart     # WebSocket 连接、发 command、收 event 流
@@ -50,11 +52,12 @@ lib/
 ├── features/                 # ★ 按业务域拆分（优先往这里加功能）
 │   ├── runs/                 # 运行 / 对话主工作区
 │   │   ├── state/            # RunProjection、RunEventCoordinator 和 RunsSnapshot
-│   │   └── run_view_model.dart  # 旧页面的只读快照与命令适配器
+│   │   ├── run_actions.dart  # 无状态用户命令入口
+│   │   └── run_providers.dart # 每个会话的时间线及命令依赖
 │   ├── approvals/            # 审批 UI（数据由 RunsSnapshot 提供）
 │   ├── devices/              # 本机 Node、6 位配对、已配对 Control
-│   ├── skills/               # 技能管理（Page + VM + Repo）
-│   └── settings/             # 设置（Page + VM + Repo；设备 tab 挂 DevicesPanel）
+│   ├── skills/               # 技能管理与输入区共享 SkillCatalog
+│   └── settings/             # 模型目录、表单探测和安全设置
 │
 ├── ui/                       # ★ 壳层与无业务共享组件
 │   ├── shell_layout.dart     # 断点（compact 840 / inspector 1100）
@@ -87,7 +90,7 @@ lib/
 
 | 你想做… | 应该… | 不要… |
 |---------|--------|--------|
-| 新页面（如 Devices） | 建 `features/devices/`：page + view_model + repository | 在 `app_shell` 里堆 setState 业务 |
+| 新页面（如 Devices） | 在 `features/devices/` 内组合页面、Notifier 与 Repository | 在 `app_shell` 里堆 setState 业务 |
 | 新事件类型进时间线 | 改 `EventReducer` + `RunTimeline` 渲染分支 | 在 Widget 里 `events.listen` 自己拼状态 |
 | 新 Agent 命令 | `AgentClient` 加方法 → feature Repository 包装 | Widget 直接 `sendCommand` |
 | 新审批交互 | `features/approvals/widgets/` | 在 timeline 里复制一套审批卡逻辑（可复用 panel） |
@@ -100,12 +103,15 @@ lib/
 ```text
 Bun 发布 ZoraEvent
   → AgentClient.events
-  → RunEventCoordinator（应用级唯一 Runs 订阅）
-  → ThreadTimeline / EventReducer
+  → RuntimeEvents（应用级事件分发）
+  → RunEventCoordinator（唯一 Runs 订阅）
+  → ThreadTimeline / EventReducer（执行事件）或 RunOperationTracker（命令回执）
   → RunProjection 发布 RunsSnapshot
-  → threadTimelineProvider 或 RunViewModel 兼容层
+  → threadTimelineProvider / selectedThreadSummaryProvider / approvalCountProvider
   → RunTimeline / ThreadListSidebar / ApprovalsPanel 只读 state 渲染
 ```
+
+写命令由 `RunCommands` 统一跟踪。派发成功后等待 Runtime 确认，断线和超时只触发状态校准。待发送消息和失败提示通过 `pendingTurn` 展示，不写入真实事件历史。
 
 **禁止**：`RunTimeline`、Sidebar、多个 Page 各自 `AgentClient().events.listen`。
 
@@ -115,21 +121,20 @@ Bun 发布 ZoraEvent
 features/<name>/
   <name>_page.dart           # 布局组合
   state/                     # Riverpod Notifier、快照和协调逻辑
-  <name>_view_model.dart     # 迁移期间保留的兼容接口，无 Widget
+  <name>_providers.dart      # 注解生成的共享依赖和派生状态
   <name>_repository.dart     # 只谈 AgentClient / 本地存储
   widgets/                   # 本 feature 专用 UI
 ```
 
-- ViewModel 可依赖 Repository，**不可** import 其他 feature 的 widgets。  
-- Feature A 需要 B 的数据：通过上层 shell 注入，或抽到 `agent_client` / 共享 app state（未来 `app/`）。
+- Notifier 可依赖 Repository，禁止 import 其他 feature 的 widgets。
+- Feature A 需要 B 的数据：通过上层 shell 注入，或使用 `app/` 提供的共享依赖。
 
-## 6. 已知后续工作（扩展优先级）
+## 6. 状态生命周期
 
-1. Composer 假 terminal 状态 → 绑定 `connectionProvider`
-2. 将 `theme.dart` 中的色板与主题构建逻辑整理到 `ui/theme/`
-3. Approvals 乐观更新（resolve 后本地先摘掉，再等 list 刷新）  
-4. 强类型 model 替换 `Map<String, dynamic>` threads/approvals
-5. `app/router.dart` 替代 bool 导航标志  
+- 应用根容器拥有连接、模型目录、配对身份、运行投影与会话草稿。进入设置时复用同一连接。打开模型页时可刷新其他设备的修改，已有在途请求时不重复发送。
+- 配对码和二维码由设备面板持有，离开面板或到期后清除。配对结果由常驻会话处理，即使用户已离开面板也能保存凭据。
+- 模型探测请求属于当前表单。收到对应请求的保存回执后才能确认成功。失效的探测结果不能再次用于提交。
+- 审批操作在等待回执期间禁用重复点击，最终状态以 Runtime 为准。
 
 ## 7. Conversation and execution identity
 
@@ -143,7 +148,26 @@ saved and streaming messages by `message_id`, preferring committed text while
 retaining live deltas for unsaved messages. The thread's `active_run_id`
 selects the live segment independently of which pages are visible.
 
+A reconnect replaces the saved message window with the newest page. Only
+earlier-page requests prepend history. A live run retains its independent
+journal and pending commands. Drafts belong to the Runtime scope and thread
+ID, with a null thread ID reserved for the home editor.
+
 Within each run, the shared reducer deduplicates events by `event_id`. Replay
 starts at the next missing `seq`, initially 1. Each V2 receipt identifies its
 request and fixes the upper bound for the next page. Message snapshots and
 local echoes never advance this cursor.
+
+## 8. Streaming and ownership
+
+The root installs the model catalog, device session, security settings and
+Runs consumers before connecting. Skill management and the picker share a
+single lazy catalog. Form probes expire with their form and use command IDs
+to reject stale responses. Only the plugin bridge owns a per-WebView gateway.
+
+In the app, token batches publish on vsync. Lifecycle, approval, confirmation
+and synchronization boundaries publish immediately. Only the selected
+thread's live image requests may switch the inspector. Saved pages and replay
+do not replay UI effects. Completed threads use soft budgets of 8 conversations,
+20,000 events and 16 MiB of estimated retained data. Eviction drops the
+corresponding cursors. Reopening a cold thread requests the saved window.

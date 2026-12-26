@@ -9,81 +9,13 @@ void main() {
   group('SettingsRepository Test', () {
     late SettingsRepository repository;
 
-    setUp(() {
+    setUp(() async {
       SharedPreferences.setMockInitialValues({});
-      repository = SettingsRepository();
-    });
-
-    test('modelsStream filters and maps model.list_response events', () async {
-      final mockEvent = ZoraEvent(
-        eventId: 'evt_model_1',
-        type: 'model.list_response',
-        seq: 1,
-        createdAt: DateTime.now().millisecondsSinceEpoch,
-        source: 'agent',
-        scope: 'settings',
-        payload: {
-          'models': [
-            {
-              'id': 'model_deepseek',
-              'name': 'DeepSeek Chat',
-              'endpoint': 'https://api.deepseek.com/v1',
-              'modelId': 'deepseek-chat',
-              'isActive': 1,
-              'type': 'cloud',
-            },
-          ],
-        },
-      );
-
-      // We expect the modelsStream to yield the models list
-      expect(
-        repository.modelsStream,
-        emits(
-          contains(
-            predicate((model) => (model as Map)['id'] == 'model_deepseek'),
-          ),
-        ),
-      );
-
-      // Push the event into AgentClient event controller
-      AgentClient().eventController.add(mockEvent);
-    });
-
-    test('model probe forwards parameter choices and observed behavior', () async {
-      final event = repository.modelTestStream.first;
-      AgentClient().eventController.add(
-        ZoraEvent(
-          eventId: 'probe',
-          type: 'model.test_response',
-          seq: 1,
-          createdAt: 1,
-          source: 'agent',
-          scope: 'settings',
-          payload: const {
-            'checks': {
-              'disable_thinking': {'detail': 'reasoning_still_observed'},
-            },
-            'capability': {
-              'parameter_schema': {
-                'properties': {
-                  'thinking': {
-                    'enum': ['auto', 'on', 'off'],
-                  },
-                },
-              },
-            },
-          },
-        ),
-      );
-      final payload = (await event).payload;
-      expect(
-        payload['capability']['parameter_schema']['properties']['thinking']['enum'],
-        contains('off'),
-      );
-      expect(
-        payload['checks']['disable_thinking']['detail'],
-        'reasoning_still_observed',
+      final transport = FakeAgentTransport();
+      addTearDown(transport.dispose);
+      repository = SettingsRepository(
+        transport: transport,
+        preferences: await SharedPreferences.getInstance(),
       );
     });
 
@@ -97,13 +29,16 @@ void main() {
       expect(await repository.loadAgentUrl(), 'ws://10.0.2.2:8080');
     });
 
-    test('routes settings commands and response streams only to the injected transport', () async {
+    test('routes settings commands only to the injected transport', () async {
       final primary = FakeAgentTransport();
       final other = FakeAgentTransport();
       addTearDown(primary.dispose);
       addTearDown(other.dispose);
 
-      final injected = SettingsRepository(transport: primary);
+      final injected = SettingsRepository(
+        transport: primary,
+        preferences: await SharedPreferences.getInstance(),
+      );
       final capability = <String, dynamic>{'supports_thinking': true};
 
       injected.testModel(
@@ -189,37 +124,6 @@ void main() {
         'limit': null,
       });
       expect(other.commands, isEmpty);
-
-      final received = <String>[];
-      final sub = injected.modelTestStream.listen(
-        (event) => received.add(event.eventId),
-      );
-      addTearDown(sub.cancel);
-
-      other.emit(
-        ZoraEvent(
-          eventId: 'from-other',
-          type: 'model.test_response',
-          seq: 0,
-          createdAt: 1,
-          source: 'system',
-          scope: 'local',
-          payload: const {'ok': true},
-        ),
-      );
-      primary.emit(
-        ZoraEvent(
-          eventId: 'from-primary',
-          type: 'model.test_response',
-          seq: 0,
-          createdAt: 2,
-          source: 'system',
-          scope: 'local',
-          payload: const {'ok': true},
-        ),
-      );
-      await Future<void>.delayed(Duration.zero);
-      expect(received, ['from-primary']);
     });
   });
 }

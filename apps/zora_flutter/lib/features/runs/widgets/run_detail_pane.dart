@@ -2,42 +2,42 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
-import '../run_view_model.dart';
+import '../run_providers.dart';
+import '../run_actions.dart';
+import '../workspace_providers.dart';
 import 'run_timeline.dart';
 
 /// Selected thread header + event timeline.
-class RunDetailPane extends StatelessWidget {
-  final RunViewModel viewModel;
+class RunDetailPane extends ConsumerWidget {
+  const RunDetailPane({super.key, required this.threadId});
+
   final String threadId;
-
-  const RunDetailPane({
-    super.key,
-    required this.viewModel,
-    required this.threadId,
-  });
-
-  Map<String, dynamic>? _findThread() {
-    for (final r in viewModel.threads) {
-      if (r['id'] == threadId) {
-        return r;
-      }
-    }
-    return null;
-  }
 
   ZoraTone _statusTone(String status) => switch (status) {
     'running' => ZoraTone.info,
     'paused' || 'waiting_for_approval' => ZoraTone.warning,
-    'failed' => ZoraTone.danger,
+    'failed' || 'dispatch_failed' || 'rejected' => ZoraTone.danger,
     'completed' => ZoraTone.success,
     _ => ZoraTone.neutral,
   };
 
   String _statusLabel(String status) {
     switch (status) {
+      case 'submitting':
+      case 'awaiting_ack':
+        return '正在发送';
+      case 'accepted':
+        return '已接收';
+      case 'unknown':
+        return '等待确认';
+      case 'dispatch_failed':
+        return '发送失败';
+      case 'rejected':
+        return '请求被拒绝';
       case 'running':
         return 'AG-UI 流式输出中';
       case 'paused':
@@ -56,16 +56,56 @@ class RunDetailPane extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final thread = _findThread();
-    final active = viewModel.activeRunId;
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Column(
+      children: [
+        Consumer(
+          builder: (context, ref, _) {
+            final summary = ref.watch(selectedThreadSummaryProvider);
+            final active = summary.activeRunId;
+            final busy =
+                active != null &&
+                ref.watch(
+                  runProjectionProvider.select(
+                    (s) =>
+                        s.isBusy('run.pause', active) ||
+                        s.isBusy('run.resume', active) ||
+                        s.isBusy('run.cancel', active),
+                  ),
+                );
+            return _header(
+              context,
+              ref.watch(runActionsProvider),
+              summary.title,
+              summary.status,
+              active,
+              busy,
+            );
+          },
+        ),
+        Expanded(
+          child: RunTimeline(key: ValueKey(threadId), filterThreadId: threadId),
+        ),
+      ],
+    );
+  }
+
+  Widget _header(
+    BuildContext context,
+    RunActions actions,
+    String? title,
+    String? rawStatus,
+    String? active,
+    bool busy,
+  ) {
     final theme = ShadTheme.of(context);
     final headerBg = theme.colorScheme.card;
     final borderColor = theme.colorScheme.border;
     final labelColor = theme.colorScheme.foreground;
-    final status = thread?['status']?.toString() ?? 'unknown';
-    final isRunning = status == 'running';
-    final isPaused = status == 'paused';
+    final status = rawStatus ?? '';
+    final execution = RunStatus.parse(status);
+    final isRunning = execution == RunStatus.running;
+    final isPaused = execution == RunStatus.paused;
 
     Widget buildTitleRow({required bool showThreadId}) {
       return Row(
@@ -82,7 +122,7 @@ class RunDetailPane extends StatelessWidget {
           const SizedBox(width: 8),
           Flexible(
             child: Text(
-              thread?['title']?.toString() ?? '会话详情',
+              title ?? '会话详情',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -109,9 +149,11 @@ class RunDetailPane extends StatelessWidget {
       return ZoraButton(
         small: true,
         variant: ZoraButtonVariant.outline,
-        onPressed: isRunning
-            ? () => viewModel.pauseRun(runId)
-            : () => viewModel.resumeRun(runId),
+        onPressed: busy
+            ? null
+            : isRunning
+            ? () => actions.pauseRun(runId)
+            : () => actions.resumeRun(runId),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -132,50 +174,37 @@ class RunDetailPane extends StatelessWidget {
         icon: Icons.close_rounded,
         iconSize: 17,
         size: 28,
-        onPressed: () => viewModel.selectThread(null),
+        onPressed: () => actions.selectThread(null),
       );
     }
 
     final showPause = isRunning || isPaused;
 
-    return Column(
-      children: [
-        Container(
-          padding: const EdgeInsets.fromLTRB(18, 10, 12, 10),
-          decoration: BoxDecoration(
-            color: headerBg,
-            border: Border(
-              bottom: BorderSide(color: borderColor.withValues(alpha: 0.55)),
-            ),
-          ),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              return Row(
-                children: [
-                  Expanded(
-                    child: buildTitleRow(
-                      showThreadId: constraints.maxWidth >= 560,
-                    ),
-                  ),
-                  if (showPause && active != null) ...[
-                    const SizedBox(width: 6),
-                    buildPauseButton(active),
-                  ],
-                  const SizedBox(width: 4),
-                  buildCloseButton(),
-                ],
-              );
-            },
-          ),
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: headerBg,
+        border: Border(
+          bottom: BorderSide(color: borderColor.withValues(alpha: 0.55)),
         ),
-        Expanded(
-          child: RunTimeline(
-            key: ValueKey(threadId),
-            viewModel: viewModel,
-            filterThreadId: threadId,
-          ),
-        ),
-      ],
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          return Row(
+            children: [
+              Expanded(
+                child: buildTitleRow(showThreadId: constraints.maxWidth >= 560),
+              ),
+              if (showPause && active != null) ...[
+                const SizedBox(width: 6),
+                buildPauseButton(active),
+              ],
+              const SizedBox(width: 4),
+              buildCloseButton(),
+            ],
+          );
+        },
+      ),
     );
   }
 }

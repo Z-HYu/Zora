@@ -1,3 +1,4 @@
+import { toolSurface, toolUpdate } from "../events/surfaces";
 import { directImageInput, isDirectImageRequest } from "./directImage";
 import { ManagementTurn } from "../tools/selfManagement";
 import { DELETE, SELF_MANAGEMENT, managementHelp, managementRequest } from "../skills/selfManagementIntent";
@@ -8,6 +9,7 @@ import { deniedOutcome, dispatchOutcome, type ToolOutcome } from "./toolOutcome"
 import { sqlite } from "../database/db";
 import {
   auditRepository,
+  eventRepository,
   messageRepository,
   toolCallRepository,
   approvalRepository,
@@ -37,13 +39,14 @@ import {
   contextBuilder,
   type ModelContext
 } from "./context";
-import type { ModelBackend, ModelMessage } from "../models/types";
+import type { ModelBackend } from "../models/types";
 import type { ZoraEvent, ZoraEventType } from "../events/protocol";
 import type { EventBus, EventTransition } from "./events";
 import { collectModelResult } from "./output_parser";
 import { buildInferencePolicy, permitsTool, type InferencePolicy } from "../models/policy";
 import {
   classifyFromMessages,
+  restoreModelRoute,
   type RouteResult
 } from "./task_router";
 import { runStore, threadStore, type CreateRunInput } from "./store";
@@ -59,6 +62,9 @@ export interface RunnerOptions {
 }
 
 class RunPausedError extends Error {}
+
+/** A command guard failed before this request could produce side effects. */
+export class InvalidRunCommand extends Error {}
 
 export class AgentRunner {
   private readonly imageCalls = new WeakMap<AgentMessage, string>();
@@ -84,7 +90,8 @@ export class AgentRunner {
     parentEventId?: string,
     transition?: EventTransition
   ): Promise<ZoraEvent> {
-    if (runStore.get(state.id) !== state) throw new RunPausedError();
+    if (runStore.get(state.id) !== state || (state.status === "cancelled" &&
+        !["run.cancelled", "approval.resolved", "skill.completed"].includes(type))) throw new RunPausedError();
     const evt = await this.events.publish(type, payload, {
       runId: state.id,
       threadId: state.threadId,
@@ -109,6 +116,7 @@ export class AgentRunner {
   recoverInterruptedRuns(): void {
     for (const row of runRepository.getActiveRuns()) {
       if (runStore.get(row.id)) continue;
+      eventRepository.recoverFrames(row.id);
       const state = runStore.hydrateFromDb(row.id)!;
       const user = state.messages.findLast(m => m.runId === row.id && m.role === "user");
       const skill = skillRepository.getActiveForRun(row.id);
@@ -129,12 +137,14 @@ export class AgentRunner {
     return runStore.get(runId);
   }
 
-  /** Stops the active execution and resolves any outstanding request exactly once. */
-  cancelRun(runId: string, reason?: string): RunState {
+  /** Stops execution synchronously. The returned promise tracks cancellation publication. */
+  cancelRun(runId: string, reason?: string): Promise<RunState> {
     const state = runStore.require(runId);
-    if (["completed", "failed", "cancelled"].includes(state.status)) return state;
+    if (["completed", "failed", "cancelled"].includes(state.status)) return Promise.resolve(state);
     this.runAborts.get(runId)?.abort();
     this.runAborts.delete(runId);
+    const openSurface = eventRepository.openToolSurface(runId);
+    if (openSurface) void this.emit(state, "activity.delta", toolUpdate(openSurface, "cancelled"), "system");
     const approvalId = state.pendingApprovalId;
     const toolCallId = state.pendingToolCall?.id;
     sqlite.transaction(() => {
@@ -154,20 +164,33 @@ export class AgentRunner {
       }, "system");
     }
     void this.completeSkill(state, "cancelled");
-    void this.emit(state, "run.cancelled", { status: "cancelled", reason }, "system", state.rootEventId, {
-      persist: () => runRepository.updateRunStatus(runId, "cancelled", { touchThread: reason !== "interrupted" })
-    });
-    return state;
+    const open = eventRepository.getOpenAssistantReply(runId);
+    const partial = open?.text.trim() ? open : undefined;
+    return this.emit(state, "run.cancelled", {
+      status: "cancelled", reason, ...(partial && { interrupted_message_id: partial.id })
+    }, "system", state.rootEventId, {
+      persist: () => {
+        runRepository.updateRunStatus(runId, "cancelled", { touchThread: reason !== "interrupted" });
+      },
+      apply: () => {
+        if (partial && !state.messages.some(message => message.id === partial.id)) {
+          runStore.addMessage(runId, {
+            id: partial.id, role: "assistant", content: partial.text,
+            status: "interrupted", createdAt: Date.now()
+          });
+        }
+      }
+    }).then(() => state);
   }
 
-  /** Suspends model work. Tools already in flight must finish or be cancelled. */
-  pauseRun(runId: string): RunState {
+  /** Suspends model work and resolves after the pause event has been published. */
+  pauseRun(runId: string): Promise<RunState> {
     const state = runStore.require(runId);
     if (state.status !== "running") {
-      throw new Error(`Cannot pause a run in state ${state.status}`);
+      throw new InvalidRunCommand(`Cannot pause a run in state ${state.status}`);
     }
-    if (state.executingToolCallId) throw new Error("Cannot pause while a tool is running");
-    void this.emit(state, "run.paused", { status: "paused" }, "system", state.rootEventId, {
+    if (state.executingToolCallId) throw new InvalidRunCommand("Cannot pause while a tool is running");
+    return this.emit(state, "run.paused", { status: "paused" }, "system", state.rootEventId, {
       persist: () => runRepository.updateRunStatus(runId, "paused"),
       apply: () => {
         // Finish publishing the immutable user input before suspending the agent loop.
@@ -177,28 +200,27 @@ export class AgentRunner {
         }
         runStore.update(runId, { status: "paused" });
       }
-    });
-    return state;
+    }).then(() => state);
   }
 
-  /** Continues the paused execution without replaying its input or creating a new ID. */
-  async resumeRun(runId: string): Promise<RunState> {
+  /** Calls onResumed when the running transition commits, before the turn finishes. */
+  async resumeRun(runId: string, onResumed?: () => void): Promise<RunState> {
     const state = runStore.require(runId);
     if (state.status !== "paused") {
-      throw new Error(`Cannot resume a run in state ${state.status}`);
+      throw new InvalidRunCommand(`Cannot resume a run in state ${state.status}`);
     }
     if (!state.rootEventId) {
       // The original loop is still publishing the user message.
-      await this.enterRunning(state);
+      await this.enterRunning(state, undefined, onResumed);
     } else {
-      await this.executeRun(runId);
+      await this.executeRun(runId, onResumed);
     }
     return state;
   }
 
   setRunModel(runId: string, modelId: string): RunState {
     if (!modelRouter.hasBackend(modelId)) {
-      throw new Error(`Model ${modelId} was not found`);
+      throw new InvalidRunCommand(`Model ${modelId} was not found`);
     }
     return runStore.setModelId(runId, modelId);
   }
@@ -296,29 +318,33 @@ export class AgentRunner {
     }
   }
 
-  private async executeRun(runId: string): Promise<void> {
+  private async executeRun(runId: string, onResumed?: () => void): Promise<void> {
     const state = runStore.require(runId);
     try {
-      await this.runLoop(state);
+      await this.runLoop(state, onResumed);
     } catch (error) {
       if (runStore.get(runId) !== state || state.status === "cancelled") return;
       await this.failRun(runId, error instanceof Error ? error.message : String(error));
     }
   }
 
-  private enterRunning(state: RunState, persistInput?: () => void) {
+  private enterRunning(state: RunState, persistInput?: () => void, onResumed?: () => void) {
     const type = state.status === "pending" ? "run.started" : "run.status_changed";
     return this.emit(state, type, { status: "running" }, "system", state.rootEventId, {
       persist: () => {
         runRepository.updateRunStatus(state.id, "running");
         persistInput?.();
       },
-      apply: () => runStore.update(state.id, { status: "running" })
+      apply: () => {
+        runStore.update(state.id, { status: "running" });
+        onResumed?.();
+      }
     });
   }
 
-  private async runLoop(state: RunState): Promise<void> {
+  private async runLoop(state: RunState, onResumed?: () => void): Promise<void> {
     const runId = state.id;
+    let openReply = state.status === "paused" ? eventRepository.getOpenAssistantReply(runId) : undefined;
     const controller = this.runAborts.get(runId) ?? new AbortController();
     this.runAborts.set(runId, controller);
     // A resumed execution can be running again before an earlier await returns.
@@ -354,7 +380,7 @@ export class AgentRunner {
       if (!running()) return;
       await this.emitInjectionHints(runId);
     } else {
-      await this.enterRunning(state);
+      await this.enterRunning(state, undefined, onResumed);
     }
 
     // Resume any tool call approved right before a pause without re-requesting approval.
@@ -368,6 +394,10 @@ export class AgentRunner {
       return;
     }
     let route = this.turnRoutes.get(state);
+    if (!route && openReply) {
+      route = restoreModelRoute(eventRepository.getTaskRoute(runId));
+      if (route) this.turnRoutes.set(state, route);
+    }
     if (!route) {
       const routeStart = Date.now();
       const routeStartEvt = await this.emit(
@@ -459,11 +489,13 @@ export class AgentRunner {
         await this.failRun(runId, "技能已停用或文件校验失败");
         return;
       }
-      const context = await this.assembleContextWithTelemetry(state, policy, backend, signal);
+      const context = await this.assembleContextWithTelemetry(state, policy, backend, signal, openReply?.text);
       if (!context || !running()) return;
       runStore.incrementModelCalls(runId);
 
-      const modelResult = await this.streamAssistant(runId, context.messages, policy, backend);
+      const modelResult = await this.streamAssistant(runId, context, policy, backend, openReply);
+      // A later model call after tool execution owns a separate message.
+      openReply = undefined;
       if (modelResult.kind === "failed" || !running()) return;
       if (modelResult.kind === "paused") return;
 
@@ -548,36 +580,39 @@ export class AgentRunner {
   private async finishAssistant(
     state: RunState,
     id: string,
-    text: string,
     parentId?: string,
     call?: ToolCallRequest
-  ): Promise<void> {
+  ): Promise<string> {
+    const reply = eventRepository.getOpenAssistantReply(state.id);
+    if (reply?.id !== id) throw new Error("Missing open assistant message");
     const fields = call ? { tool_call_id: call.id, tool_name: call.toolName } : {};
     await this.emit(state, "message.completed", {
       message_id: id, role: "assistant", ...fields
     }, "agent", parentId, {
-      persist: () => messageRepository.addMessage(id, state.id, "assistant", { text, ...fields }),
       apply: () => runStore.addMessage(state.id, {
         id,
         role: "assistant",
-        content: text,
+        content: reply.text,
         toolCallId: call?.id,
         toolName: call?.toolName,
         createdAt: Date.now()
       })
     });
+    return reply.text;
   }
 
   private async localReply(state: RunState, text: string) {
     const signal = this.runAborts.get(state.id)!.signal;
-    const id = crypto.randomUUID();
+    const open = eventRepository.getOpenAssistantReply(state.id);
+    const id = open?.id ?? crypto.randomUUID();
     const message = { message_id: id, role: "assistant" };
-    await this.emit(state, "message.started", message);
+    if (!open) await this.emit(state, "message.started", message);
     if (signal.aborted || state.status !== "running") return;
-    await this.emit(state, "message.delta", { ...message, delta: text });
+    // Local replies are published as one atomic delta.
+    if (!open?.text) await this.emit(state, "message.delta", { ...message, delta: text });
     if (signal.aborted || state.status !== "running") return;
-    await this.finishAssistant(state, id, text);
-    if (!signal.aborted && state.status === "running") await this.completeRun(state.id,text);
+    const reply = await this.finishAssistant(state, id);
+    if (!signal.aborted && state.status === "running") await this.completeRun(state.id, reply);
   }
 
   private async classifyTaskWithModel(state: RunState, plan: RoutingPlan, parentId: string): Promise<RouteResult> {
@@ -626,9 +661,10 @@ export class AgentRunner {
 
   private async streamAssistant(
     runId: string,
-    messages: ModelMessage[],
+    context: ModelContext,
     policy: InferencePolicy,
-    backend: ModelBackend
+    backend: ModelBackend,
+    openReply?: { id: string; text: string }
   ): Promise<
     | { kind: "final"; text: string }
     | { kind: "tool_call"; toolCall: ToolCallRequest }
@@ -639,7 +675,7 @@ export class AgentRunner {
     const signal = this.runAborts.get(runId)!.signal;
     const interrupted = () => signal.aborted || runStore.get(runId) !== state || state.status !== "running";
     if (interrupted()) return { kind: "paused" };
-    const assistantMsgId = crypto.randomUUID();
+    const assistantMsgId = openReply?.id ?? crypto.randomUUID();
     const reasoningMsgId = crypto.randomUUID();
     const modelStart = Date.now();
     let firstTokenAt: number | undefined;
@@ -670,6 +706,7 @@ export class AgentRunner {
         "agent",
         modelSpanId
       );
+      if (interrupted()) return;
       await this.emit(
         state,
         "reasoning.message.started",
@@ -687,6 +724,7 @@ export class AgentRunner {
         "agent",
         modelSpanId
       );
+      if (interrupted()) return;
       await this.emit(
         state,
         "reasoning.completed",
@@ -697,19 +735,21 @@ export class AgentRunner {
       reasoningOpen = false;
     };
 
-    await this.emit(
-      state,
-      "message.started",
-      { message_id: assistantMsgId, role: "assistant" },
-      "agent",
-      modelSpanId
-    );
+    if (!openReply) {
+      await this.emit(
+        state,
+        "message.started",
+        { message_id: assistantMsgId, role: "assistant" },
+        "agent",
+        modelSpanId
+      );
+    }
 
     try {
       if (interrupted()) return {kind: "paused"};
       const stream = backend.generateStream({
         model: backend.id,
-        messages,
+        messages: context.messages,
         stream: true,
         signal,
         onParameters: fields => { resolved = fields; },
@@ -719,6 +759,8 @@ export class AgentRunner {
         collectModelResult(stream, {
           runId,
           messageId: assistantMsgId,
+          replyPrefix: openReply?.text,
+          echoPrefix: context.echoPrefix,
           skillId: state.activeSkillId,
           onReasoningDelta: async (delta) => {
             reasoningObserved = true;
@@ -726,6 +768,7 @@ export class AgentRunner {
             firstTokenAt ??= Date.now();
             // Model produced thinking → show in UI as 思考中
             await openReasoning();
+            if (interrupted()) throw new RunPausedError();
             await this.emit(
               state,
               "reasoning.message.delta",
@@ -738,6 +781,7 @@ export class AgentRunner {
             if (interrupted()) throw new RunPausedError();
             firstTokenAt ??= Date.now();
             await closeReasoning();
+            if (interrupted()) throw new RunPausedError();
             await this.emit(
               state,
               "message.delta",
@@ -754,6 +798,7 @@ export class AgentRunner {
           );
         })
       ]);
+      if (interrupted()) return { kind: "paused" };
       await closeReasoning();
 
       if (interrupted()) {
@@ -768,19 +813,17 @@ export class AgentRunner {
       if (call && !permitsTool(policy, call.toolName)) {
         throw new Error("Tool call outside the current turn's permitted scope");
       }
-      let text = result.type === "message_delta" ? result.delta : result.text;
-      if (!call && !text.trim()) {
-        text = "（模型未返回文本）";
+      if (result.type !== "tool_call" && !(result.type === "message_delta" ? result.delta : result.text).trim()) {
         await this.emit(
           state,
           "message.delta",
-          { message_id: assistantMsgId, role: "assistant", delta: text },
+          { message_id: assistantMsgId, role: "assistant", delta: "（模型未返回文本）" },
           "agent",
           modelSpanId
         );
       }
       if (interrupted()) return { kind: "paused" };
-      await this.finishAssistant(state, assistantMsgId, text, modelSpanId, call);
+      const text = await this.finishAssistant(state, assistantMsgId, modelSpanId, call);
       if (interrupted()) return { kind: "paused" };
       await this.emit(
         state,
@@ -804,6 +847,7 @@ export class AgentRunner {
       const message = err instanceof Error ? err.message : "Model inference failed";
       logger.error("runner", `Model error run=${runId}`, { error: message });
       await closeReasoning();
+      if (interrupted()) return { kind: "paused" };
       await this.emit(
         state,
         "message.completed",
@@ -846,7 +890,7 @@ export class AgentRunner {
       m.runId === runId && (m.role === "assistant" || m.role === "user")
     );
     if (!trigger) throw new Error("A tool call requires a triggering message");
-    toolCallRepository.addToolCall(
+    const persistCall = () => toolCallRepository.addToolCall(
       toolCall.id,
       runId,
       trigger.id,
@@ -868,22 +912,11 @@ export class AgentRunner {
         ? toolCall.input
         : { value: toolCall.input };
 
-    if (isKillSwitchEngaged()) {
-      await this.recordToolOutcome(state, toolCall, deniedOutcome("kill_switch_engaged"));
-      return true;
-    }
-
-    if (decision === "denied") {
-      await this.recordToolOutcome(state, toolCall, deniedOutcome("tool_denied"));
-      return true;
-    }
-
-    if (!advertised || !canDispatchSkill(state, toolCall)) {
-      await this.recordToolOutcome(state, toolCall, dispatchOutcome(toolCall, {
-        ok: false, error: "Tool unavailable under current configuration or privacy policy."
-      }));
-      return true;
-    }
+    const blocked = isKillSwitchEngaged() ? deniedOutcome("kill_switch_engaged")
+      : decision === "denied" ? deniedOutcome("tool_denied")
+      : !advertised || !canDispatchSkill(state, toolCall) ? dispatchOutcome(toolCall, {
+          ok: false, error: "Tool unavailable under current configuration or privacy policy."
+        }) : undefined;
     const imageLayout = toolCall.toolName === "image.generate"
       ? imageLayoutForRequest(modelRouter.getActiveImageEndpoint(), toolCall.input,
           requestedImageSize(state.messages.findLast(m => m.role === "user")?.content ?? ""))
@@ -896,15 +929,20 @@ export class AgentRunner {
       tool_call_id: toolCall.id,
       tool_name: toolCall.toolName,
       risk,
-      requires_approval: decision === "requires_approval",
+      requires_approval: !blocked && decision === "requires_approval",
       skill_id: toolCall.skillId ?? null,
       ...(imageLayout && { image_layout: imageLayout }),
       preview
     };
-    if (decision === "requires_approval") {
+    const emitArguments = async () => {
+      await this.emit(state, "tool.args_delta", { tool_call_id: toolCall.id, delta: JSON.stringify(preview) });
+      if (state.status !== "cancelled") await this.emit(state, "tool.arguments_completed", { tool_call_id: toolCall.id });
+    };
+    if (!blocked && decision === "requires_approval") {
       const approvalId = crypto.randomUUID();
       await this.emit(state, "tool.requested", requestPayload, "system", state.rootEventId, {
         persist: () => {
+          persistCall();
           approvalRepository.addApproval(approvalId, runId, toolCall.id, summary, {
             toolName: toolCall.toolName, risk, ...preview
           });
@@ -912,6 +950,8 @@ export class AgentRunner {
         },
         apply: () => runStore.setWaitingForApproval(runId, approvalId, toolCall)
       });
+      if (state.pendingApprovalId !== approvalId) return false;
+      await emitArguments();
       if (state.pendingApprovalId !== approvalId) return false;
       await this.emit(state, "run.status_changed", { status: "waiting_for_approval" }, "system");
       if (state.pendingApprovalId !== approvalId) return false;
@@ -931,10 +971,15 @@ export class AgentRunner {
     }
 
     const signal = this.runAborts.get(runId)!.signal;
-    runStore.update(runId, { approvedToolCall: toolCall });
-    await this.emit(state, "tool.requested", requestPayload, "system");
+    await this.emit(state, "tool.requested", requestPayload, "system", state.rootEventId, {
+      persist: persistCall,
+      apply: () => { if (!blocked) runStore.update(runId, { approvedToolCall: toolCall }); }
+    });
     if (signal.aborted) return false;
-    await this.executeToolAndRecord(runId, toolCall);
+    await emitArguments();
+    if (signal.aborted) return false;
+    if (blocked) await this.recordToolOutcome(state, toolCall, blocked);
+    else await this.executeToolAndRecord(runId, toolCall);
     return true;
   }
 
@@ -946,6 +991,10 @@ export class AgentRunner {
     durationMs?: number
   ): Promise<void> {
     const { status, summary, result, reason, userDenied } = outcome;
+    if (parentEventId) {
+      await this.emit(state, "activity.delta", toolUpdate(call.id, status), "tool", parentEventId);
+      if (state.status === "cancelled") return;
+    }
     const kind = status === "completed" ? "tool_result" : status === "failed"
       ? "tool_failed" : userDenied ? "user_denied" : "tool_denied";
     const metadata = { toolCallId: call.id, toolName: call.toolName, createdAt: Date.now() };
@@ -965,7 +1014,7 @@ export class AgentRunner {
             messageRepository.addMessage(messageId, state.id, "tool", {
               ...fields,
               text: summary,
-              ...(call.toolName === "image.generate" && { result }),
+              result, duration_ms: durationMs, reason,
               tool_status: status
             });
           },
@@ -1013,6 +1062,8 @@ export class AgentRunner {
     );
 
     if (runSig.aborted || state.status !== "running") return;
+    await this.emit(state, "activity.snapshot", toolSurface(toolCall.id, toolCall.toolName), "tool", toolStartEvt.event_id);
+    if (runSig.aborted || state.status !== "running") return;
     runStore.update(runId, { approvedToolCall: undefined });
 
     if (isKillSwitchEngaged()) {
@@ -1054,16 +1105,19 @@ export class AgentRunner {
     );
   }
 
-  async resolveApproval(approvalId: string, decision: "approved" | "denied"): Promise<void> {
+  /** Calls onResolved once after committing the decision, before any continued execution. */
+  async resolveApproval(
+    approvalId: string, decision: "approved" | "denied", onResolved?: () => void
+  ): Promise<void> {
     const state = runStore.findByApprovalId(approvalId);
     if (!state || state.status !== "waiting_for_approval") {
-      throw new Error(`No active run found for approval_id: ${approvalId}`);
+      throw new InvalidRunCommand(`No active run found for approval_id: ${approvalId}`);
     }
     const runId = state.id;
     const signal = this.runAborts.get(runId)!.signal;
     const toolCall = state.pendingToolCall;
     if (!toolCall) {
-      throw new Error(`No pending tool call for approval ${approvalId}`);
+      throw new InvalidRunCommand(`No pending tool call for approval ${approvalId}`);
     }
 
     if (decision === "denied") {
@@ -1083,7 +1137,7 @@ export class AgentRunner {
             messageRepository.addMessage(deniedMsgId, runId, "tool", {
               tool_call_id: toolCall.id,
               tool_name: toolCall.toolName,
-              text: denied.summary,
+              text: denied.summary, result: denied.result, reason: denied.reason,
               tool_status: "denied"
             });
             runRepository.updateRunStatus(runId, "running");
@@ -1114,6 +1168,7 @@ export class AgentRunner {
               pendingToolCall: undefined,
               approvedToolCall: undefined
             });
+            onResolved?.();
           }
         }
       );
@@ -1156,6 +1211,7 @@ export class AgentRunner {
             pendingToolCall: undefined,
             approvedToolCall: toolCall
           });
+          onResolved?.();
         }
       }
     );
@@ -1169,15 +1225,17 @@ export class AgentRunner {
     state: RunState,
     policy: InferencePolicy,
     backend: ModelBackend,
-    signal: AbortSignal
+    signal: AbortSignal,
+    replyPrefix?: string
   ): Promise<ModelContext | null> {
     const contextWindow =
       state.contextWindow ?? modelRouter.getContextWindow(state.modelId);
     const isCloudModel = modelRouter.isCloudBackend(backend);
+    const buildOptions = { backend, contextWindow, isCloudModel, replyPrefix };
 
     let context: ModelContext;
     try {
-      context = contextBuilder.build(state, policy, { backend, contextWindow, isCloudModel });
+      context = contextBuilder.build(state, policy, buildOptions);
     } catch (err) {
       if (err instanceof ContextBudgetExceededError) {
         logger.error("context", "Context budget exceeded before model call", {
@@ -1228,7 +1286,7 @@ export class AgentRunner {
         };
         runStore.update(state.id, { compactionSummary: enriched });
         const refreshed = runStore.require(state.id);
-        context = contextBuilder.build(refreshed, policy, { backend, contextWindow, isCloudModel });
+        context = contextBuilder.build(refreshed, policy, buildOptions);
         if (context.budget.compaction.summary) {
           context.budget.compaction.summary = {
             ...context.budget.compaction.summary,

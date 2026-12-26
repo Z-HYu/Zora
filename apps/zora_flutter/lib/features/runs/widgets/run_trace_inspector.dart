@@ -37,11 +37,13 @@ class RunTraceInspector extends StatefulWidget {
 }
 
 class _RunTraceInspectorState extends State<RunTraceInspector> {
+  final _trace = RunTraceProjector();
+
   // The sidebar unmounts inactive panels. Use a separate key from its scroll offset.
   Object get _spanKey => (RunTraceInspector, widget.runId);
-  late String? _expandedSpanId =
-      PageStorage.maybeOf(context)?.readState(context, identifier: _spanKey)
-          as String?;
+  late String? _expandedSpanId = PageStorage.maybeOf(
+    context,
+  )?.readState(context, identifier: _spanKey) as String?;
 
   void _copyJson(BuildContext context, Object data, String label) {
     final text = const JsonEncoder.withIndent('  ').convert(data);
@@ -53,7 +55,7 @@ class _RunTraceInspectorState extends State<RunTraceInspector> {
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
     final summary = widget.timelineState != null
-        ? buildRunTrace(widget.timelineState!)
+        ? _trace.project(widget.timelineState!)
         : const RunTraceSummary(
             traceId: null,
             totalDurationMs: null,
@@ -728,9 +730,8 @@ class _SpanRow extends StatelessWidget {
                         border: Border.all(color: theme.colorScheme.border),
                       ),
                       child: SelectableText(
-                        const JsonEncoder.withIndent(
-                          '  ',
-                        ).convert(span.payload),
+                        const JsonEncoder.withIndent('  ')
+                            .convert(span.payload),
                         style: TextStyle(
                           fontSize: 9.5,
                           fontFamily: 'SF Mono',

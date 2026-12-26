@@ -19,6 +19,61 @@ enum ConnectionPhase {
 /// Atomic snapshot of the selected Runtime URL and its WebSocket phase.
 typedef AgentConnection = ({String url, ConnectionPhase phase});
 
+/// Authentication capabilities borrowed from the application transport.
+///
+/// The device repository owns persistence. Tokens and key material must never
+/// enter published UI state. All sends require a live socket and can fail or
+/// be rejected. Never repeat a pairing or revocation on reconnection.
+abstract interface class DeviceTransport {
+  /// True while credentials are installed, including across disconnects.
+  bool get isPaired;
+
+  /// Opaque socket generation and identity for discarding stale async work.
+  Object get connectionOrigin;
+
+  /// Selects [clientId] locally and retires credentials of a different actor.
+  void setActor(String clientId);
+
+  /// Restores credentials or applies a confirmation from [pairedOn].
+  /// Returns false for a stale origin. Replacing an authenticated identity
+  /// retires the old socket except when that socket just confirmed the change.
+  bool setPairing({
+    required String clientId,
+    required String token,
+    required String deviceId,
+    Object? pairedOn,
+    List<int>? signingSeed,
+    List<int>? ecdhSeed,
+    List<int>? nodeEcdhPublicKey,
+  });
+
+  /// Forgets this identity and closes its authenticated socket.
+  void clearPairing({String? clientId});
+
+  /// Requests the current node and clients through `device.list_response`.
+  void fetchDevices();
+
+  /// Requests a local-admin pairing offer through `device.pairing_started`.
+  void startPairing();
+
+  /// Submits a single code with public keys. True indicates dispatch only.
+  /// Confirm via `device.paired` on the same originating socket.
+  bool pairDevice({
+    required String code,
+    required String clientId,
+    required String clientName,
+    String? clientPublicKey,
+    String? clientEcdhPublicKey,
+  });
+
+  /// Identifies this socket with installed credentials, if any.
+  /// The Runtime confirms the outcome with `device.hello_ok`.
+  void helloDevice();
+
+  /// Asks the local Runtime to revoke [clientId], confirmed by `device.revoked`.
+  void revokeDevice(String clientId);
+}
+
 /// Communication contract between Flutter and the Agent Runtime.
 ///
 /// The production implementation uses WebSocket; tests may supply an
@@ -41,7 +96,25 @@ typedef AgentConnection = ({String url, ConnectionPhase phase});
 /// Void command methods provide no receipt; a disconnected production client
 /// can discard a request, and some failures are only logged. Observe [events]
 /// and reconcile unknown outcomes. Never blindly retry side-effectful commands.
-abstract interface class AgentTransport {
+///
+/// Run and thread mutations return a `Future<bool>` for local dispatch. True
+/// means a write was submitted to the socket, false means it was not submitted.
+/// Encoding or write errors can fail the future. Supply a fresh `commandId` for
+/// each operation to match `command.ack`, `error`, or paired-device rejection
+/// payloads on [events]. Omission lets the transport generate an ID. An ack
+/// reports acceptance only. A missing ack or `COMMAND_OUTCOME_UNKNOWN` requires
+/// reconciliation with Runtime state before another side effect.
+abstract interface class AgentTransport implements DeviceTransport {
+  /// Dispatches one local plugin gateway request with a caller-owned reply ID.
+  /// Only open, start and cancel are supported on an unpaired loopback socket.
+  /// True reports local submission only. Only a matching `plugin.reply` can
+  /// confirm the operation. Never automatically retry an uncertain start.
+  bool sendPluginCommand({
+    required String commandId,
+    required String type,
+    required Map<String, dynamic> payload,
+  });
+
   /// Broadcast stream of decoded Runtime events: lifecycle, messages, tools,
   /// approvals, replay, and management responses.
   ///
@@ -88,6 +161,15 @@ abstract interface class AgentTransport {
   /// This is not authorization; the Runtime enforces policy.
   bool get supportsSkillManagement;
 
+  /// Sends one Skill request under [commandId] with a `skill.*` [type].
+  /// Returns local dispatch status only. The Runtime checks permissions and
+  /// answers on [events]. Never retry an unconfirmed mutation automatically.
+  bool sendSkillCommand({
+    required String commandId,
+    required String type,
+    required Map<String, dynamic> payload,
+  });
+
   /// Selected Runtime endpoint including scheme and port, independent of
   /// whether a connection to that endpoint succeeded.
   String get serverUrl;
@@ -114,14 +196,21 @@ abstract interface class AgentTransport {
   /// `thread.list_response` so callers can reject outdated snapshots.
   void fetchThreads({String? commandId});
 
-  /// Creates an empty conversation. Observe `thread.created`.
-  void createThread(String threadId, {String? title});
+  /// Requests an empty [threadId] with an optional [title]. Match [commandId]
+  /// to the reply and observe `thread.created` to confirm creation.
+  Future<bool> createThread(
+    String threadId, {
+    String? title,
+    String? commandId,
+  });
 
-  /// Renames a conversation. Observe `thread.renamed`.
-  void renameThread(String threadId, String title);
+  /// Requests [title] for [threadId]. Observe `thread.renamed` for the
+  /// confirmed change and use [commandId] for operation correlation.
+  Future<bool> renameThread(String threadId, String title, {String? commandId});
 
-  /// Deletes a thread and its runs. Only `thread.deleted` confirms deletion.
-  void deleteThread(String threadId);
+  /// Requests deletion of [threadId] and its runs under [commandId]. Wait for
+  /// `thread.deleted` before treating the conversation as deleted.
+  Future<bool> deleteThread(String threadId, {String? commandId});
 
   /// Requests the newest or preceding page in chronological order.
   /// [beforeId] is an exclusive cursor within [threadId]. Use a fresh
@@ -138,7 +227,8 @@ abstract interface class AgentTransport {
 
   /// Requests pending approvals; results arrive as `approval.list_response`.
   /// Missing response is not an empty list. Does not resolve any approval.
-  void fetchPendingApprovals();
+  /// Match [commandId] to the echoed payload to reject obsolete snapshots.
+  void fetchPendingApprovals({String? commandId});
 
   /// Requests one inclusive V2 page. Live events may overlap replay.
   /// Correlate the final `events.replay_response` by [commandId] and
@@ -150,8 +240,9 @@ abstract interface class AgentTransport {
     int? throughSeq,
   });
 
-  /// Requests cancellation. Wait for a terminal lifecycle event.
-  void cancelRun(String runId);
+  /// Requests cancellation of [runId] under [commandId]. Wait for a terminal
+  /// lifecycle event before releasing the active execution slot.
+  Future<bool> cancelRun(String runId, {String? commandId});
 
   /// Requests configured model metadata; results arrive as
   /// `model.list_response`. Does not activate or select a model. Missing
@@ -162,27 +253,25 @@ abstract interface class AgentTransport {
   /// Await a `security.status_response` event before displaying a new policy.
   void fetchSecurityStatus();
 
-  /// Requests a pause for [runId]. Current Runtime accepts a running run only.
-  /// The Runtime confirms the pause with `run.paused`. Dispatch alone does
-  /// not establish that inference or tool execution has stopped.
-  void pauseRun(String runId);
+  /// Requests a pause for the running [runId] under [commandId]. Wait for
+  /// `run.paused` to confirm that inference or tool execution has stopped.
+  Future<bool> pauseRun(String runId, {String? commandId});
 
-  /// Requests resume of a paused [runId], potentially continuing inference and
-  /// tool execution. Observe lifecycle/status events; void return is not
-  /// confirmation. Do not automatically duplicate.
-  void resumeRun(String runId);
+  /// Requests resume of a paused [runId] under [commandId], potentially
+  /// continuing inference and tool execution. Confirm via lifecycle events.
+  Future<bool> resumeRun(String runId, {String? commandId});
 
-  /// Requests configured endpoint [modelId] for [runId]. Runtime validates it
-  /// and emits `run.model_changed` on success. Void return does not update
-  /// confirmed model state or prove the next inference used the requested model.
-  void setRunModel(String runId, String modelId);
+  /// Requests configured endpoint [modelId] for [runId] under [commandId].
+  /// Runtime validates it and emits `run.model_changed` on success.
+  Future<bool> setRunModel(String runId, String modelId, {String? commandId});
 
   /// Submits a new execution in an existing or new thread.
   ///
   /// [prompt] supplies fallback text when [input] is omitted. [input] is an
   /// ordered list of protocol content parts and takes precedence when supplied.
   /// [runId] is a fresh UUID for this turn in [threadId]. [modelId]
-  /// optionally selects a configured model endpoint.
+  /// optionally selects a configured model endpoint. [commandId] identifies
+  /// this operation in both the outer request and any signed remote envelope.
   ///
   /// [skillSelection] is local structured Skill metadata. Current paired-device
   /// dispatch does not forward it; remote selection cannot be assumed.
@@ -199,6 +288,7 @@ abstract interface class AgentTransport {
     String prompt, {
     required String runId,
     required String threadId,
+    String? commandId,
     List<Map<String, dynamic>>? input,
     String? modelId,
     Map<String, dynamic>? skillSelection,
@@ -207,13 +297,15 @@ abstract interface class AgentTransport {
 
   /// Submits explicit [decision] (`approved` or `denied`) for [approvalId].
   /// The Runtime validates authorization and may continue tool execution.
-  /// Observe `approval.resolved` and lifecycle events. Void return does not
-  /// confirm resolution. Do not reuse or blindly retransmit a decision.
-  void resolveApproval(
+  /// [runId] and [toolCallId] identify the pending request. [commandId]
+  /// identifies this decision. Confirm via `approval.resolved` and lifecycle
+  /// events. Do not reuse or blindly retransmit a decision.
+  Future<bool> resolveApproval(
     String approvalId,
     String decision, {
     required String runId,
     required String toolCallId,
+    String? commandId,
   });
 
   /// Requests that the Runtime host reveal its managed artifact at [path].
@@ -239,12 +331,13 @@ abstract interface class AgentTransport {
   void exportAudit({int? since, int? until, int? limit});
 
   /// Dispatches `model.test` to probe a candidate endpoint or re-probe
-  /// [existingId].
+  /// [existingId]. Supply a fresh [commandId] to match this form revision.
   ///
   /// Results arrive on `model.test_response` (`ok: true` with `probe_id` and
   /// capability metadata, or `ok: false` with error details). Void return does
   /// not confirm acceptance or completion; never log [apiKey].
   void testModel({
+    String? commandId,
     required String name,
     required String endpoint,
     required String apiKey,
@@ -255,12 +348,13 @@ abstract interface class AgentTransport {
     String? existingId,
   });
 
-  /// Dispatches `model.add` gated by [probeId].
+  /// Dispatches `model.add` under [commandId], gated by [probeId].
   ///
   /// On success the Runtime emits `model.list_response` with `added_id`; on
   /// rejection it emits `model.add_response` with `ok: false`. Void return does
   /// not confirm persistence; never log [apiKey].
   void addModel({
+    String? commandId,
     required String name,
     required String endpoint,
     required String apiKey,
@@ -271,12 +365,13 @@ abstract interface class AgentTransport {
     Map<String, dynamic>? capability,
   });
 
-  /// Dispatches `model.update` for endpoint [id] gated by [probeId].
+  /// Dispatches `model.update` under [commandId] for [id], gated by [probeId].
   ///
   /// On success the Runtime emits `model.list_response` with `updated_id`; on
   /// validation or probe failure it emits `model.add_response` with
   /// `ok: false`. Void return does not confirm persistence; never log [apiKey].
   void updateModel({
+    String? commandId,
     required String id,
     required String name,
     required String endpoint,

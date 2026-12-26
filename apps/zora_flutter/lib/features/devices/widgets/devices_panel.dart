@@ -2,49 +2,50 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
+import '../../../agent_client/agent_transport.dart';
+import '../../../app/connection_provider.dart';
 import '../../../ui/shell_layout.dart';
 import '../../../ui/widgets/app_toast.dart';
-import '../devices_view_model.dart';
+import '../../../ui/widgets/connection_status_label.dart';
+import '../devices_providers.dart';
 
-class DevicesPanel extends StatefulWidget {
-  final DevicesViewModel? viewModel;
-
-  const DevicesPanel({super.key, this.viewModel});
+class DevicesPanel extends ConsumerStatefulWidget {
+  const DevicesPanel({super.key});
 
   @override
-  State<DevicesPanel> createState() => _DevicesPanelState();
+  ConsumerState<DevicesPanel> createState() => _DevicesPanelState();
 }
 
-class _DevicesPanelState extends State<DevicesPanel> {
-  late final DevicesViewModel _vm;
+class _DevicesPanelState extends ConsumerState<DevicesPanel> {
   final _codeController = TextEditingController();
+  DeviceSession get _actions => ref.read(deviceSessionProvider.notifier);
 
   @override
   void initState() {
     super.initState();
-    _vm = widget.viewModel ?? DevicesViewModel();
-    _vm.addListener(_onChanged);
+    ref.listenManual(connectionProvider, (previous, current) {
+      if (current.phase == ConnectionPhase.connected &&
+          (previous == null || !ref.read(deviceSessionProvider).isPaired)) {
+        _actions.refresh();
+      }
+    }, fireImmediately: true);
   }
 
   @override
   void dispose() {
-    _vm.removeListener(_onChanged);
     _codeController.dispose();
-    if (widget.viewModel == null) _vm.dispose();
     super.dispose();
-  }
-
-  void _onChanged() {
-    if (mounted) setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
+    final session = ref.watch(deviceSessionProvider);
     final theme = ShadTheme.of(context);
     final header = theme.colorScheme.foreground;
     final muted = theme.colorScheme.mutedForeground;
@@ -67,23 +68,23 @@ class _DevicesPanelState extends State<DevicesPanel> {
           style: TextStyle(fontSize: 12, color: muted),
         ),
         const SizedBox(height: 20),
-        if (_vm.error != null)
+        if (session.error != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Text(
-              _vm.error!,
+              session.error!,
               style: TextStyle(
                 color: theme.colorScheme.destructive,
                 fontSize: 12,
               ),
             ),
           ),
-        _nodeCard(theme, header, muted),
+        _nodeCard(session, theme, header, muted),
         const SizedBox(height: 16),
         if (compact)
-          _phonePairForm(theme)
+          _phonePairForm(session, theme)
         else
-          _desktopPairing(theme, header, muted),
+          _desktopPairing(session, theme, header, muted),
         const SizedBox(height: 20),
         Text(
           '已配对设备',
@@ -94,16 +95,21 @@ class _DevicesPanelState extends State<DevicesPanel> {
           ),
         ),
         const SizedBox(height: 8),
-        if (_vm.clients.isEmpty)
+        if (session.clients.isEmpty)
           Text('还没有配对的 Control。', style: TextStyle(fontSize: 12, color: muted))
         else
-          ..._vm.clients.map((c) => _clientTile(theme, header, muted, c)),
+          ...session.clients.map((c) => _clientTile(theme, header, muted, c)),
       ],
     );
   }
 
-  Widget _nodeCard(ShadThemeData theme, Color header, Color muted) {
-    final node = _vm.node;
+  Widget _nodeCard(
+    DeviceState session,
+    ShadThemeData theme,
+    Color header,
+    Color muted,
+  ) {
+    final node = session.node;
     final name = node?['name']?.toString() ?? '本机 Node';
     final url = node?['url']?.toString() ?? '';
     final id = node?['deviceId']?.toString() ?? '';
@@ -138,15 +144,21 @@ class _DevicesPanelState extends State<DevicesPanel> {
               ],
             ),
           ),
-          const ZoraBadge('在线', tone: ZoraTone.success, dot: true),
+          const Flexible(child: ConnectionStatusLabel()),
         ],
       ),
     );
   }
 
-  Widget _desktopPairing(ShadThemeData theme, Color header, Color muted) {
-    final code = _vm.pairingCode;
-    final qr = _vm.qrPayload;
+  Widget _desktopPairing(
+    DeviceState session,
+    ShadThemeData theme,
+    Color header,
+    Color muted,
+  ) {
+    final offer = ref.watch(pairingOfferProvider);
+    final code = offer?.code;
+    final qr = offer?.qrPayload;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -165,7 +177,9 @@ class _DevicesPanelState extends State<DevicesPanel> {
           const SizedBox(height: 8),
           ZoraButton(
             small: true,
-            onPressed: _vm.startPairing,
+            onPressed: session.isConnected
+                ? () => ref.read(pairingOfferProvider.notifier).generate()
+                : null,
             child: Text(code == null ? '生成配对码' : '刷新配对码'),
           ),
           if (code != null) ...[
@@ -217,12 +231,12 @@ class _DevicesPanelState extends State<DevicesPanel> {
     );
   }
 
-  Widget _phonePairForm(ShadThemeData theme) {
+  Widget _phonePairForm(DeviceState session, ShadThemeData theme) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          _vm.isPaired ? '已配对到桌面 Node' : '输入桌面显示的 6 位配对码',
+          session.isPaired ? '已配对到桌面 Node' : '输入桌面显示的 6 位配对码',
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.bold,
@@ -238,15 +252,17 @@ class _DevicesPanelState extends State<DevicesPanel> {
             const SizedBox(width: 8),
             ZoraButton(
               small: true,
-              onPressed: () => _vm.submitCode(_codeController.text),
+              onPressed: session.isConnected
+                  ? () => _actions.submitCode(_codeController.text)
+                  : null,
               child: const Text('配对'),
             ),
           ],
         ),
-        if (_vm.isPaired)
+        if (session.isPaired)
           ZoraButton(
             variant: ZoraButtonVariant.danger,
-            onPressed: _vm.forgetPairing,
+            onPressed: _actions.forgetPairing,
             child: const Text('解除配对'),
           ),
       ],
@@ -302,7 +318,7 @@ class _DevicesPanelState extends State<DevicesPanel> {
           ZoraIconButton(
             tooltip: '撤销配对',
             icon: Icons.link_off,
-            onPressed: id.isEmpty ? null : () => _vm.revoke(id),
+            onPressed: id.isEmpty ? null : () => _actions.revoke(id),
           ),
         ],
       ),

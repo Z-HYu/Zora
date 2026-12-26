@@ -1,4 +1,6 @@
 import '../../../agent_client/event_reducer.dart';
+import '../../../agent_client/run_operation.dart';
+import '../../../agent_client/models.dart';
 import '../thread_timeline.dart';
 
 /// A contiguous live stream need not have a confirmed replay boundary.
@@ -22,14 +24,28 @@ final class ThreadSnapshot {
     required this.history,
     required this.listCheck,
     required this.hasOlder,
+    required this.localOnly,
     required this.runs,
+    this.latestLiveTool,
+    this.latestLiveTerminal,
+    this.historyRevision = 0,
   });
 
+  /// Live-only effects survive intervening history pages and never originate
+  /// from replay. A newly mounted consumer establishes its own baseline.
+  final ZoraEvent? latestLiveTool;
+  final ZoraEvent? latestLiveTerminal;
+  final int historyRevision;
   final RunTimelineState timeline;
   final HistoryPageState history;
   final ThreadListCheck listCheck;
   final bool hasOlder;
+  final bool localOnly;
   final Map<String, RunSyncState> runs;
+
+  /// No remote deletion target exists until the Runtime sees the first turn.
+  /// A failed first turn can still be discarded locally.
+  bool get awaitingCreation => localOnly && timeline.pendingTurn?.busy == true;
 
   bool get canRetry =>
       listCheck == ThreadListCheck.failed ||
@@ -40,6 +56,7 @@ final class ThreadSnapshot {
       listCheck == ThreadListCheck.idle &&
       history == HistoryPageState.loaded &&
       timeline.activeRunId == null &&
+      timeline.pendingTurn?.busy != true &&
       runs.values.every(
         (run) =>
             run.phase == RunSyncPhase.live || run.phase == RunSyncPhase.ready,
@@ -57,9 +74,9 @@ final class RunsSnapshot {
     this.connected = false,
     this.workspace = const WorkspaceEventState(),
     this.byThread = const {},
+    this.operations = const {},
     this.selectedThreadId,
     this.draftModelId,
-    this.models = const [],
     this.runRows = const [],
   });
 
@@ -67,9 +84,14 @@ final class RunsSnapshot {
   final bool connected;
   final WorkspaceEventState workspace;
   final Map<String, ThreadSnapshot> byThread;
+  final Map<String, RunOperation> operations;
+
+  /// Check the exact command target, independent of workspace selection.
+  bool isBusy(String commandType, String targetId) => operations.values.any(
+    (op) => op.commandType == commandType && op.targetId == targetId && op.busy,
+  );
   final String? selectedThreadId;
   final String? draftModelId;
-  final List<Map<String, dynamic>> models;
   final List<Map<String, dynamic>> runRows;
 
   RunTimelineState timelineFor(String threadId) =>
@@ -77,5 +99,7 @@ final class RunsSnapshot {
 
   bool get canSend =>
       connected &&
-      (selectedThreadId == null || byThread[selectedThreadId]?.canSend == true);
+      (selectedThreadId == null ||
+          (byThread[selectedThreadId]?.canSend == true &&
+              !isBusy('thread.delete', selectedThreadId!)));
 }

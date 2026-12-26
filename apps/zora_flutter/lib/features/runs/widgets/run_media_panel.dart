@@ -36,14 +36,17 @@ class RunMediaPanel extends StatefulWidget {
 }
 
 class _RunMediaPanelState extends State<RunMediaPanel> {
-  late RunMedia _media = RunMedia.fromTimeline(widget.timeline);
+  final _projector = TimelineProjector();
+  late RunMedia _media = RunMedia.fromItems(
+    _projector.project(widget.timeline),
+  );
   final _focus = FocusNode();
 
   @override
   void didUpdateWidget(RunMediaPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (RunMedia.changed(oldWidget.timeline, widget.timeline)) {
-      _media = RunMedia.fromTimeline(widget.timeline);
+      _media = RunMedia.fromItems(_projector.project(widget.timeline));
     }
   }
 

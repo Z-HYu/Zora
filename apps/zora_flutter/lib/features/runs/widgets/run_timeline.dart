@@ -1,7 +1,7 @@
 /// Run 事件时间线视图（纯渲染 + 入场动画，基于 Stitch AG-UI 扁平流式规范）。
 ///
 /// # 本文件包含
-/// - 监听 [RunViewModel]，经 [buildTimelineItems] 重排后渲染
+/// - Subscribes to one conversation and incrementally projects visible items.
 /// - 委托 `agui_stream_widgets.dart` 渲染用户附件/远程气泡、扁平 Markdown 流、
 ///   左竖线推理流、多态工具卡片、4 态人工审批门禁、安全/策略告警、State Delta 与 A2UI 容器
 ///
@@ -13,115 +13,54 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
-import '../../../agent_client/event_reducer.dart';
-import '../run_view_model.dart';
+import '../../settings/settings_providers.dart';
+import '../run_providers.dart';
+import '../run_actions.dart';
 import 'agui_stream_widgets.dart';
 import 'timeline_builder.dart';
 
-/// Renders an animated run timeline from [RunViewModel].
-class RunTimeline extends StatefulWidget {
-  final String? filterThreadId;
-  final RunViewModel viewModel;
-  final VoidCallback? onCompleted;
-
+/// Renders one conversation in the current Runtime scope.
+class RunTimeline extends ConsumerStatefulWidget {
   const RunTimeline({
     super.key,
-    required this.viewModel,
-    this.filterThreadId,
+    required this.filterThreadId,
     this.onCompleted,
   });
 
+  final String filterThreadId;
+  final VoidCallback? onCompleted;
+
   @override
-  State<RunTimeline> createState() => _RunTimelineState();
+  ConsumerState<RunTimeline> createState() => _RunTimelineState();
 }
 
-class _RunTimelineState extends State<RunTimeline> {
+class _RunTimelineState extends ConsumerState<RunTimeline> {
   late final ScrollController _scrollController = ScrollController(
     onAttach: _showLatestOnAttach,
   );
-  int _lastEventCount = 0;
-  bool _wasTerminal = false;
+  final _projector = TimelineProjector();
+  final _animatedKeys = <String>{};
   bool? _processExpandedOverride;
-
-  /// Item keys that have already played enter animation.
-  final Set<String> _animatedKeys = {};
-
-  @override
-  void initState() {
-    super.initState();
-    widget.viewModel.addListener(_onVmChanged);
-  }
-
-  @override
-  void didUpdateWidget(covariant RunTimeline oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.viewModel != widget.viewModel) {
-      oldWidget.viewModel.removeListener(_onVmChanged);
-      widget.viewModel.addListener(_onVmChanged);
-    }
-    if (oldWidget.filterThreadId != widget.filterThreadId &&
-        widget.filterThreadId != null) {
-      _lastEventCount = 0;
-      _wasTerminal = false;
-      _processExpandedOverride = null;
-      _animatedKeys.clear();
-    }
-  }
+  (int, String)? _owner;
+  int? _historyRevision;
+  String? _anchorKey;
+  int _leading = 0;
+  static const _center = ValueKey('timeline-center');
+  RunActions get _actions => ref.read(runActionsProvider);
 
   @override
   void dispose() {
-    widget.viewModel.removeListener(_onVmChanged);
     _scrollController.dispose();
     super.dispose();
   }
 
-  void _onVmChanged() {
-    if (!mounted) return;
-    final threadId = widget.filterThreadId;
-    if (threadId == null) {
-      setState(() {});
-      return;
-    }
-
-    final state = widget.viewModel.timelineFor(threadId);
-    final count = state.events.length;
-
-    final grew = count > _lastEventCount;
-    final newSlice = grew
-        ? state.events.sublist(_lastEventCount)
-        : state.events.sublist(0, 0);
-    final batchIsReplay =
-        newSlice.isNotEmpty && newSlice.every((e) => e.isReplay);
-
-    if (batchIsReplay) {
-      final items = buildTimelineItems(state);
-      for (final it in items) {
-        _animatedKeys.add(_stableItemKey(it));
-      }
-    }
-
-    setState(() => _lastEventCount = count);
-
-    if (state.isTerminal && !_wasTerminal) {
-      _wasTerminal = true;
-      widget.onCompleted?.call();
-    } else if (!state.isTerminal) {
-      _wasTerminal = false;
-    }
-  }
-
-  RunTimelineState get _state {
-    final threadId = widget.filterThreadId;
-    if (threadId == null) return const RunTimelineState();
-    return widget.viewModel.timelineFor(threadId);
-  }
-
   String _stableItemKey(TimelineItem item) {
     return switch (item) {
-      TimelineUserMessage(:final messageId) => 'user_$messageId',
+      TimelineUserMessage(:final stableId) => 'user_$stableId',
       TimelineAssistantMessage(:final messageId) => 'asst_$messageId',
       TimelineMetaStarted(:final createdAt) => 'start_$createdAt',
       TimelineMetaCompleted(:final createdAt) => 'done_$createdAt',
@@ -140,7 +79,7 @@ class _RunTimelineState extends State<RunTimeline> {
   }
 
   String _resolveModelLabel(String modelId) {
-    for (final m in widget.viewModel.models) {
+    for (final m in _actions.models) {
       if (m['id']?.toString() == modelId) {
         return m['name']?.toString() ?? modelId;
       }
@@ -155,7 +94,7 @@ class _RunTimelineState extends State<RunTimeline> {
           !_scrollController.positions.contains(position) ||
           !position.hasContentDimensions ||
           position.isScrollingNotifier.value ||
-          position.pixels != position.minScrollExtent ||
+          position.pixels != 0 ||
           position.extentAfter == 0) {
         return;
       }
@@ -179,20 +118,69 @@ class _RunTimelineState extends State<RunTimeline> {
 
   @override
   Widget build(BuildContext context) {
+    final id = widget.filterThreadId;
+    final scope = ref.watch(runProjectionProvider.select((s) => s.scope));
+    if (_owner != (scope, id)) {
+      _owner = (scope, id);
+      _projector.clear();
+      _animatedKeys.clear();
+      _processExpandedOverride = null;
+      _historyRevision = null;
+      _anchorKey = null;
+      _leading = 0;
+    }
+    ref.listen(
+      runProjectionProvider.select((s) => s.byThread[id]?.latestLiveTerminal),
+      (previous, next) {
+        if (next != null &&
+            next.eventId != previous?.eventId &&
+            next.runId == _actions.timelineFor(id).displayRunId) {
+          widget.onCompleted?.call();
+        }
+      },
+    );
+    final (revision, _, _, _, _) = ref.watch(
+      runProjectionProvider.select(
+        (s) => (
+          s.byThread[id]?.historyRevision ?? 0,
+          s.connected,
+          s.canSend,
+          s.byThread[id]?.canRetry,
+          s.byThread[id]?.hasOlder,
+        ),
+      ),
+    );
+    final state = ref.watch(
+      threadTimelineProvider((scope: scope, threadId: id)),
+    );
     final theme = ShadTheme.of(context);
-    final state = _state;
-    final items = buildTimelineItems(state);
+    final items = _projector.project(state);
+    // A saved window may replace or prepend any number of events, including
+    // zero. Never infer effects from the difference in two list lengths.
+    if (_historyRevision != revision) {
+      _animatedKeys.addAll(items.map(_stableItemKey));
+      _historyRevision = revision;
+    }
+    final anchor = _anchorKey;
+    if (anchor != null &&
+        (_leading >= items.length ||
+            _stableItemKey(items[_leading]) != anchor)) {
+      // Slivers before the center grow upwards. Retain the same origin even
+      // when a previous page contains variable-height Markdown or images.
+      _leading = items.indexWhere((item) => _stableItemKey(item) == anchor);
+      if (_leading < 0) {
+        _anchorKey = null;
+        _leading = 0;
+      }
+    }
     final threadId = widget.filterThreadId;
-    final retry = threadId != null && widget.viewModel.canRetrySync(threadId);
-    final older =
-        !retry &&
-        threadId != null &&
-        widget.viewModel.hasOlderMessages(threadId);
+    final retry = _actions.canRetrySync(threadId);
+    final older = !retry && _actions.hasOlderMessages(threadId);
 
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 280),
       switchInCurve: Curves.easeOutCubic,
-      child: state.events.isEmpty && !retry
+      child: state.events.isEmpty && state.pendingTurn == null && !retry
           ? _EmptyConnecting(key: const ValueKey('empty'))
           : KeyedSubtree(
               key: const ValueKey('list'),
@@ -208,35 +196,56 @@ class _RunTimelineState extends State<RunTimeline> {
                 child: ScrollConfiguration(
                   behavior: ScrollConfiguration.of(context)
                       .copyWith(scrollbars: false),
-                  child: ListView.builder(
+                  child: CustomScrollView(
                     key: ValueKey(widget.filterThreadId),
                     controller: _scrollController,
+                    center: _center,
                     physics: const _TimelineScrollPhysics(
                       parent: AlwaysScrollableScrollPhysics(),
                     ),
-                    padding: const EdgeInsets.fromLTRB(24, 16, 24, 28),
-                    itemCount: items.length + (older || retry ? 1 : 0),
-                    itemBuilder: (context, index) {
-                      if (retry && index == items.length) {
-                        return Center(
-                          child: TextButton(
-                            onPressed: () =>
-                                widget.viewModel.retrySync(threadId),
-                            child: const Text('重试同步'),
+                    slivers: [
+                      if (older)
+                        SliverToBoxAdapter(
+                          child: Center(
+                            child: TextButton(
+                              onPressed: () {
+                                if (items.isNotEmpty) {
+                                  _anchorKey ??= _stableItemKey(items.first);
+                                }
+                                _actions.loadOlderMessages(threadId);
+                              },
+                              child: const Text('加载更早的消息'),
+                            ),
                           ),
-                        );
-                      }
-                      if (older && index == 0) {
-                        return Center(
-                          child: TextButton(
-                            onPressed: () =>
-                                widget.viewModel.loadOlderMessages(threadId),
-                            child: const Text('加载更早的消息'),
+                        ),
+                      if (_leading > 0)
+                        SliverPadding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          sliver: SliverList.builder(
+                            itemCount: _leading,
+                            itemBuilder: (_, index) =>
+                                _buildItem(items, _leading - 1 - index),
                           ),
-                        );
-                      }
-                      return _buildItem(items, older ? index - 1 : index);
-                    },
+                        ),
+                      SliverPadding(
+                        key: _center,
+                        padding: const EdgeInsets.fromLTRB(24, 16, 24, 28),
+                        sliver: SliverList.builder(
+                          itemCount: items.length - _leading,
+                          itemBuilder: (_, index) =>
+                              _buildItem(items, index + _leading),
+                        ),
+                      ),
+                      if (retry)
+                        SliverToBoxAdapter(
+                          child: Center(
+                            child: TextButton(
+                              onPressed: () => _actions.retrySync(threadId),
+                              child: const Text('重试同步'),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ),
@@ -277,14 +286,14 @@ class _RunTimelineState extends State<RunTimeline> {
             expanded: expanded,
             onToggleExpand: () =>
                 setState(() => _processExpandedOverride = !expanded),
-            onResolveApproval: widget.viewModel.resolveApproval,
-            onRevealArtifact: widget.viewModel.revealArtifact,
+            onResolveApproval: _actions.resolveApproval,
+            onRevealArtifact: _actions.revealArtifact,
           ),
         for (final step in images)
           AgUiToolCallCard(
             key: ValueKey(step.id),
             step: step,
-            onRevealArtifact: widget.viewModel.revealArtifact,
+            onRevealArtifact: _actions.revealArtifact,
           ),
       ],
     );
@@ -292,20 +301,46 @@ class _RunTimelineState extends State<RunTimeline> {
 
   VoidCallback? _retryAction(TimelineUserMessage? message) {
     final threadId = widget.filterThreadId;
-    final vm = widget.viewModel;
-    if (threadId == null ||
-        message == null ||
-        !vm.canRetryTurn(threadId, message)) {
+    final vm = _actions;
+    if (message == null || !vm.canRetryTurn(threadId, message)) {
       return null;
     }
     return () => vm.retryTurn(threadId, message);
+  }
+
+  Widget _userBubble(TimelineUserMessage item) {
+    final bubble = AgUiUserBubble(
+      text: item.text,
+      timeLabel: _formatClock(item.createdAt),
+      isRemote: item.isRemote,
+      attachments: item.attachments,
+    );
+    final op = item.delivery;
+    if (op == null || op.phase == OperationPhase.confirmedByEvent) {
+      return bubble;
+    }
+    final colors = ShadTheme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        bubble,
+        _MetaLine(
+          icon: op.failed ? Icons.error_outline : Icons.schedule,
+          color: op.failed ? colors.destructive : colors.mutedForeground,
+          text:
+              op.message ??
+              (op.phase == OperationPhase.accepted ? '已接收，等待执行' : '正在发送'),
+          onRetry: _retryAction(item),
+        ),
+      ],
+    );
   }
 
   Widget _buildItem(List<TimelineItem> items, int index) {
     final item = items[index];
     final key = _stableItemKey(item);
     final animate = _shouldAnimate(key);
-    final runId = widget.viewModel.activeRunId;
+    final runId = _actions.confirmedActiveRunId;
 
     final Offset slideBegin = switch (item) {
       TimelineUserMessage() => const Offset(0.06, 0.1),
@@ -314,18 +349,7 @@ class _RunTimelineState extends State<RunTimeline> {
     };
 
     final child = switch (item) {
-      TimelineUserMessage(
-        :final text,
-        :final createdAt,
-        :final isRemote,
-        :final attachments,
-      ) =>
-        AgUiUserBubble(
-          text: text,
-          timeLabel: _formatClock(createdAt),
-          isRemote: isRemote,
-          attachments: attachments,
-        ),
+      TimelineUserMessage() => _userBubble(item),
       TimelineAssistantMessage(:final text, :final streaming) =>
         AgUiFlatAssistantStream(text: text, streaming: streaming),
       TimelineMetaStarted(:final createdAt, :final live) => _MetaLine(
@@ -348,19 +372,24 @@ class _RunTimelineState extends State<RunTimeline> {
           copyText: _lastAssistantTextBefore(items, index),
           onRetry: _retryAction(item.retryMessage),
         ),
-      TimelineMetaCancelled(:final createdAt) => _MetaLine(
-        icon: Icons.cancel_outlined,
-        text: '任务已取消 · ${_formatClock(createdAt)}',
-        onRetry: _retryAction(item.retryMessage),
-        color: ShadTheme.of(context).colorScheme.mutedForeground,
-      ),
+      TimelineMetaCancelled(:final createdAt, :final interruptedReply) =>
+        _MetaLine(
+          icon: Icons.cancel_outlined,
+          text:
+              '${interruptedReply ? '回复已中断' : '任务已取消'} · ${_formatClock(createdAt)}',
+          onRetry: _retryAction(item.retryMessage),
+          color: ShadTheme.of(context).colorScheme.mutedForeground,
+        ),
       TimelineRunPaused() => AgUiPausedBanner(
-        onResume: runId != null
-            ? () => widget.viewModel.resumeRun(runId)
-            : null,
+        onResume: runId != null ? () => _actions.resumeRun(runId) : null,
       ),
-      TimelineModelChanged(:final modelId) => AgUiModelChangedDivider(
-        modelLabel: _resolveModelLabel(modelId),
+      TimelineModelChanged(:final modelId) => Consumer(
+        builder: (context, ref, _) {
+          ref.watch(modelCatalogProvider.select((state) => state.rows));
+          return AgUiModelChangedDivider(
+            modelLabel: _resolveModelLabel(modelId),
+          );
+        },
       ),
       TimelineMetaFailed() => AgUiErrorBanner(
         item: item,
@@ -848,7 +877,22 @@ class _ProcessCard extends StatelessWidget {
       case ProcessStepKind.tool:
         return AgUiToolCallCard(step: step, onRevealArtifact: onRevealArtifact);
       case ProcessStepKind.approval:
-        return _ApprovalStepCard(step: step, onResolve: onResolveApproval);
+        if (step.approvalId == null) {
+          return _ApprovalStepCard(step: step, onResolve: onResolveApproval);
+        }
+        return Consumer(
+          builder: (context, ref, _) {
+            final busy = ref.watch(
+              runProjectionProvider.select(
+                (s) => s.isBusy('approval.resolve', step.approvalId!),
+              ),
+            );
+            return _ApprovalStepCard(
+              step: step,
+              onResolve: busy ? null : onResolveApproval,
+            );
+          },
+        );
     }
   }
 }
@@ -873,7 +917,7 @@ class _SkillActivationChip extends StatelessWidget {
 /// 4 态 HITL 人工审批门禁组件（waiting / approved / denied / expired）。
 class _ApprovalStepCard extends StatelessWidget {
   final ProcessStep step;
-  final void Function(String approvalId, String decision) onResolve;
+  final void Function(String approvalId, String decision)? onResolve;
 
   const _ApprovalStepCard({required this.step, required this.onResolve});
 
@@ -962,13 +1006,17 @@ class _ApprovalStepCard extends StatelessWidget {
                 ZoraButton(
                   variant: ZoraButtonVariant.danger,
                   small: true,
-                  onPressed: () => onResolve(step.approvalId!, 'denied'),
+                  onPressed: onResolve == null
+                      ? null
+                      : () => onResolve!(step.approvalId!, 'denied'),
                   child: const Text('拒绝'),
                 ),
                 const SizedBox(width: 8),
                 ZoraButton(
                   small: true,
-                  onPressed: () => onResolve(step.approvalId!, 'approved'),
+                  onPressed: onResolve == null
+                      ? null
+                      : () => onResolve!(step.approvalId!, 'approved'),
                   child: const Text('批准执行'),
                 ),
               ],

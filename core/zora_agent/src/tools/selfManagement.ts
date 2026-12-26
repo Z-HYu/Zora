@@ -55,11 +55,11 @@ export function expireHistoryApprovals() {
       approvalRepository.resolveApproval(row.id, "cancelled");
       toolCallRepository.completeToolCall(row.tool_call_id, { reason }, "cancelled");
       skillRepository.completeSkillActivation(row.skill_activation_id, "cancelled");
-      eventRepository.addEvent(createZoraEvent("approval.expired", seq, details, options));
+      eventRepository.append(createZoraEvent("approval.expired", seq, details, options));
       auditRepository.addAuditEvent(row.run_id, "system", "approval.expired", details);
       if (row.status === "waiting_for_approval") {
         runRepository.updateRunStatus(row.run_id, "cancelled");
-        eventRepository.addEvent(
+        eventRepository.append(
           createZoraEvent("run.cancelled", seq + 1, { status: "cancelled", reason }, options),
         );
       }

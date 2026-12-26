@@ -38,5 +38,7 @@ export interface ModelBackend {
   id: string;
   name: string;
   type: "mock" | "openai-compatible";
+  /** True only when the backend continues a final assistant message and streams its suffix. */
+  readonly supportsAssistantPrefill?: boolean;
   generateStream(request: ModelRequest): AsyncGenerator<ModelStreamEvent, void, unknown>;
 }

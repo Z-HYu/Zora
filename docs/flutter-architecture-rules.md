@@ -1,6 +1,6 @@
 # Zora Flutter 架构规则
 
-日期：2026-07-02  
+更新于 2026-12-26
 状态：v0.1，供 coding agent 实现 Flutter 代码时遵守
 
 ## 1. 目标
@@ -22,9 +22,9 @@ Zora Flutter 使用 feature-first + MVVM 风格。
 
 ```text
 View
-  只渲染 UI，把用户操作转交 ViewModel
+  只渲染 UI，把用户操作转交对应的 Notifier 或 Actions
 
-ViewModel
+Provider / Notifier
   管理 UI state，消费 EventReducer 的状态，调用 Repository
 
 Repository
@@ -37,7 +37,7 @@ Service / Client
 依赖方向只能向下：
 
 ```text
-View -> ViewModel -> Repository -> AgentClient / Service
+View -> Provider / Notifier -> Repository -> AgentTransport / Service
 ```
 
 禁止反向依赖：
@@ -81,7 +81,8 @@ apps/zora_flutter/lib/
   features/
     runs/
       run_page.dart
-      run_view_model.dart
+      run_actions.dart
+      run_providers.dart
       run_repository.dart
       widgets/
         run_timeline.dart
@@ -89,7 +90,7 @@ apps/zora_flutter/lib/
         tool_call_card.dart
     approvals/
       approvals_page.dart
-      approvals_view_model.dart
+      approvals_sheet.dart
       approvals_repository.dart
       widgets/
         approval_card.dart
@@ -102,7 +103,7 @@ apps/zora_flutter/lib/
 
 当前项目已有一些文件仍在 `ui/pages/pages.dart` 和 `ui/widgets/`。后续新增复杂功能时，优先放入 `features/<feature>/`；不要继续扩大巨型聚合文件。
 
-### 已落地（2026-07-18）
+### 已落地（2026-12-26）
 
 ```text
 agent_client/
@@ -112,7 +113,9 @@ agent_client/
 features/runs/
   run_repository.dart
   thread_timeline.dart    # 合并会话历史和各轮有序事件
-  run_view_model.dart     # 唯一订阅 ZoraEvent 的 runs/workspace 路径
+  state/run_event_coordinator.dart # 唯一处理 Runs 事件与回放的入口
+  state/run_projection.dart  # 发布不可变工作区快照
+  run_actions.dart        # 转发用户命令
   run_page.dart           # 中栏 home / detail + composer
   widgets/
     run_timeline.dart
@@ -151,12 +154,13 @@ features/skills/skills_page.dart
 - Page 不直接解析 `ZoraEvent`。
 - Page 不直接执行 agent command。
 
-### 4.2 ViewModel
+### 4.2 Provider 和 Notifier
 
-ViewModel 放在同一 feature 下：
+共享状态与派生订阅放在同一 feature 下。
 
 ```text
-features/runs/run_view_model.dart
+features/runs/state/run_projection.dart
+features/runs/run_providers.dart
 ```
 
 职责：
@@ -273,13 +277,13 @@ high-risk permission decision
 
 ```text
 Widget
-  -> ViewModel
+  -> Notifier / Actions
   -> Repository
   -> AgentClient
   -> Bun/TS Agent Runtime
   -> ZoraEvent
   -> EventReducer
-  -> ViewModel state
+  -> Riverpod snapshot
   -> Widget
 ```
 
@@ -292,7 +296,7 @@ ZoraEvent stream
   -> RunEventCoordinator / ThreadTimeline
   -> EventReducer
   -> RunProjection / RunsSnapshot
-  -> Riverpod selectors or RunViewModel bridge
+  -> Riverpod selectors
   -> Widget
 ```
 
@@ -317,8 +321,12 @@ ApprovalCard 直接监听 socket
 
 采用 Riverpod 3.x 作为应用级共享状态与依赖注入的目标框架（见 [状态管理重构 RFC](state-management-refactor.md)）。新 Provider 统一采用 `@riverpod` 注解及生成代码；应用级连接、Repository 和长期状态使用 `@Riverpod(keepAlive: true)`，短期派生 family 默认 autoDispose。遵循 feature-first 分层：View → Provider/Notifier → Repository → Transport；保留纯 Dart EventReducer。
 
-- R2 起，Runs 的唯一快照发布者是根容器持有的 `runProjectionProvider`。旧 `RunViewModel` 只桥接同一快照和命令，禁止重新订阅或重复归约。
-- ephemeral UI state 可留在 widget 内，例如 hover、tab、text field draft。
+- R2 起，Runs 的唯一快照发布者是根容器持有的 `runProjectionProvider`。`RunActions` 只做同步校验和命令转发，禁止重新订阅或重复归约。
+- R3 起，写命令由同一投影下的 `RunCommands` 发起，使用 `command_id` 关联回执。用户输入的回显和派发错误单独保存在 `pendingTurn`，不能伪造执行事件。断线或超时后只读取状态，不自动重发。
+- 工作区使用 `selectedThreadSummaryProvider`、`threadTimelineProvider` 和 `approvalCountProvider` 等精确订阅。异步操作返回后须检查当前数据源和目标会话。
+- 悬停、页签、焦点、滚动和输入法编辑状态由组件持有。会话文本草稿由 `runDraftsProvider` 按身份作用域和会话 ID 隔离，首页使用空 ID。
+- `runtimeEventsProvider` 集中订阅传输层。设备配对和撤销回执由应用级会话处理，模型目录由设置和输入区共享，技能目录在两个入口间复用。页面只读所需切片。
+- 流式增量按帧发布，生命周期和审批等关键变化即时发布。淘汰完成会话时同时释放事件前缀及游标。重连采用最新消息页替换历史窗口。
 - `ref.watch/select` 读取渲染状态，`ref.read(...notifier)` 显式触发用户动作，禁止在 Widget build 中发起 agent command。
 - 应用生命周期负责唯一 transport 和事件订阅，不随页面切换或 family dispose 释放。
 - 提交生成的 `*.g.dart`，开启兼容版本 `riverpod_lint` 并执行 codegen、分析与测试。英文注释规范见项目 Skill。

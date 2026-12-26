@@ -65,7 +65,7 @@ void main() {
   test(
     'the bridge and selectors share a single writer even with no page',
     () async {
-      final vm = container.read(runBindingProvider).viewModel;
+      final vm = container.read(runActionsProvider);
       vm.start();
       final key = (scope: snapshot().scope, threadId: 'a');
       final provider = threadTimelineProvider(key);
@@ -174,7 +174,7 @@ void main() {
   });
 
   test('reconnect evicts offline deletions and keeps other cached threads', () {
-    final vm = container.read(runBindingProvider).viewModel;
+    final vm = container.read(runActionsProvider);
     event('thread.list_response', {
       'command_id': transport.lastThreadsCommandId,
       'threads': [
@@ -235,6 +235,13 @@ void main() {
     delta('a', 2);
     expect(snapshot().byThread.keys, ['b']);
     notifier.selectThread('b');
+    expect(vm.canSend, isFalse);
+    event('thread.messages_response', {
+      'command_id': transport.messageCommandIds['b'],
+      'thread_id': 'b',
+      'messages': [],
+      'has_more': false,
+    });
     expect(vm.canSend, isTrue);
   });
 
@@ -271,6 +278,13 @@ void main() {
       'threads': [
         {'id': 'a'},
       ],
+    });
+    expect(snapshot().canSend, isFalse);
+    event('thread.messages_response', {
+      'command_id': transport.messageCommandIds['a'],
+      'thread_id': 'a',
+      'messages': [],
+      'has_more': false,
     });
     expect(snapshot().canSend, isTrue);
   });

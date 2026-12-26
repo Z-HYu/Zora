@@ -1,3 +1,4 @@
+import { observeFrame } from "./support/observeFrame";
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
@@ -19,6 +20,7 @@ import {
   startPairing
 } from "../src/devices";
 import {
+  CommandAckPayloadSchema,
   EventsReplayResponsePayloadSchema,
   DomainIdSchema,
   MAX_REPLAY_LIMIT,
@@ -33,11 +35,20 @@ import {
   handleEventsReplay
 } from "../src/events/replay";
 
+const replayThreads = new Set<string>();
+
+// Gap and corruption fixtures must never be recovered as live work by another suite.
+afterEach(() => {
+  for (const id of replayThreads) threadRepository.deleteThread(id);
+  replayThreads.clear();
+});
+
 function createRunWithEvents(count: number) {
   const threadId = crypto.randomUUID();
   const runId = crypto.randomUUID();
   const messageId = crypto.randomUUID();
   threadRepository.createThread(threadId, "Replay V2 test");
+  replayThreads.add(threadId);
   const runSeq = runRepository.createRun(runId, threadId, "device_local", []);
   const events: ZoraEvent[] = [];
   for (let seq = 1; seq <= count; seq += 1) {
@@ -87,10 +98,10 @@ describe("EventBus atomic sequence guarantees", () => {
     expect(delivered).toHaveLength(1);
 
     sqlite.run(`CREATE TEMP TRIGGER reject_r13_event BEFORE INSERT ON event_log
-      WHEN NEW.run_id = '${runId}' AND NEW.type = 'message.delta'
+      WHEN NEW.run_id = '${runId}' AND NEW.type = 'message.started'
       BEGIN SELECT RAISE(ABORT, 'simulated event failure'); END`);
     await expect(
-      bus.publish("message.delta", { delta: "lost" }, { runId, threadId })
+      bus.publish("message.started", { message_id: crypto.randomUUID(), role: "assistant" }, { runId, threadId })
     ).rejects.toThrow("simulated event failure");
     sqlite.run("DROP TRIGGER reject_r13_event");
 
@@ -98,10 +109,10 @@ describe("EventBus atomic sequence guarantees", () => {
     expect(eventRepository.getNextPosition(runId).seq).toBe(2);
 
     sqlite.run(`CREATE TEMP TRIGGER reject_r13_audit BEFORE INSERT ON audit_events
-      WHEN NEW.run_id = '${runId}' AND NEW.event_type = 'tool.completed'
+      WHEN NEW.run_id = '${runId}' AND NEW.event_type = 'tool.progress'
       BEGIN SELECT RAISE(ABORT, 'simulated audit failure'); END`);
     await expect(
-      bus.publish("tool.completed", { ok: true }, { runId, threadId })
+      bus.publish("tool.progress", { ok: true }, { runId, threadId })
     ).rejects.toThrow("simulated audit failure");
     sqlite.run("DROP TRIGGER reject_r13_audit");
 
@@ -121,7 +132,7 @@ describe("EventBus atomic sequence guarantees", () => {
 
     const ephemeral = await bus.publish(
       "step.started",
-      { name: "transient" },
+      { step_name: "transient" },
       { runId, persist: false }
     );
     expect(ephemeral).toMatchObject({ run_seq: 1, seq: 0 });
@@ -139,7 +150,7 @@ describe("EventBus atomic sequence guarantees", () => {
     for (const run_seq of [undefined, 0, -1, 1.5]) {
       expect(ZoraEventSchema.safeParse({ ...first, run_seq }).success).toBe(false);
     }
-    expect((await bus1.publish("message.delta", { delta: "a" }, { runId })).seq).toBe(2);
+    expect((await bus1.publish("message.started", { message_id: crypto.randomUUID(), role: "assistant" }, { runId })).seq).toBe(2);
 
     const bus2 = new EventBus();
     expect(await bus2.publish("run.completed", {}, { runId })).toMatchObject({ run_seq: 1, seq: 3 });
@@ -274,8 +285,8 @@ describe("handleEventsReplay", () => {
     });
 
     // Append live events 6 and 7 while the client continues paginating through_seq = 5.
-    eventRepository.addEvent(createZoraEvent("message.delta", 6, { delta: "live-6" }, { runId }));
-    eventRepository.addEvent(createZoraEvent("message.delta", 7, { delta: "live-7" }, { runId }));
+    eventRepository.addEvent(createZoraEvent("message.delta", 6, { message_id: runId, delta: "live-6" }, { runId }));
+    eventRepository.addEvent(createZoraEvent("message.delta", 7, { message_id: runId, delta: "live-7" }, { runId }));
 
     const page2 = captureReplay({
       command_id: "cmd_p2",
@@ -315,7 +326,7 @@ describe("handleEventsReplay", () => {
   test("reports HISTORY_GAP in a page or before the requested cursor", () => {
     const { runId: gapRun } = createRunWithEvents(0);
     for (const seq of [1, 2, 4, 5]) {
-      eventRepository.addEvent(createZoraEvent("message.delta", seq, { seq }, { runId: gapRun }));
+      eventRepository.addEvent(createZoraEvent("message.delta", seq, { message_id: gapRun, delta: String(seq) }, { runId: gapRun }));
     }
 
     const pageGap = captureReplay({
@@ -364,9 +375,9 @@ describe("handleEventsReplay", () => {
   });
 
   test("returns one failure receipt and only the decodable prefix for corrupt history", () => {
-    for (const column of ["payload_json", "type"]) {
+    for (const [column, invalid] of [["payload_json", "invalid"], ["payload_json", "{}"], ["type", "invalid"]] as const) {
       const { runId } = createRunWithEvents(3);
-      sqlite.run(`UPDATE event_log SET ${column} = ? WHERE run_id = ? AND seq = 2`, ["invalid", runId]);
+      sqlite.run(`UPDATE event_log SET ${column} = ? WHERE run_id = ? AND seq = 2`, [invalid, runId]);
       for (const fromSeq of [1, 2]) {
         const frames = captureReplay({
           command_id: "cmd_corrupt",
@@ -535,7 +546,7 @@ describe("Replay V2 WebSocket and /health E2E", () => {
     const waiters: Array<() => void> = [];
     const ws = new WebSocket(`ws://127.0.0.1:${port}`);
     ws.addEventListener("message", (evt) => {
-      const parsed = ZoraEventSchema.parse(JSON.parse(String(evt.data)));
+      const parsed = observeFrame(String(evt.data));
       frames.push(parsed);
       for (const wake of waiters.splice(0)) wake();
     });
@@ -595,13 +606,26 @@ describe("Replay V2 WebSocket and /health E2E", () => {
         ws.send(JSON.stringify({ ...local, command_id, type, payload }));
         return waitFor(evt => evt.payload?.command_id === command_id);
       };
+      const expectAck = async (commandId: string, type: string, ids: Record<string, string>) => {
+        const ack = await waitFor(evt => evt.type === "command.ack" && evt.payload.command_id === commandId);
+        expect(ack).toMatchObject({
+          seq: 0, scope: "local", source: "system",
+          payload: { command_id: commandId, command_type: type, ...ids }
+        });
+        expect(ack.command_id).toBe(commandId);
+        expect(CommandAckPayloadSchema.parse(ack.payload)).toEqual(ack.payload);
+      };
       expect((await request("thread.list")).payload.threads).toEqual([]);
       expect(initialCaps.payload.capabilities.replay_versions).toEqual([2]);
       const thread_id = crypto.randomUUID();
-      expect(await request("thread.create", { thread_id, title: "First" })).toMatchObject({
-        type: "thread.created", payload: { thread: { latest_run_seq: null } }
+      const created = await request("thread.create", { thread_id, title: "First" });
+      expect(created).toMatchObject({
+        type: "thread.created", payload: { thread: { latest_run_seq: null, latest_event_seq: 0 } }
       });
-      expect((await request("thread.rename", { thread_id, title: "Renamed" })).payload.title).toBe("Renamed");
+      await expectAck(created.payload.command_id, "thread.create", { thread_id });
+      const renamed = await request("thread.rename", { thread_id, title: "Renamed" });
+      expect(renamed.payload.title).toBe("Renamed");
+      await expectAck(renamed.payload.command_id, "thread.rename", { thread_id });
       expect((await request("run.list", { thread_id })).payload.runs).toEqual([]);
       const runId = crypto.randomUUID();
       const runStart = frames.length;
@@ -620,6 +644,7 @@ describe("Replay V2 WebSocket and /health E2E", () => {
         }
       }));
       const input = [{ type: "text", text: "第二轮" }];
+      await expectAck("cmd_run", "run.create", { thread_id, run_id: runId });
       const busy = await request("run.create", { thread_id, run_id: crypto.randomUUID(), input });
       expect(busy.payload.code).toBe("THREAD_BUSY");
       await waitFor((evt) => evt.type === "run.completed" && evt.run_id === runId, runStart);
@@ -659,7 +684,13 @@ describe("Replay V2 WebSocket and /health E2E", () => {
       const newest = (await request("thread.messages", { thread_id, limit: 2 })).payload;
       expect(newest.has_more).toBe(true);
       expect(newest.messages).toMatchObject([{ run_id: second, run_seq: 2 }, { run_id: second, run_seq: 2 }]);
-      expect(JSON.parse(newest.messages[0].content_json).text).toBe("第二轮");
+      expect(newest.messages[0].content_json[0].content).toBe("第二轮");
+      const assistant = newest.messages[1];
+      const visible = frames.filter(e => e.run_id === second && e.type === "message.delta" &&
+        e.payload.message_id === assistant.id);
+      expect(assistant.content_json[0]).toMatchObject({
+        id: assistant.id, role: "assistant", content: visible.map(e => e.payload.delta).join("")
+      });
       const older = (await request("thread.messages", { thread_id, limit: 2, before_id: newest.next_before_id })).payload;
       expect(older.has_more).toBe(false);
       expect(older.messages).toMatchObject([{ run_id: runId, run_seq: 1 }, { run_id: runId, run_seq: 1 }]);
@@ -709,22 +740,51 @@ describe("Replay V2 WebSocket and /health E2E", () => {
 
       // A paused execution owns the thread until it resumes or is cancelled.
       const third = crypto.randomUUID();
-      const control = (type: string) => ws.send(JSON.stringify({
-        ...local, command_id: crypto.randomUUID(), type, payload: { run_id: third }
-      }));
+      const control = async (type: string, model_id?: string) => {
+        const commandId = crypto.randomUUID();
+        ws.send(JSON.stringify({
+          ...local, command_id: commandId, type, payload: { run_id: third, model_id }
+        }));
+        await expectAck(commandId, type, { thread_id, run_id: third });
+      };
       ws.send(JSON.stringify({
         ...local, command_id: "cmd_run_3", type: "run.create",
         payload: { thread_id, run_id: third, input, model_id: "mock-backend" }
       }));
       await waitFor(evt => evt.run_id === third && evt.type === "message.completed");
-      control("run.pause");
-      await waitFor(evt => evt.run_id === third && evt.type === "run.paused");
+      await control("run.pause");
+      const pauseEvent = await waitFor(evt => evt.run_id === third && evt.type === "run.paused");
       const paused = (await request("thread.list")).payload.threads[0];
-      expect(paused).toMatchObject({ active_run_id: third, latest_run_seq: 3, status: "paused" });
+      expect(paused).toMatchObject({
+        active_run_id: third, latest_run_seq: 3, latest_event_seq: pauseEvent.seq, status: "paused"
+      });
+      expect(await request("run.pause", { run_id: third })).toMatchObject({
+        type: "error", seq: 0,
+        payload: { command_type: "run.pause", code: "INVALID_RUN_STATE", run_id: third, thread_id }
+      });
+      const dbPath = path.join(tmpHome, ".zora/users/default/data/zora.db");
+      const fault = new Database(dbPath, { readwrite: true, create: false });
+      try {
+        fault.run(`CREATE TRIGGER reject_change BEFORE INSERT ON event_log
+          WHEN NEW.type = 'run.model_changed'
+          BEGIN SELECT RAISE(ABORT, 'simulated publication failure'); END`);
+        const uncertain = await request("run.model.set", { run_id: third, model_id: "mock-backend" });
+        expect(uncertain).toMatchObject({
+          type: "error", seq: 0,
+          payload: {
+            command_type: "run.model.set", run_id: third, thread_id, code: "COMMAND_OUTCOME_UNKNOWN"
+          }
+        });
+        expect(frames.filter(evt => evt.payload?.command_id === uncertain.payload.command_id)).toHaveLength(1);
+      } finally {
+        fault.run("DROP TRIGGER IF EXISTS reject_change");
+        fault.close();
+      }
+      await control("run.model.set", "mock-backend");
       expect((await request("run.create", { thread_id, input })).payload.code).toBe("THREAD_BUSY");
-      control("run.resume");
+      await control("run.resume");
       await waitFor(evt => evt.run_id === third && evt.type === "run.status_changed" && evt.payload.status === "running");
-      control("run.cancel");
+      await control("run.cancel");
       await waitFor(evt => evt.run_id === third && evt.type === "run.cancelled");
       const stopped = (await request("run.list", { thread_id })).payload.runs[0];
       expect(stopped).toMatchObject({ id: third, run_seq: 3, status: "cancelled" });
@@ -737,13 +797,44 @@ describe("Replay V2 WebSocket and /health E2E", () => {
       expect(thirdEvents.filter(evt => evt.type === "run.paused")).toHaveLength(1);
       expect(thirdEvents.at(-1)?.type).toBe("run.cancelled");
 
-      expect((await request("thread.delete", { thread_id })).type).toBe("thread.deleted");
+      const pending = await request("run.create", {
+        thread_id, model_id: "mock-backend", input: [{ type: "text", text: "run echo approval-recovery" }]
+      });
+      const run_id = DomainIdSchema.parse(pending.payload.run_id);
+      await waitFor(evt => evt.run_id === run_id && evt.type === "approval.requested");
+      const approval = (await request("approval.list")).payload.approvals[0];
+      const approval_id = approval.id;
+      const tool_call_id = approval.tool_call_id;
+      const resolution = { run_id, tool_call_id, approval_id, decision: "denied" };
+      const decision = await request("approval.resolve", resolution);
+      await expectAck(decision.payload.command_id, "approval.resolve", {
+        thread_id, run_id, tool_call_id, approval_id
+      });
+      expect(frames.some(evt => evt.run_id === run_id && evt.type === "run.completed")).toBe(false);
+      expect(await request("approval.resolve", resolution)).toMatchObject({
+        type: "error", seq: 0,
+        payload: { command_type: "approval.resolve", code: "APPROVAL_NOT_FOUND", run_id, tool_call_id, approval_id }
+      });
+      await waitFor(evt => evt.run_id === run_id && evt.type === "run.completed");
+      const deleted = await request("thread.delete", { thread_id });
+      expect(deleted.type).toBe("thread.deleted");
+      await expectAck(deleted.payload.command_id, "thread.delete", { thread_id });
+      const lateId = crypto.randomUUID();
+      const late = await request("run.create", { thread_id, run_id: lateId, input });
+      expect(late).toMatchObject({
+        type: "error", seq: 0,
+        payload: { command_type: "run.create", thread_id, run_id: lateId, code: "THREAD_DELETED" }
+      });
+      expect(await request("thread.create", { thread_id })).toMatchObject({
+        type: "error", seq: 0, payload: { command_type: "thread.create", thread_id, code: "THREAD_DELETED" }
+      });
       expect((await request("thread.list")).payload.threads).toEqual([]);
+      expect(frames.some(evt => evt.run_id === lateId && evt.seq > 0)).toBe(false);
       const missing = await request("events.replay", { run_id: second, replay_version: 2 });
       expect(missing.payload.error.code).toBe("RUN_NOT_FOUND");
 
       // Simulate a query failure in the isolated child process after normal replay.
-      const childDb = new Database(path.join(tmpHome, ".zora/users/default/data/zora.db"), {
+      const childDb = new Database(dbPath, {
         readwrite: true, create: false
       });
       try {

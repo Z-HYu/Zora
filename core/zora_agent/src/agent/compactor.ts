@@ -684,6 +684,11 @@ export function compactMessages(
     splitIdx += 1;
   }
   splitIdx = adjustSplitIndexForToolPairs(microMessages, splitIdx);
+  // A summary loses the exact point at which generation stopped. Keep the
+  // previous reply with the next request and let the budget trim its middle.
+  if (microMessages.at(-2)?.status === "interrupted" && microMessages.at(-1)?.role === "user") {
+    splitIdx = Math.min(splitIdx, microMessages.length - 2);
+  }
 
   const archivedBatch = microMessages.slice(0, splitIdx);
   if (archivedBatch.length === 0) {

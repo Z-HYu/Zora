@@ -6,7 +6,7 @@
 /// - re-export：[models]、[event_reducer]（方便一处 import）
 ///
 /// # 不包含
-/// - UI 状态（交给 [EventReducer] + feature ViewModel）
+/// - UI 状态（交给 [EventReducer] 和各功能的 Riverpod Provider）
 /// - Agent Loop / Policy（在 `core/zora_agent`）
 ///
 /// # 未来扩展
@@ -40,15 +40,13 @@ typedef _Origin = ({int generation, Object scope});
 
 /// Production WebSocket implementation of [AgentTransport].
 ///
-/// The factory retains the legacy process-wide instance during R0. The
-/// application composition root acquires and disposes it. Repositories borrow
-/// it through DI. Connection generations invalidate stale handshakes and
-/// callbacks after replacement or disposal. A socket write is not a confirmed
-/// Runtime result.
+/// Each instance owns its socket, credentials and event streams. The
+/// application root creates and disposes the instance that its repositories
+/// borrow. Connection generations invalidate stale handshakes and callbacks
+/// after replacement or disposal. A write only confirms local dispatch.
 class AgentClient implements AgentTransport {
-  static final AgentClient _instance = AgentClient._internal();
-  factory AgentClient() => _instance;
-  AgentClient._internal();
+  /// Creates a disconnected, unpaired transport with an independent scope.
+  AgentClient();
 
   WebSocket? _socket;
   final _eventController = StreamController<ZoraEvent>.broadcast();
@@ -111,6 +109,7 @@ class AgentClient implements AgentTransport {
 
   /// Opaque identity of the current socket generation and pairing scope.
   /// Capture it when handling `device.paired`, before awaiting local storage.
+  @override
   Object get connectionOrigin => _origin;
 
   String _serverUrl = AgentEndpoint.defaultUrl();
@@ -124,31 +123,16 @@ class AgentClient implements AgentTransport {
   @override
   String get serverUrl => _serverUrl;
 
-  @visibleForTesting
-  void debugReset() {
-    _generation++;
-    _runScope = Object();
-    _hasConnected = false;
-    _socket?.close();
-    _socket = null;
-    _serverUrl = AgentEndpoint.defaultUrl();
-    _phase = ConnectionPhase.disconnected;
-    _actorId = 'user_local';
-    _targetDeviceId = 'device_local';
-    _pairingToken = null;
-    _signingSeed = null;
-    _ecdhSeed = null;
-    _nodeEcdhPublicKey = null;
-  }
-
   String get actorId => _actorId;
   String get targetDeviceId => _targetDeviceId;
   @override
   bool get supportsSkillManagement =>
       !isPaired && (Platform.isMacOS || Platform.isLinux || Platform.isWindows);
+  @override
   bool get isPaired => _pairingToken != null && _pairingToken!.isNotEmpty;
 
   /// Selects a local actor without inheriting another actor's credentials.
+  @override
   void setActor(String clientId) {
     if (_actorId != clientId) clearPairing(clientId: clientId);
   }
@@ -170,6 +154,7 @@ class AgentClient implements AgentTransport {
   /// Installs restored credentials or a pairing confirmed by [pairedOn].
   /// A stale confirmation returns false without changing the current identity.
   /// Only a confirmation from the current socket can keep that socket open.
+  @override
   bool setPairing({
     required String clientId,
     required String token,
@@ -194,6 +179,7 @@ class AgentClient implements AgentTransport {
     return true;
   }
 
+  @override
   void clearPairing({String? clientId}) {
     final changed = isPaired || (clientId != null && clientId != _actorId);
     _pairingToken = null;
@@ -284,7 +270,8 @@ class AgentClient implements AgentTransport {
       _eventController.add(event);
     } catch (e) {
       if (kDebugMode) {
-        print('Error parsing event: $e. Raw: $data');
+        // A malformed device or model frame can still contain credentials.
+        print('Error parsing Runtime event: ${e.runtimeType}');
       }
     }
   }
@@ -334,12 +321,31 @@ class AgentClient implements AgentTransport {
     return true;
   }
 
-  void _request(
+  @override
+  bool sendPluginCommand({
+    required String commandId,
+    required String type,
+    required Map<String, dynamic> payload,
+  }) {
+    final host = Uri.tryParse(serverUrl)?.host;
+    if (isPaired ||
+        !const {'127.0.0.1', 'localhost', '::1'}.contains(host) ||
+        !const {
+          'plugin.open',
+          'plugin.start',
+          'plugin.cancel',
+        }.contains(type)) {
+      return false;
+    }
+    return _request(type, payload, commandId: commandId);
+  }
+
+  bool _request(
     String type,
     Map<String, dynamic> payload, {
     String? commandId,
   }) {
-    sendCommand(
+    return sendCommand(
       commandId: commandId,
       type: type,
       actorId: _actorId,
@@ -353,16 +359,28 @@ class AgentClient implements AgentTransport {
       _request('thread.list', {}, commandId: commandId);
 
   @override
-  void createThread(String threadId, {String? title}) =>
-      _request('thread.create', {'thread_id': threadId, 'title': ?title});
+  Future<bool> createThread(
+    String threadId, {
+    String? title,
+    String? commandId,
+  }) async => _request('thread.create', {
+    'thread_id': threadId,
+    'title': ?title,
+  }, commandId: commandId);
 
   @override
-  void renameThread(String threadId, String title) =>
-      _request('thread.rename', {'thread_id': threadId, 'title': title});
+  Future<bool> renameThread(
+    String threadId,
+    String title, {
+    String? commandId,
+  }) async => _request('thread.rename', {
+    'thread_id': threadId,
+    'title': title,
+  }, commandId: commandId);
 
   @override
-  void deleteThread(String threadId) =>
-      _request('thread.delete', {'thread_id': threadId});
+  Future<bool> deleteThread(String threadId, {String? commandId}) async =>
+      _request('thread.delete', {'thread_id': threadId}, commandId: commandId);
 
   @override
   void fetchThreadMessages(
@@ -379,7 +397,8 @@ class AgentClient implements AgentTransport {
       _request('run.list', {'thread_id': threadId});
 
   @override
-  void fetchPendingApprovals() => _request('approval.list', {});
+  void fetchPendingApprovals({String? commandId}) =>
+      _request('approval.list', {}, commandId: commandId);
 
   @override
   void fetchModels() {
@@ -391,17 +410,19 @@ class AgentClient implements AgentTransport {
     );
   }
 
-  void fetchSkills() {
-    sendCommand(
-      type: 'skill.list',
-      actorId: 'user_local',
-      targetDeviceId: 'device_local',
-      payload: {},
-    );
+  @override
+  bool sendSkillCommand({
+    required String commandId,
+    required String type,
+    required Map<String, dynamic> payload,
+  }) {
+    if (!type.startsWith('skill.')) throw ArgumentError.value(type, 'type');
+    return _request(type, payload, commandId: commandId);
   }
 
   @override
   void testModel({
+    String? commandId,
     required String name,
     required String endpoint,
     required String apiKey,
@@ -412,6 +433,7 @@ class AgentClient implements AgentTransport {
     String? existingId,
   }) {
     sendCommand(
+      commandId: commandId,
       type: 'model.test',
       actorId: 'user_local',
       targetDeviceId: 'device_local',
@@ -422,14 +444,15 @@ class AgentClient implements AgentTransport {
         'model_id': modelId,
         'purpose': purpose,
         if (generateSample) 'generate_sample': true,
-        if (provider != null) 'provider': provider,
-        if (existingId != null) 'id': existingId,
+        'provider': ?provider,
+        'id': ?existingId,
       },
     );
   }
 
   @override
   void addModel({
+    String? commandId,
     required String name,
     required String endpoint,
     required String apiKey,
@@ -440,6 +463,7 @@ class AgentClient implements AgentTransport {
     Map<String, dynamic>? capability,
   }) {
     sendCommand(
+      commandId: commandId,
       type: 'model.add',
       actorId: 'user_local',
       targetDeviceId: 'device_local',
@@ -450,14 +474,15 @@ class AgentClient implements AgentTransport {
         'model_id': modelId,
         'probe_id': probeId,
         'purpose': purpose,
-        if (provider != null) 'provider': provider,
-        if (capability != null) 'capability': capability,
+        'provider': ?provider,
+        'capability': ?capability,
       },
     );
   }
 
   @override
   void updateModel({
+    String? commandId,
     required String id,
     required String name,
     required String endpoint,
@@ -469,6 +494,7 @@ class AgentClient implements AgentTransport {
     Map<String, dynamic>? capability,
   }) {
     sendCommand(
+      commandId: commandId,
       type: 'model.update',
       actorId: 'user_local',
       targetDeviceId: 'device_local',
@@ -480,8 +506,8 @@ class AgentClient implements AgentTransport {
         'model_id': modelId,
         'probe_id': probeId,
         'purpose': purpose,
-        if (provider != null) 'provider': provider,
-        if (capability != null) 'capability': capability,
+        'provider': ?provider,
+        'capability': ?capability,
       },
     );
   }
@@ -532,17 +558,26 @@ class AgentClient implements AgentTransport {
   }
 
   @override
-  void cancelRun(String runId) => _request('run.cancel', {'run_id': runId});
+  Future<bool> cancelRun(String runId, {String? commandId}) async =>
+      _request('run.cancel', {'run_id': runId}, commandId: commandId);
 
   @override
-  void pauseRun(String runId) => _request('run.pause', {'run_id': runId});
+  Future<bool> pauseRun(String runId, {String? commandId}) async =>
+      _request('run.pause', {'run_id': runId}, commandId: commandId);
 
   @override
-  void resumeRun(String runId) => _request('run.resume', {'run_id': runId});
+  Future<bool> resumeRun(String runId, {String? commandId}) async =>
+      _request('run.resume', {'run_id': runId}, commandId: commandId);
 
   @override
-  void setRunModel(String runId, String modelId) =>
-      _request('run.model.set', {'run_id': runId, 'model_id': modelId});
+  Future<bool> setRunModel(
+    String runId,
+    String modelId, {
+    String? commandId,
+  }) async => _request('run.model.set', {
+    'run_id': runId,
+    'model_id': modelId,
+  }, commandId: commandId);
 
   /// See [AgentTransport.createRun] for dispatch and completion semantics.
   ///
@@ -553,11 +588,12 @@ class AgentClient implements AgentTransport {
     String prompt, {
     required String runId,
     required String threadId,
+    String? commandId,
     Map<String, dynamic>? skillSelection,
     List<Map<String, dynamic>>? input,
     String? modelId,
     String privacyMode = 'allow_cloud',
-  }) {
+  }) async {
     final parts =
         input ??
         [
@@ -565,6 +601,7 @@ class AgentClient implements AgentTransport {
         ];
     if (isPaired) {
       return sendRemoteRun(
+        commandId: commandId,
         prompt: prompt,
         runId: runId,
         threadId: threadId,
@@ -573,24 +610,20 @@ class AgentClient implements AgentTransport {
         privacyMode: privacyMode,
       );
     }
-    return Future.value(
-      sendCommand(
-        type: 'run.create',
-        actorId: _actorId,
-        targetDeviceId: _targetDeviceId,
-        payload: {
-          'input': parts,
-          'skill_selection': ?skillSelection,
-          'privacy_mode': privacyMode,
-          'run_id': runId,
-          'thread_id': threadId,
-          'model_id': ?modelId,
-        },
-      ),
-    );
+    return _request('run.create', {
+      'input': parts,
+      'skill_selection': ?skillSelection,
+      'privacy_mode': privacyMode,
+      'run_id': runId,
+      'thread_id': threadId,
+      'model_id': ?modelId,
+    }, commandId: commandId);
   }
 
+  /// Signs or seals a single remote execution. Use the same [commandId] for
+  /// transport-level errors and replies about the authenticated payload.
   Future<bool> sendRemoteRun({
+    String? commandId,
     required String prompt,
     required String runId,
     required String threadId,
@@ -605,7 +638,7 @@ class AgentClient implements AgentTransport {
         [
           {'type': 'text', 'text': prompt},
         ];
-    final commandId =
+    commandId ??=
         'cmd_${DateTime.now().microsecondsSinceEpoch}_${Random().nextInt(1 << 32).toRadixString(16)}';
     final expiresAt = DateTime.now().millisecondsSinceEpoch + 60 * 1000;
     final seed = _signingSeed;
@@ -643,12 +676,7 @@ class AgentClient implements AgentTransport {
       runId: runId,
       threadId: threadId,
     );
-    return sendCommand(
-      type: 'device.command',
-      actorId: _actorId,
-      targetDeviceId: _targetDeviceId,
-      payload: env.toJson(),
-    );
+    return _request('device.command', env.toJson(), commandId: env.commandId);
   }
 
   Future<bool> _sendSealedRemoteRun({
@@ -681,12 +709,7 @@ class AgentClient implements AgentTransport {
         threadId: threadId,
       );
       if (origin != _origin) return false;
-      return sendCommand(
-        type: 'device.command',
-        actorId: _actorId,
-        targetDeviceId: _targetDeviceId,
-        payload: env.toJson(),
-      );
+      return _request('device.command', env.toJson(), commandId: env.commandId);
     } catch (err) {
       if (kDebugMode) {
         print('Failed to seal remote command: $err');
@@ -695,6 +718,7 @@ class AgentClient implements AgentTransport {
     }
   }
 
+  @override
   void fetchDevices() {
     sendCommand(
       type: 'device.list',
@@ -704,6 +728,7 @@ class AgentClient implements AgentTransport {
     );
   }
 
+  @override
   void startPairing() {
     sendCommand(
       type: 'device.pairing.start',
@@ -713,14 +738,17 @@ class AgentClient implements AgentTransport {
     );
   }
 
-  void pairDevice({
+  /// Sends a single pairing request. A successful write must still be
+  /// confirmed by `device.paired` on this connection.
+  @override
+  bool pairDevice({
     required String code,
     required String clientId,
     required String clientName,
     String? clientPublicKey,
     String? clientEcdhPublicKey,
   }) {
-    sendCommand(
+    return sendCommand(
       type: 'device.pair',
       actorId: clientId,
       targetDeviceId: _targetDeviceId,
@@ -736,6 +764,7 @@ class AgentClient implements AgentTransport {
     );
   }
 
+  @override
   void helloDevice() {
     final token = _pairingToken;
     if (token == null || token.isEmpty) return;
@@ -747,6 +776,7 @@ class AgentClient implements AgentTransport {
     );
   }
 
+  @override
   void revokeDevice(String clientId) {
     sendCommand(
       type: 'device.revoke',
@@ -757,18 +787,19 @@ class AgentClient implements AgentTransport {
   }
 
   @override
-  void resolveApproval(
+  Future<bool> resolveApproval(
     String approvalId,
     String decision, {
     required String runId,
     required String toolCallId,
-  }) {
-    _request('approval.resolve', {
+    String? commandId,
+  }) async {
+    return _request('approval.resolve', {
       'run_id': runId,
       'tool_call_id': toolCallId,
       'approval_id': approvalId,
       'decision': decision,
-    });
+    }, commandId: commandId);
   }
 
   @override
@@ -797,11 +828,7 @@ class AgentClient implements AgentTransport {
       type: 'audit.export',
       actorId: _actorId,
       targetDeviceId: _targetDeviceId,
-      payload: {
-        if (since != null) 'since': since,
-        if (until != null) 'until': until,
-        if (limit != null) 'limit': limit,
-      },
+      payload: {'since': ?since, 'until': ?until, 'limit': ?limit},
     );
   }
 

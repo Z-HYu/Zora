@@ -77,10 +77,14 @@ export class MockBackend implements ModelBackend {
   id = "mock-backend";
   name = "Mock Local Model";
   type = "mock" as const;
+  readonly supportsAssistantPrefill = true;
 
   async *generateStream(request: ModelRequest): AsyncGenerator<ModelStreamEvent, void, unknown> {
     const prompt = lastUserText(request);
     const thinkingOff = request.policy?.thinking === "off";
+    const last = request.messages.at(-1);
+    const prefix = last?.role === "assistant" && typeof last.content === "string" ? last.content : "";
+    const remaining = (reply: string) => reply.startsWith(prefix) ? reply.slice(prefix.length) : reply;
 
     // Emit a short visible reasoning summary (protocol: reasoning.*) before answer/tool.
     async function* emitReasoning(summary: string) {
@@ -98,7 +102,7 @@ export class MockBackend implements ModelBackend {
         prompt.includes("ERROR:") || prompt.includes("denied")
           ? `[Mock] 工具执行未成功：${prompt.slice(0, 200)}`
           : `[Mock] 已根据工具结果完成任务。\n${prompt.slice(0, 400)}`;
-      for (const chunk of reply.split(/(?=。|！|，|\n| )/)) {
+      for (const chunk of remaining(reply).split(/(?=。|！|，|\n| )/)) {
         if (!chunk) continue;
         await new Promise((r) => setTimeout(r, 10));
         yield { text: chunk, done: false };
@@ -125,7 +129,7 @@ export class MockBackend implements ModelBackend {
 
     yield* emitReasoning("理解用户问题，准备用本地 mock 模型直接回复。");
     const reply = `[Mock Response] 这是对您的指令“${prompt}”的模拟回复。Zora 本地 mock 模型正在流式输出。`;
-    const chunks = reply.split(/(?=。|！|，| )/);
+    const chunks = remaining(reply).split(/(?=。|！|，| )/);
     for (const chunk of chunks) {
       await new Promise((r) => setTimeout(r, 10));
       yield { text: chunk, done: false };

@@ -16,6 +16,7 @@ void main() {
   ) async {
     SharedPreferences.setMockInitialValues({'theme_mode': 'dark'});
     final client = AgentClient();
+    addTearDown(client.dispose);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [

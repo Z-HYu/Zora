@@ -10,7 +10,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
 import 'package:zora_flutter/features/runs/media_input.dart';
-import 'package:zora_flutter/features/runs/run_repository.dart';
 import 'package:zora_flutter/features/runs/widgets/agui_stream_widgets.dart';
 import 'package:zora_flutter/features/runs/widgets/composer_attachments.dart';
 import 'package:zora_flutter/features/runs/widgets/run_composer.dart';
@@ -19,13 +18,16 @@ import 'package:zora_flutter/features/runs/widgets/run_timeline.dart';
 import 'package:zora_flutter/features/runs/widgets/timeline_builder.dart';
 import 'package:zora_flutter/theme.dart';
 
-import '../../support/test_run_view_model.dart';
+import '../../support/test_run_actions.dart';
 
-class _RunModel extends TestRunViewModel {
-  _RunModel() : super(repository: RunRepository(client: AgentClient()));
+class _RunModel extends TestRunActions {
+  _RunModel() : super(customTimeline: true);
 
   List<Map<String, dynamic>>? sent;
   String? currentRun;
+
+  @override
+  int scope = 1;
 
   @override
   bool get canSend => true;
@@ -123,7 +125,7 @@ void main() {
         final controller = TextEditingController();
         addTearDown(controller.dispose);
         await tester.pumpWidget(
-          _wrap(RunComposer(viewModel: vm, controller: controller)),
+          _wrap(RunComposer(actions: vm, controller: controller)),
         );
         final input = find.byType(TextField);
         double height() => tester.getSize(input).height;
@@ -170,7 +172,7 @@ void main() {
         final controller = TextEditingController();
         addTearDown(controller.dispose);
         await tester.pumpWidget(
-          _wrap(RunComposer(viewModel: vm, controller: controller)),
+          _wrap(RunComposer(actions: vm, controller: controller)),
         );
         final other = File('${dir.path}/other.png')
           ..writeAsBytesSync(File(photo.path!).readAsBytesSync());
@@ -223,7 +225,7 @@ void main() {
           (call) async =>
               call.method == 'Clipboard.hasStrings' ? {'value': false} : null,
         );
-        await tester.pumpWidget(_wrap(RunComposer(viewModel: vm), width: 320));
+        await tester.pumpWidget(_wrap(RunComposer(actions: vm), width: 320));
         await tester.longPress(find.byType(TextField));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Paste'));
@@ -285,7 +287,7 @@ void main() {
       final controller = TextEditingController();
       addTearDown(controller.dispose);
       await tester.pumpWidget(
-        _wrap(RunComposer(viewModel: vm, controller: controller)),
+        _wrap(RunComposer(actions: vm, controller: controller)),
       );
       await tester.enterText(find.byType(TextField), 'aXXb');
       controller.selection = const TextSelection(
@@ -303,7 +305,7 @@ void main() {
     ) async {
       final pending = Completer<List<String>>();
       messenger.setMockMethodCallHandler(pasteboard, (call) => pending.future);
-      await tester.pumpWidget(_wrap(RunComposer(viewModel: vm)));
+      await tester.pumpWidget(_wrap(RunComposer(actions: vm)));
       await tester.enterText(find.byType(TextField), 'draft');
       await shortcut(tester);
       expect(
@@ -320,6 +322,93 @@ void main() {
       expect(find.byType(ComposerAttachments), findsNothing);
       expect(vm.sent, isNull);
     });
+
+    testWidgets('undo cannot restore text from a different conversation', (
+      tester,
+    ) async {
+      final key = GlobalKey<RunComposerState>();
+      Widget composer() => _wrap(RunComposer(key: key, actions: vm));
+      vm.currentRun = 'a';
+      await tester.pumpWidget(composer());
+      await tester.enterText(find.byType(TextField), 'private A');
+      await tester.pump(const Duration(milliseconds: 600));
+      vm.currentRun = 'b';
+      await tester.pumpWidget(composer());
+      await tester.pump(const Duration(milliseconds: 600));
+      final modifier = defaultTargetPlatform == TargetPlatform.macOS
+          ? LogicalKeyboardKey.metaLeft
+          : LogicalKeyboardKey.controlLeft;
+      await tester.tap(find.byType(TextField));
+      await tester.sendKeyDownEvent(modifier);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+      await tester.sendKeyUpEvent(modifier);
+      await tester.pump();
+      expect(find.text('private A'), findsNothing);
+    });
+
+    testWidgets('a delayed text paste cannot edit the next conversation', (
+      tester,
+    ) async {
+      final text = Completer<Map<String, String>>();
+      messenger.setMockMethodCallHandler(
+        pasteboard,
+        (call) async => call.method == 'files' ? [] : null,
+      );
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async => call.method == 'Clipboard.getData' ? text.future : null,
+      );
+      final key = GlobalKey<RunComposerState>();
+      Widget composer() => _wrap(RunComposer(key: key, actions: vm));
+      vm.currentRun = 'a';
+      await tester.pumpWidget(composer());
+      await tester.enterText(find.byType(TextField), 'draft A');
+      await shortcut(tester);
+      vm.currentRun = 'b';
+      await tester.pumpWidget(composer());
+      await tester.enterText(find.byType(TextField), 'draft B');
+      text.complete({'text': 'private'});
+      await tester.pump();
+      expect(find.text('draft B'), findsOneWidget);
+      vm.currentRun = 'a';
+      await tester.pumpWidget(composer());
+      expect(find.text('draft A'), findsOneWidget);
+    });
+
+    testWidgets(
+      'a reused thread ID cannot inherit a draft from another agent',
+      (tester) async {
+        final pending = Completer<List<String>>();
+        messenger.setMockMethodCallHandler(
+          pasteboard,
+          (call) => pending.future,
+        );
+        final key = GlobalKey<RunComposerState>();
+        Widget composer() => _wrap(RunComposer(key: key, actions: vm));
+        await tester.pumpWidget(composer());
+        await tester.enterText(find.byType(TextField), 'new chat draft');
+        vm.currentRun = 'parked';
+        await tester.pumpWidget(composer());
+        await tester.enterText(find.byType(TextField), 'parked draft');
+        vm.currentRun = 'same-id';
+        await tester.pumpWidget(composer());
+        await tester.enterText(find.byType(TextField), 'private draft');
+        await shortcut(tester);
+        vm.scope++;
+        await tester.pumpWidget(composer());
+        pending.complete([photo.path!]);
+        await tester.pump();
+        expect(find.text('private draft'), findsNothing);
+        expect(find.byType(ComposerAttachments), findsNothing);
+        vm.currentRun = 'parked';
+        await tester.pumpWidget(composer());
+        expect(find.text('parked draft'), findsNothing);
+        vm.currentRun = null;
+        await tester.pumpWidget(composer());
+        expect(find.text('new chat draft'), findsNothing);
+        expect(vm.sent, isNull);
+      },
+    );
 
     test('an unreadable image can be prepared again once available', () async {
       final restored = File('${dir.path}/restored.png');
@@ -361,7 +450,7 @@ void main() {
     ) async {
       final key = GlobalKey<RunComposerState>();
       await tester.pumpWidget(
-        _wrap(RunComposer(key: key, viewModel: vm), width: 678),
+        _wrap(RunComposer(key: key, actions: vm), width: 678),
       );
       await tester.runAsync(() => key.currentState!.addFiles([photo]));
       await tester.pump();
@@ -395,7 +484,7 @@ void main() {
       (tester) async {
         final key = GlobalKey<RunComposerState>();
         await tester.pumpWidget(
-          _wrap(RunComposer(key: key, viewModel: vm), width: 320),
+          _wrap(RunComposer(key: key, actions: vm), width: 320),
         );
         await tester.runAsync(
           () => key.currentState!.addFiles([
@@ -424,7 +513,7 @@ void main() {
       'failed attachment blocks send, remove then send remaining image',
       (tester) async {
         final key = GlobalKey<RunComposerState>();
-        await tester.pumpWidget(_wrap(RunComposer(key: key, viewModel: vm)));
+        await tester.pumpWidget(_wrap(RunComposer(key: key, actions: vm)));
         await tester.runAsync(
           () => key.currentState!.addFiles([
             photo,
@@ -460,7 +549,7 @@ void main() {
               call.method == 'files' ? [photo.path, other.path] : null,
         );
         await tester.pumpWidget(
-          _wrap(RunComposer(viewModel: vm, controller: controller)),
+          _wrap(RunComposer(actions: vm, controller: controller)),
         );
         await tester.tap(find.byTooltip('添加附件或图片'));
         await tester.pumpAndSettle();
@@ -496,7 +585,7 @@ void main() {
       addTearDown(controller.dispose);
       await tester.pumpWidget(
         _wrap(
-          RunComposer(viewModel: vm, controller: controller),
+          RunComposer(actions: vm, controller: controller),
           width: 300,
           dark: true,
         ),
@@ -593,7 +682,7 @@ void main() {
       emit('tool.started', {'tool_call_id': 'gen'});
       emit('run.cancelled', {'status': 'cancelled'});
       await tester.pumpWidget(
-        _wrap(RunTimeline(viewModel: vm, filterThreadId: 'r')),
+        _wrap(vm.wrap(const RunTimeline(filterThreadId: 'r'))),
       );
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.byType(LinearProgressIndicator), findsNothing);
@@ -657,7 +746,7 @@ void main() {
         emit('run.completed', {'status': 'completed'});
         await tester.pumpWidget(
           _wrap(
-            RunTimeline(viewModel: vm, filterThreadId: 'r'),
+            vm.wrap(const RunTimeline(filterThreadId: 'r')),
             width: 330,
             dark: true,
           ),

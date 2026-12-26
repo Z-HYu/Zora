@@ -3,7 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../agent_client/agent_transport.dart';
+import '../features/devices/devices_providers.dart';
 import '../features/runs/run_providers.dart';
+import '../features/runs/state/run_scheduling.dart';
+import '../features/settings/settings_providers.dart';
 import 'app_providers.dart';
 
 /// Application owner of one [ProviderContainer] and one [AgentTransport].
@@ -31,15 +34,21 @@ class AppBootstrap {
     required String agentUrl,
   }) {
     final container = ProviderContainer(
-      retry: (_, __) => null,
+      retry: (_, _) => null,
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
         agentTransportProvider.overrideWithValue(transport),
+        runFrameSchedulerProvider.overrideWithValue((flush) {
+          WidgetsBinding.instance.scheduleFrameCallback((_) => flush());
+        }),
       ],
     );
     final bootstrap = AppBootstrap._(container, transport);
     try {
-      // Eagerly establish the only Runs event subscription before connecting.
+      // Install all application-owned consumers before the first handshake.
+      container.read(modelCatalogProvider);
+      container.read(deviceSessionProvider);
+      container.read(securitySettingsProvider);
       container.read(runProjectionProvider.notifier).start();
       transport.connect(url: agentUrl);
       return bootstrap;

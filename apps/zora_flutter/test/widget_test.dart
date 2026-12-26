@@ -3,16 +3,18 @@ import 'package:flutter_smooth_markdown/flutter_smooth_markdown.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
-import 'package:zora_flutter/features/runs/run_repository.dart';
 import 'package:zora_flutter/features/runs/widgets/run_timeline.dart';
 import 'package:zora_flutter/theme.dart';
 
-import 'support/test_run_view_model.dart';
+import 'support/test_run_actions.dart';
 
 void main() {
-  testWidgets('RunTimeline stream rendering via RunViewModel + EventReducer',
-      (WidgetTester tester) async {
-    final vm = TestRunViewModel(repository: RunRepository(client: AgentClient()))..start();
+  testWidgets('RunTimeline stream rendering via RunActions + EventReducer', (
+    WidgetTester tester,
+  ) async {
+    final client = AgentClient();
+    addTearDown(client.dispose);
+    final vm = TestRunActions(transport: client)..start();
 
     await tester.pumpWidget(
       ShadApp(
@@ -20,10 +22,7 @@ void main() {
         darkTheme: ZoraTheme.darkTheme,
         themeMode: ThemeMode.dark,
         home: Scaffold(
-          body: RunTimeline(
-            filterThreadId: 'test_thread',
-            viewModel: vm,
-          ),
+          body: vm.wrap(const RunTimeline(filterThreadId: 'test_thread')),
         ),
       ),
     );
@@ -32,7 +31,7 @@ void main() {
 
     final now = DateTime.now().millisecondsSinceEpoch;
 
-    AgentClient().eventController.add(
+    client.eventController.add(
       ZoraEvent(
         eventId: 'evt_1',
         type: 'run.started',
@@ -50,7 +49,7 @@ void main() {
 
     expect(find.textContaining('已开始'), findsOneWidget);
 
-    AgentClient().eventController.add(
+    client.eventController.add(
       ZoraEvent(
         eventId: 'evt_2',
         type: 'message.delta',
@@ -61,11 +60,7 @@ void main() {
         createdAt: now + 100,
         source: 'agent',
         scope: 'local',
-        payload: {
-          'message_id': 'msg_1',
-          'delta': 'Hello',
-          'role': 'assistant',
-        },
+        payload: {'message_id': 'msg_1', 'delta': 'Hello', 'role': 'assistant'},
       ),
     );
     await tester.pump();
@@ -73,7 +68,7 @@ void main() {
     expect(find.byType(SmoothMarkdown), findsOneWidget);
     expect(find.textContaining('Hello'), findsOneWidget);
 
-    AgentClient().eventController.add(
+    client.eventController.add(
       ZoraEvent(
         eventId: 'evt_3',
         type: 'message.delta',

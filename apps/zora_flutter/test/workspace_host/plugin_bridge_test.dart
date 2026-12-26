@@ -9,7 +9,10 @@ import 'package:zora_flutter/ui/widgets/left_navigation_rail.dart';
 import 'package:zora_flutter/workspace_host/plugin_bridge.dart';
 import 'package:zora_flutter/workspace_host/plugin_repository.dart';
 
-class _Repository extends PluginRepository {
+class _Repository implements PluginRepository {
+  @override
+  void disconnect() {}
+
   final events = StreamController<ZoraEvent>.broadcast(sync: true);
   final states = StreamController<bool>.broadcast(sync: true);
   @override
@@ -62,7 +65,6 @@ class _Repository extends PluginRepository {
   void dispose() {
     events.close();
     states.close();
-    super.dispose();
   }
 }
 
@@ -121,28 +123,25 @@ void main() {
     },
   );
 
-  test(
-    'orders the ACK before fast deltas and filters duplicate, foreign and stale messages',
-    () async {
-      request(1, 'hello');
-      request(2, 'agent.startTask', action);
-      request(2, 'agent.startTask', action);
-      final task = repo.started.single;
-      repo.emit('other', 1);
-      repo.emit(task, 1);
-      repo.emit(task, 1);
-      repo.emit(task, 2, 'agent.completed');
-      repo.emit(task, 3);
-      await flush();
-      expect(messages[1]['result']['taskId'], task);
-      expect(messages.skip(2).map((e) => e['type']), [
-        'agent.delta',
-        'agent.completed',
-      ]);
-      expect(messages[2]['text'], '你好');
-      expect(messages[2].containsKey('private'), isFalse);
-    },
-  );
+  test('orders the ACK before fast deltas and filters duplicate, foreign and stale messages', () async {
+    request(1, 'hello');
+    request(2, 'agent.startTask', action);
+    request(2, 'agent.startTask', action);
+    final task = repo.started.single;
+    repo.emit('other', 1);
+    repo.emit(task, 1);
+    repo.emit(task, 1);
+    repo.emit(task, 2, 'agent.completed');
+    repo.emit(task, 3);
+    await flush();
+    expect(messages[1]['result']['taskId'], task);
+    expect(messages.skip(2).map((e) => e['type']), [
+      'agent.delta',
+      'agent.completed',
+    ]);
+    expect(messages[2]['text'], '你好');
+    expect(messages[2].containsKey('private'), isFalse);
+  });
 
   test('only owns its current task and aborts it on teardown', () async {
     request(1, 'hello');

@@ -35,9 +35,9 @@ void main() {
       agentUrl: 'ws://fake',
     );
     addTearDown(boot.dispose);
-    final vm = boot.container.read(runBindingProvider).viewModel;
+    final vm = boot.container.read(runActionsProvider);
     expect(boot.container.read(sharedPreferencesProvider), same(prefs));
-    expect(boot.container.read(runBindingProvider).viewModel, same(vm));
+    expect(boot.container.read(runActionsProvider), same(vm));
     vm.start();
     expect(fake.connectCalls, 1);
     expect(fake.eventListens, 1);
@@ -71,8 +71,8 @@ void main() {
       );
       addTearDown(one.dispose);
       addTearDown(two.dispose);
-      final vmA = one.container.read(runBindingProvider).viewModel;
-      final vmB = two.container.read(runBindingProvider).viewModel;
+      final vmA = one.container.read(runActionsProvider);
+      final vmB = two.container.read(runActionsProvider);
       expect(vmA, isNot(same(vmB)));
       a.emit(event('only-a'));
       expect(vmA.timelineFor('t').messages['m'], 'only-a');
@@ -115,7 +115,7 @@ void main() {
       transport: fake,
       agentUrl: 'ws://fake',
     );
-    final vm = boot.container.read(runBindingProvider).viewModel;
+    final vm = boot.container.read(runActionsProvider);
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: boot.container,
@@ -123,7 +123,7 @@ void main() {
           bootstrap: boot,
           child: Consumer(
             builder: (context, ref, child) {
-              expect(ref.watch(runBindingProvider).viewModel, same(vm));
+              expect(ref.watch(runActionsProvider), same(vm));
               return const SizedBox.shrink();
             },
           ),
