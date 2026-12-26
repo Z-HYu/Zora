@@ -654,12 +654,19 @@ List<TimelineItem> _buildTurn(
   final genUiCards = <TimelineGenUiCard>[];
   final recoverableErrors = <TimelineMetaFailed>[];
 
-  // Reasoning blocks in this turn: id → firstAt / completedAt / completed / encrypted
+  // Reasoning blocks in this turn, in display order.
   final reasoningIds = <String>[];
   final reasoningFirstAt = <String, int>{};
   final reasoningEndAt = <String, int>{};
-  final reasoningCompleted = <String, bool>{};
   final reasoningEncrypted = <String, bool>{};
+
+  void markPaused(int timestamp) {
+    pausedAt = timestamp;
+    // A resumed request continues the reply but starts fresh reasoning IDs.
+    for (final id in reasoningIds) {
+      reasoningEndAt[id] ??= timestamp;
+    }
+  }
 
   for (final e in turnEvents) {
     // A partial replay can start at tool.started or tool.completed. Group
@@ -686,13 +693,13 @@ List<TimelineItem> _buildTurn(
         pausedAt = null;
         break;
       case 'run.paused':
-        pausedAt = e.createdAt;
+        markPaused(e.createdAt);
         break;
       case 'run.status_changed':
         if (e.payload is Map) {
           final st = (e.payload as Map)['status']?.toString();
           if (st == 'paused') {
-            pausedAt = e.createdAt;
+            markPaused(e.createdAt);
           } else if (st == 'running') {
             pausedAt = null;
           }
@@ -999,14 +1006,12 @@ List<TimelineItem> _buildTurn(
         if (!reasoningIds.contains(rid)) {
           reasoningIds.add(rid);
           reasoningFirstAt[rid] = e.createdAt;
-          reasoningCompleted[rid] = false;
         }
         if (e.type == 'reasoning.encrypted') {
           reasoningEncrypted[rid] = true;
         }
         if (e.type == 'reasoning.message.completed' ||
             e.type == 'reasoning.completed') {
-          reasoningCompleted[rid] = true;
           reasoningEndAt[rid] = e.createdAt;
         }
         break;
@@ -1409,13 +1414,13 @@ List<TimelineItem> _buildTurn(
 
   for (final rid in reasoningIds) {
     final text = reasoningTextFor(rid);
-    final done = reasoningCompleted[rid] == true;
+    final rEnd = reasoningEndAt[rid];
+    final done = rEnd != null;
     final encrypted = reasoningEncrypted[rid] == true;
     // Show while streaming even if first chunks are empty after started.
     if (text.trim().isEmpty && done && !encrypted) continue;
     if (text.trim().isEmpty && !isRunning && !encrypted) continue;
     final rStart = reasoningFirstAt[rid];
-    final rEnd = reasoningEndAt[rid];
     final rDur = (rStart != null && rEnd != null && rEnd >= rStart)
         ? rEnd - rStart
         : null;

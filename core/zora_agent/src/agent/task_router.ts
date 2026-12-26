@@ -104,6 +104,25 @@ export const ROUTE_SYSTEM_PROMPT = `Classify the latest user request. Return one
 Only execution requests authorize actions or inspecting external state. Questions about abilities,
 plans, explanations and hypothetical actions do not. Judge complexity independently by reasoning effort.`;
 
+const intents: TaskIntent[] = ["conversation", "capability_query", "information", "planning", "execution"];
+
+/** Restore a model turn after restart without classifying the same request again. */
+export function restoreModelRoute(saved?: Record<string, unknown>): RouteResult | undefined {
+  if (saved?.["execution_mode"] !== "model") return;
+  const intent = intents.find(value => value === saved["intent"]);
+  const complexity = saved["complexity"];
+  if (!intent || (complexity !== "simple" && complexity !== "complex")) return;
+  const mode = saved["tool_mode"];
+  const names = saved["tool_names"];
+  const thinking = saved["thinking"];
+  return {
+    intent, complexity, source: "default", reason: "resumed",
+    thinking: thinking === "on" || thinking === "off" ? thinking : undefined,
+    toolNames: mode === "full" ? undefined :
+      mode === "selective" && Array.isArray(names) && names.every(name => typeof name === "string") ? names : []
+  };
+}
+
 export function parseModelRouteJson(raw: string): RouteResult | null {
   try {
     const obj = JSON.parse(raw);
@@ -112,7 +131,6 @@ export function parseModelRouteJson(raw: string): RouteResult | null {
         ("skillId" in obj && (typeof obj.skillId !== "string" || !obj.skillId.trim()))) return null;
     const complexity = (obj.complexity ?? obj.route ?? "").toLowerCase();
     if (complexity !== "simple" && complexity !== "complex") return null;
-    const intents: TaskIntent[] = ["conversation", "capability_query", "information", "planning", "execution"];
     // A bare complexity from a legacy or malformed classifier never grants tools.
     const intent = intents.find((value) => value === obj.intent) ?? "information";
     return {

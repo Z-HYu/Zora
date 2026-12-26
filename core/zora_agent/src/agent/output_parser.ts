@@ -5,6 +5,10 @@ export interface CollectOptions {
   runId: string;
   messageId?: string;
   skillId?: string;
+  /** Already displayed text, including any Markdown fence that is still open. */
+  replyPrefix?: string;
+  /** Exact prefix shown to a non-prefill model. An empty string disables echo removal. */
+  echoPrefix?: string;
   onDelta?: (messageId: string, delta: string) => void | Promise<void>;
   /** Called for model-provided reasoning summary chunks. */
   onReasoningDelta?: (delta: string) => void | Promise<void>;
@@ -39,8 +43,10 @@ export async function collectModelResult(
   options: CollectOptions
 ): Promise<AgentModelResult> {
   const messageId = options.messageId ?? crypto.randomUUID();
-  let text = "";
-  let sent = 0;
+  let text = options.replyPrefix ?? "";
+  let sent = text.length;
+  const echo = options.echoPrefix ?? "";
+  let matched = 0;
   let inToolBlock = false;
   let structuredTool: { name: string; arguments: unknown; id?: string } | undefined;
 
@@ -55,7 +61,19 @@ export async function collectModelResult(
       await options.onReasoningDelta?.(chunk.reasoning);
     }
     if (chunk.text) {
-      text += chunk.text;
+      let delta = chunk.text;
+      // Drop only a complete leading replay. A shared beginning can also be
+      // the start of a legitimate new sentence, even across chunk boundaries.
+      if (matched < echo.length) {
+        if (echo.startsWith(delta, matched)) {
+          matched += delta.length;
+          continue;
+        }
+        const rest = echo.slice(matched);
+        delta = delta.startsWith(rest) ? delta.slice(rest.length) : echo.slice(0, matched) + delta;
+        matched = echo.length;
+      }
+      text += delta;
       if (!inToolBlock) {
         const end = visibleTextEnd(text, sent);
         if (end > sent) await options.onDelta?.(messageId, text.slice(sent, end));
@@ -65,6 +83,12 @@ export async function collectModelResult(
     }
   }
 
+  if (matched > 0 && matched < echo.length) {
+    const suffix = echo.slice(0, matched);
+    text += suffix;
+    await options.onDelta?.(messageId, suffix);
+    sent = text.length;
+  }
   if (structuredTool) {
     const toolCall: ToolCallRequest = {
       id: crypto.randomUUID(),

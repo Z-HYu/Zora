@@ -247,6 +247,8 @@ Thread 保存会话标题、历史消息和上下文摘要。每次输入在同�
 
 `thread.messages_response` 返回 `thread_id`、`messages`、`has_more` 和 `next_before_id`。首屏取最新一页，页内按 `run_seq` 升序排列，同轮消息按写入顺序排列。向前翻页时把 `next_before_id` 传给 `before_id`，游标对应的消息不重复返回。每条消息含 `id`、`thread_id`、`run_id`、`run_seq`、`role`、`content_json` 和 `created_at`。
 
+Pausing an assistant stream leaves its message open. Resume keeps the same `run_id` and `message_id` and appends only new `message.delta` events. The stream has one `message.started` and, on completion, one `message.completed`. Continuation instructions stay out of conversation history. Stopping a visible partial reply saves its exact text with `status: "interrupted"`.
+
 客户端按消息行的 `id` 匹配事件中的 `message_id`。已持久化的消息以数据库正文为准，即使回放尚未到达该消息的完成事件。未持久化的消息继续累积实时增量。历史快照和本地回显都不推进回放游标。当前执行由 `active_run_id` 确定，旧轮次的迟到事件只更新对应轮次。
 
 ### 7.1 命令回执与状态确认

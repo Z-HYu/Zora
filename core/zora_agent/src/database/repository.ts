@@ -177,6 +177,7 @@ function decodeMessage(row: typeof messages.$inferSelect): StoredMessage {
     runId: row.runId,
     role: row.role as AgentMessage["role"],
     content: content.text,
+    status: content.status === "interrupted" ? "interrupted" : undefined,
     attachments: content.attachments,
     directImage: content.direct_image,
     toolCallId: content.tool_call_id,
@@ -274,6 +275,42 @@ export const threadSummaryRepository = {
 };
 
 export const eventRepository = {
+  /** Read the last committed task decision without loading the complete token stream. */
+  getTaskRoute(runId: string): Record<string, unknown> | undefined {
+    const row = sqlite.query<{ payload: string }, [string]>(`
+      SELECT payload_json AS payload FROM event_log
+      WHERE run_id = ? AND type = 'step.finished' AND json_extract(payload_json, '$.step_name') = 'task_route'
+      ORDER BY seq DESC LIMIT 1
+    `).get(runId);
+    return row ? JSON.parse(row.payload) : undefined;
+  },
+
+  /** Return the current visible assistant prefix, excluding reasoning and tool instructions. */
+  getOpenAssistantReply(runId: string) {
+    const boundary = sqlite.query<{ seq: number; type: string; payload: string }, [string]>(`
+      SELECT seq, type, payload_json AS payload FROM event_log
+      WHERE run_id = ? AND type IN ('message.started', 'message.completed')
+      ORDER BY seq DESC LIMIT 1
+    `).get(runId);
+    if (boundary?.type !== "message.started") return;
+    const { role, message_id: id } = JSON.parse(boundary.payload);
+    if (role !== "assistant" || typeof id !== "string") return;
+
+    // Use the committed display stream, excluding reasoning and raw tool protocol.
+    const deltas = sqlite.query<{ payload: string }, [string, number]>(`
+      SELECT payload_json AS payload FROM event_log
+      WHERE run_id = ? AND seq > ? AND type = 'message.delta' ORDER BY seq
+    `).iterate(runId, boundary.seq);
+    const chunks: string[] = [];
+    for (const row of deltas) {
+      const part = JSON.parse(row.payload);
+      if (part.role === "assistant" && part.message_id === id && typeof part.delta === "string") {
+        chunks.push(part.delta);
+      }
+    }
+    return { id, text: chunks.join("") };
+  },
+
   /** Returns the persisted root identities for resuming a paused execution. */
   getRunStart(runId: string) {
     return sqlite.query<{ event_id: string; trace_id: string | null }, [string]>(

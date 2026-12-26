@@ -34,7 +34,10 @@ export interface AgentMessage {
   remote?: boolean;
   skillSelection?: import("../skills/matcher").SkillSelection;
   role: AgentMessageRole;
+  /** Text projection supplied to the model. */
   content: string;
+  /** A stopped assistant reply retains its exact visible prefix for subsequent turns. */
+  status?: "interrupted";
   attachments?: MessageAttachment[];
   directImage?: boolean;
   toolCallId?: string;

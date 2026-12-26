@@ -8,6 +8,7 @@ import { deniedOutcome, dispatchOutcome, type ToolOutcome } from "./toolOutcome"
 import { sqlite } from "../database/db";
 import {
   auditRepository,
+  eventRepository,
   messageRepository,
   toolCallRepository,
   approvalRepository,
@@ -37,13 +38,14 @@ import {
   contextBuilder,
   type ModelContext
 } from "./context";
-import type { ModelBackend, ModelMessage } from "../models/types";
+import type { ModelBackend } from "../models/types";
 import type { ZoraEvent, ZoraEventType } from "../events/protocol";
 import type { EventBus, EventTransition } from "./events";
 import { collectModelResult } from "./output_parser";
 import { buildInferencePolicy, permitsTool, type InferencePolicy } from "../models/policy";
 import {
   classifyFromMessages,
+  restoreModelRoute,
   type RouteResult
 } from "./task_router";
 import { runStore, threadStore, type CreateRunInput } from "./store";
@@ -157,8 +159,23 @@ export class AgentRunner {
       }, "system");
     }
     void this.completeSkill(state, "cancelled");
-    return this.emit(state, "run.cancelled", { status: "cancelled", reason }, "system", state.rootEventId, {
-      persist: () => runRepository.updateRunStatus(runId, "cancelled", { touchThread: reason !== "interrupted" })
+    const open = eventRepository.getOpenAssistantReply(runId);
+    const partial = open?.text.trim() ? open : undefined;
+    return this.emit(state, "run.cancelled", {
+      status: "cancelled", reason, ...(partial && { interrupted_message_id: partial.id })
+    }, "system", state.rootEventId, {
+      persist: () => {
+        runRepository.updateRunStatus(runId, "cancelled", { touchThread: reason !== "interrupted" });
+        if (partial) messageRepository.addMessage(partial.id, runId, "assistant", { text: partial.text, status: "interrupted" });
+      },
+      apply: () => {
+        if (partial && !state.messages.some(message => message.id === partial.id)) {
+          runStore.addMessage(runId, {
+            id: partial.id, role: "assistant", content: partial.text,
+            status: "interrupted", createdAt: Date.now()
+          });
+        }
+      }
     }).then(() => state);
   }
 
@@ -323,6 +340,7 @@ export class AgentRunner {
 
   private async runLoop(state: RunState, onResumed?: () => void): Promise<void> {
     const runId = state.id;
+    let openReply = state.status === "paused" ? eventRepository.getOpenAssistantReply(runId) : undefined;
     const controller = this.runAborts.get(runId) ?? new AbortController();
     this.runAborts.set(runId, controller);
     // A resumed execution can be running again before an earlier await returns.
@@ -372,6 +390,10 @@ export class AgentRunner {
       return;
     }
     let route = this.turnRoutes.get(state);
+    if (!route && openReply) {
+      route = restoreModelRoute(eventRepository.getTaskRoute(runId));
+      if (route) this.turnRoutes.set(state, route);
+    }
     if (!route) {
       const routeStart = Date.now();
       const routeStartEvt = await this.emit(
@@ -463,11 +485,13 @@ export class AgentRunner {
         await this.failRun(runId, "技能已停用或文件校验失败");
         return;
       }
-      const context = await this.assembleContextWithTelemetry(state, policy, backend, signal);
+      const context = await this.assembleContextWithTelemetry(state, policy, backend, signal, openReply?.text);
       if (!context || !running()) return;
       runStore.incrementModelCalls(runId);
 
-      const modelResult = await this.streamAssistant(runId, context.messages, policy, backend);
+      const modelResult = await this.streamAssistant(runId, context, policy, backend, openReply);
+      // A later model call after tool execution owns a separate message.
+      openReply = undefined;
       if (modelResult.kind === "failed" || !running()) return;
       if (modelResult.kind === "paused") return;
 
@@ -552,36 +576,40 @@ export class AgentRunner {
   private async finishAssistant(
     state: RunState,
     id: string,
-    text: string,
     parentId?: string,
     call?: ToolCallRequest
-  ): Promise<void> {
+  ): Promise<string> {
+    const reply = eventRepository.getOpenAssistantReply(state.id);
+    if (reply?.id !== id) throw new Error("Missing open assistant message");
     const fields = call ? { tool_call_id: call.id, tool_name: call.toolName } : {};
     await this.emit(state, "message.completed", {
       message_id: id, role: "assistant", ...fields
     }, "agent", parentId, {
-      persist: () => messageRepository.addMessage(id, state.id, "assistant", { text, ...fields }),
+      persist: () => messageRepository.addMessage(id, state.id, "assistant", { text: reply.text, ...fields }),
       apply: () => runStore.addMessage(state.id, {
         id,
         role: "assistant",
-        content: text,
+        content: reply.text,
         toolCallId: call?.id,
         toolName: call?.toolName,
         createdAt: Date.now()
       })
     });
+    return reply.text;
   }
 
   private async localReply(state: RunState, text: string) {
     const signal = this.runAborts.get(state.id)!.signal;
-    const id = crypto.randomUUID();
+    const open = eventRepository.getOpenAssistantReply(state.id);
+    const id = open?.id ?? crypto.randomUUID();
     const message = { message_id: id, role: "assistant" };
-    await this.emit(state, "message.started", message);
+    if (!open) await this.emit(state, "message.started", message);
     if (signal.aborted || state.status !== "running") return;
-    await this.emit(state, "message.delta", { ...message, delta: text });
+    // Local replies are published as one atomic delta.
+    if (!open?.text) await this.emit(state, "message.delta", { ...message, delta: text });
     if (signal.aborted || state.status !== "running") return;
-    await this.finishAssistant(state, id, text);
-    if (!signal.aborted && state.status === "running") await this.completeRun(state.id,text);
+    const reply = await this.finishAssistant(state, id);
+    if (!signal.aborted && state.status === "running") await this.completeRun(state.id, reply);
   }
 
   private async classifyTaskWithModel(state: RunState, plan: RoutingPlan, parentId: string): Promise<RouteResult> {
@@ -630,9 +658,10 @@ export class AgentRunner {
 
   private async streamAssistant(
     runId: string,
-    messages: ModelMessage[],
+    context: ModelContext,
     policy: InferencePolicy,
-    backend: ModelBackend
+    backend: ModelBackend,
+    openReply?: { id: string; text: string }
   ): Promise<
     | { kind: "final"; text: string }
     | { kind: "tool_call"; toolCall: ToolCallRequest }
@@ -643,7 +672,7 @@ export class AgentRunner {
     const signal = this.runAborts.get(runId)!.signal;
     const interrupted = () => signal.aborted || runStore.get(runId) !== state || state.status !== "running";
     if (interrupted()) return { kind: "paused" };
-    const assistantMsgId = crypto.randomUUID();
+    const assistantMsgId = openReply?.id ?? crypto.randomUUID();
     const reasoningMsgId = crypto.randomUUID();
     const modelStart = Date.now();
     let firstTokenAt: number | undefined;
@@ -674,6 +703,7 @@ export class AgentRunner {
         "agent",
         modelSpanId
       );
+      if (interrupted()) return;
       await this.emit(
         state,
         "reasoning.message.started",
@@ -691,6 +721,7 @@ export class AgentRunner {
         "agent",
         modelSpanId
       );
+      if (interrupted()) return;
       await this.emit(
         state,
         "reasoning.completed",
@@ -701,19 +732,21 @@ export class AgentRunner {
       reasoningOpen = false;
     };
 
-    await this.emit(
-      state,
-      "message.started",
-      { message_id: assistantMsgId, role: "assistant" },
-      "agent",
-      modelSpanId
-    );
+    if (!openReply) {
+      await this.emit(
+        state,
+        "message.started",
+        { message_id: assistantMsgId, role: "assistant" },
+        "agent",
+        modelSpanId
+      );
+    }
 
     try {
       if (interrupted()) return {kind: "paused"};
       const stream = backend.generateStream({
         model: backend.id,
-        messages,
+        messages: context.messages,
         stream: true,
         signal,
         onParameters: fields => { resolved = fields; },
@@ -723,6 +756,8 @@ export class AgentRunner {
         collectModelResult(stream, {
           runId,
           messageId: assistantMsgId,
+          replyPrefix: openReply?.text,
+          echoPrefix: context.echoPrefix,
           skillId: state.activeSkillId,
           onReasoningDelta: async (delta) => {
             reasoningObserved = true;
@@ -730,6 +765,7 @@ export class AgentRunner {
             firstTokenAt ??= Date.now();
             // Model produced thinking → show in UI as 思考中
             await openReasoning();
+            if (interrupted()) throw new RunPausedError();
             await this.emit(
               state,
               "reasoning.message.delta",
@@ -742,6 +778,7 @@ export class AgentRunner {
             if (interrupted()) throw new RunPausedError();
             firstTokenAt ??= Date.now();
             await closeReasoning();
+            if (interrupted()) throw new RunPausedError();
             await this.emit(
               state,
               "message.delta",
@@ -758,6 +795,7 @@ export class AgentRunner {
           );
         })
       ]);
+      if (interrupted()) return { kind: "paused" };
       await closeReasoning();
 
       if (interrupted()) {
@@ -772,19 +810,17 @@ export class AgentRunner {
       if (call && !permitsTool(policy, call.toolName)) {
         throw new Error("Tool call outside the current turn's permitted scope");
       }
-      let text = result.type === "message_delta" ? result.delta : result.text;
-      if (!call && !text.trim()) {
-        text = "（模型未返回文本）";
+      if (result.type !== "tool_call" && !(result.type === "message_delta" ? result.delta : result.text).trim()) {
         await this.emit(
           state,
           "message.delta",
-          { message_id: assistantMsgId, role: "assistant", delta: text },
+          { message_id: assistantMsgId, role: "assistant", delta: "（模型未返回文本）" },
           "agent",
           modelSpanId
         );
       }
       if (interrupted()) return { kind: "paused" };
-      await this.finishAssistant(state, assistantMsgId, text, modelSpanId, call);
+      const text = await this.finishAssistant(state, assistantMsgId, modelSpanId, call);
       if (interrupted()) return { kind: "paused" };
       await this.emit(
         state,
@@ -808,6 +844,7 @@ export class AgentRunner {
       const message = err instanceof Error ? err.message : "Model inference failed";
       logger.error("runner", `Model error run=${runId}`, { error: message });
       await closeReasoning();
+      if (interrupted()) return { kind: "paused" };
       await this.emit(
         state,
         "message.completed",
@@ -1178,15 +1215,17 @@ export class AgentRunner {
     state: RunState,
     policy: InferencePolicy,
     backend: ModelBackend,
-    signal: AbortSignal
+    signal: AbortSignal,
+    replyPrefix?: string
   ): Promise<ModelContext | null> {
     const contextWindow =
       state.contextWindow ?? modelRouter.getContextWindow(state.modelId);
     const isCloudModel = modelRouter.isCloudBackend(backend);
+    const buildOptions = { backend, contextWindow, isCloudModel, replyPrefix };
 
     let context: ModelContext;
     try {
-      context = contextBuilder.build(state, policy, { backend, contextWindow, isCloudModel });
+      context = contextBuilder.build(state, policy, buildOptions);
     } catch (err) {
       if (err instanceof ContextBudgetExceededError) {
         logger.error("context", "Context budget exceeded before model call", {
@@ -1237,7 +1276,7 @@ export class AgentRunner {
         };
         runStore.update(state.id, { compactionSummary: enriched });
         const refreshed = runStore.require(state.id);
-        context = contextBuilder.build(refreshed, policy, { backend, contextWindow, isCloudModel });
+        context = contextBuilder.build(refreshed, policy, buildOptions);
         if (context.budget.compaction.summary) {
           context.budget.compaction.summary = {
             ...context.budget.compaction.summary,
