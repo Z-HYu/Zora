@@ -1,3 +1,4 @@
+import { toolSurface, toolUpdate } from "../events/surfaces";
 import { directImageInput, isDirectImageRequest } from "./directImage";
 import { ManagementTurn } from "../tools/selfManagement";
 import { DELETE, SELF_MANAGEMENT, managementHelp, managementRequest } from "../skills/selfManagementIntent";
@@ -89,7 +90,8 @@ export class AgentRunner {
     parentEventId?: string,
     transition?: EventTransition
   ): Promise<ZoraEvent> {
-    if (runStore.get(state.id) !== state) throw new RunPausedError();
+    if (runStore.get(state.id) !== state || (state.status === "cancelled" &&
+        !["run.cancelled", "approval.resolved", "skill.completed"].includes(type))) throw new RunPausedError();
     const evt = await this.events.publish(type, payload, {
       runId: state.id,
       threadId: state.threadId,
@@ -114,6 +116,7 @@ export class AgentRunner {
   recoverInterruptedRuns(): void {
     for (const row of runRepository.getActiveRuns()) {
       if (runStore.get(row.id)) continue;
+      eventRepository.recoverFrames(row.id);
       const state = runStore.hydrateFromDb(row.id)!;
       const user = state.messages.findLast(m => m.runId === row.id && m.role === "user");
       const skill = skillRepository.getActiveForRun(row.id);
@@ -140,6 +143,8 @@ export class AgentRunner {
     if (["completed", "failed", "cancelled"].includes(state.status)) return Promise.resolve(state);
     this.runAborts.get(runId)?.abort();
     this.runAborts.delete(runId);
+    const openSurface = eventRepository.openToolSurface(runId);
+    if (openSurface) void this.emit(state, "activity.delta", toolUpdate(openSurface, "cancelled"), "system");
     const approvalId = state.pendingApprovalId;
     const toolCallId = state.pendingToolCall?.id;
     sqlite.transaction(() => {
@@ -166,7 +171,6 @@ export class AgentRunner {
     }, "system", state.rootEventId, {
       persist: () => {
         runRepository.updateRunStatus(runId, "cancelled", { touchThread: reason !== "interrupted" });
-        if (partial) messageRepository.addMessage(partial.id, runId, "assistant", { text: partial.text, status: "interrupted" });
       },
       apply: () => {
         if (partial && !state.messages.some(message => message.id === partial.id)) {
@@ -585,7 +589,6 @@ export class AgentRunner {
     await this.emit(state, "message.completed", {
       message_id: id, role: "assistant", ...fields
     }, "agent", parentId, {
-      persist: () => messageRepository.addMessage(id, state.id, "assistant", { text: reply.text, ...fields }),
       apply: () => runStore.addMessage(state.id, {
         id,
         role: "assistant",
@@ -887,7 +890,7 @@ export class AgentRunner {
       m.runId === runId && (m.role === "assistant" || m.role === "user")
     );
     if (!trigger) throw new Error("A tool call requires a triggering message");
-    toolCallRepository.addToolCall(
+    const persistCall = () => toolCallRepository.addToolCall(
       toolCall.id,
       runId,
       trigger.id,
@@ -909,22 +912,11 @@ export class AgentRunner {
         ? toolCall.input
         : { value: toolCall.input };
 
-    if (isKillSwitchEngaged()) {
-      await this.recordToolOutcome(state, toolCall, deniedOutcome("kill_switch_engaged"));
-      return true;
-    }
-
-    if (decision === "denied") {
-      await this.recordToolOutcome(state, toolCall, deniedOutcome("tool_denied"));
-      return true;
-    }
-
-    if (!advertised || !canDispatchSkill(state, toolCall)) {
-      await this.recordToolOutcome(state, toolCall, dispatchOutcome(toolCall, {
-        ok: false, error: "Tool unavailable under current configuration or privacy policy."
-      }));
-      return true;
-    }
+    const blocked = isKillSwitchEngaged() ? deniedOutcome("kill_switch_engaged")
+      : decision === "denied" ? deniedOutcome("tool_denied")
+      : !advertised || !canDispatchSkill(state, toolCall) ? dispatchOutcome(toolCall, {
+          ok: false, error: "Tool unavailable under current configuration or privacy policy."
+        }) : undefined;
     const imageLayout = toolCall.toolName === "image.generate"
       ? imageLayoutForRequest(modelRouter.getActiveImageEndpoint(), toolCall.input,
           requestedImageSize(state.messages.findLast(m => m.role === "user")?.content ?? ""))
@@ -937,15 +929,20 @@ export class AgentRunner {
       tool_call_id: toolCall.id,
       tool_name: toolCall.toolName,
       risk,
-      requires_approval: decision === "requires_approval",
+      requires_approval: !blocked && decision === "requires_approval",
       skill_id: toolCall.skillId ?? null,
       ...(imageLayout && { image_layout: imageLayout }),
       preview
     };
-    if (decision === "requires_approval") {
+    const emitArguments = async () => {
+      await this.emit(state, "tool.args_delta", { tool_call_id: toolCall.id, delta: JSON.stringify(preview) });
+      if (state.status !== "cancelled") await this.emit(state, "tool.arguments_completed", { tool_call_id: toolCall.id });
+    };
+    if (!blocked && decision === "requires_approval") {
       const approvalId = crypto.randomUUID();
       await this.emit(state, "tool.requested", requestPayload, "system", state.rootEventId, {
         persist: () => {
+          persistCall();
           approvalRepository.addApproval(approvalId, runId, toolCall.id, summary, {
             toolName: toolCall.toolName, risk, ...preview
           });
@@ -953,6 +950,8 @@ export class AgentRunner {
         },
         apply: () => runStore.setWaitingForApproval(runId, approvalId, toolCall)
       });
+      if (state.pendingApprovalId !== approvalId) return false;
+      await emitArguments();
       if (state.pendingApprovalId !== approvalId) return false;
       await this.emit(state, "run.status_changed", { status: "waiting_for_approval" }, "system");
       if (state.pendingApprovalId !== approvalId) return false;
@@ -972,10 +971,15 @@ export class AgentRunner {
     }
 
     const signal = this.runAborts.get(runId)!.signal;
-    runStore.update(runId, { approvedToolCall: toolCall });
-    await this.emit(state, "tool.requested", requestPayload, "system");
+    await this.emit(state, "tool.requested", requestPayload, "system", state.rootEventId, {
+      persist: persistCall,
+      apply: () => { if (!blocked) runStore.update(runId, { approvedToolCall: toolCall }); }
+    });
     if (signal.aborted) return false;
-    await this.executeToolAndRecord(runId, toolCall);
+    await emitArguments();
+    if (signal.aborted) return false;
+    if (blocked) await this.recordToolOutcome(state, toolCall, blocked);
+    else await this.executeToolAndRecord(runId, toolCall);
     return true;
   }
 
@@ -987,6 +991,10 @@ export class AgentRunner {
     durationMs?: number
   ): Promise<void> {
     const { status, summary, result, reason, userDenied } = outcome;
+    if (parentEventId) {
+      await this.emit(state, "activity.delta", toolUpdate(call.id, status), "tool", parentEventId);
+      if (state.status === "cancelled") return;
+    }
     const kind = status === "completed" ? "tool_result" : status === "failed"
       ? "tool_failed" : userDenied ? "user_denied" : "tool_denied";
     const metadata = { toolCallId: call.id, toolName: call.toolName, createdAt: Date.now() };
@@ -1006,7 +1014,7 @@ export class AgentRunner {
             messageRepository.addMessage(messageId, state.id, "tool", {
               ...fields,
               text: summary,
-              ...(call.toolName === "image.generate" && { result }),
+              result, duration_ms: durationMs, reason,
               tool_status: status
             });
           },
@@ -1053,6 +1061,8 @@ export class AgentRunner {
       "tool"
     );
 
+    if (runSig.aborted || state.status !== "running") return;
+    await this.emit(state, "activity.snapshot", toolSurface(toolCall.id, toolCall.toolName), "tool", toolStartEvt.event_id);
     if (runSig.aborted || state.status !== "running") return;
     runStore.update(runId, { approvedToolCall: undefined });
 
@@ -1127,7 +1137,7 @@ export class AgentRunner {
             messageRepository.addMessage(deniedMsgId, runId, "tool", {
               tool_call_id: toolCall.id,
               tool_name: toolCall.toolName,
-              text: denied.summary,
+              text: denied.summary, result: denied.result, reason: denied.reason,
               tool_status: "denied"
             });
             runRepository.updateRunStatus(runId, "running");

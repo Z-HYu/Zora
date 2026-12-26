@@ -409,12 +409,14 @@ class _RunTimelineState extends State<RunTimeline> {
           copyText: _lastAssistantTextBefore(items, index),
           onRetry: _retryAction(item.retryMessage),
         ),
-      TimelineMetaCancelled(:final createdAt) => _MetaLine(
-        icon: Icons.cancel_outlined,
-        text: '任务已取消 · ${_formatClock(createdAt)}',
-        onRetry: _retryAction(item.retryMessage),
-        color: ShadTheme.of(context).colorScheme.mutedForeground,
-      ),
+      TimelineMetaCancelled(:final createdAt, :final interruptedReply) =>
+        _MetaLine(
+          icon: Icons.cancel_outlined,
+          text:
+              '${interruptedReply ? '回复已中断' : '任务已取消'} · ${_formatClock(createdAt)}',
+          onRetry: _retryAction(item.retryMessage),
+          color: ShadTheme.of(context).colorScheme.mutedForeground,
+        ),
       TimelineRunPaused() => AgUiPausedBanner(
         onResume: runId != null
             ? () => widget.viewModel.resumeRun(runId)

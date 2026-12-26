@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { sqliteTable, text, integer, real, index, uniqueIndex, foreignKey, check } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, real, index, uniqueIndex, foreignKey, check, primaryKey } from "drizzle-orm/sqlite-core";
 
 // The partial unique index and the runtime's active-run query share this predicate.
 export const activeRunCondition =
@@ -42,13 +42,33 @@ export const messages = sqliteTable('messages', {
   threadId: text('thread_id').notNull(),
   role: text('role').notNull(),
   contentJson: text('content_json').notNull(),
+  lastSeq: integer('last_seq').notNull().default(0),
+  frameCount: integer('frame_count').notNull().default(0),
+  updatedAt: integer('updated_at').notNull().default(0),
   createdAt: integer('created_at').notNull(),
 }, (table) => [
   foreignKey({ columns: [table.threadId, table.runId], foreignColumns: [runs.threadId, runs.id] })
     .onDelete('cascade'),
   uniqueIndex('uq_messages_run_id').on(table.runId, table.id),
   uniqueIndex('uq_messages_thread_id').on(table.threadId, table.id),
-  index('idx_messages_thread').on(table.threadId)
+  index('idx_messages_thread').on(table.threadId),
+  check('nonnegative_message_seq', sql`${table.lastSeq} >= 0`),
+  check('nonnegative_frame_count', sql`${table.frameCount} >= 0`)
+]);
+
+/** Durable, ordered staging for the active execution only. */
+export const messageFrames = sqliteTable('message_frames', {
+  runId: text('run_id').notNull().references(() => runs.id, { onDelete: 'cascade' }),
+  seq: integer('seq').notNull(),
+  messageId: text('message_id'),
+  frameJson: text('frame_json').notNull(),
+}, table => [
+  primaryKey({ columns: [table.runId, table.seq] }),
+  foreignKey({ columns: [table.runId, table.messageId], foreignColumns: [messages.runId, messages.id] })
+    .onDelete('cascade'),
+  index('idx_message_frames_owner').on(table.runId, table.messageId, table.seq),
+  check('positive_frame_seq', sql`typeof(${table.seq}) = 'integer' AND ${table.seq} >= 1`),
+  check('valid_frame', sql`json_valid(${table.frameJson}) AND json_type(${table.frameJson}) = 'object'`)
 ]);
 
 export const toolCalls = sqliteTable('tool_calls', {

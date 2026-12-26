@@ -67,7 +67,9 @@ void main() {
     'run_seq': turn,
     'role': 'user',
     'created_at': turn,
-    'content_json': '{"text":"turn $turn"}',
+    'content_json': [
+      {'id': 'm$turn', 'role': 'user', 'content': 'turn $turn'},
+    ],
   };
 
   void existing({bool withHistory = false, bool hasMore = false}) {
@@ -720,7 +722,9 @@ void main() {
           'run_seq': 2,
           'role': 'user',
           'created_at': 1,
-          'content_json': '{"text":"$text"}',
+          'content_json': [
+            {'id': 'persisted', 'role': 'user', 'content': text},
+          ],
         },
       ],
     });

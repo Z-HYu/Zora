@@ -1,3 +1,4 @@
+import { observeFrame } from "./support/observeFrame";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import fs from "fs";
@@ -22,7 +23,7 @@ function seedHistory(db: Database, when: number, status = "completed") {
   db.run(`INSERT INTO runs(id,thread_id,run_seq,device_id,status,input_json,started_at,updated_at)
           VALUES (?,?,1,'local',?,'[]',?,?)`, [runId, threadId, status, when, when]);
   db.run(`INSERT INTO messages(id,thread_id,run_id,role,content_json,created_at)
-          VALUES (?,?,?,'user','{"text":"One"}',?)`, [messageId, threadId, runId, when]);
+          VALUES (?,?,?,'user',?,?)`, [messageId, threadId, runId, JSON.stringify([{id: messageId, role:"user",content:"One"}]), when]);
   db.run(`INSERT INTO event_log(id,thread_id,run_id,seq,type,source,scope,payload_json,created_at)
           VALUES (?,?,?,1,'run.started','agent','local','{}',?)`, [crypto.randomUUID(), threadId, runId, when]);
   if (status === "waiting_for_approval") {
@@ -65,7 +66,7 @@ class TestWsClient {
     this.ws = ws;
     this.ws.addEventListener("message", (evt) => {
       try {
-        const parsed = JSON.parse(String(evt.data)) as WsEventFrame;
+        const parsed = observeFrame(String(evt.data)) as WsEventFrame;
         this.frames.push(parsed);
         const pending = this.waiters.splice(0, this.waiters.length);
         for (const notify of pending) notify();

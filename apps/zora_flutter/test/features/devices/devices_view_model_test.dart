@@ -70,13 +70,16 @@ void main() {
           };
           peer.add(
             jsonEncode({
-              'event_id': 'pair',
-              'type': 'device.paired',
-              'seq': 0,
-              'created_at': 1,
-              'source': 'system',
-              'scope': 'remote',
-              'payload': {
+              'type': 'CUSTOM',
+              'name': 'device.paired',
+              'timestamp': 1,
+              'metadata': {
+                'eventId': 'pair',
+                'seq': 0,
+                'source': 'system',
+                'scope': 'remote',
+              },
+              'value': {
                 'ok': true,
                 'client_id': command['payload']['client_id'],
                 'device_id': 'node',

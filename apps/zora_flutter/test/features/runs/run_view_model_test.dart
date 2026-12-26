@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zora_flutter/agent_client/agent_transport.dart';
 import 'package:zora_flutter/agent_client/models.dart';
@@ -75,7 +73,9 @@ void main() {
     'run_id': run,
     'run_seq': runSeq,
     'role': role,
-    'content_json': jsonEncode({'text': text}),
+    'content_json': [
+      {'id': id, 'role': role, 'content': text},
+    ],
     'created_at': createdAt,
   };
 
@@ -534,12 +534,15 @@ void main() {
     () {
       Map<String, dynamic> tool(int i) => {
         ...messageRow('tool$i', 'r', 1, 'result $i', role: 'tool'),
-        'content_json': jsonEncode({
-          'tool_call_id': 'call$i',
-          'tool_name': 'file.read',
-          'tool_status': 'completed',
-          'text': 'result $i',
-        }),
+        'content_json': [
+          {
+            'id': 'tool$i',
+            'role': 'tool',
+            'content': 'result $i',
+            'toolCallId': 'call$i',
+            'metadata': {'tool_name': 'file.read', 'tool_status': 'completed'},
+          },
+        ],
       };
       void list() => emit(
         'thread.list_response',
@@ -1014,11 +1017,15 @@ void main() {
           'messages': [
             {
               ...messageRow('result', 'r', 1, 'summary', role: 'tool'),
-              'content_json': jsonEncode({
-                ...tool,
-                'tool_status': 'completed',
-                'text': 'summary',
-              }),
+              'content_json': [
+                {
+                  'id': 'result',
+                  'role': 'tool',
+                  'content': 'summary',
+                  'toolCallId': tool['tool_call_id'],
+                  'metadata': {...tool, 'tool_status': 'completed'},
+                },
+              ],
             },
             messageRow('later', 'r', 1, 'after'),
           ],

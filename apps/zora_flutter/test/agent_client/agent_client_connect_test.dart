@@ -259,13 +259,16 @@ void main() {
           if (command['type'] == 'device.hello') {
             socket.add(
               jsonEncode({
-                'event_id': 'identified',
-                'type': 'device.hello_ok',
-                'seq': 0,
-                'created_at': 1,
-                'scope': 'remote',
-                'source': 'system',
-                'payload': {
+                'type': 'CUSTOM',
+                'name': 'device.hello_ok',
+                'timestamp': 1,
+                'metadata': {
+                  'eventId': 'identified',
+                  'seq': 0,
+                  'scope': 'remote',
+                  'source': 'system',
+                },
+                'value': {
                   'ok': true,
                   'client_id': 'phone',
                   'device_id': 'node',
@@ -343,13 +346,16 @@ void main() {
             ][commands.length - 1];
             peer.add(
               jsonEncode({
-                'event_id': type,
-                'type': type,
-                'seq': 0,
-                'created_at': 42,
-                'scope': 'remote',
-                'source': 'system',
-                'payload': {
+                'type': 'CUSTOM',
+                'name': type,
+                'timestamp': 42,
+                'metadata': {
+                  'eventId': type,
+                  'seq': 0,
+                  'scope': 'remote',
+                  'source': 'system',
+                },
+                'value': {
                   'command_id': command['command_id'],
                   'command_type': type == 'device.command_rejected'
                       ? 'device.command'
@@ -549,13 +555,16 @@ void main() {
     final previous = client.runScope;
     peers.single.add(
       jsonEncode({
-        'event_id': 'renewed',
-        'type': 'device.paired',
-        'seq': 0,
-        'created_at': 1,
-        'source': 'system',
-        'scope': 'remote',
-        'payload': {
+        'type': 'CUSTOM',
+        'name': 'device.paired',
+        'timestamp': 1,
+        'metadata': {
+          'eventId': 'renewed',
+          'seq': 0,
+          'source': 'system',
+          'scope': 'remote',
+        },
+        'value': {
           'ok': true,
           'client_id': 'phone',
           'device_id': 'node',
@@ -596,13 +605,16 @@ void main() {
         if (command['type'] != 'device.pair') return;
         peer.add(
           jsonEncode({
-            'event_id': 'paired-again',
-            'type': 'device.paired',
-            'seq': 0,
-            'created_at': 1,
-            'source': 'system',
-            'scope': 'remote',
-            'payload': {
+            'type': 'CUSTOM',
+            'name': 'device.paired',
+            'timestamp': 1,
+            'metadata': {
+              'eventId': 'paired-again',
+              'seq': 0,
+              'source': 'system',
+              'scope': 'remote',
+            },
+            'value': {
               'ok': true,
               'client_id': 'phone',
               'device_id': 'new-node',
@@ -691,13 +703,16 @@ void main() {
       peer.listen((_) {});
       peer.add(
         jsonEncode({
-          'event_id': 'event-${++count}',
-          'type': 'thread.list_response',
-          'seq': 0,
-          'created_at': 1,
-          'scope': 'local',
-          'source': 'system',
-          'payload': {'threads': []},
+          'type': 'CUSTOM',
+          'name': 'thread.list_response',
+          'timestamp': 1,
+          'metadata': {
+            'eventId': 'event-${++count}',
+            'seq': 0,
+            'scope': 'local',
+            'source': 'system',
+          },
+          'value': {'threads': []},
         }),
       );
     });

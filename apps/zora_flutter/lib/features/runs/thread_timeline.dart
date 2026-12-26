@@ -1,5 +1,4 @@
 import 'dart:collection';
-import 'dart:convert';
 
 import 'package:uuid/uuid.dart';
 
@@ -10,6 +9,26 @@ import 'immutable_json.dart';
 
 /// State of the current history page. A failed request keeps its cursor.
 enum HistoryPageState { initial, loading, loaded, failed }
+
+/// Construct a display-only event without advancing the journal cursor.
+ZoraEvent _savedEvent(
+  ZoraEvent owner,
+  String type,
+  Map payload, {
+  int? timestamp,
+}) => ZoraEvent(
+  eventId: '${owner.eventId}/$type/${payload['message_id'] ?? ''}',
+  type: type,
+  runId: owner.runId,
+  runSeq: owner.runSeq,
+  threadId: owner.threadId,
+  seq: 0,
+  createdAt: timestamp ?? owner.createdAt,
+  source: owner.source,
+  scope: owner.scope,
+  isReplay: true,
+  payload: freezeRow(Map<String, dynamic>.from(payload)),
+);
 
 /// One conversation's message pages and run streams, owned by the coordinator.
 ///
@@ -88,14 +107,46 @@ class ThreadTimeline {
       final id = row['id'] as String;
       if (!ids.add(id)) continue;
       final runId = row['run_id'] as String;
-      final content =
-          jsonDecode(row['content_json'] as String) as Map<String, dynamic>;
+      final parts = row['content_json'] as List;
+      if (parts.isEmpty) continue;
+      final primary = parts.first as Map;
       final role = row['role'] as String;
+      if (primary['id'] != id || primary['role'] != role) {
+        throw const FormatException('Saved message identity mismatch');
+      }
+      for (final part in parts.skip(1)) {
+        if (part is! Map ||
+            part['id'] is! String ||
+            !(part['role'] == 'reasoning' && part['content'] is String ||
+                part['role'] == 'activity' &&
+                    part['content'] is Map &&
+                    part['activityType'] is String)) {
+          throw const FormatException('Invalid saved message part');
+        }
+      }
+      for (final call in (primary['toolCalls'] as List? ?? const [])) {
+        if (call is! Map ||
+            call['id'] is! String ||
+            call['function'] is! Map ||
+            call['function']['name'] is! String ||
+            call['function']['arguments'] is! String) {
+          throw const FormatException('Invalid saved tool call');
+        }
+      }
+      final content = {
+        ...?primary['metadata'] as Map?,
+        'tool_call_id': ?primary['toolCallId'],
+        'parts': parts.skip(1).toList(),
+        'tool_calls': ?primary['toolCalls'],
+        'last_seq': row['last_seq'] ?? 0,
+        'terminal': ?row['terminal'],
+      };
       final isTool = role == 'tool';
+      final text = primary['content'];
       if (id.isEmpty ||
           runId.isEmpty ||
           (row['run_seq'] as int) < 1 ||
-          (!isTool && content['text'] is! String)) {
+          text is! String) {
         throw const FormatException('Invalid saved message');
       }
       page.add(
@@ -114,10 +165,7 @@ class ThreadTimeline {
             ...content,
             'message_id': id,
             'role': role,
-            if (isTool)
-              'result': content['result'] ?? content['text']
-            else
-              'delta': content['text'],
+            if (isTool) 'result': content['result'] ?? text else 'delta': text,
           }),
         ),
       );
@@ -209,31 +257,86 @@ class ThreadTimeline {
     final seen = <String>{};
     for (final runId in runIds) {
       final stream = _runs[runId]?.state;
-      final rows = grouped[runId] ?? const <ZoraEvent>[];
+      final closed = stream == null || runOrder[runId]! <= _savedThrough;
+      final rows = (grouped[runId] ?? const <ZoraEvent>[]).where((row) {
+        final through = row.payload['last_seq'] as int;
+        return closed ||
+            through == 0 ||
+            stream.events.length < through ||
+            row.payload['role'] == 'user';
+      }).toList();
       for (final row in rows) {
         if (row.type == 'message.completed') {
           messages[row.payload['message_id'] as String] =
               row.payload['delta'] as String;
         }
       }
-      if (stream == null || runOrder[runId]! <= _savedThrough) {
-        // Never rebuild a closed turn's messages or tools from its event
-        // log. A failure or cancellation still supplies the retry action.
-        events.addAll(rows);
-        final last = stream?.events.lastOrNull;
-        if (last != null &&
-            (last.type == 'run.failed' || last.type == 'run.cancelled')) {
-          events.add(last);
-        }
-        continue;
+      if (!closed) {
+        events.addAll(_mergeMessages(rows, stream.events));
+        stream.messages.forEach(
+          (id, text) => messages.putIfAbsent(id, () => text),
+        );
+        reasoning.addAll(stream.reasoning);
+        toolArgs.addAll(stream.toolArgs);
+        seen.addAll(stream.seenEventIds);
       }
-      events.addAll(_mergeMessages(rows, stream.events));
-      stream.messages.forEach(
-        (id, text) => messages.putIfAbsent(id, () => text),
-      );
-      reasoning.addAll(stream.reasoning);
-      toolArgs.addAll(stream.toolArgs);
-      seen.addAll(stream.seenEventIds);
+      for (final row in rows) {
+        if (closed) events.add(row);
+        if (!closed &&
+            stream.events.length >= (row.payload['last_seq'] as int)) {
+          continue;
+        }
+        if (row.payload['tool_calls'] case final List calls) {
+          for (final call in calls) {
+            final id = call['id'] as String;
+            toolArgs[id] = call['function']['arguments'] as String;
+            events.add(
+              _savedEvent(row, 'tool.args_delta', {
+                'tool_call_id': id,
+                'tool_name': call['function']['name'],
+              }),
+            );
+          }
+        }
+        for (final part in row.payload['parts'] as List) {
+          final id = part['id'] as String;
+          if (part['role'] == 'reasoning') {
+            reasoning[id] = part['content'] as String;
+            events.add(
+              _savedEvent(row, 'reasoning.message.completed', {
+                'message_id': id,
+              }),
+            );
+          } else if (part['role'] == 'activity') {
+            events.add(
+              _savedEvent(row, 'activity.snapshot', {
+                'message_id': id,
+                'activity_type': part['activityType'],
+                'content': part['content'],
+              }),
+            );
+          }
+        }
+      }
+      if (closed) {
+        final terminal = rows.lastOrNull?.payload['terminal'];
+        if (terminal is Map) {
+          events.add(
+            _savedEvent(
+              rows.last,
+              'run.${terminal['status']}',
+              terminal,
+              timestamp: terminal['created_at'] as int?,
+            ),
+          );
+        } else {
+          final last = stream?.events.lastOrNull;
+          if (last != null &&
+              (last.type == 'run.failed' || last.type == 'run.cancelled')) {
+            events.add(last);
+          }
+        }
+      }
     }
     return RunTimelineState(
       activeRunId: activeRunId,

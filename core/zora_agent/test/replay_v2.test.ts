@@ -1,3 +1,4 @@
+import { observeFrame } from "./support/observeFrame";
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
@@ -34,11 +35,20 @@ import {
   handleEventsReplay
 } from "../src/events/replay";
 
+const replayThreads = new Set<string>();
+
+// Gap and corruption fixtures must never be recovered as live work by another suite.
+afterEach(() => {
+  for (const id of replayThreads) threadRepository.deleteThread(id);
+  replayThreads.clear();
+});
+
 function createRunWithEvents(count: number) {
   const threadId = crypto.randomUUID();
   const runId = crypto.randomUUID();
   const messageId = crypto.randomUUID();
   threadRepository.createThread(threadId, "Replay V2 test");
+  replayThreads.add(threadId);
   const runSeq = runRepository.createRun(runId, threadId, "device_local", []);
   const events: ZoraEvent[] = [];
   for (let seq = 1; seq <= count; seq += 1) {
@@ -88,10 +98,10 @@ describe("EventBus atomic sequence guarantees", () => {
     expect(delivered).toHaveLength(1);
 
     sqlite.run(`CREATE TEMP TRIGGER reject_r13_event BEFORE INSERT ON event_log
-      WHEN NEW.run_id = '${runId}' AND NEW.type = 'message.delta'
+      WHEN NEW.run_id = '${runId}' AND NEW.type = 'message.started'
       BEGIN SELECT RAISE(ABORT, 'simulated event failure'); END`);
     await expect(
-      bus.publish("message.delta", { delta: "lost" }, { runId, threadId })
+      bus.publish("message.started", { message_id: crypto.randomUUID(), role: "assistant" }, { runId, threadId })
     ).rejects.toThrow("simulated event failure");
     sqlite.run("DROP TRIGGER reject_r13_event");
 
@@ -99,10 +109,10 @@ describe("EventBus atomic sequence guarantees", () => {
     expect(eventRepository.getNextPosition(runId).seq).toBe(2);
 
     sqlite.run(`CREATE TEMP TRIGGER reject_r13_audit BEFORE INSERT ON audit_events
-      WHEN NEW.run_id = '${runId}' AND NEW.event_type = 'tool.completed'
+      WHEN NEW.run_id = '${runId}' AND NEW.event_type = 'tool.progress'
       BEGIN SELECT RAISE(ABORT, 'simulated audit failure'); END`);
     await expect(
-      bus.publish("tool.completed", { ok: true }, { runId, threadId })
+      bus.publish("tool.progress", { ok: true }, { runId, threadId })
     ).rejects.toThrow("simulated audit failure");
     sqlite.run("DROP TRIGGER reject_r13_audit");
 
@@ -122,7 +132,7 @@ describe("EventBus atomic sequence guarantees", () => {
 
     const ephemeral = await bus.publish(
       "step.started",
-      { name: "transient" },
+      { step_name: "transient" },
       { runId, persist: false }
     );
     expect(ephemeral).toMatchObject({ run_seq: 1, seq: 0 });
@@ -140,7 +150,7 @@ describe("EventBus atomic sequence guarantees", () => {
     for (const run_seq of [undefined, 0, -1, 1.5]) {
       expect(ZoraEventSchema.safeParse({ ...first, run_seq }).success).toBe(false);
     }
-    expect((await bus1.publish("message.delta", { delta: "a" }, { runId })).seq).toBe(2);
+    expect((await bus1.publish("message.started", { message_id: crypto.randomUUID(), role: "assistant" }, { runId })).seq).toBe(2);
 
     const bus2 = new EventBus();
     expect(await bus2.publish("run.completed", {}, { runId })).toMatchObject({ run_seq: 1, seq: 3 });
@@ -275,8 +285,8 @@ describe("handleEventsReplay", () => {
     });
 
     // Append live events 6 and 7 while the client continues paginating through_seq = 5.
-    eventRepository.addEvent(createZoraEvent("message.delta", 6, { delta: "live-6" }, { runId }));
-    eventRepository.addEvent(createZoraEvent("message.delta", 7, { delta: "live-7" }, { runId }));
+    eventRepository.addEvent(createZoraEvent("message.delta", 6, { message_id: runId, delta: "live-6" }, { runId }));
+    eventRepository.addEvent(createZoraEvent("message.delta", 7, { message_id: runId, delta: "live-7" }, { runId }));
 
     const page2 = captureReplay({
       command_id: "cmd_p2",
@@ -316,7 +326,7 @@ describe("handleEventsReplay", () => {
   test("reports HISTORY_GAP in a page or before the requested cursor", () => {
     const { runId: gapRun } = createRunWithEvents(0);
     for (const seq of [1, 2, 4, 5]) {
-      eventRepository.addEvent(createZoraEvent("message.delta", seq, { seq }, { runId: gapRun }));
+      eventRepository.addEvent(createZoraEvent("message.delta", seq, { message_id: gapRun, delta: String(seq) }, { runId: gapRun }));
     }
 
     const pageGap = captureReplay({
@@ -365,9 +375,9 @@ describe("handleEventsReplay", () => {
   });
 
   test("returns one failure receipt and only the decodable prefix for corrupt history", () => {
-    for (const column of ["payload_json", "type"]) {
+    for (const [column, invalid] of [["payload_json", "invalid"], ["payload_json", "{}"], ["type", "invalid"]] as const) {
       const { runId } = createRunWithEvents(3);
-      sqlite.run(`UPDATE event_log SET ${column} = ? WHERE run_id = ? AND seq = 2`, ["invalid", runId]);
+      sqlite.run(`UPDATE event_log SET ${column} = ? WHERE run_id = ? AND seq = 2`, [invalid, runId]);
       for (const fromSeq of [1, 2]) {
         const frames = captureReplay({
           command_id: "cmd_corrupt",
@@ -536,7 +546,7 @@ describe("Replay V2 WebSocket and /health E2E", () => {
     const waiters: Array<() => void> = [];
     const ws = new WebSocket(`ws://127.0.0.1:${port}`);
     ws.addEventListener("message", (evt) => {
-      const parsed = ZoraEventSchema.parse(JSON.parse(String(evt.data)));
+      const parsed = observeFrame(String(evt.data));
       frames.push(parsed);
       for (const wake of waiters.splice(0)) wake();
     });
@@ -602,7 +612,7 @@ describe("Replay V2 WebSocket and /health E2E", () => {
           seq: 0, scope: "local", source: "system",
           payload: { command_id: commandId, command_type: type, ...ids }
         });
-        expect(ack.command_id).toBeUndefined();
+        expect(ack.command_id).toBe(commandId);
         expect(CommandAckPayloadSchema.parse(ack.payload)).toEqual(ack.payload);
       };
       expect((await request("thread.list")).payload.threads).toEqual([]);
@@ -674,7 +684,13 @@ describe("Replay V2 WebSocket and /health E2E", () => {
       const newest = (await request("thread.messages", { thread_id, limit: 2 })).payload;
       expect(newest.has_more).toBe(true);
       expect(newest.messages).toMatchObject([{ run_id: second, run_seq: 2 }, { run_id: second, run_seq: 2 }]);
-      expect(JSON.parse(newest.messages[0].content_json).text).toBe("第二轮");
+      expect(newest.messages[0].content_json[0].content).toBe("第二轮");
+      const assistant = newest.messages[1];
+      const visible = frames.filter(e => e.run_id === second && e.type === "message.delta" &&
+        e.payload.message_id === assistant.id);
+      expect(assistant.content_json[0]).toMatchObject({
+        id: assistant.id, role: "assistant", content: visible.map(e => e.payload.delta).join("")
+      });
       const older = (await request("thread.messages", { thread_id, limit: 2, before_id: newest.next_before_id })).payload;
       expect(older.has_more).toBe(false);
       expect(older.messages).toMatchObject([{ run_id: runId, run_seq: 1 }, { run_id: runId, run_seq: 1 }]);

@@ -263,9 +263,9 @@ for (const scenario of ["resume twice", "restart while paused", "stop after resu
     const { id, threadId } = state;
     const stop = scenario === "stop after resuming";
     const frames: { type: string; messageId: string; delta?: string }[] = [];
-    events.subscribe(async event => {
+    events.subscribe(async (event, encoded) => {
       if (event.run_id !== id || event.payload?.role !== "assistant" || !event.type.startsWith("message.")) return;
-      const frame = { type: event.type, messageId: event.payload.message_id, delta: event.payload.delta };
+      const frame = JSON.parse(encoded);
       frames.push(frame);
       if (event.type !== "message.delta") return;
       if (requests.length === 1 || (requests.length === 2 && frame.delta.endsWith(middle))) {
@@ -290,8 +290,8 @@ for (const scenario of ["resume twice", "restart while paused", "stop after resu
         expect(requestText(requests[2]!).split(prefix + middle)).toHaveLength(2);
       }
       const expected = prefix + middle + (stop ? "" : ending);
-      expect(frames.filter(frame => frame.type === "message.started")).toHaveLength(1);
-      expect(frames.filter(frame => frame.type === "message.completed")).toHaveLength(stop ? 0 : 1);
+      expect(frames.filter(frame => frame.type === "TEXT_MESSAGE_START")).toHaveLength(1);
+      expect(frames.filter(frame => frame.type === "TEXT_MESSAGE_END")).toHaveLength(stop ? 0 : 1);
       expect(frames.every(frame => frame.messageId === messageId)).toBeTrue();
       expect(frames.map(frame => frame.delta).join("")).toBe(expected);
       const rows = messageRepository.getMessagesForRun(id).filter(row => row.role === "assistant");
@@ -300,8 +300,7 @@ for (const scenario of ["resume twice", "restart while paused", "stop after resu
       expect(rows[0]!.status).toBe(stop ? "interrupted" : undefined);
       const page = threadStore.messages(threadId);
       expect(page.messages.map(row => row.role)).toEqual(["user", "assistant"]);
-      expect(page.messages[1]!.id).toBe(messageId);
-      expect(JSON.parse(page.messages[1]!.contentJson).text).toBe(expected);
+      expect(JSON.parse(page.messages[1]!.contentJson)[0]).toMatchObject({ id: messageId, content: expected });
 
       const next = runner.createRun({ threadId, modelId: backend.id, input: [{ type: "text", text: "解释这段函数" }] });
       await runner.startRun(next.id);

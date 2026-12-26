@@ -1,3 +1,5 @@
+import { primaryMessage, toAgUi } from "../events/agui";
+import { appendFrame, projectRow, restoreStaging } from "./messageFrames";
 import type { AgentMessage, RunStatus } from "../agent/state";
 import type { SkillSelection } from "../skills/matcher";
 import db, { sqlite } from "./db";
@@ -169,31 +171,46 @@ type StoredMessage = AgentMessage & {
   privacyMode?: PrivacyMode;
 };
 
-function decodeMessage(row: typeof messages.$inferSelect): StoredMessage {
-  const content = JSON.parse(row.contentJson);
-  return {
+type HistoryRow = typeof messages.$inferSelect & { terminal: string | null; runStatus: string };
+
+function materialize<T extends HistoryRow>(row: T): T {
+  if (["completed", "cancelled", "failed"].includes(row.runStatus)) return row;
+  return { ...row, contentJson: JSON.stringify(projectRow(row)) };
+}
+
+function decodeMessage(row: HistoryRow): StoredMessage[] {
+  const [primary] = JSON.parse(row.contentJson);
+  if (!primary) return [];
+  const content = primary.metadata ?? {};
+  const call = primary.toolCalls?.[0];
+  const interrupted = row.terminal && JSON.parse(row.terminal).interrupted_message_id === row.id;
+  return [{
     id: row.id,
     threadId: row.threadId,
     runId: row.runId,
     role: row.role as AgentMessage["role"],
-    content: content.text,
-    status: content.status === "interrupted" ? "interrupted" : undefined,
+    content: primary.content ?? "",
+    ...(interrupted && { status: "interrupted" as const }),
     attachments: content.attachments,
     directImage: content.direct_image,
-    toolCallId: content.tool_call_id,
-    toolName: content.tool_name,
+    toolCallId: primary.toolCallId ?? call?.id ?? content.tool_call_id,
+    toolName: call?.function.name ?? content.tool_name,
     toolStatus: content.tool_status,
     remote: content.remote,
     skillSelection: content.skill_selection,
     privacyMode: content.privacy_mode,
     createdAt: row.createdAt
-  };
+  }];
 }
 
 const messageRowId = sql<number>`${messages}.rowid`;
 
 function threadMessages() {
-  return db.select({ ...getTableColumns(messages), runSeq: runs.runSeq })
+  return db.select({ ...getTableColumns(messages), runSeq: runs.runSeq, runStatus: runs.status,
+    terminal: sql<string | null>`(SELECT CASE WHEN type IN ('run.completed','run.failed','run.cancelled')
+      THEN json_set(payload_json, '$.created_at', created_at) END FROM event_log
+      WHERE run_id = ${runs.id} ORDER BY seq DESC LIMIT 1)`
+  })
     .from(messages).innerJoin(runs, eq(messages.runId, runs.id));
 }
 
@@ -203,26 +220,27 @@ export const messageRepository = {
     id: string,
     runId: string,
     role: AgentMessage["role"],
-    content: { text: string; [key: string]: unknown }
+    content: { text: string } & Record<string, unknown>
   ) {
     db.insert(messages).values({
       id,
       runId,
       threadId: threadForRun(runId),
       role,
-      contentJson: JSON.stringify(content),
+      contentJson: JSON.stringify([primaryMessage(id, role, content)]),
+      updatedAt: Date.now(),
       createdAt: Date.now()
     }).run();
   },
 
   getMessagesForThread(threadId: string) {
     return threadMessages().where(eq(runs.threadId, threadId))
-      .orderBy(asc(runs.runSeq), asc(messageRowId)).all().map(decodeMessage);
+      .orderBy(asc(runs.runSeq), asc(messageRowId)).all().map(materialize).flatMap(decodeMessage);
   },
 
   getMessagesForRun(runId: string) {
-    return db.select().from(messages).where(eq(messages.runId, runId))
-      .orderBy(asc(sql`rowid`)).all().map(decodeMessage);
+    return threadMessages().where(eq(messages.runId, runId))
+      .orderBy(asc(messageRowId)).all().map(materialize).flatMap(decodeMessage);
   },
 
   /** Returns the newest page before an exclusive, thread-local message ID in chronological order. */
@@ -238,7 +256,7 @@ export const messageRepository = {
     const hasMore = rows.length > limit;
     if (hasMore) rows.pop();
     rows.reverse();
-    return { messages: rows, hasMore, nextBeforeId: hasMore ? rows[0]!.id : null };
+    return { messages: rows.map(materialize), hasMore, nextBeforeId: hasMore ? rows[0]!.id : null };
   }
 };
 
@@ -275,6 +293,29 @@ export const threadSummaryRepository = {
 };
 
 export const eventRepository = {
+  /** Append a validated wire frame and its original journal record in the caller's transaction. */
+  append(event: ZoraEvent, frame = toAgUi(event), encoded = JSON.stringify(frame)) {
+    if (!sqlite.inTransaction) throw new Error("Event persistence requires a transaction");
+    appendFrame(event, frame, encoded, () => eventRepository.getEventsForRun(event.run_id!));
+    eventRepository.addEvent(event);
+  },
+
+  /** Old databases and interrupted writes may have journal entries without a staged projection. */
+  recoverFrames(runId: string) {
+    sqlite.transaction(() => {
+      const { seq } = eventRepository.getNextPosition(runId);
+      restoreStaging(runId, seq - 1, () => eventRepository.getEventsForRun(runId));
+    }).immediate();
+  },
+
+  /** A tool may still be in progress when the process exits or the user stops a turn. */
+  openToolSurface(runId: string): string | undefined {
+    const row = db.select({ type: eventLog.type, payload: eventLog.payloadJson }).from(eventLog)
+      .where(and(eq(eventLog.runId, runId), inArray(eventLog.type, ["activity.snapshot", "activity.delta"])))
+      .orderBy(desc(eventLog.seq)).limit(1).get();
+    return row?.type === "activity.snapshot" ? JSON.parse(row.payload).tool_call_id : undefined;
+  },
+
   /** Read the last committed task decision without loading the complete token stream. */
   getTaskRoute(runId: string): Record<string, unknown> | undefined {
     const row = sqlite.query<{ payload: string }, [string]>(`

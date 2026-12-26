@@ -1,3 +1,4 @@
+import { toAgUi } from "./agui";
 import { sqlite } from "../database/db";
 import {
   DEFAULT_REPLAY_LIMIT,
@@ -243,7 +244,10 @@ export function handleEventsReplay(
       // Check the next sequence at the page boundary without decoding it.
       if (events.length === limit) break;
       try {
-        events.push(decodeRow(row, run.runSeq));
+        const event = decodeRow(row, run.runSeq);
+        // Never acknowledge a cursor beyond a frame the socket cannot encode.
+        toAgUi(event);
+        events.push(event);
       } catch {
         return gap(expected, row.seq, `Cannot decode event_log sequence ${row.seq}`);
       }

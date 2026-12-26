@@ -69,19 +69,35 @@ void main() {
       }) {
         peer.add(
           jsonEncode({
-            'schema_version': 'zora.event.v1',
-            'event_id': seq == 0 ? type : 'event-$seq',
-            'type': type,
-            'seq': seq,
-            'created_at': seq + 1,
-            'source': seq == 0 ? 'system' : 'agent',
-            'scope': 'local',
-            if (seq > 0) ...{'thread_id': 't', 'run_id': 'r', 'run_seq': 1},
-            if (replayId != null) ...{
-              'is_replay': true,
-              'command_id': replayId,
+            'timestamp': seq + 1,
+            'metadata': {
+              'eventId': seq == 0 ? type : 'event-$seq',
+              'seq': seq,
+              'scope': 'local',
+              'source': seq == 0 ? 'system' : 'agent',
+              if (seq > 0) 'runSeq': 1,
+              if (seq > 0 && type != 'run.started') ...{
+                'runId': 'r',
+                'threadId': 't',
+              },
+              if (replayId != null) ...{
+                'isReplay': true,
+                'commandId': replayId,
+              },
             },
-            'payload': payload,
+            if (type == 'run.started') ...{
+              'type': 'RUN_STARTED',
+              'runId': 'r',
+              'threadId': 't',
+            } else if (type == 'message.delta') ...{
+              'type': 'TEXT_MESSAGE_CONTENT',
+              'messageId': payload['message_id'],
+              'delta': payload['delta'],
+            } else ...{
+              'type': 'CUSTOM',
+              'name': type,
+              'value': payload,
+            },
           }),
         );
       }
@@ -183,7 +199,9 @@ void main() {
             'id': 'm',
             'role': 'assistant',
             'created_at': 4,
-            'content_json': jsonEncode({'text': 'hello world'}),
+            'content_json': [
+              {'id': 'm', 'role': 'assistant', 'content': 'hello world'},
+            ],
           },
         ],
         'has_more': false,

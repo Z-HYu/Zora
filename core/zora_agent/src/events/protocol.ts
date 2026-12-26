@@ -78,6 +78,10 @@ export const ZoraEventTypeSchema = z.enum([
   "reasoning.encrypted",
   // Tool
   "tool.requested",
+  "tool.args_delta",
+  "tool.arguments_completed",
+  "activity.snapshot",
+  "activity.delta",
   "tool.approval_required",
   "tool.started",
   "tool.progress",

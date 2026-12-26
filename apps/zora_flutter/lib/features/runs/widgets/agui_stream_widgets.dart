@@ -17,6 +17,7 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../../../ui/widgets/app_toast.dart';
 import 'run_image_result.dart';
+import 'tool_surface.dart';
 import 'run_image_view.dart';
 import 'timeline_builder.dart';
 
@@ -153,9 +154,8 @@ class AgUiUserBubble extends StatelessWidget {
                       )
                     : primary.withValues(alpha: 0.14),
                 borderRadius: hasMedia
-                    ? const BorderRadius.all(
-                        Radius.circular(16),
-                      ).copyWith(bottomRight: const Radius.circular(6))
+                    ? const BorderRadius.all(Radius.circular(16))
+                          .copyWith(bottomRight: const Radius.circular(6))
                     : const BorderRadius.only(
                         topLeft: Radius.circular(18),
                         topRight: Radius.circular(18),
@@ -1308,6 +1308,9 @@ class AgUiGenUiCard extends StatelessWidget {
     final primary = theme.colorScheme.primary;
     final muted = theme.colorScheme.mutedForeground;
 
+    if (card.schema == 'a2ui-surface' && !card.validationFailed) {
+      return ToolSurface(key: ValueKey(card.eventId), content: card.props);
+    }
     if (card.validationFailed) {
       return Container(
         margin: const EdgeInsets.symmetric(vertical: 6),

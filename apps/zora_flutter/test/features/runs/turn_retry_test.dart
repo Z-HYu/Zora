@@ -86,7 +86,10 @@ void main() {
     repo.transport.dispose();
   });
 
-  void openThread({bool loaded = true}) {
+  void openThread({
+    bool loaded = true,
+    List<Map<String, Object>> rows = const [],
+  }) {
     vm
       ..start()
       ..selectThread('t');
@@ -102,7 +105,7 @@ void main() {
         payload: {
           'command_id': repo.transport.messageCommandIds['t'],
           'thread_id': 't',
-          'messages': [],
+          'messages': rows,
           'has_more': false,
         },
       ),
@@ -124,6 +127,57 @@ void main() {
     // The pending approval indicator animates continuously.
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
+  }
+
+  for (final fromHistory in [false, true]) {
+    testWidgets('a stopped reply is marked once, history=$fromHistory', (
+      tester,
+    ) async {
+      if (fromHistory) {
+        openThread(
+          rows: [
+            {
+              'id': 'a1',
+              'thread_id': 't',
+              'run_id': 'r1',
+              'run_seq': 1,
+              'role': 'assistant',
+              'created_at': 4,
+              'content_json': [
+                {
+                  'id': 'a1',
+                  'role': 'assistant',
+                  'content': 'unfinished reply',
+                },
+              ],
+              'terminal': {
+                'status': 'cancelled',
+                'interrupted_message_id': 'a1',
+              },
+            },
+          ],
+        );
+      } else {
+        openThread();
+        repo.turn('question');
+        repo.emit('message.delta', {
+          'message_id': 'a1',
+          'role': 'assistant',
+          'delta': 'unfinished reply',
+        });
+        repo.emit('run.cancelled', {
+          'status': 'cancelled',
+          'interrupted_message_id': 'a1',
+        });
+      }
+      await mount(tester);
+      expect(vm.timelineFor('t').messages['a1'], 'unfinished reply');
+      expect(find.textContaining('回复已中断'), findsOneWidget);
+      expect(find.textContaining('任务已取消'), findsNothing);
+      expect(vm.canSend, isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      vm.dispose();
+    });
   }
 
   testWidgets('a failed history page waits for a click, even on remount', (

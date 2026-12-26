@@ -1,3 +1,4 @@
+import { encodeFrame } from "../events/agui";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -46,7 +47,7 @@ export function createPluginHostKey(): Buffer {
 }
 
 function send(ws: Socket, type: "plugin.reply" | "plugin.stream", payload: object, seq = 0) {
-  ws.send(JSON.stringify({
+  ws.send(encodeFrame({
     schema_version: "zora.event.v1", event_id: crypto.randomUUID(), type, seq,
     created_at: Date.now(), source: "system", scope: "local", payload
   }));

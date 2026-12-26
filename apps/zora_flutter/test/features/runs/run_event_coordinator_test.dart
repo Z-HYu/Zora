@@ -483,7 +483,9 @@ void main() {
       'id': 'm',
       'created_at': 1,
       'role': 'user',
-      'content_json': '{"text":"saved"}',
+      'content_json': [
+        {'id': 'm', 'role': 'user', 'content': 'saved'},
+      ],
     };
     s.vm.selectThread('t');
     page(s.historyId, [row]);

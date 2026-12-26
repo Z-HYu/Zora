@@ -1,3 +1,4 @@
+import { encodeFrame } from "./events/agui";
 import { managementRequest, SELF_MANAGEMENT } from "./skills/selfManagementIntent";
 import { z } from "zod";
 import { expireHistoryApprovals } from "./tools/selfManagement";
@@ -71,15 +72,13 @@ const allSockets = new Set<any>();
 const eventBus = new EventBus();
 const runner = new AgentRunner({
   events: eventBus,
-  eventDelayMs: 50,
   onHistoryRemoved(ids) {
     broadcastJson(createZoraEvent("thread.history_removed", 0, { thread_ids: ids }, { source: "system" }));
   }
 });
 
-function deliverEvent(event: ZoraEvent): void {
+function deliverEvent(event: ZoraEvent, payload: string): void {
   if (!event.run_id) return;
-  const payload = JSON.stringify(event);
   let delivered = 0;
   forEachAuthorizedSocket((ws) => {
     try {
@@ -102,9 +101,7 @@ function broadcastJson(evt: Record<string, unknown>): void {
   forEachAuthorizedSocket((client) => sendJson(client, evt));
 }
 
-eventBus.subscribe(async (event: ZoraEvent) => {
-  deliverEvent(event);
-});
+eventBus.subscribe(deliverEvent);
 
 if (import.meta.main) {
   const workspaceRoot = ensureWorkspaceRoot();
@@ -279,7 +276,7 @@ function summarizeIncomingCommand(json: Record<string, unknown>): Record<string,
 
 function sendJson(ws: any, event: Record<string, unknown>): void {
   try {
-    ws.send(JSON.stringify(event));
+    ws.send(encodeFrame(event));
   } catch {
     // ignore dead sockets
   }
@@ -527,7 +524,9 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
           thread_id: id, has_more: hasMore, next_before_id: nextBeforeId,
           messages: messages.map(row => ({
             id: row.id, thread_id: row.threadId, run_id: row.runId, run_seq: row.runSeq, role: row.role,
-            content_json: row.contentJson, created_at: row.createdAt
+            content_json: JSON.parse(row.contentJson), created_at: row.createdAt,
+            last_seq: row.lastSeq, frame_count: row.frameCount, updated_at: row.updatedAt,
+            terminal: row.terminal ? JSON.parse(row.terminal) : undefined
           }))
         }));
       } else {
@@ -611,7 +610,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
     case "model.list": {
       const models = modelRouter.getBackendMetadataList();
       ws.send(
-        JSON.stringify({
+        encodeFrame({
           schema_version: "zora.event.v1",
           event_id: crypto.randomUUID(),
           type: "model.list_response",
@@ -640,7 +639,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
           existingId: payload.id ? String(payload.id) : undefined
         });
         ws.send(
-          JSON.stringify({
+          encodeFrame({
             schema_version: "zora.event.v1",
             event_id: crypto.randomUUID(),
             type: result.type,
@@ -654,7 +653,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         ws.send(
-          JSON.stringify({
+          encodeFrame({
             schema_version: "zora.event.v1",
             event_id: crypto.randomUUID(),
             type: "model.test_response",
@@ -695,7 +694,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
       });
       if (!added.ok) {
         ws.send(
-          JSON.stringify({
+          encodeFrame({
             schema_version: "zora.event.v1",
             event_id: crypto.randomUUID(),
             type: "model.add_response",
@@ -713,7 +712,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
       }
       const models = modelRouter.getBackendMetadataList();
       ws.send(
-        JSON.stringify({
+        encodeFrame({
           schema_version: "zora.event.v1",
           event_id: crypto.randomUUID(),
           type: "model.list_response",
@@ -731,7 +730,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
       const id = String(payload.id ?? "");
       if (!id) {
         ws.send(
-          JSON.stringify({
+          encodeFrame({
             schema_version: "zora.event.v1",
             event_id: crypto.randomUUID(),
             type: "model.add_response",
@@ -771,7 +770,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
       });
       if (!updated.ok) {
         ws.send(
-          JSON.stringify({
+          encodeFrame({
             schema_version: "zora.event.v1",
             event_id: crypto.randomUUID(),
             type: "model.add_response",
@@ -789,7 +788,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
       }
       const models = modelRouter.getBackendMetadataList();
       ws.send(
-        JSON.stringify({
+        encodeFrame({
           schema_version: "zora.event.v1",
           event_id: crypto.randomUUID(),
           type: "model.list_response",
@@ -807,7 +806,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
       modelRouter.activateEndpoint(payload.id);
       const models = modelRouter.getBackendMetadataList();
       ws.send(
-        JSON.stringify({
+        encodeFrame({
           schema_version: "zora.event.v1",
           event_id: crypto.randomUUID(),
           type: "model.list_response",
@@ -825,7 +824,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
       modelRouter.deleteEndpoint(payload.id);
       const models = modelRouter.getBackendMetadataList();
       ws.send(
-        JSON.stringify({
+        encodeFrame({
           schema_version: "zora.event.v1",
           event_id: crypto.randomUUID(),
           type: "model.list_response",

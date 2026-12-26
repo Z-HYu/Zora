@@ -7,6 +7,7 @@ import '../../../agent_client/event_reducer.dart';
 import '../../../agent_client/models.dart';
 import '../../../agent_client/run_operation.dart';
 import '../tool_presentation.dart';
+import 'tool_surface.dart';
 
 /// 时间线渲染单元。
 sealed class TimelineItem {
@@ -102,7 +103,12 @@ class TimelineMetaCompleted extends TimelineItem {
 class TimelineMetaCancelled extends TimelineItem {
   final TimelineUserMessage? retryMessage;
   final int createdAt;
-  const TimelineMetaCancelled({required this.createdAt, this.retryMessage});
+  final bool interruptedReply;
+  const TimelineMetaCancelled({
+    required this.createdAt,
+    this.retryMessage,
+    this.interruptedReply = false,
+  });
 }
 
 class TimelineRunPaused extends TimelineItem {
@@ -616,6 +622,7 @@ List<TimelineItem> _buildTurn(
       state.activeRunId != null && turnEvents.first.runId == state.activeRunId;
   int? startedAt;
   int? completedAt;
+  int? durationMs;
   int? cancelledAt;
   int? pausedAt;
   String? failError;
@@ -625,7 +632,7 @@ List<TimelineItem> _buildTurn(
   var directImage = false;
   var privacyMode = 'allow_cloud';
   Map<String, dynamic>? skillSelection;
-  var isCancelled = false;
+  var interruptedReply = false;
 
   final messages = <String, _MsgAcc>{};
   final messageOrder = <String>[];
@@ -652,6 +659,7 @@ List<TimelineItem> _buildTurn(
   final stateDeltas = <TimelineStateDelta>[];
   final modelChanges = <TimelineModelChanged>[];
   final genUiCards = <TimelineGenUiCard>[];
+  final surfaces = <String, TimelineGenUiCard>{};
   final recoverableErrors = <TimelineMetaFailed>[];
 
   // Reasoning blocks in this turn, in display order.
@@ -706,13 +714,18 @@ List<TimelineItem> _buildTurn(
         }
         break;
       case 'run.completed':
+        if (e.payload case {'duration_ms': final int duration}) {
+          durationMs = duration;
+        }
         hasTerminal = true;
         pausedAt = null;
         completedAt = e.createdAt;
         break;
       case 'run.cancelled':
         hasTerminal = true;
-        isCancelled = true;
+        if (e.payload case {'interrupted_message_id': String()}) {
+          interruptedReply = true;
+        }
         pausedAt = null;
         cancelledAt = e.createdAt;
         break;
@@ -916,6 +929,29 @@ List<TimelineItem> _buildTurn(
               ),
             );
           }
+        }
+        break;
+      case 'activity.snapshot':
+      case 'activity.delta':
+        final payload = e.payload as Map;
+        final id = payload['message_id'] as String;
+        final previous = surfaces[id];
+        try {
+          surfaces[id] = TimelineGenUiCard(
+            eventId: id,
+            component: 'ToolSurface',
+            schema: 'a2ui-surface',
+            props: toolActivity(id, payload, previous?.props),
+            createdAt: previous?.createdAt ?? e.createdAt,
+          );
+        } catch (_) {
+          surfaces[id] ??= TimelineGenUiCard(
+            eventId: id,
+            component: 'ToolSurface',
+            schema: 'a2ui-surface',
+            validationFailed: true,
+            createdAt: e.createdAt,
+          );
         }
         break;
       case 'ui.render_requested':
@@ -1453,6 +1489,7 @@ List<TimelineItem> _buildTurn(
 
   // 5.5) Controlled A2UI surfaces, State Deltas, Recoverable Errors & Model Changes
   items.addAll(genUiCards);
+  items.addAll(surfaces.values);
   items.addAll(stateDeltas);
   items.addAll(recoverableErrors);
   items.addAll(modelChanges);
@@ -1460,9 +1497,13 @@ List<TimelineItem> _buildTurn(
   // 6) Paused / Terminal for THIS turn only
   if (isPausedNow) {
     items.add(TimelineRunPaused(createdAt: pausedAt ?? startedAt ?? 0));
-  } else if (isCancelled && cancelledAt != null) {
+  } else if (cancelledAt != null) {
     items.add(
-      TimelineMetaCancelled(createdAt: cancelledAt, retryMessage: retryMessage),
+      TimelineMetaCancelled(
+        createdAt: cancelledAt,
+        retryMessage: retryMessage,
+        interruptedReply: interruptedReply,
+      ),
     );
   } else if (failError != null && completedAt != null) {
     items.add(
@@ -1475,7 +1516,8 @@ List<TimelineItem> _buildTurn(
       ),
     );
   } else if (hasTerminal && completedAt != null && failError == null) {
-    final dur = startedAt != null ? completedAt - startedAt : null;
+    final dur =
+        durationMs ?? (startedAt != null ? completedAt - startedAt : null);
     items.add(
       TimelineMetaCompleted(
         retryMessage: retryMessage,

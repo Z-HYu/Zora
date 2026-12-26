@@ -1,3 +1,4 @@
+import { primaryMessage } from "../events/agui";
 import { Database } from "bun:sqlite";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import * as schema from "./schema";
@@ -21,6 +22,43 @@ export const sqlite = new Database(path.join(zoraPaths.data, "zora.db"));
 sqlite.exec("PRAGMA foreign_keys = ON");
 const db = drizzle(sqlite, { schema });
 
+/** Migrate object bodies once without rebuilding rows referenced by tools or summaries. */
+function installMessageStorage() {
+  if (!sqlite.query("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'last_seq'").get()) {
+    sqlite.exec(`
+      ALTER TABLE messages ADD COLUMN last_seq INTEGER NOT NULL DEFAULT 0 CHECK(last_seq >= 0);
+      ALTER TABLE messages ADD COLUMN frame_count INTEGER NOT NULL DEFAULT 0 CHECK(frame_count >= 0);
+      ALTER TABLE messages ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+    `);
+    const update = sqlite.prepare("UPDATE messages SET content_json = ?, updated_at = created_at WHERE id = ?");
+    const legacy = sqlite.query<{ id: string; role: string; body: string }, []>(
+      "SELECT id, role, content_json AS body FROM messages"
+    );
+    for (const row of legacy.iterate()) {
+      const { frames, status, ...data } = JSON.parse(row.body);
+      if (frames) data.text = frames.map((part: { delta: string }) => part.delta).join("");
+      update.run(JSON.stringify([primaryMessage(row.id, row.role, data)]), row.id);
+    }
+  }
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS message_frames (
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      seq INTEGER NOT NULL CHECK(typeof(seq) = 'integer' AND seq >= 1),
+      message_id TEXT,
+      frame_json TEXT NOT NULL CHECK(json_valid(frame_json) AND json_type(frame_json) = 'object'),
+      PRIMARY KEY (run_id, seq),
+      FOREIGN KEY (run_id, message_id) REFERENCES messages(run_id, id) ON DELETE CASCADE
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS idx_message_frames_owner ON message_frames(run_id, message_id, seq);
+    CREATE TRIGGER IF NOT EXISTS validate_message_insert BEFORE INSERT ON messages
+    WHEN NOT json_valid(NEW.content_json) OR json_type(NEW.content_json) != 'array'
+    BEGIN SELECT RAISE(ABORT, 'INVALID_MESSAGE_ARRAY'); END;
+    CREATE TRIGGER IF NOT EXISTS validate_message_update BEFORE UPDATE OF content_json ON messages
+    WHEN NOT json_valid(NEW.content_json) OR json_type(NEW.content_json) != 'array'
+    BEGIN SELECT RAISE(ABORT, 'INVALID_MESSAGE_ARRAY'); END;
+  `);
+}
+
 /**
  * Installs the thread schema and deletion guards atomically. Only databases
  * predating run_seq have their conversation tables rebuilt from scratch.
@@ -29,6 +67,7 @@ export function initDatabase() {
   sqlite.transaction(() => {
     const hasRunSeq = sqlite.query("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'run_seq'").get();
     if (!hasRunSeq) sqlite.exec(`
+      DROP TABLE IF EXISTS message_frames;
       DROP TABLE IF EXISTS approvals;
       DROP TABLE IF EXISTS tool_calls;
       DROP TABLE IF EXISTS skill_activations;
@@ -234,6 +273,8 @@ export function initDatabase() {
         memory_id UNINDEXED, tokens, tags, path
       );
     `);
+
+    if (sqlite.query("SELECT 1 FROM pragma_table_info('messages')").get()) installMessageStorage();
 
     // Install on existing databases too. Deleting a thread and retiring its
     // ID must commit or roll back together, including bulk history cleanup.

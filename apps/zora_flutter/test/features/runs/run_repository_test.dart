@@ -74,18 +74,20 @@ void main() {
     final transport = FakeAgentTransport();
     addTearDown(transport.dispose);
     final repository = RunRepository(client: transport);
-    final wire = {
-      'event_id': 'e',
-      'thread_id': 't',
-      'run_id': 'r',
-      'run_seq': 4,
+    final metadata = {
+      'eventId': 'e',
       'seq': 1,
-      'created_at': 10,
+      'runSeq': 4,
       'source': 'system',
       'scope': 'local',
-      'type': 'run.started',
-      'is_replay': true,
-      'payload': <String, dynamic>{},
+      'isReplay': true,
+    };
+    final wire = {
+      'type': 'RUN_STARTED',
+      'threadId': 't',
+      'runId': 'r',
+      'timestamp': 10,
+      'metadata': metadata,
     };
     final next = repository.events.first;
     transport.emit(ZoraEvent.fromJson(wire));
@@ -95,7 +97,10 @@ void main() {
     expect(event.toJson()['run_seq'], 4);
     for (final invalid in [null, 0, -1]) {
       expect(
-        () => ZoraEvent.fromJson({...wire, 'run_seq': invalid}),
+        () => ZoraEvent.fromJson({
+          ...wire,
+          'metadata': {...metadata, 'runSeq': invalid},
+        }),
         throwsFormatException,
       );
     }
@@ -145,13 +150,16 @@ void main() {
       final next = repository.events.first;
       client.eventController.add(
         ZoraEvent.fromJson({
-          'event_id': 'removed',
-          'type': 'thread.history_removed',
-          'seq': 0,
-          'created_at': 0,
-          'scope': 'local',
-          'source': 'system',
-          'payload': {
+          'type': 'CUSTOM',
+          'name': 'thread.history_removed',
+          'timestamp': 0,
+          'metadata': {
+            'eventId': 'removed',
+            'seq': 0,
+            'scope': 'local',
+            'source': 'system',
+          },
+          'value': {
             'thread_ids': ['old', 'older'],
           },
         }),
