@@ -4,10 +4,14 @@ Zora 是一款跨端、离线优先的自动化 AI Agent。它使用 Flutter 构
 
 ## 项目结构 (Monorepo)
 
-- `apps/zora_flutter`: Flutter 跨平台客户端应用程序。
-- `core/zora_agent`: Bun/TypeScript 编写的 Agent Runtime，负责事件协议、模型路由、工具注册、Skill 系统与审批编排。
-- `native/zora_kernel`: 薄 Native Kernel，占位承接 OS 自动化、平台权限、本地推理绑定和安全能力。
-- `docs/`: 包含架构文档与系统设计说明。
+- [client/](client/) 是 Flutter 跨平台客户端，负责界面、交互和状态展示。
+- [agent/](agent/) 是 Bun/TypeScript Runtime，负责事件协议、模型路由、工具、Skill 和审批。
+- [native/](native/) 包含 Rust 库、Flutter Rust Bridge 接口和平台能力说明。
+- [i18n/](i18n/) 统一维护客户端和 Runtime 的中英文资源。
+- [packages/](packages/) 存放 WebView 宿主和内置页面插件 SDK。
+- [skills/](skills/) 存放随 Runtime 一起打包的内置技能。
+- [scripts/](scripts/) 存放构建、启动和资源生成脚本。
+- [docs/](docs/) 包含架构文档与系统设计说明。
 
 ## 文档
 
@@ -15,6 +19,7 @@ Zora 是一款跨端、离线优先的自动化 AI Agent。它使用 Flutter 构
 - [Agent Loop 实现方案](docs/agent-loop.md)
 - [Memory 系统方案](docs/memory.md)
 - [Flutter 架构规则](docs/flutter-architecture-rules.md)
+- [Pub Workspaces 与共享翻译方案](docs/pub-workspaces.md)
 - [Gateway 网关设计（JSON-RPC 2.0、WebSocket 事件与语义错误码）](docs/gateway.md)
 - [事件协议方案](docs/event-protocol.md)
 - [可观测性架构与开发计划](docs/observability.md)
@@ -39,7 +44,7 @@ Zora 是一款跨端、离线优先的自动化 AI Agent。它使用 Flutter 构
 
 在 **设置 → 常规 → 语言** 中选择跟随系统、简体中文或 English。首次使用时按系统语言列表匹配，找不到支持的语言时使用英文。切换后界面立即更新，设置保存在本机。新任务使用切换后的语言，已有任务、审批和历史消息保留原文。模型优先遵循用户的语言要求。
 
-Flutter 使用 `apps/zora_flutter/lib/l10n/app_{en,zh}.arb`，更新资源后在 `apps/zora_flutter` 运行 `flutter gen-l10n`。Runtime 的双语文案位于 `core/zora_agent/src/i18n/messages.ts`，不带语言字段的客户端可通过 Runtime 环境变量 `ZORA_LOCALE=en` 指定英文，默认中文。详见[命令协议](docs/event-protocol.md#6-command-envelope)。
+Flutter 和 Agent Runtime 共用 [i18n/arb](i18n/arb) 下的英文和简体中文资源。更新后在仓库根目录运行 `make i18n`，用 `make check-i18n` 校验。目录分工、参数规则及生成步骤见 [Pub Workspaces 方案](docs/pub-workspaces.md)。客户端未提供语言时，Runtime 可用环境变量 `ZORA_LOCALE=en` 指定英文，默认中文。详见[命令协议](docs/event-protocol.md#6-command-envelope)。
 
 ## 内置翻译插件（macOS）
 
@@ -73,10 +78,10 @@ M0-M4 按依赖推进；首版不建设独立 IDE、默认文件树/终端、插
    ```
 
 2. **Flutter SDK**：
-   项目目前使用 Homebrew 预装的 Flutter SDK，位于 `/opt/homebrew/bin/flutter`。
+   在仓库根目录运行 `flutter pub get` 解析工作区依赖，使用 `dart pub workspace list` 检查成员。各成员共用根目录的 `pubspec.lock`。
 
 3. **Native 工具链**：
-   Native Kernel 第一阶段只保留占位；实现 OS 自动化和本地推理绑定时再按平台安装 Rust、Xcode、Android Studio 或 Windows SDK。
+   安装 Rust 和目标平台的构建工具。Rust 工程位于 `native/`，使用 `make test-rust` 运行原生测试。修改桥接接口时，按 [Native Kernel 说明](native/README.md) 重新生成绑定。
 
 ### 快捷开发指令 (Makefile)
 
@@ -87,7 +92,7 @@ M0-M4 按依赖推进；首版不建设独立 IDE、默认文件树/终端、插
   make dev-agent
   ```
 
-- **运行所有测试**（同时包含 Bun/TypeScript 测试和 Flutter Dart 测试）：
+- **运行 Agent、Flutter、共享包和 Rust 测试**：
   ```bash
   make test
   ```
@@ -114,10 +119,7 @@ M0-M4 按依赖推进；首版不建设独立 IDE、默认文件树/终端、插
 
 ## 运行应用程序
 
-Run `pnpm dev` or `make dev` to start Flutter and the Agent together. Use
-`pnpm dev DEVICE=macos` to skip the device picker on macOS. The launcher
-reuses a healthy Agent on the configured host and port. Otherwise, if no
-Agent is running, it starts a Bun watcher and stops it when Flutter exits.
+在仓库根目录执行 `pnpm install --frozen-lockfile` 和 `flutter pub get`，再用 `pnpm dev` 或 `make dev` 联合启动 `client` 和 `agent`。macOS 可以直接运行 `make dev DEVICE=macos`。启动器优先复用健康的 Agent。若本机没有 Agent，启动器会开启 Bun 热重载，在 Flutter 退出时停止该进程。
 
 桌面端 Flutter 会在本机没有 Agent 时自动拉起 Bun sidecar。也可以继续手动启动以便热重载 TypeScript：
 

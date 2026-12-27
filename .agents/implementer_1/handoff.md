@@ -3,9 +3,9 @@
 ## 1. Observation
 - 根据任务目标，我们需要修改 Zora 项目下的交互组件，添加 hover 时的 `SystemMouseCursors.click` 悬浮手势。
 - 涉及的文件路径如下：
-  1. `apps/zora_flutter/lib/ui/app_shell.dart`：包含新对话按钮、系统设置按钮、升级 Plus 按钮、侧边栏工具链接、文件夹头部和运行历史项对应的 `InkWell`。
-  2. `apps/zora_flutter/lib/ui/pages/pages.dart`：包含快捷建议卡片、返回主页按钮、启用按钮、删除按钮、服务商选择器以及激活模型按钮。
-  3. `apps/zora_flutter/lib/ui/widgets/voice_input.dart`：包含发送录音命令按钮。
+  1. `client/lib/ui/app_shell.dart`：包含新对话按钮、系统设置按钮、升级 Plus 按钮、侧边栏工具链接、文件夹头部和运行历史项对应的 `InkWell`。
+  2. `client/lib/ui/pages/pages.dart`：包含快捷建议卡片、返回主页按钮、启用按钮、删除按钮、服务商选择器以及激活模型按钮。
+  3. `client/lib/ui/widgets/voice_input.dart`：包含发送录音命令按钮。
 - 我们使用 `/opt/homebrew/bin/flutter analyze` 对修改后的代码进行了静态分析检查，输出结果为：
   ```
   Analyzing zora_flutter...                                       
@@ -32,10 +32,10 @@
 ## 5. Verification Method
 - 运行命令：
   ```bash
-  cd apps/zora_flutter
+  cd client
   /opt/homebrew/bin/flutter analyze
   ```
 - 检查修改后的代码文件以确认无误：
-  - `apps/zora_flutter/lib/ui/app_shell.dart`
-  - `apps/zora_flutter/lib/ui/pages/pages.dart`
-  - `apps/zora_flutter/lib/ui/widgets/voice_input.dart`
+  - `client/lib/ui/app_shell.dart`
+  - `client/lib/ui/pages/pages.dart`
+  - `client/lib/ui/widgets/voice_input.dart`

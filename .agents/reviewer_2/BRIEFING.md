@@ -20,7 +20,7 @@
 - Updated: not yet
 
 ## Review Scope
-- **Files to review**: apps/zora_flutter/lib/ui/app_shell.dart, apps/zora_flutter/lib/ui/pages/pages.dart, apps/zora_flutter/lib/ui/widgets/voice_input.dart
+- **Files to review**: client/lib/ui/app_shell.dart, client/lib/ui/pages/pages.dart, client/lib/ui/widgets/voice_input.dart
 - **Interface contracts**: SystemMouseCursors.click on hoverable widgets in Zora
 - **Review criteria**: Correctness, compile safety (flutter analyze), UX logic
 

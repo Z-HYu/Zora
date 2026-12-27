@@ -24,7 +24,7 @@
 - **What to build**: 修改 app_shell.dart, pages.dart, voice_input.dart。对 InkWell / IconButton 配置 mouseCursor，对 ShadButton / ShadSelect 包裹 MouseRegion。
 - **Success criteria**: flutter analyze 无任何 error 级别的报错。
 - **Interface contracts**: N/A
-- **Code layout**: apps/zora_flutter/lib/ui/
+- **Code layout**: client/lib/ui/
 
 ## Key Decisions Made
 - 将不能直接使用 `mouseCursor` 的 ShadButton 与 ShadSelect 用 MouseRegion 包裹以实现悬浮手势。
@@ -34,7 +34,7 @@
 - /Users/a1111/workspace/Zora/.agents/implementer_1/handoff.md — 移交报告
 
 ## Change Tracker
-- **Files modified**: `apps/zora_flutter/lib/ui/app_shell.dart`, `apps/zora_flutter/lib/ui/pages/pages.dart`, `apps/zora_flutter/lib/ui/widgets/voice_input.dart`
+- **Files modified**: `client/lib/ui/app_shell.dart`, `client/lib/ui/pages/pages.dart`, `client/lib/ui/widgets/voice_input.dart`
 - **Build status**: Pass
 - **Pending issues**: None
 

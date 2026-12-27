@@ -2,7 +2,7 @@
 
 ## 1. 观察 (Observation)
 
-对 `/Users/a1111/workspace/Zora/apps/zora_flutter` 路径下的代码，直接观察到的结构和具体细节如下：
+对 `/Users/a1111/workspace/Zora/client` 路径下的代码，直接观察到的结构和具体细节如下：
 
 ### 1.1 侧边栏历史树节点和操作按钮
 该组件在 `lib/ui/app_shell.dart` 文件中定义：
@@ -57,9 +57,9 @@
 ## 4. 结论 (Conclusion)
 
 需要修改的 Dart 代码文件共有三个：
-1. `apps/zora_flutter/lib/ui/app_shell.dart`
-2. `apps/zora_flutter/lib/ui/pages/pages.dart`
-3. `apps/zora_flutter/lib/ui/widgets/voice_input.dart`
+1. `client/lib/ui/app_shell.dart`
+2. `client/lib/ui/pages/pages.dart`
+3. `client/lib/ui/widgets/voice_input.dart`
 
 具体的变更总结如下：
 * **无需修改的元素**：设置面板左侧 Tab 页签、语音麦克风录音按钮。它们已经通过 `MouseRegion(cursor: SystemMouseCursors.click)` 实现了手势。

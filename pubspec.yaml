@@ -1,0 +1,11 @@
+name: workspace
+publish_to: none
+
+environment:
+  sdk: ^3.14.4
+
+workspace:
+  - i18n
+  - client
+  - packages/web_host
+  - packages/plugin-sdk

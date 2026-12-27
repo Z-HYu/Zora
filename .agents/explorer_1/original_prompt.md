@@ -2,7 +2,7 @@
 你现在的身份是 explorer_1。你的工作目录是 /Users/a1111/workspace/Zora/.agents/explorer_1/。
 
 任务目标：
-调研 /Users/a1111/workspace/Zora/apps/zora_flutter 项目的代码，找到并确认以下可点击交互元素对应的具体 Dart 代码文件与 Widget 结构：
+调研 /Users/a1111/workspace/Zora/client 项目的代码，找到并确认以下可点击交互元素对应的具体 Dart 代码文件与 Widget 结构：
 1. 侧边栏历史树节点和操作按钮。
 2. 主控制台面板 (Welcome Console) 的所有快捷操作按钮。
 3. 设置面板 (Settings Panel) 的左侧 Tab 页签、模型配置项、新增模型等可点击按钮。

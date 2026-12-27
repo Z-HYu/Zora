@@ -11,7 +11,7 @@
 - **新技能**。仅安装时默认停用。新导入的技能默认由用户手动选择。即使技能没有触发词，也可以在详情页开启自动匹配。再次从同一目录导入可更新，在版本记录中回滚。
 - **旧目录**。原 `<ZORA_HOME>/users/<ZORA_USER>/skills/<id>/` 扫描结果显示为待迁移。选择原目录导入后才可使用，原文件保留。托管副本放在同用户的 `skill-versions/` 中，数据库记录版本指针。请勿直接编辑托管副本。
 - **导入边界**。预览在本机内存中保留五分钟，绑定当前连接。最多 256 个目录项、8 层子目录、总计 4 MiB、单文件 1 MiB、正文 128 KiB、清单 64 KiB。禁止符号链接和多重硬链接。包内脚本不会执行。标准包的外部工具、环境依赖以及正文引用的包内资源需要先适配。
-- **构建**。在 `core/zora_agent` 执行 `bun run build`，将 `build/agent` 中的入口、内置技能及校验清单一起分发。运行时在启动扫描时核对内置清单。开发环境继续使用仓库的 `skills/<id>/`。
+- **构建**。在 `agent` 执行 `bun run build`，将 `build/agent` 中的入口、内置技能及校验清单一起分发。运行时在启动扫描时核对内置清单。开发环境继续使用仓库的 `skills/<id>/`。
 - **升级**。客户端和 Runtime 配套更新。列表只返回摘要，详情另取。切换开关等写操作携带当前修订号。移动端仅查看摘要，管理操作限本机桌面。
 
 ### 内置「Zora 自管理」
@@ -45,11 +45,11 @@
 
 | 已有能力 | 首版要解决的问题 |
 | --- | --- |
-| [Registry](../core/zora_agent/src/skills/registry.ts) 启动时扫描两个目录，SQLite 保存开关 | 同 ID 后扫描者覆盖先扫描者。入口缺失会合成正文，删包后旧记录仍可能参与匹配。扫描时读取全部正文 |
-| [Matcher](../core/zora_agent/src/skills/matcher.ts) 通过触发词选一个候选 | 短输入「整理」也能命中「整理文件」。当前缺少显式选择、冲突提示和平台过滤 |
-| [技能激活](../core/zora_agent/src/agent/routing/skill-bootstrap.ts) 和 [工具调用](../core/zora_agent/src/agent/execution/tool-call.ts) 记录激活事件和技能 ID | 激活发生在任务分类前。已有激活会跳过匹配，需明确同一会话中新消息的边界 |
-| [PromptBuilder](../core/zora_agent/src/agent/context/prompt/prompt-builder.ts) 拼接技能说明 | 只有存在可用工具时才注入正文。工具范围尚未与技能声明求交集 |
-| [命令处理](../core/zora_agent/src/index.ts) 和 [技能页](../apps/zora_flutter/lib/features/skills/skills_page.dart) 支持列表、详情展示和开关 | 列表和切换响应都下发所有正文。缺少导入、更新、卸载、失败恢复和独立详情请求 |
+| [Registry](../agent/src/skills/registry.ts) 启动时扫描两个目录，SQLite 保存开关 | 同 ID 后扫描者覆盖先扫描者。入口缺失会合成正文，删包后旧记录仍可能参与匹配。扫描时读取全部正文 |
+| [Matcher](../agent/src/skills/matcher.ts) 通过触发词选一个候选 | 短输入「整理」也能命中「整理文件」。当前缺少显式选择、冲突提示和平台过滤 |
+| [技能激活](../agent/src/agent/routing/skill-bootstrap.ts) 和 [工具调用](../agent/src/agent/execution/tool-call.ts) 记录激活事件和技能 ID | 激活发生在任务分类前。已有激活会跳过匹配，需明确同一会话中新消息的边界 |
+| [PromptBuilder](../agent/src/agent/context/prompt/prompt-builder.ts) 拼接技能说明 | 只有存在可用工具时才注入正文。工具范围尚未与技能声明求交集 |
+| [命令处理](../agent/src/index.ts) 和 [技能页](../client/lib/features/skills/skills_page.dart) 支持列表、详情展示和开关 | 列表和切换响应都下发所有正文。缺少导入、更新、卸载、失败恢复和独立详情请求 |
 
 ## 2. 用户如何使用
 
@@ -121,7 +121,7 @@ description: 将用户粘贴的会议记录整理为决定、待办和未决问�
 
 此公式仅用于已激活技能的轮次。未声明工具按空集处理。由同一份计算结果生成模型工具目录并校验实际请求，防止模型手写调用绕过限制。派发前及审批恢复时复查版本、启用状态、隐私、远程策略、紧急停止和参数范围。工具风险取宿主定义为下限，技能声明只能收紧。保持现有 Policy Engine 和审批链，记录拒绝原因。仅本地模式禁止将私有内容发往云端。
 
-**文件整理只生成建议。** [文件整理技能](../skills/file-organizer/SKILL.md) 已调整为纯文本技能，用户粘贴文件清单后生成整理建议。[现有工具](../core/zora_agent/src/tools/registry.ts) 中，`file.read` 读取文件，`file.write` 写入文本，均不提供受控移动。需要真实移动时，另行实现受目录约束的 `file.list` 和 `file.move`，校验目标冲突并绑定审批清单，禁止用通用 Shell 自动兜底。
+**文件整理只生成建议。** [文件整理技能](../skills/file-organizer/SKILL.md) 已调整为纯文本技能，用户粘贴文件清单后生成整理建议。[现有工具](../agent/src/tools/registry.ts) 中，`file.read` 读取文件，`file.write` 写入文本，均不提供受控移动。需要真实移动时，另行实现受目录约束的 `file.list` 和 `file.move`，校验目标冲突并绑定审批清单，禁止用通用 Shell 自动兜底。
 
 ## 5. 客户端与 Runtime 接口
 
@@ -147,10 +147,10 @@ Flutter 通过 `SkillsPage → SkillCatalog → SkillsRepository → AgentTransp
 | P1 本地接入与管理 | 导入器、版本存储、命令、技能页、输入框 | 从空用户目录导入上述会议纪要包，启用、指定、查看记录、重启、停用、卸载均符合预期。更新失败旧版可用，回滚后摘要一致，重复确认不产生重复版本。远程管理请求被拒绝 |
 | P2 扩展分发 | 受控文件工具、压缩包、可信来源和签名验证 | 文件整理先预览后执行，拒绝审批时目录不变。损坏包、解压越界、签名失败均不影响现有版本。再评估 Git 来源、目录服务和多技能协作 |
 
-测试优先覆盖 Bun 临时用户目录下的迁移和版本切换、模拟模型请求中的正文与工具范围、审批恢复与事件回放，以及 Flutter Repository、ViewModel 和交互测试。首版交付以 P0、P1 通过为准。现有 [技能测试](../core/zora_agent/test/skills.test.ts) 和 [提示词策略测试](../core/zora_agent/test/prompt-policy.test.ts) 仅作为回归基线。
+测试优先覆盖 Bun 临时用户目录下的迁移和版本切换、模拟模型请求中的正文与工具范围、审批恢复与事件回放，以及 Flutter Repository、ViewModel 和交互测试。首版交付以 P0、P1 通过为准。现有 [技能测试](../agent/test/skills.test.ts) 和 [提示词策略测试](../agent/test/prompt-policy.test.ts) 仅作为回归基线。
 
 
 ### 回归验证
 
-- 在仓库根目录运行 `bun test core/zora_agent/test`。重点见 [技能生命周期和权限测试](../core/zora_agent/test/skill_management.test.ts) 及 [真实 WebSocket 冷启动与回放](../core/zora_agent/test/context_memory_e2e.test.ts)。后者需要允许本机监听端口。
-- 在 `apps/zora_flutter` 运行 `flutter test --no-pub`。重点见 [管理页、选择器和异步状态测试](../apps/zora_flutter/test/features/skills/skill_management_test.dart)。
+- 在仓库根目录运行 `bun test agent/test`。重点见 [技能生命周期和权限测试](../agent/test/skill_management.test.ts) 及 [真实 WebSocket 冷启动与回放](../agent/test/context_memory_e2e.test.ts)。后者需要允许本机监听端口。
+- 在 `client` 运行 `flutter test --no-pub`。重点见 [管理页、选择器和异步状态测试](../client/test/features/skills/skill_management_test.dart)。

@@ -1,0 +1,3302 @@
+{
+  "@@locale": "en",
+  "appLanguage": "Language",
+  "appFollowSystem": "System default",
+  "appChinese": "简体中文",
+  "appEnglish": "English",
+  "appAssistant": "Assistant",
+  "appThreads": "Chats",
+  "appApprovals": "Approvals",
+  "appSkills": "Skills",
+  "appSettings": "Settings",
+  "appSuccess": "Success",
+  "appError": "Error",
+  "appLoading": "In progress",
+  "appWelcomeTitle": "What would you like to build or run in Zora Node?",
+  "appWelcomeHint": "Ask your local Zora agent to clean up files, load a local model or coordinate events on this device.",
+  "appCleanupTitle": "🧹 Disk cleanup suggestions",
+  "appCleanupPrompt": "Check CPU usage on this device and clean up junk files",
+  "appModelTitle": "🤖 Connect a local AI model",
+  "appModelPrompt": "Start Ollama locally and load the Llama model",
+  "appTranslate": "Translate",
+  "appNewChat": "New chat",
+  "@appNewChat": {
+    "x-runtime": "host.newChat"
+  },
+  "appRetry": "Retry",
+  "appConnected": "Connected",
+  "appConnecting": "Connecting",
+  "appDisconnected": "Disconnected",
+  "appReconnect": "Reconnect",
+  "appDeletedDuringSend": "This chat was deleted while sending. Resend your message in a new chat to continue.",
+  "appTrace": "Trace",
+  "appMedia": "Media and attachments",
+  "appChatAssistant": "AI assistant",
+  "appProperties": "Properties",
+  "appPluginPanel": "Plugins",
+  "appCollapse": "Collapse sidebar",
+  "appExpand": "Expand sidebar",
+  "appSwitchPanel": "Switch sidebar panel",
+  "appSend": "Send",
+  "appRemove": "Remove",
+  "appHome": "Assistant",
+  "appManageSkills": "Manage skills",
+  "appSystemSettings": "Settings",
+  "appDebug": "Chat diagnostics",
+  "appTheme": "Switch theme",
+  "appVoiceExample": "Tell Zora to search the web for 'agent skills'",
+  "appListening": "Listening...",
+  "appTapToSpeak": "Tap the microphone to speak",
+  "appSpeak": "Speak your command clearly",
+  "appTypeInstead": "Or type your command below",
+  "appCommandHint": "Enter command for Zora...",
+  "approvalPendingBadge": "Pending approvals ({count})",
+  "@approvalPendingBadge": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "approvalPendingTitle": "Pending approvals ({count})",
+  "@approvalPendingTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "approvalClosePanel": "Close",
+  "approvalEmptyPanel": "No pending approvals",
+  "approvalActionRequired": "Action requires approval",
+  "approvalViewChat": "View chat",
+  "approvalRejectAction": "Reject",
+  "approvalApproveAction": "Approve",
+  "devicePanelTitle": "This device and paired controllers",
+  "devicePanelIntro": "Scan the QR code or enter the six-digit pairing code on your phone. Your computer runs commands from your phone and sends approval requests back to it.",
+  "devicePairedList": "Paired devices",
+  "deviceEmptyList": "No controllers paired yet.",
+  "deviceLocalNode": "This device",
+  "devicePairTitle": "Pair a phone with this computer",
+  "deviceGenerateCode": "Generate code",
+  "deviceRefreshCode": "Refresh code",
+  "deviceCodeExpiry": "Enter this code in Settings → Devices on your phone within 5 minutes.",
+  "deviceCodeCopied": "Pairing code copied",
+  "deviceCopyCode": "Copy",
+  "devicePairedNode": "Paired with desktop",
+  "deviceEnterCode": "Enter the six-digit code shown on your desktop",
+  "devicePairAction": "Pair",
+  "deviceUnpairAction": "Unpair",
+  "deviceOnlineLabel": "Online",
+  "deviceOfflineLabel": "Offline",
+  "deviceRevoke": "Revoke pairing",
+  "deviceCodeNotSent": "Pairing code not sent. Check the connection and try again.",
+  "deviceCodeError": "Could not send the pairing code. Try again.",
+  "deviceClearError": "Could not clear local pairing data.",
+  "devicePairError": "Pairing failed",
+  "deviceOperationError": "Device operation failed",
+  "deviceSaveError": "Could not save local pairing data.",
+  "securityPanelTitle": "Security",
+  "securityIntro": "Pause automation or export audit logs. Remote commands are signed and encrypted so the relay cannot read them.",
+  "securityKillSwitch": "Global kill switch",
+  "securityPaused": "All tools and desktop automation are paused. You can still chat.",
+  "securityPauseHint": "Turn on to stop active tool calls immediately and block new automation.",
+  "securityEmergencyStop": "Emergency stop",
+  "securityToolPolicy": "Tool policy",
+  "securityNoAllowlist": "The allowlist is off. Tools outside the blocklist can run according to their risk level.",
+  "securityAllowlist": "Allowlist: {items}",
+  "@securityAllowlist": {
+    "placeholders": {
+      "items": {
+        "type": "String"
+      }
+    }
+  },
+  "securityEmpty": "(empty)",
+  "securityNoDenylist": "The blocklist is empty.",
+  "securityDenylist": "Blocklist: {items}",
+  "@securityDenylist": {
+    "placeholders": {
+      "items": {
+        "type": "String"
+      }
+    }
+  },
+  "securityAuditExport": "Audit log export",
+  "securityAuditHint": "Tokens, API keys, and private keys are redacted before export. Only local administrators can export logs.",
+  "securityExporting": "Exporting…",
+  "securityExportJson": "Export audit log as JSON",
+  "securityDisconnect": "Disconnected. Check whether the operation completed.",
+  "securityExportError": "Audit export failed",
+  "securityOperationError": "Security operation failed",
+  "securityStatusMissing": "No security status received. Check again.",
+  "securityExportTimeout": "Audit export timed out.",
+  "settingsConnectNode": "Connect to the desktop first.",
+  "settingsExportDialog": "Export audit log",
+  "settingsExportSuccess": "Audit log exported",
+  "settingsExportError": "Export failed: {error}",
+  "@settingsExportError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsUrlError": "Could not apply the address. Try again.",
+  "settingsGeneralTab": "General",
+  "settingsDevicesTab": "Devices",
+  "settingsModelsTab": "Models",
+  "settingsNavigationLabel": "Settings",
+  "settingsGeneralNav": "General",
+  "settingsDevicesNav": "Devices",
+  "settingsModelsNav": "Models",
+  "settingsSecurityNav": "Security & privacy",
+  "settingsPrivacyTitle": "Privacy routing",
+  "settingsPrivacyHint": "Prefer local models for sensitive context.",
+  "settingsGeneralTitle": "General settings",
+  "settingsGeneralHint": "Configure your local Zora connection and appearance.",
+  "settingsAgentUrl": "Agent Runtime address",
+  "settingsAgentUrlHelp": "Use ws://127.0.0.1:8080 on desktop or ws://10.0.2.2:8080 in the Android emulator. On a phone, enter the desktop Node’s LAN address.",
+  "settingsReconnect": "Apply and reconnect",
+  "settingsDynamicColors": "Use Material You colors",
+  "settingsDynamicColorsHint": "Use colors from your system or a local image. Turn off to use sage green in light mode and the default palette in dark mode.",
+  "settingsDynamicTheme": "Material You theme colors",
+  "settingsDynamicImageHint": "Choose a local image to create a custom accent color for Zora.",
+  "settingsSelectedImage": "Selected image: {filename}",
+  "@settingsSelectedImage": {
+    "placeholders": {
+      "filename": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsNoImage": "No image selected. Using system or default colors.",
+  "settingsClearImage": "Clear",
+  "settingsThemeUpdated": "Theme colors updated from the image",
+  "settingsThemeError": "Could not extract colors. Try a different image.",
+  "settingsImageSelectionFailed": "Could not select image: {error}",
+  "@settingsImageSelectionFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsSelectImage": "Choose image",
+  "settingsModelCatalogError": "Invalid model catalog format.",
+  "settingsModelUpdateError": "Could not update the model catalog.",
+  "settingsModelTimeout": "No response from the model service. Check the connection.",
+  "settingsProbeExpired": "The previous test expired. Test the connection again.",
+  "settingsModelSaveFailed": "Save failed",
+  "settingsProbeFailed": "Test failed",
+  "settingsProbeThinkingIgnored": "The model still returned reasoning after thinking was turned off. The endpoint may ignore this setting.",
+  "settingsProbeNoReasoning": "The model returned no reasoning with thinking on, so the setting could not be verified.",
+  "settingsProbeThinkingVerified": "Verified that thinking can be turned off for this endpoint.",
+  "settingsProbeThinkingUnknown": "Could not verify the thinking setting for this endpoint.",
+  "settingsProbePassed": "Test passed",
+  "settingsProbeRunning": "Testing…",
+  "settingsParameterChoice": "Choose an option from the list",
+  "settingsParameterInteger": "Enter a whole number within the allowed range",
+  "settingsParameterFormat": "Invalid format",
+  "settingsParamAuto": "Auto",
+  "settingsParamOn": "On",
+  "settingsParamOff": "Off",
+  "settingsParamLow": "Low",
+  "settingsParamMedium": "Medium",
+  "settingsParamHigh": "High",
+  "settingsParamMax": "Max",
+  "settingsModelParameters": "Model parameters",
+  "settingsModelGlm": "Zhipu GLM",
+  "settingsModelQwen": "Qwen",
+  "settingsModelCogView": "Zhipu CogView",
+  "settingsModelSeedream": "Volcengine · Doubao Seedream",
+  "settingsModelSiliconFlow": "SiliconFlow",
+  "settingsModelWan": "Wan (Alibaba Cloud)",
+  "settingsModelCustom": "OpenAI compatible (custom)",
+  "settingsModelSandbox": "Local sandbox",
+  "settingsModelWanLabel": "Wan",
+  "settingsModelCompatible": "OpenAI compatible",
+  "settingsModelSiliconLabel": "SiliconFlow",
+  "settingsModelVolcengine": "Volcengine",
+  "settingsModelLocal": "localhost (offline)",
+  "settingsModelRequired": "Enter a name, base URL, and model ID.",
+  "settingsModelKeyRequired": "Enter an API key.",
+  "settingsModelFieldsRequired": "Complete all required fields.",
+  "settingsTestBeforeSave": "Test the connection successfully before saving.",
+  "settingsTestBeforeAdd": "Test the connection successfully before adding the model.",
+  "settingsAddingModel": "Adding “{name}”…",
+  "@settingsAddingModel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsSavingModel": "Saving “{name}”…",
+  "@settingsSavingModel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsModelAdd": "+ Add model",
+  "settingsModelTitle": "Agent models",
+  "settingsModelIntro": "Choose a default model or manage local and cloud connections.",
+  "settingsModelChatCount": "Chat ({count})",
+  "@settingsModelChatCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsModelImageCount": "Images ({count})",
+  "@settingsModelImageCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsImagePreferred": "Preferred for image generation",
+  "settingsChatPreferred": "Preferred for new chats",
+  "settingsActiveDefault": "Current default",
+  "settingsNoImageModel": "No image model configured. Add OpenAI Image or a compatible endpoint below.",
+  "settingsNoChatModel": "No default chat model. Activate an existing model or add one.",
+  "settingsConfigureModel": "Configure",
+  "settingsOtherModels": "Other models ({count})",
+  "@settingsOtherModels": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsActivateHint": "Select Activate to change the default.",
+  "settingsNoOtherModels": "No other models. Add an endpoint below.",
+  "settingsEmptyModels": "No models yet. Add a model below.",
+  "settingsEditModel": "Edit model",
+  "settingsRegisterModel": "Add a model",
+  "settingsCancelEdit": "Cancel",
+  "settingsKeychainHint": "Keys are stored in your local encrypted keychain.",
+  "settingsModelPurpose": "Model purpose",
+  "settingsChatPurpose": "Chat",
+  "settingsImagePurpose": "Image generation",
+  "settingsBaseUrl": "Base URL",
+  "settingsModelId": "Model ID",
+  "settingsApiKey": "API key",
+  "settingsKeepKey": "Leave blank to keep the existing key",
+  "settingsCustomProvider": "Custom provider name",
+  "settingsCustomExample": "e.g. My Custom LLM",
+  "settingsImageTest": "Generate a sample image during the test. Charges may apply. By default, only credentials are checked.",
+  "settingsTestConnection": "Test connection",
+  "settingsSaveChanges": "Save changes",
+  "settingsSaveAndAdd": "Save and connect",
+  "settingsUnnamedModel": "Untitled",
+  "settingsInUse": "In use",
+  "settingsEditConfig": "Edit configuration",
+  "settingsRemoveModel": "Delete",
+  "settingsActivateModel": "Activate",
+  "settingsEditAction": "Edit",
+  "settingsProviderLabel": "Model provider",
+  "settingsSelectProvider": "Choose a provider",
+  "settingsParamCount": "Number of images",
+  "settingsParamSize": "Image size",
+  "@settingsParamSize": {
+    "x-runtime": "model.size"
+  },
+  "settingsParamAspect": "Aspect ratio",
+  "@settingsParamAspect": {
+    "x-runtime": "model.ratio"
+  },
+  "settingsParamThinking": "Thinking mode",
+  "@settingsParamThinking": {
+    "x-runtime": "model.thinking"
+  },
+  "settingsParamEffort": "Reasoning effort",
+  "@settingsParamEffort": {
+    "x-runtime": "model.effort"
+  },
+  "settingsParamQuality": "Image quality",
+  "@settingsParamQuality": {
+    "x-runtime": "model.quality"
+  },
+  "settingsParamSizeHint": "Width × height, e.g. 1024x1024",
+  "settingsParamEffortHint": "Only applies when thinking is on.",
+  "skillPickerTitle": "Skill for this message",
+  "skillSearchHint": "Search by name or description",
+  "skillAutoMatch": "Automatic selection",
+  "skillNoneForMessage": "Skip skills for this message",
+  "skillDisabled": "Disabled",
+  "@skillDisabled": {
+    "x-runtime": "skill.disabled"
+  },
+  "skillBuiltIn": "Built-in",
+  "skillMigrate": "Migration needed",
+  "skillImported": "Imported",
+  "skillPermissionDelete": "Deletion needs approval",
+  "skillPermissionNone": "No sensitive permissions",
+  "skillPermissionReadOnly": "Read-only analysis",
+  "skillPermissionRisk": "High risk · approval required",
+  "skillPermissionTools": "Tools or permissions declared",
+  "skillDisconnected": "Disconnected",
+  "skillRetryOperation": "Skill operation failed. Try again.",
+  "skillReadFailed": "Could not load this skill",
+  "skillDismiss": "Dismiss",
+  "skillDesktopOnly": "Manage skills on the desktop running the Agent.",
+  "skillRetryDetail": "Retry loading details",
+  "skillVersions": "Version history",
+  "skillVersionCurrent": "Current",
+  "skillRollback": "Roll back",
+  "skillUninstallAction": "Uninstall skill",
+  "skillToolsPermissions": "Tools and permissions",
+  "skillRecent": "Recent use",
+  "skillManual": "Manual",
+  "skillAutomatic": "Automatic",
+  "skillAutoHint": "Let the model choose skills based on your request and the skill description.",
+  "skillRemoved": "This skill was removed",
+  "skillSourceCaption": "{source} skill · {selection}",
+  "@skillSourceCaption": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      },
+      "selection": {
+        "type": "String"
+      }
+    }
+  },
+  "skillAutoEnabled": "Automatic selection on",
+  "skillManualOnly": "Manual only",
+  "skillToggle": "Enable or disable skill",
+  "skillDetailsLabel": "Skill details",
+  "skillCloseDetails": "Close details",
+  "skillClose": "Close",
+  "skillUseChat": "Use in chat",
+  "skillCopyInstructions": "Copy instructions",
+  "skillCopied": "Copied",
+  "skillCopyError": "Copy failed",
+  "skillChooseFolder": "Choose a folder containing SKILL.md",
+  "skillPickerUnavailable": "Could not open the file picker",
+  "skillAlreadyInstalled": "This version is already installed",
+  "skillConfirmImport": "Confirm import",
+  "skillConfirmUpdate": "Confirm update",
+  "skillSourcePath": "Source: {path}",
+  "@skillSourcePath": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "skillIncludedFiles": "Files: {files}",
+  "@skillIncludedFiles": {
+    "placeholders": {
+      "files": {
+        "type": "String"
+      }
+    }
+  },
+  "skillBlockers": "Compatibility issues: {items}",
+  "@skillBlockers": {
+    "placeholders": {
+      "items": {
+        "type": "String"
+      }
+    }
+  },
+  "skillPreviousVersion": "Previous version: {version}",
+  "@skillPreviousVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "skillShowPrevious": "View previous instructions",
+  "skillReviewNotice": "Review the instructions and permissions. Installation runs no scripts. Enabling a skill preserves all tool approval requirements.",
+  "skillCancel": "Cancel",
+  "skillInstallOnly": "Install only",
+  "skillUpdateDisable": "Update and disable",
+  "skillInstallEnable": "Install and enable",
+  "skillUpdateEnable": "Update and enable",
+  "skillTriggers": "Triggers: {triggers}",
+  "@skillTriggers": {
+    "placeholders": {
+      "triggers": {
+        "type": "String"
+      }
+    }
+  },
+  "skillTools": "Tools: {tools}",
+  "@skillTools": {
+    "placeholders": {
+      "tools": {
+        "type": "String"
+      }
+    }
+  },
+  "skillNoTools": "None",
+  "skillUninstall": "Uninstall",
+  "skillChangeQuestion": "{action} “{name}”?",
+  "@skillChangeQuestion": {
+    "placeholders": {
+      "action": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "skillUninstallWarning": "Tasks using this skill will stop and pending approvals will be canceled. Original files, history, and your work will be kept.",
+  "skillRollbackWarning": "Restore version {version}. New tasks will use the tools and permissions below.",
+  "@skillRollbackWarning": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "skillConnectionChanged": "The connection changed. Reopen skill management.",
+  "skillPreviewTriggers": "Preview triggers",
+  "skillPreviewIntro": "This preview checks trigger words locally. In chats, the model selects skills based on meaning.",
+  "skillPreviewHint": "Enter a sample message. No tasks will run.",
+  "skillTryAgain": "Try again",
+  "skillNoTriggers": "No available triggers matched",
+  "skillTest": "Test",
+  "skillEnableName": "Enable {name}",
+  "@skillEnableName": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "skillEnabled": "Enabled",
+  "skillDetailsButton": "Details",
+  "skillIssue": "Skill error",
+  "skillNotConnected": "Not connected to the Agent. Try again.",
+  "skillTimeout": "Request timed out. Refresh to check the result.",
+  "skillFailed": "Operation failed",
+  "skillLoading": "Loading skills…",
+  "skillNoneInstalled": "No skills installed",
+  "skillNoResults": "No matching skills",
+  "skillPageTitle": "Local agent skills",
+  "skillPageHint": "Manage installed skills and control which ones the model can select in chats.",
+  "skillImportAction": "Import skill",
+  "skillBackHome": "Home",
+  "skillMenuTooltip": "Filters and more",
+  "skillRefresh": "Refresh skills",
+  "skillFilterAll": "All",
+  "skillFilterEnabled": "Enabled",
+  "skillFilterDisabled": "Disabled",
+  "skillFilterIssue": "Issues",
+  "skillFilterImported": "Imported",
+  "skillOnlyManual": "Manual only",
+  "@skillOnlyManual": {
+    "x-runtime": "skill.manual"
+  },
+  "translationNotice": "Text is sent to the current chat model and discarded when you close this page.",
+  "translationLoadError": "Could not load the translation plugin",
+  "translationSource": "Source",
+  "translationDetect": "Detect language",
+  "translationInputHint": "Enter or paste text to translate",
+  "translationClear": "Clear",
+  "translationResult": "Translation",
+  "translationLanguage": "Target language",
+  "translationChinese": "Chinese",
+  "translationEnglish": "English",
+  "translationJapanese": "Japanese",
+  "translationKorean": "Korean",
+  "translationFrench": "French",
+  "translationGerman": "German",
+  "translationSpanish": "Spanish",
+  "translationOutputHint": "Your translation will appear here",
+  "translationModel": "Zora · Current chat model",
+  "translationCopy": "Copy translation",
+  "translationConnecting": "Connecting to plugin…",
+  "translationNoModel": "Enable a chat model in Settings and try again.",
+  "translationDisconnected": "Local Zora is disconnected. Check the connection and try again.",
+  "translationDenied": "Could not verify plugin permissions. Restart or update Zora.",
+  "translationPrivacy": "Privacy settings block the current model.",
+  "translationPaused": "Zora is paused. Resume it in Security.",
+  "translationInvalid": "Check the text length and target language.",
+  "translationQuota": "Too many requests. Try again later.",
+  "translationInterrupted": "Translation was interrupted. Try again.",
+  "translationTimeout": "Request timed out. Check the local Agent version and the model connection.",
+  "translationStop": "Stop",
+  "translationError": "Translation failed. Check your model settings and try again.",
+  "translationShortcut": "Press ⌘ / Ctrl + Enter to translate",
+  "translationCopied": "Translation copied",
+  "translationSelected": "Translation selected. Use your system shortcut to copy.",
+  "translationStopError": "Could not stop translation. Try again.",
+  "translationBusy": "Translating…",
+  "translationDone": "Translation complete",
+  "translationStopped": "Stopped. The partial translation was kept.",
+  "runMessageCopied": "Message copied",
+  "runCopyFailed": "Couldn’t copy. Try again.",
+  "runRemoteCommand": "Encrypted remote command",
+  "runCopyMessage": "Copy message",
+  "runStreaming": "Streaming",
+  "runReasoningStream": "Reasoning",
+  "runReasoned": "Finished reasoning",
+  "runEncryptionVerified": "Encryption verified",
+  "runRouting": "Routing",
+  "runGenerateImageTitle": "Image generation",
+  "runBlocked": "Blocked by policy",
+  "runExecutionFailed": "Execution failed",
+  "runExecuting": "Running",
+  "runExecutionSuccess": "✓ Completed",
+  "runExecutingProgress": "Running…",
+  "runToolResultPreview": "Tool result preview",
+  "runStateDelta": "State changes",
+  "runRecoverableError": "Recoverable error",
+  "runPausedContext": "Generation paused · Context preserved",
+  "runContinueGenerating": "Resume generation",
+  "runCompleted": "Completed",
+  "@runCompleted": {
+    "x-runtime": "tool.completed"
+  },
+  "runCopy": "Copy",
+  "runAwaitInput": "Component allowed. Waiting for input.",
+  "runUploadImage": "Upload image",
+  "runAttachFile": "Attach file",
+  "runExitDirectImage": "Exit image mode",
+  "runGenerateImage": "Generate image",
+  "runCloseAddMenu": "Close add menu",
+  "runAddMedia": "Add files or images",
+  "runReading": "Reading",
+  "runReady": "Ready",
+  "runRemoveAttachment": "Remove attachment",
+  "runReadingImage": "Reading image",
+  "runRetryUpload": "Retry upload",
+  "runCancelUpload": "Cancel upload",
+  "runMessageHint": "Ask a follow-up, paste a screenshot, or enter a multiline prompt…",
+  "runReturnToAttach": "Return to the chat to add files",
+  "runDropFiles": "Drop to attach",
+  "runPickOrDrop": "Click or drop files here",
+  "runSupportedFormats": "Supports PNG, JPG, WebP, MD and CSV",
+  "runFilePickerFailed": "Can’t select files. Check file access permissions.",
+  "runPasteFailed": "Couldn’t paste. Try again.",
+  "runReferenceFormats": "Only PNG, JPEG and WebP references are supported. Remove other attachments.",
+  "runReferenceLimits": "Use up to 4 reference images, 10 MB each.",
+  "runImagePromptRequired": "Enter a prompt for your image.",
+  "runViewUploads": "Please look at the images I uploaded.",
+  "runProcessUploads": "Please help me with the files I uploaded.",
+  "runSkillChanged": "The skill is unavailable or the input changed. Check and try again.",
+  "runSelectSkill": "Select skill",
+  "runDirectImage": "Image mode",
+  "runSendShortcut": "Enter to send · Shift+Enter for a new line",
+  "runStop": "Stop",
+  "runChatNotReady": "Chat isn’t ready yet",
+  "runWaitForUploads": "Wait for files to finish loading, or retry or remove failed attachments.",
+  "runUnnamedModel": "Unnamed model",
+  "runSwitchModel": "Switch this chat’s model",
+  "runSelectModel": "Select model",
+  "runDefault": "Default",
+  "runSending": "Sending",
+  "runReceived": "Received",
+  "runAwaitingConfirmation": "Awaiting confirmation",
+  "runSendFailed": "Send failed",
+  "runRequestRejected": "Request rejected",
+  "runAguiStreaming": "AG-UI streaming",
+  "runPaused": "Paused",
+  "runFailed": "Run failed",
+  "runCancelled": "Cancelled",
+  "runConversation": "Chat",
+  "runDetails": "Chat details",
+  "runResume": "Resume",
+  "runPause": "Pause",
+  "runBackToDashboard": "Back to dashboard",
+  "runZoom": "Zoom in",
+  "runSaveOriginal": "Save original",
+  "runCopyImage": "Copy image",
+  "runRevealFolder": "Show in folder",
+  "runScreenCaptured": "Screenshot captured",
+  "runGeneratingImage": "Generating image",
+  "runWaitingForImage": "Waiting for image generation",
+  "runGeneratingImageProgress": "Generating image…",
+  "runOpenFolder": "Open folder",
+  "runClosePreview": "Close preview",
+  "runImageMissing": "Image file is missing or has moved",
+  "runImageCopied": "Image copied to clipboard",
+  "runOriginalMissing": "Can’t read the original. Check whether the file has moved.",
+  "runCopyImageFailed": "Couldn’t copy image",
+  "runImageSaved": "Image saved",
+  "runSaveFailed": "Couldn’t save. Check the destination folder’s permissions.",
+  "runPasteMedia": "Paste images or files",
+  "runAttachMethods": "Drag, paste, or click to attach",
+  "runViewLarge": "Click to enlarge",
+  "runEmptyImages": "Images you send or generate will appear here",
+  "runGenerating": "Generating…",
+  "runClickInsert": "Click to insert",
+  "runImageUnavailable": "Image unavailable",
+  "runNotLocal": "Unavailable locally",
+  "runAttachmentReadFailed": "Can’t read attachment. Check the file and access permissions.",
+  "runNoFileSelected": "No file selected",
+  "runNoClipboardFiles": "No usable images or files in the clipboard",
+  "runFileUnavailable": "Can’t attach file. Make sure it exists and is readable.",
+  "runReject": "Reject",
+  "runApprove": "Approve",
+  "runEarlierMessages": "Load earlier messages",
+  "runRetrySync": "Retry sync",
+  "runReceivedPending": "Received, waiting to run",
+  "runReplyInterrupted": "Reply interrupted",
+  "runTaskCancelled": "Task cancelled",
+  "runWaitingForEvents": "Waiting for events…",
+  "runWaitingApproval": "Awaiting approval",
+  "runProcessRunning": "Running…",
+  "runApprovalNeeded": "Your approval is required",
+  "runSensitiveRequest": "The agent is requesting a sensitive action",
+  "runCopyTrace": "Copy full trace JSON",
+  "runNoTrace": "No trace data yet",
+  "runTraceHint": "Select or start a chat to see routing, time to first token, tool timings and the trace waterfall.",
+  "runTotalDuration": "Duration",
+  "runFirstTokenTime": "First token",
+  "runModelTools": "Model / Tools",
+  "runEventStream": "Events",
+  "runRunning": "Running",
+  "runCopySpan": "Copy span details",
+  "runDebugNoChat": "No chat selected. Workspace data is still available.",
+  "runFullJson": "Full JSON",
+  "runCopyAll": "Copy all",
+  "runClose": "Close",
+  "runEvent": "Event",
+  "runDebugFocus": "What to check",
+  "runDebugChecklist": "Connection · Chat ID and status · Event counts and types · Messages · Display order · Replay status",
+  "runCaptureTime": "Captured",
+  "runSelectedChat": "Selected chat",
+  "runNone": "(None)",
+  "runActiveRun": "Active run",
+  "runTitle": "Title",
+  "runRowStatus": "Status in list",
+  "runEventCount": "Events",
+  "runMessageCount": "Messages",
+  "runCachedTimelines": "Chats with cached timelines",
+  "runEventHistogram": "Events by type",
+  "runNoEvents": "No events",
+  "runNoSelectedRow": "No chat selected or the chat isn’t in the list",
+  "runRawThread": "Raw thread.list row (workspace)",
+  "runRawThreadHint": "Compare this thread.list_response row with the sidebar and timeline.",
+  "runExecutions": "Run history",
+  "runNoChatEvents": "No events in this chat",
+  "runNoMessages": "No aggregated messages (empty reducer message map)",
+  "runNoUiItems": "No derived UI items",
+  "runOverview": "Overview",
+  "runThreadRow": "Chat row",
+  "runMessages": "Messages",
+  "runUiItems": "UI items",
+  "runSearchChats": "Search chats…",
+  "runPlugins": "Plugins",
+  "runManageSkills": "Skills",
+  "runAutomations": "Automations",
+  "runChatHistory": "Chat history",
+  "runCoreChats": "Zora chats",
+  "runCleanupTasks": "Testing and cleanup",
+  "runSecurityApprovals": "Security approvals",
+  "runOpeningSubscription": "Opening subscription options…",
+  "runUpgradePlus": "💎 Upgrade to Plus",
+  "runRenameChat": "Rename chat",
+  "runCancel": "Cancel",
+  "runSave": "Save",
+  "runUnnamedChat": "Untitled chat",
+  "runConfirmDelete": "Delete this chat?",
+  "runDeleteConfirm": "Delete",
+  "runChatActions": "Chat options",
+  "runDeleteChat": "Delete chat",
+  "runToolStatusUnavailable": "Can’t display tool status",
+  "runThinkingStillReceived": "Reasoning was disabled but the model still returned it",
+  "runThinkingOff": "Requested reasoning off",
+  "runThinkingOn": "Requested reasoning on",
+  "runThinkingAuto": "Automatic reasoning",
+  "runImageViaModel": "Model routed · Image generation",
+  "runImageExplicit": "Image mode · Chat model skipped",
+  "runManagementViaModel": "Model routed · Self-management · Local execution",
+  "runManagementLocal": "Local self-management · No model call",
+  "runHelpViaModel": "Model routed · Local help",
+  "runHelpLocal": "Local help · No model call",
+  "runRouteFailed": "Routing failed · Please clarify your request",
+  "runConfirmRange": "Model routed · Confirm the scope",
+  "runCheckedLocally": "Local check · No model call",
+  "runAutoMatch": "Auto",
+  "runModelRoute": "Model routing",
+  "runChosenSkillUnavailable": "The skill selected by the model is unavailable",
+  "runSkillUnavailable": "Skill unavailable",
+  "runConfirmAction": "Model routed · Confirm the action",
+  "runLocalConfirm": "Local check · Confirm the action",
+  "runMockCommand": "Mock model · Explicit command",
+  "runMockChat": "Mock model · Chat only",
+  "runRouteFallback": "Routing failed · Using fallback",
+  "runInjectionNotice": "Possible prompt injection detected. The content was isolated as untrusted data.",
+  "runInjectionTitle": "Possible prompt injection",
+  "runCloudModel": "Cloud model",
+  "runMultipleSkills": "Multiple skills matched. Select one to continue.",
+  "runNoImagePreview": "No image available to preview",
+  "runApproved": "Approved",
+  "runDenied": "Rejected",
+  "runExpired": "Approval expired",
+  "runApprovalHandled": "Approval handled",
+  "runTraceRoute": "Task routing",
+  "runTraceLocal": "Local execution",
+  "runTraceHybrid": "Model routing · Local execution",
+  "runTraceApproval": "Human approval",
+  "runTool": "Tool",
+  "runSkill": "Skill",
+  "runRuntimeError": "Runtime error",
+  "runUnsupported": "Unsupported on this platform",
+  "runEmptyMessage": "(Empty message)",
+  "runOneSecondAgo": "1s ago",
+  "runJustNow": "Just now",
+  "runSendError": "Couldn’t send. Check your connection.",
+  "runNotCreated": "The run wasn’t created. Please resend.",
+  "runRejected": "Request rejected.",
+  "runSyncPending": "The outcome is unknown. Syncing…",
+  "runDisconnectedSync": "Disconnected. Results will sync after reconnection.",
+  "runLocal": "Local",
+  "runExecutionTurn": "Run turn",
+  "runReasoningEncrypted": "Reasoning (encrypted)",
+  "runPolicyViolation": "Policy violation",
+  "runInjectionHint": "Possible prompt injection",
+  "runDebugTerminal": "Finished",
+  "runDebugApprovals": "Pending approvals",
+  "runDebugThreads": "Workspace chats",
+  "runSpanDetails": "Span details",
+  "runExpiredBadge": "Expired",
+  "runTimeLabel": "Time",
+  "runRiskHigh": "High risk",
+  "runRiskLow": "Low risk",
+  "runRiskMedium": "Medium risk",
+  "runRiskCritical": "Critical risk",
+  "runRemoteElevation": "Remote escalation",
+  "runReasonedTime": "Reasoned for {time}",
+  "@runReasonedTime": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "runExecutionTime": "✓ Completed ({time})",
+  "@runExecutionTime": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "runFailedTime": "Run failed · {time}",
+  "@runFailedTime": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "runModelChanged": "✦ Switched this chat to {model}",
+  "@runModelChanged": {
+    "placeholders": {
+      "model": {
+        "type": "Object"
+      }
+    }
+  },
+  "runA2uiRejected": "A2UI rejected unregistered component “{component}” ({error})",
+  "@runA2uiRejected": {
+    "placeholders": {
+      "component": {
+        "type": "Object"
+      },
+      "error": {
+        "type": "Object"
+      }
+    }
+  },
+  "runA2uiComponent": "A2UI component · {component}",
+  "@runA2uiComponent": {
+    "placeholders": {
+      "component": {
+        "type": "Object"
+      }
+    }
+  },
+  "runReadRetry": "Couldn’t read {file}. Click to retry.",
+  "@runReadRetry": {
+    "placeholders": {
+      "file": {
+        "type": "Object"
+      }
+    }
+  },
+  "runPreview": "Preview {name}",
+  "@runPreview": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "runZoomImage": "Enlarge {name}",
+  "@runZoomImage": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "runInsertImage": "Insert {name}",
+  "@runInsertImage": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "runSwitchToModel": "Switch chat model · {name}",
+  "@runSwitchToModel": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "runChatMedia": "Chat media ({count})",
+  "@runChatMedia": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "runGeneratePercent": "Generating {percent}%",
+  "@runGeneratePercent": {
+    "placeholders": {
+      "percent": {
+        "type": "Object"
+      }
+    }
+  },
+  "runAttachments": "Attachments ({count})",
+  "@runAttachments": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "runStarted": "Started · {time}",
+  "@runStarted": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "runWaterfall": "Span waterfall ({count})",
+  "@runWaterfall": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "runMemories": "Memories recalled: {count}",
+  "@runMemories": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "runCompactions": "Compactions: {count}",
+  "@runCompactions": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "runCopied": "Copied {label}",
+  "@runCopied": {
+    "placeholders": {
+      "label": {
+        "type": "Object"
+      }
+    }
+  },
+  "runSnapshotFailed": "Snapshot failed: {error}",
+  "@runSnapshotFailed": {
+    "placeholders": {
+      "error": {
+        "type": "Object"
+      }
+    }
+  },
+  "runDebugFailed": "Couldn’t open diagnostics: {error}",
+  "@runDebugFailed": {
+    "placeholders": {
+      "error": {
+        "type": "Object"
+      }
+    }
+  },
+  "runDeleteWarning": "Permanently delete “{title}” and all its messages and events?\nThis can’t be undone.",
+  "@runDeleteWarning": {
+    "placeholders": {
+      "title": {
+        "type": "Object"
+      }
+    }
+  },
+  "runInjectionRule": "Rule {rule} matched “{text}”. The text was isolated as data and the run continued.",
+  "@runInjectionRule": {
+    "placeholders": {
+      "rule": {
+        "type": "Object"
+      },
+      "text": {
+        "type": "Object"
+      }
+    }
+  },
+  "runPrivacyBlocked": "Blocked by privacy policy ({mode})",
+  "@runPrivacyBlocked": {
+    "placeholders": {
+      "mode": {
+        "type": "Object"
+      }
+    }
+  },
+  "runPrivacyMessage": "Your privacy settings prevent sharing context with {model}.",
+  "@runPrivacyMessage": {
+    "placeholders": {
+      "model": {
+        "type": "Object"
+      }
+    }
+  },
+  "runSkillActivated": "Skill activated · {name}",
+  "@runSkillActivated": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "runSkillScore": "Match score: {score}%",
+  "@runSkillScore": {
+    "placeholders": {
+      "score": {
+        "type": "Object"
+      }
+    }
+  },
+  "runModelSkill": "Model-selected skill · {skill}",
+  "@runModelSkill": {
+    "placeholders": {
+      "skill": {
+        "type": "Object"
+      }
+    }
+  },
+  "runImagesCreated": "Generated {count} images{meta}",
+  "@runImagesCreated": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      },
+      "meta": {
+        "type": "Object"
+      }
+    }
+  },
+  "runMatch": "{score}% match",
+  "@runMatch": {
+    "placeholders": {
+      "score": {
+        "type": "Object"
+      }
+    }
+  },
+  "runRoutingModel": "Routing model · {name}",
+  "@runRoutingModel": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "runTraceContext": "Context {used} / {total}",
+  "@runTraceContext": {
+    "placeholders": {
+      "used": {
+        "type": "Object"
+      },
+      "total": {
+        "type": "Object"
+      }
+    }
+  },
+  "runTraceMemory": "Memories recalled ({count})",
+  "@runTraceMemory": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "runMinutesAgo": "{count}m ago",
+  "@runMinutesAgo": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "runHoursAgo": "{count}h ago",
+  "@runHoursAgo": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "runTraceStep": "Step · {name}",
+  "@runTraceStep": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "runTraceModel": "Model · {name}",
+  "@runTraceModel": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "runTraceContextStrategy": "Context · {name}",
+  "@runTraceContextStrategy": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "runStepNumber": "Step {step}",
+  "@runStepNumber": {
+    "placeholders": {
+      "step": {
+        "type": "Object"
+      }
+    }
+  },
+  "runJsonEncodeFailed": "Couldn’t encode JSON: {error}",
+  "@runJsonEncodeFailed": {
+    "placeholders": {
+      "error": {
+        "type": "Object"
+      }
+    }
+  },
+  "runToolSteps": "{count, plural, =1{1 tool step} other{{count} tool steps}}",
+  "@runToolSteps": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "runSteps": "{count, plural, =1{Execution · 1 step} other{Execution · {count} steps}}",
+  "@runSteps": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "deviceControl": "Controller",
+  "deviceWebControl": "Web controller",
+  "deviceDesktopControl": "{platform} controller",
+  "@deviceDesktopControl": {
+    "placeholders": {
+      "platform": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsEndpointSaveError": "Could not save the Agent Runtime address.",
+  "settingsFileAccessHint": "Check file access permissions and try again.",
+  "settingsProbeLatency": "Test passed · {ms} ms",
+  "@settingsProbeLatency": {
+    "placeholders": {
+      "ms": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsOpenAiImage": "OpenAI Image",
+  "settingsMiniMaxImage": "MiniMax Image",
+  "settingsMockImage": "Mock Local Image",
+  "settingsOperationErrorCode": "{message} ({code})",
+  "@settingsOperationErrorCode": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      },
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "skillNoDeclaredTriggers": "No triggers declared",
+  "skillHistoryEntry": "{time} · {version} · {selection} · {status}",
+  "@skillHistoryEntry": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      },
+      "version": {
+        "type": "String"
+      },
+      "selection": {
+        "type": "String"
+      },
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "translationUnregisteredPlugin": "This plugin is not registered.",
+  "runTraceJson": "trace JSON",
+  "runTraceSpanId": "Span: {id}",
+  "@runTraceSpanId": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "runTraceParentId": "Parent: {id}",
+  "@runTraceParentId": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "runArguments": "Arguments",
+  "runRevision": "Revision {revision}",
+  "@runRevision": {
+    "placeholders": {
+      "revision": {
+        "type": "int"
+      }
+    }
+  },
+  "runChangeCount": "{count, plural, =1{1 change} other{{count} changes}}",
+  "@runChangeCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "runTimeMs": "{duration}ms",
+  "@runTimeMs": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "runTimeSeconds": "{duration}s",
+  "@runTimeSeconds": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "runTimeMinutes": "{minutes}m {seconds}s",
+  "@runTimeMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      },
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "runCalendarDate": "{month}/{day}",
+  "@runCalendarDate": {
+    "placeholders": {
+      "month": {
+        "type": "int"
+      },
+      "day": {
+        "type": "int"
+      }
+    }
+  },
+  "runTraceFirstToken": "First token · {time}",
+  "@runTraceFirstToken": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "runTraceTokens": "{before} → {after} tokens",
+  "@runTraceTokens": {
+    "placeholders": {
+      "before": {
+        "type": "int"
+      },
+      "after": {
+        "type": "int"
+      }
+    }
+  },
+  "runTraceCompact": "Compaction",
+  "runTraceMicro": "Light compaction",
+  "runTraceSummary": "Rolling summary",
+  "runTraceUnchanged": "No compaction",
+  "runSimpleTask": "Simple task",
+  "runComplexTask": "Complex task",
+  "runOtherThinking": "Reasoning: {mode}",
+  "@runOtherThinking": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "runLocalOnly": "This device only",
+  "runAllowLan": "Local network allowed",
+  "runAllowCloud": "Cloud allowed",
+  "runQueue": "Queued",
+  "runAwaitingInput": "Waiting for input",
+  "runYes": "Yes",
+  "runNo": "No",
+  "runEventSequence": "Event {sequence}",
+  "@runEventSequence": {
+    "placeholders": {
+      "sequence": {
+        "type": "String"
+      }
+    }
+  },
+  "runReplayed": "Replayed",
+  "runEventMetadata": "ID: {id} · Source: {source} · Time: {time}",
+  "@runEventMetadata": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "source": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "runUnknownComponent": "Unknown component",
+  "runComponentBlocked": "Component not allowed",
+  "runAttachmentImage": "Image",
+  "@runAttachmentImage": {
+    "x-runtime": "agent.attachmentImage"
+  },
+  "runAttachmentFile": "File",
+  "@runAttachmentFile": {
+    "x-runtime": "agent.attachmentFile"
+  },
+  "runStep": "Step",
+  "runState": "State",
+  "galleryShowcase": "Zora Sage components",
+  "galleryInteraction": "Interactive examples",
+  "galleryWidgets": "Widgets",
+  "galleryVoice": "Voice input",
+  "galleryDefault": "Default state",
+  "galleryShell": "App shell",
+  "galleryResponsive": "Responsive shell",
+  "galleryAdaptive": "Adaptive layout",
+  "galleryTitle": "Common components · Zora Sage UI Kit",
+  "galleryReset": "Reset interactions",
+  "galleryLocal": "Local sandbox",
+  "galleryAll": "All events",
+  "galleryOverview": "Overview",
+  "galleryPrimary": "Primary",
+  "gallerySecondary": "Secondary",
+  "galleryOutline": "Outline",
+  "galleryGhost": "Ghost",
+  "galleryDanger": "Delete",
+  "galleryButtons": "1. Buttons",
+  "galleryButtonsHint": "Use pill buttons for primary actions and secondary or outline buttons for supporting actions. Disabled buttons use 45% opacity.",
+  "galleryVariants": "Variants",
+  "gallerySizes": "Sizes, icons and states",
+  "gallerySmall": "Small",
+  "galleryWithIcon": "With icon",
+  "galleryIconButton": "Icon button",
+  "galleryInactive": "Disabled",
+  "galleryInputs": "2. Inputs and selection",
+  "galleryInputsHint": "Inputs have a 12 px corner radius. Search fields are pill shaped. The border highlights on focus.",
+  "galleryInput": "Default input",
+  "galleryWorkspace": "Enter a workspace name or path…",
+  "galleryPathHint": "Accepts relative paths and local directories",
+  "galleryValidation": "Validation error",
+  "galleryPort": "Enter a port between 1 and 65535",
+  "galleryDropdown": "Dropdown",
+  "galleryRecommended": "Recommended",
+  "galleryGeneral": "General chat",
+  "galleryInference": "Local inference",
+  "gallerySearchLabel": "Search and disabled fields",
+  "gallerySearch": "Search skills, commands or files…",
+  "galleryReadOnlyConfig": "Read-only configuration (127.0.0.1:4190)",
+  "galleryMultiline": "Multiline input",
+  "galleryMultilineHint": "Enter a command or paste logs. Press Shift + Enter for a new line…",
+  "galleryControls": "3. Controls",
+  "galleryControlsHint": "Selected controls use the primary theme color.",
+  "gallerySwitch": "Switches",
+  "galleryDisabled": "Disabled",
+  "galleryCheckbox": "Checkboxes",
+  "galleryAutoApprove": "Auto-approve",
+  "galleryKeepLogs": "Keep logs",
+  "galleryLocked": "Locked",
+  "galleryRadio": "Radio buttons",
+  "galleryCloud": "Cloud container",
+  "galleryReadOnly": "Read only",
+  "galleryBadges": "4. Badges and chips",
+  "galleryBadgesHint": "Badges indicate status. Select a chip to change the filter.",
+  "galleryStatus": "Status badges",
+  "galleryNormal": "Healthy",
+  "galleryRejected": "High risk blocked",
+  "galleryAnalysis": "Read-only analysis",
+  "galleryChips": "Filter and removable chips",
+  "galleryTool": "Tool call",
+  "galleryApproval": "Manual approval",
+  "galleryTabs": "5. Segments and tabs",
+  "galleryTabsHint": "Use segments to change views and underlined tabs to group related content.",
+  "gallerySegments": "Segmented control",
+  "galleryParameters": "Parameters",
+  "galleryLogs": "Logs",
+  "galleryUnderlined": "Underlined tabs",
+  "galleryInstalled": "Installed (4)",
+  "galleryPending": "Pending (7)",
+  "galleryDiscover": "Discover",
+  "galleryAlerts": "6. Alerts and popovers",
+  "galleryAlertsHint": "Popover menus have no arrow. Inline alerts distinguish information, success and risk.",
+  "galleryIndexed": "Local workspace index synced. 18 files are available.",
+  "galleryConfirmation": "A high-risk shell command requires approval before it can run.",
+  "galleryRisk": "Risk warning",
+  "galleryPreview": "This preview does not run commands.",
+  "galleryView": "View",
+  "galleryProgress": "Vector indexing",
+  "galleryOpenMenu": "Open menu",
+  "galleryCamera": "Take a photo",
+  "galleryPhotos": "Choose a photo",
+  "galleryAttachment": "Choose a file",
+  "galleryMenu": "Popover menu",
+  "appWebDocument": "Document {id}",
+  "@appWebDocument": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "appWebRelease": "Unload background views",
+  "appWebStatus": "Resident {ids}   Loaded in {duration} ms",
+  "@appWebStatus": {
+    "placeholders": {
+      "ids": {
+        "type": "String"
+      },
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "appLocalNetwork": "Zora needs local network access to connect to the desktop app on the same Wi-Fi network.",
+  "runtimeHostWebSocket": "Please connect to Zora Agent via WebSocket.",
+  "@runtimeHostWebSocket": {
+    "x-runtime": "host.webSocket"
+  },
+  "runtimeHostNoRoute": "No route for {path}",
+  "@runtimeHostNoRoute": {
+    "x-runtime": "host.noRoute",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeHostInvalidCommand": "Invalid command format",
+  "@runtimeHostInvalidCommand": {
+    "x-runtime": "host.invalidCommand"
+  },
+  "runtimeHostThreadBusy": "A task is already running in this chat. Wait for it to finish.",
+  "@runtimeHostThreadBusy": {
+    "x-runtime": "host.threadBusy"
+  },
+  "runtimeHostThreadDeleted": "This chat was deleted. Send your message in a new chat.",
+  "@runtimeHostThreadDeleted": {
+    "x-runtime": "host.threadDeleted"
+  },
+  "runtimeHostDuplicateRun": "A run with this ID already exists.",
+  "@runtimeHostDuplicateRun": {
+    "x-runtime": "host.duplicateRun"
+  },
+  "runtimeHostNotAuthenticated": "Connect and authenticate this device first.",
+  "@runtimeHostNotAuthenticated": {
+    "x-runtime": "host.notAuthenticated"
+  },
+  "runtimeHostLocalAdmin": "Perform this action on the local desktop.",
+  "@runtimeHostLocalAdmin": {
+    "x-runtime": "host.localAdmin"
+  },
+  "runtimeHostRemote": "Submit the task through a paired device.",
+  "@runtimeHostRemote": {
+    "x-runtime": "host.remote"
+  },
+  "runtimeHostPairInput": "A pairing code and client ID are required.",
+  "@runtimeHostPairInput": {
+    "x-runtime": "host.pairInput"
+  },
+  "runtimeHostPairRequired": "Pair this device first.",
+  "@runtimeHostPairRequired": {
+    "x-runtime": "host.pairRequired"
+  },
+  "runtimeHostTarget": "The destination device does not match.",
+  "@runtimeHostTarget": {
+    "x-runtime": "host.target"
+  },
+  "runtimeHostExpired": "The remote command expired.",
+  "@runtimeHostExpired": {
+    "x-runtime": "host.expired"
+  },
+  "runtimeHostVerify": "Unable to verify the remote command. Check device pairing.",
+  "@runtimeHostVerify": {
+    "x-runtime": "host.verify"
+  },
+  "runtimeHostUnsupported": "This device does not support that remote command.",
+  "@runtimeHostUnsupported": {
+    "x-runtime": "host.unsupported"
+  },
+  "runtimeReplayVersion": "Unsupported replay_version: {version}",
+  "@runtimeReplayVersion": {
+    "x-runtime": "replay.version",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeReplayRange": "through_seq must cover from_seq or describe an empty history",
+  "@runtimeReplayRange": {
+    "x-runtime": "replay.range"
+  },
+  "runtimeReplayRunMissing": "Run not found: {id}",
+  "@runtimeReplayRunMissing": {
+    "x-runtime": "replay.runMissing",
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeReplayInvalidEnd": "Invalid through_seq ({end}) for high_watermark ({latest})",
+  "@runtimeReplayInvalidEnd": {
+    "x-runtime": "replay.invalidEnd",
+    "placeholders": {
+      "end": {
+        "type": "num"
+      },
+      "latest": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeReplayAhead": "from_seq ({start}) is ahead of high_watermark ({latest})",
+  "@runtimeReplayAhead": {
+    "x-runtime": "replay.ahead",
+    "placeholders": {
+      "start": {
+        "type": "num"
+      },
+      "latest": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeReplayGap": "History gap before seq {seq}",
+  "@runtimeReplayGap": {
+    "x-runtime": "replay.gap",
+    "placeholders": {
+      "seq": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeReplayMissing": "Missing sequence {expected} before {actual}",
+  "@runtimeReplayMissing": {
+    "x-runtime": "replay.missing",
+    "placeholders": {
+      "expected": {
+        "type": "num"
+      },
+      "actual": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeReplayDecode": "Cannot decode event_log sequence {seq}",
+  "@runtimeReplayDecode": {
+    "x-runtime": "replay.decode",
+    "placeholders": {
+      "seq": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeHostApprovalRun": "No active run found for approval_id: {id}",
+  "@runtimeHostApprovalRun": {
+    "x-runtime": "host.approvalRun",
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeHostApprovalTool": "No pending tool call for approval {id}",
+  "@runtimeHostApprovalTool": {
+    "x-runtime": "host.approvalTool",
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeHostDenied": "User denied execution permission.",
+  "@runtimeHostDenied": {
+    "x-runtime": "host.denied"
+  },
+  "runtimeHostCannotPause": "Cannot pause a run in state {status}",
+  "@runtimeHostCannotPause": {
+    "x-runtime": "host.cannotPause",
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeHostToolRunning": "Cannot pause while a tool is running",
+  "@runtimeHostToolRunning": {
+    "x-runtime": "host.toolRunning"
+  },
+  "runtimeHostFailure": "Command processing failed",
+  "@runtimeHostFailure": {
+    "x-runtime": "host.failure"
+  },
+  "runtimeHostOutcome": "Could not verify command outcome",
+  "@runtimeHostOutcome": {
+    "x-runtime": "host.outcome"
+  },
+  "runtimeHostDesktopSkills": "Manage skills from the desktop app.",
+  "@runtimeHostDesktopSkills": {
+    "x-runtime": "host.desktopSkills"
+  },
+  "runtimeHostThreadTitle": "Invalid thread_id or title",
+  "@runtimeHostThreadTitle": {
+    "x-runtime": "host.threadTitle"
+  },
+  "runtimeHostThreadExists": "Thread already exists",
+  "@runtimeHostThreadExists": {
+    "x-runtime": "host.threadExists"
+  },
+  "runtimeHostThreadId": "Invalid thread_id",
+  "@runtimeHostThreadId": {
+    "x-runtime": "host.threadId"
+  },
+  "runtimeHostThreadMissing": "Thread not found",
+  "@runtimeHostThreadMissing": {
+    "x-runtime": "host.threadMissing"
+  },
+  "runtimeHostTitleRequired": "Title is required",
+  "@runtimeHostTitleRequired": {
+    "x-runtime": "host.titleRequired"
+  },
+  "runtimeHostCursorLimit": "Invalid before_id or limit",
+  "@runtimeHostCursorLimit": {
+    "x-runtime": "host.cursorLimit"
+  },
+  "runtimeHostCursor": "Invalid before_id",
+  "@runtimeHostCursor": {
+    "x-runtime": "host.cursor"
+  },
+  "runtimeHostDesktopManagement": "Use Zora Self-Management on the local desktop.",
+  "@runtimeHostDesktopManagement": {
+    "x-runtime": "host.desktopManagement"
+  },
+  "runtimeHostRunId": "Invalid run_id",
+  "@runtimeHostRunId": {
+    "x-runtime": "host.runId"
+  },
+  "runtimeHostRunMissing": "Run not found",
+  "@runtimeHostRunMissing": {
+    "x-runtime": "host.runMissing"
+  },
+  "runtimeHostRunEnded": "Run has ended",
+  "@runtimeHostRunEnded": {
+    "x-runtime": "host.runEnded"
+  },
+  "runtimeHostModelId": "Invalid model_id",
+  "@runtimeHostModelId": {
+    "x-runtime": "host.modelId"
+  },
+  "runtimeHostIdRequired": "id required",
+  "@runtimeHostIdRequired": {
+    "x-runtime": "host.idRequired"
+  },
+  "runtimeHostApprovalInvalid": "Invalid approval request",
+  "@runtimeHostApprovalInvalid": {
+    "x-runtime": "host.approvalInvalid"
+  },
+  "runtimeHostApprovalMissing": "No matching pending approval",
+  "@runtimeHostApprovalMissing": {
+    "x-runtime": "host.approvalMissing"
+  },
+  "runtimeHostDesktopApproval": "Approve history cleanup on the local desktop.",
+  "@runtimeHostDesktopApproval": {
+    "x-runtime": "host.desktopApproval"
+  },
+  "runtimeHostFieldInvalid": "{field} is invalid",
+  "@runtimeHostFieldInvalid": {
+    "x-runtime": "host.fieldInvalid",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeHostModelMissing": "Model {id} was not found",
+  "@runtimeHostModelMissing": {
+    "x-runtime": "host.modelMissing",
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeHostCannotResume": "Cannot resume a run in state {status}",
+  "@runtimeHostCannotResume": {
+    "x-runtime": "host.cannotResume",
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeAgentEmpty": "(The model returned no text.)",
+  "@runtimeAgentEmpty": {
+    "x-runtime": "agent.empty"
+  },
+  "runtimeAgentUploadedImage": "Please review the image I uploaded.",
+  "@runtimeAgentUploadedImage": {
+    "x-runtime": "agent.uploadedImage"
+  },
+  "runtimeAgentImageRequest": "[Image generation request]",
+  "@runtimeAgentImageRequest": {
+    "x-runtime": "agent.imageRequest"
+  },
+  "runtimeAgentSkillInvalid": "The skill was disabled or its files could not be verified.",
+  "@runtimeAgentSkillInvalid": {
+    "x-runtime": "agent.skillInvalid"
+  },
+  "runtimeAgentManagementOff": "Zora Self-Management is unavailable for this message. Enable it under Skills, then select it or turn on automatic matching.",
+  "@runtimeAgentManagementOff": {
+    "x-runtime": "agent.managementOff"
+  },
+  "runtimeAgentPaused": "Execution is paused. No action was taken.",
+  "@runtimeAgentPaused": {
+    "x-runtime": "agent.paused"
+  },
+  "runtimeAgentUnrecognized": "The model could not determine what you wanted. Specify the target or try again. No action was taken.",
+  "@runtimeAgentUnrecognized": {
+    "x-runtime": "agent.unrecognized"
+  },
+  "runtimeAgentRouteInvalid": "The model's routing response was invalid. No action was taken.",
+  "@runtimeAgentRouteInvalid": {
+    "x-runtime": "agent.routeInvalid"
+  },
+  "runtimeAgentScope": "Please specify the target and scope. No action was taken.",
+  "@runtimeAgentScope": {
+    "x-runtime": "agent.scope"
+  },
+  "runtimeAgentUnavailable": "This skill is unavailable. Check its settings or select a skill manually.",
+  "@runtimeAgentUnavailable": {
+    "x-runtime": "agent.unavailable"
+  },
+  "runtimeAgentDesktopOnly": "Enable and select Zora Self-Management on the local desktop, then send a single text request.",
+  "@runtimeAgentDesktopOnly": {
+    "x-runtime": "agent.desktopOnly"
+  },
+  "runtimeAgentSkillChanged": "The selected skill was disabled or changed. Select it again.",
+  "@runtimeAgentSkillChanged": {
+    "x-runtime": "agent.skillChanged"
+  },
+  "runtimeAgentManual": "Selected manually",
+  "@runtimeAgentManual": {
+    "x-runtime": "agent.manual"
+  },
+  "runtimeAgentMatched": "Matched by the model",
+  "@runtimeAgentMatched": {
+    "x-runtime": "agent.matched"
+  },
+  "runtimeAgentCommand": "Explicit command",
+  "@runtimeAgentCommand": {
+    "x-runtime": "agent.command"
+  },
+  "runtimeAgentSkillLong": "The skill instructions are too long. Shorten them and try again.",
+  "@runtimeAgentSkillLong": {
+    "x-runtime": "agent.skillLong"
+  },
+  "runtimeAgentSkillStale": "The skill changed. Try again.",
+  "@runtimeAgentSkillStale": {
+    "x-runtime": "agent.skillStale"
+  },
+  "runtimeAgentSkillCancelled": "The skill was disabled. Actions already taken will not be undone automatically.",
+  "@runtimeAgentSkillCancelled": {
+    "x-runtime": "agent.skillCancelled"
+  },
+  "runtimeAgentSkillLoad": "The skill could not be loaded. Check its files and import it again.",
+  "@runtimeAgentSkillLoad": {
+    "x-runtime": "agent.skillLoad"
+  },
+  "runtimeToolRunning": "Running",
+  "@runtimeToolRunning": {
+    "x-runtime": "tool.running"
+  },
+  "runtimeToolDenied": "Denied",
+  "@runtimeToolDenied": {
+    "x-runtime": "tool.denied"
+  },
+  "runtimeToolFailed": "Failed",
+  "@runtimeToolFailed": {
+    "x-runtime": "tool.failed"
+  },
+  "runtimeToolCancelled": "Stopped",
+  "@runtimeToolCancelled": {
+    "x-runtime": "tool.cancelled"
+  },
+  "runtimeHistoryHelp": "Zora Self-Management counts or clears completed conversations and those interrupted by a restart, based on their last update. Use /status to check status, /history preview 1 month to count conversations, or /history delete 1 month to request deletion. Permanent deletion requires confirmation on the local desktop.",
+  "@runtimeHistoryHelp": {
+    "x-runtime": "history.help"
+  },
+  "runtimeHistoryScope": "Specify whether to count or delete conversations and give a time range. Filters apply only to the last update time. No action was taken.",
+  "@runtimeHistoryScope": {
+    "x-runtime": "history.scope"
+  },
+  "runtimeHistoryExpired": "The agent restarted. Preview and confirm the scope again.",
+  "@runtimeHistoryExpired": {
+    "x-runtime": "history.expired"
+  },
+  "runtimeHistoryRequiresLocal": "A valid request from the local self-management skill is required.",
+  "@runtimeHistoryRequiresLocal": {
+    "x-runtime": "history.requiresLocal"
+  },
+  "runtimeHistoryUnapproved": "Deletion was not approved.",
+  "@runtimeHistoryUnapproved": {
+    "x-runtime": "history.unapproved"
+  },
+  "runtimeHistoryDesktop": "Manage conversations on the desktop where Zora is running.",
+  "@runtimeHistoryDesktop": {
+    "x-runtime": "history.desktop"
+  },
+  "runtimeHistoryCancelled": "Cleanup cancelled. No conversations were deleted.",
+  "@runtimeHistoryCancelled": {
+    "x-runtime": "history.cancelled"
+  },
+  "runtimeHistoryFailed": "Self-management could not finish. Check permissions and whether the skill is enabled.",
+  "@runtimeHistoryFailed": {
+    "x-runtime": "history.failed"
+  },
+  "runtimeHistoryRange": "Specify a time range, such as “Count conversations older than 30 days” or “Delete conversations older than one month”. You will be asked to confirm before deletion.",
+  "@runtimeHistoryRange": {
+    "x-runtime": "history.range"
+  },
+  "runtimeHistoryName": "Zora Self-Management",
+  "@runtimeHistoryName": {
+    "x-runtime": "history.name"
+  },
+  "runtimeHistoryDescription": "Check Zora’s status and count or clear local conversations by last update time. Cleanup requires approval and preserves long-term memory and user files.",
+  "@runtimeHistoryDescription": {
+    "x-runtime": "history.description"
+  },
+  "runtimeOrganizerName": "File Organizer",
+  "@runtimeOrganizerName": {
+    "x-runtime": "organizer.name"
+  },
+  "runtimeOrganizerDescription": "Suggest categories for a pasted list of files without accessing or moving them.",
+  "@runtimeOrganizerDescription": {
+    "x-runtime": "organizer.description"
+  },
+  "runtimeHistoryPending": "{n} awaiting approval",
+  "@runtimeHistoryPending": {
+    "x-runtime": "history.pending",
+    "placeholders": {
+      "n": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeHistoryActive": "{n} still active",
+  "@runtimeHistoryActive": {
+    "x-runtime": "history.active",
+    "placeholders": {
+      "n": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeHistoryRetained": "Protected conversations kept ({groups}). ",
+  "@runtimeHistoryRetained": {
+    "x-runtime": "history.retained",
+    "placeholders": {
+      "groups": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeHistoryDeleted": "Permanently deleted {count} conversations. {skipped}{retained}Long-term memory, audit records and user files were kept.",
+  "@runtimeHistoryDeleted": {
+    "x-runtime": "history.deleted",
+    "placeholders": {
+      "count": {
+        "type": "num"
+      },
+      "skipped": {
+        "type": "String"
+      },
+      "retained": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeHistoryStatus": "Zora is running locally. Conversations including this one: {total}. Pending approvals: {pending}. Enabled skills: {enabled}/{skills}.",
+  "@runtimeHistoryStatus": {
+    "x-runtime": "history.status",
+    "placeholders": {
+      "total": {
+        "type": "num"
+      },
+      "pending": {
+        "type": "num"
+      },
+      "enabled": {
+        "type": "num"
+      },
+      "skills": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeHistoryBefore": "last updated before {date}",
+  "@runtimeHistoryBefore": {
+    "x-runtime": "history.before",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeHistoryBreakdown": " ({finished} finished, {interrupted} interrupted before restart)",
+  "@runtimeHistoryBreakdown": {
+    "x-runtime": "history.breakdown",
+    "placeholders": {
+      "finished": {
+        "type": "num"
+      },
+      "interrupted": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeHistoryPreview": "Eligible conversations {scope}: {count}{breakdown}. {retained}Preview only. No conversations were deleted.",
+  "@runtimeHistoryPreview": {
+    "x-runtime": "history.preview",
+    "placeholders": {
+      "scope": {
+        "type": "String"
+      },
+      "count": {
+        "type": "num"
+      },
+      "breakdown": {
+        "type": "String"
+      },
+      "retained": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeHistoryNone": "No eligible conversations were {scope}. {retained}",
+  "@runtimeHistoryNone": {
+    "x-runtime": "history.none",
+    "placeholders": {
+      "scope": {
+        "type": "String"
+      },
+      "retained": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeHistoryConfirm": "Permanently delete {count} conversations {scope}{breakdown}? Only the last update time is checked. Titles and content are ignored. The current conversation, active tasks and tasks awaiting approval are excluded. This cannot be undone.",
+  "@runtimeHistoryConfirm": {
+    "x-runtime": "history.confirm",
+    "placeholders": {
+      "count": {
+        "type": "num"
+      },
+      "scope": {
+        "type": "String"
+      },
+      "breakdown": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeToolRequest": "The agent wants to use {name}",
+  "@runtimeToolRequest": {
+    "x-runtime": "tool.request",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeAgentEpisode": "Completed “{text}” using [{tools}]: {summary}",
+  "@runtimeAgentEpisode": {
+    "x-runtime": "agent.episode",
+    "placeholders": {
+      "text": {
+        "type": "String"
+      },
+      "tools": {
+        "type": "String"
+      },
+      "summary": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeSkillUnsupported": "Unsupported skill command.",
+  "@runtimeSkillUnsupported": {
+    "x-runtime": "skill.unsupported"
+  },
+  "runtimeSkillDesktop": "Manage skills on the local desktop.",
+  "@runtimeSkillDesktop": {
+    "x-runtime": "skill.desktop"
+  },
+  "runtimeSkillInvalidCommand": "Invalid command ID.",
+  "@runtimeSkillInvalidCommand": {
+    "x-runtime": "skill.invalidCommand"
+  },
+  "runtimeSkillDuplicate": "This command ID has already been used.",
+  "@runtimeSkillDuplicate": {
+    "x-runtime": "skill.duplicate"
+  },
+  "runtimeSkillError": "Check the skill format, directory and version, then try again.",
+  "@runtimeSkillError": {
+    "x-runtime": "skill.error"
+  },
+  "runtimeSkillUnavailable": "Unavailable",
+  "@runtimeSkillUnavailable": {
+    "x-runtime": "skill.unavailable"
+  },
+  "runtimeSkillPlatform": "This platform is unsupported.",
+  "@runtimeSkillPlatform": {
+    "x-runtime": "skill.platform"
+  },
+  "runtimeSkillCritical": "Critical permissions are unsupported.",
+  "@runtimeSkillCritical": {
+    "x-runtime": "skill.critical"
+  },
+  "runtimeSkillFile": "Unsupported file type or size.",
+  "@runtimeSkillFile": {
+    "x-runtime": "skill.file"
+  },
+  "runtimeSkillFileChanged": "The file changed. Select it again.",
+  "@runtimeSkillFileChanged": {
+    "x-runtime": "skill.fileChanged"
+  },
+  "runtimeSkillRead": "Could not read the skill file.",
+  "@runtimeSkillRead": {
+    "x-runtime": "skill.read"
+  },
+  "runtimeSkillYamlMissing": "SKILL.md needs a valid YAML header.",
+  "@runtimeSkillYamlMissing": {
+    "x-runtime": "skill.yamlMissing"
+  },
+  "runtimeSkillYamlInvalid": "Could not parse the YAML header in SKILL.md.",
+  "@runtimeSkillYamlInvalid": {
+    "x-runtime": "skill.yamlInvalid"
+  },
+  "runtimeSkillHeader": "Check the name and description in SKILL.md. The name must match the folder.",
+  "@runtimeSkillHeader": {
+    "x-runtime": "skill.header"
+  },
+  "runtimeSkillNoInstructions": "Skill instructions cannot be empty.",
+  "@runtimeSkillNoInstructions": {
+    "x-runtime": "skill.noInstructions"
+  },
+  "runtimeSkillDirectoryMissing": "The version folder is missing.",
+  "@runtimeSkillDirectoryMissing": {
+    "x-runtime": "skill.directoryMissing"
+  },
+  "runtimeSkillEntry": "Invalid entry point.",
+  "@runtimeSkillEntry": {
+    "x-runtime": "skill.entry"
+  },
+  "runtimeSkillEntryPath": "Unsafe entry path.",
+  "@runtimeSkillEntryPath": {
+    "x-runtime": "skill.entryPath"
+  },
+  "runtimeSkillEntryEmpty": "The skill entry file is empty.",
+  "@runtimeSkillEntryEmpty": {
+    "x-runtime": "skill.entryEmpty"
+  },
+  "runtimeSkillFolder": "Select a regular folder.",
+  "@runtimeSkillFolder": {
+    "x-runtime": "skill.folder"
+  },
+  "runtimeSkillLocalFolder": "Select a local skill folder.",
+  "@runtimeSkillLocalFolder": {
+    "x-runtime": "skill.localFolder"
+  },
+  "runtimeSkillDepth": "The skill directory is nested too deeply.",
+  "@runtimeSkillDepth": {
+    "x-runtime": "skill.depth"
+  },
+  "runtimeSkillFilename": "Unsafe file name.",
+  "@runtimeSkillFilename": {
+    "x-runtime": "skill.filename"
+  },
+  "runtimeSkillPaths": "Duplicate paths or too many files in the package.",
+  "@runtimeSkillPaths": {
+    "x-runtime": "skill.paths"
+  },
+  "runtimeSkillLinks": "Links and paths outside the folder are not allowed.",
+  "@runtimeSkillLinks": {
+    "x-runtime": "skill.links"
+  },
+  "runtimeSkillSize": "SKILL.md is missing or too large.",
+  "@runtimeSkillSize": {
+    "x-runtime": "skill.size"
+  },
+  "runtimeSkillResources": "The instructions reference bundled resources that require integration.",
+  "@runtimeSkillResources": {
+    "x-runtime": "skill.resources"
+  },
+  "runtimeSkillManifest": "Invalid built-in skill manifest.",
+  "@runtimeSkillManifest": {
+    "x-runtime": "skill.manifest"
+  },
+  "runtimeSkillIntegrity": "Could not verify a built-in skill.",
+  "@runtimeSkillIntegrity": {
+    "x-runtime": "skill.integrity"
+  },
+  "runtimeSkillMissing": "A built-in skill is missing.",
+  "@runtimeSkillMissing": {
+    "x-runtime": "skill.missing"
+  },
+  "runtimeSkillIncomplete": "The built-in skill manifest is incomplete.",
+  "@runtimeSkillIncomplete": {
+    "x-runtime": "skill.incomplete"
+  },
+  "runtimeSkillMetadata": "Invalid metadata.",
+  "@runtimeSkillMetadata": {
+    "x-runtime": "skill.metadata"
+  },
+  "runtimeSkillCorrupt": "Skill information is damaged.",
+  "@runtimeSkillCorrupt": {
+    "x-runtime": "skill.corrupt"
+  },
+  "runtimeSkillManagedDirectory": "The managed folder is unavailable.",
+  "@runtimeSkillManagedDirectory": {
+    "x-runtime": "skill.managedDirectory"
+  },
+  "runtimeSkillInvalid": "Invalid manifest or entry point.",
+  "@runtimeSkillInvalid": {
+    "x-runtime": "skill.invalid"
+  },
+  "runtimeSkillNotFound": "Skill not found. Refresh the list.",
+  "@runtimeSkillNotFound": {
+    "x-runtime": "skill.notFound"
+  },
+  "runtimeSkillRefresh": "The skill changed. Refresh the list.",
+  "@runtimeSkillRefresh": {
+    "x-runtime": "skill.refresh"
+  },
+  "runtimeSkillVersion": "The version changed. Refresh the list.",
+  "@runtimeSkillVersion": {
+    "x-runtime": "skill.version"
+  },
+  "runtimeSkillEnable": "The skill is unavailable or disabled.",
+  "@runtimeSkillEnable": {
+    "x-runtime": "skill.enable"
+  },
+  "runtimeSkillRescan": "The skill contents changed. Scan again.",
+  "@runtimeSkillRescan": {
+    "x-runtime": "skill.rescan"
+  },
+  "runtimeSkillFix": "Resolve the skill issue first.",
+  "@runtimeSkillFix": {
+    "x-runtime": "skill.fix"
+  },
+  "runtimeSkillLimit": "Too many previews. Try again later.",
+  "@runtimeSkillLimit": {
+    "x-runtime": "skill.limit"
+  },
+  "runtimeSkillAbsolute": "Select an absolute path.",
+  "@runtimeSkillAbsolute": {
+    "x-runtime": "skill.absolute"
+  },
+  "runtimeSkillOriginal": "Select the original skill folder.",
+  "@runtimeSkillOriginal": {
+    "x-runtime": "skill.original"
+  },
+  "runtimeSkillReserved": "This ID is reserved for a built-in skill.",
+  "@runtimeSkillReserved": {
+    "x-runtime": "skill.reserved"
+  },
+  "runtimeSkillOrigin": "A skill with this name comes from another folder.",
+  "@runtimeSkillOrigin": {
+    "x-runtime": "skill.origin"
+  },
+  "runtimeSkillFixConflict": "Resolve the ID conflict first.",
+  "@runtimeSkillFixConflict": {
+    "x-runtime": "skill.fixConflict"
+  },
+  "runtimeSkillExpired": "This preview expired. Select the skill again.",
+  "@runtimeSkillExpired": {
+    "x-runtime": "skill.expired"
+  },
+  "runtimeSkillStale": "The skill changed. Preview it again.",
+  "@runtimeSkillStale": {
+    "x-runtime": "skill.stale"
+  },
+  "runtimeSkillCopy": "Could not verify the managed copy.",
+  "@runtimeSkillCopy": {
+    "x-runtime": "skill.copy"
+  },
+  "runtimeSkillRollback": "The selected version is unavailable.",
+  "@runtimeSkillRollback": {
+    "x-runtime": "skill.rollback"
+  },
+  "runtimeSkillDependencies": "The version is damaged or has missing dependencies.",
+  "@runtimeSkillDependencies": {
+    "x-runtime": "skill.dependencies"
+  },
+  "runtimeSkillUninstall": "Only managed skills can be uninstalled.",
+  "@runtimeSkillUninstall": {
+    "x-runtime": "skill.uninstall"
+  },
+  "runtimeSkillConflict": "Skill ID conflict.",
+  "@runtimeSkillConflict": {
+    "x-runtime": "skill.conflict"
+  },
+  "runtimeSkillGone": "The skill is missing or damaged.",
+  "@runtimeSkillGone": {
+    "x-runtime": "skill.gone"
+  },
+  "runtimeSkillMigrate": "Import the original folder to confirm migration.",
+  "@runtimeSkillMigrate": {
+    "x-runtime": "skill.migrate"
+  },
+  "runtimeSkillReimport": "The files changed or are damaged. Import the skill again.",
+  "@runtimeSkillReimport": {
+    "x-runtime": "skill.reimport"
+  },
+  "runtimeSkillTrigger": "Matched trigger “{trigger}”",
+  "@runtimeSkillTrigger": {
+    "x-runtime": "skill.trigger",
+    "placeholders": {
+      "trigger": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeSkillMissingTool": "Missing tool: {name}",
+  "@runtimeSkillMissingTool": {
+    "x-runtime": "skill.missingTool",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeSkillRestrictedTool": "Only the built-in self-management skill can use {name}.",
+  "@runtimeSkillRestrictedTool": {
+    "x-runtime": "skill.restrictedTool",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeSkillEnvironment": "Verify environment requirements: {value}",
+  "@runtimeSkillEnvironment": {
+    "x-runtime": "skill.environment",
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeListSeparator": ", ",
+  "@runtimeListSeparator": {
+    "x-runtime": "list.separator"
+  },
+  "runtimeImageMissing": "Add and enable an image model under Settings → Models → Image Generation.",
+  "@runtimeImageMissing": {
+    "x-runtime": "image.missing"
+  },
+  "runtimeImageAttachments": "Direct image generation accepts only image attachments. Remove other files.",
+  "@runtimeImageAttachments": {
+    "x-runtime": "image.attachments"
+  },
+  "runtimeImageLimit": "Use up to four reference images per request.",
+  "@runtimeImageLimit": {
+    "x-runtime": "image.limit"
+  },
+  "runtimeImageQwen": "This Qwen image model does not support reference images. Switch to Qwen-Image-Edit or Qwen-Image-2.0.",
+  "@runtimeImageQwen": {
+    "x-runtime": "image.qwen"
+  },
+  "runtimeImageGemini": "This Gemini-compatible endpoint or Imagen model does not accept reference images. Use the native Gemini image endpoint.",
+  "@runtimeImageGemini": {
+    "x-runtime": "image.gemini"
+  },
+  "runtimeImageMinimax": "This MiniMax text-to-image endpoint does not accept general reference images.",
+  "@runtimeImageMinimax": {
+    "x-runtime": "image.minimax"
+  },
+  "runtimeImageMock": "The mock image model cannot process reference images. Switch image models.",
+  "@runtimeImageMock": {
+    "x-runtime": "image.mock"
+  },
+  "runtimeImageOpenai": "This image endpoint does not accept reference images. Switch to a model that supports image editing.",
+  "@runtimeImageOpenai": {
+    "x-runtime": "image.openai"
+  },
+  "runtimeImageConflict": "Specify either size or aspectRatio.",
+  "@runtimeImageConflict": {
+    "x-runtime": "image.conflict"
+  },
+  "runtimeImageDimensions": "Use WIDTHxHEIGHT for size.",
+  "@runtimeImageDimensions": {
+    "x-runtime": "image.dimensions"
+  },
+  "runtimeImageQualityType": "quality must be a string.",
+  "@runtimeImageQualityType": {
+    "x-runtime": "image.qualityType"
+  },
+  "runtimeModelParameters": "Parameters must be an object.",
+  "@runtimeModelParameters": {
+    "x-runtime": "model.parameters"
+  },
+  "runtimeModelDimensions": "Image width and height must each be between 64 and 16384 pixels.",
+  "@runtimeModelDimensions": {
+    "x-runtime": "model.dimensions"
+  },
+  "runtimeModelCount": "Image count",
+  "@runtimeModelCount": {
+    "x-runtime": "model.count"
+  },
+  "runtimeModelSizeHint": "Width x height, for example 1024x1024",
+  "@runtimeModelSizeHint": {
+    "x-runtime": "model.sizeHint"
+  },
+  "runtimeModelEffortHint": "Applies only when thinking is enabled",
+  "@runtimeModelEffortHint": {
+    "x-runtime": "model.effortHint"
+  },
+  "runtimeMockResult": "Summarizing the tool result.",
+  "@runtimeMockResult": {
+    "x-runtime": "mock.result"
+  },
+  "runtimeMockReply": "Preparing a reply with the local mock model.",
+  "@runtimeMockReply": {
+    "x-runtime": "mock.reply"
+  },
+  "runtimeImageTooLarge": "Reference image {n} exceeds 10 MB.",
+  "@runtimeImageTooLarge": {
+    "x-runtime": "image.tooLarge",
+    "placeholders": {
+      "n": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeImageUpload": "Reference image {n} is unavailable. Upload it again from this device.",
+  "@runtimeImageUpload": {
+    "x-runtime": "image.upload",
+    "placeholders": {
+      "n": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeImageRead": "Cannot read reference image {n}. Upload it again.",
+  "@runtimeImageRead": {
+    "x-runtime": "image.read",
+    "placeholders": {
+      "n": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeImageFile": "Reference image {n} must be a file of 10 MB or less.",
+  "@runtimeImageFile": {
+    "x-runtime": "image.file",
+    "placeholders": {
+      "n": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeImageFormat": "Invalid reference image {n}. Use a PNG, JPEG or WebP file of 10 MB or less.",
+  "@runtimeImageFormat": {
+    "x-runtime": "image.format",
+    "placeholders": {
+      "n": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeImageQwenLimit": "The current Qwen model supports up to {n} reference images.",
+  "@runtimeImageQwenLimit": {
+    "x-runtime": "image.qwenLimit",
+    "placeholders": {
+      "n": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeImageQwenFailed": "Qwen image editing failed (HTTP {status}).",
+  "@runtimeImageQwenFailed": {
+    "x-runtime": "image.qwenFailed",
+    "placeholders": {
+      "status": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeImagePrivacy": "Privacy mode {mode} blocks the image endpoint ({endpoint}).",
+  "@runtimeImagePrivacy": {
+    "x-runtime": "image.privacy",
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      },
+      "endpoint": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeImageLocal": "Privacy mode local_only blocks non-local endpoints ({endpoint}).",
+  "@runtimeImageLocal": {
+    "x-runtime": "image.local",
+    "placeholders": {
+      "endpoint": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeImageLan": "Privacy mode allow_lan blocks public endpoints ({endpoint}).",
+  "@runtimeImageLan": {
+    "x-runtime": "image.lan",
+    "placeholders": {
+      "endpoint": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeImageExact": "This model cannot guarantee an exact size of {size}. Available options: {choices}.",
+  "@runtimeImageExact": {
+    "x-runtime": "image.exact",
+    "placeholders": {
+      "size": {
+        "type": "String"
+      },
+      "choices": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeModelVision": "The model \"{model}\" does not accept images. Switch to a vision model and try again. (HTTP {status}: {detail})",
+  "@runtimeModelVision": {
+    "x-runtime": "model.vision",
+    "placeholders": {
+      "model": {
+        "type": "String"
+      },
+      "status": {
+        "type": "num"
+      },
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeModelUnknown": "Unsupported parameter {key}. Available parameters: {choices}.",
+  "@runtimeModelUnknown": {
+    "x-runtime": "model.unknown",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      },
+      "choices": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeModelInteger": "{key} must be an integer between {min} and {max}.",
+  "@runtimeModelInteger": {
+    "x-runtime": "model.integer",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      },
+      "min": {
+        "type": "num"
+      },
+      "max": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeModelString": "{key} must be a string.",
+  "@runtimeModelString": {
+    "x-runtime": "model.string",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeModelEnum": "Available values for {key}: {choices}.",
+  "@runtimeModelEnum": {
+    "x-runtime": "model.enum",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      },
+      "choices": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeMockFailed": "[Mock] Tool failed: {result}",
+  "@runtimeMockFailed": {
+    "x-runtime": "mock.failed",
+    "placeholders": {
+      "result": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeMockCompleted": "[Mock] Task completed.\n{result}",
+  "@runtimeMockCompleted": {
+    "x-runtime": "mock.completed",
+    "placeholders": {
+      "result": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeMockTool": "Calling {name}.",
+  "@runtimeMockTool": {
+    "x-runtime": "mock.tool",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeMockMessage": "[Mock Response] This is a simulated reply to “{text}”, streamed by Zora’s local mock model.",
+  "@runtimeMockMessage": {
+    "x-runtime": "mock.message",
+    "placeholders": {
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeAgentNoInput": "Run requires user input",
+  "@runtimeAgentNoInput": {
+    "x-runtime": "agent.noInput"
+  },
+  "runtimeAgentNoMessage": "Missing open assistant message",
+  "@runtimeAgentNoMessage": {
+    "x-runtime": "agent.noMessage"
+  },
+  "runtimeAgentLimit": "Budget exceeded",
+  "@runtimeAgentLimit": {
+    "x-runtime": "agent.limit"
+  },
+  "runtimeAgentDenied": "Tool call outside the current turn's permitted scope",
+  "@runtimeAgentDenied": {
+    "x-runtime": "agent.denied"
+  },
+  "runtimeAgentModelFailed": "Model inference failed",
+  "@runtimeAgentModelFailed": {
+    "x-runtime": "agent.modelFailed"
+  },
+  "runtimeAgentToolTrigger": "A tool call requires a triggering message",
+  "@runtimeAgentToolTrigger": {
+    "x-runtime": "agent.toolTrigger"
+  },
+  "runtimeToolUnavailable": "Tool unavailable under current configuration or privacy policy.",
+  "@runtimeToolUnavailable": {
+    "x-runtime": "tool.unavailable"
+  },
+  "runtimeToolError": "Tool execution failed",
+  "@runtimeToolError": {
+    "x-runtime": "tool.error"
+  },
+  "runtimeToolFailure": "Tool failed",
+  "@runtimeToolFailure": {
+    "x-runtime": "tool.failure"
+  },
+  "runtimeToolAborted": "Tool aborted",
+  "@runtimeToolAborted": {
+    "x-runtime": "tool.aborted"
+  },
+  "runtimeImageNoPrompt": "image.generate requires a non-empty prompt.",
+  "@runtimeImageNoPrompt": {
+    "x-runtime": "image.noPrompt"
+  },
+  "runtimeImageEmpty": "Image provider returned no images.",
+  "@runtimeImageEmpty": {
+    "x-runtime": "image.empty"
+  },
+  "runtimeModelNoBody": "No response body stream found.",
+  "@runtimeModelNoBody": {
+    "x-runtime": "model.noBody"
+  },
+  "runtimeModelMock": "Mock Local Model",
+  "@runtimeModelMock": {
+    "x-runtime": "model.mock"
+  },
+  "runtimeModelEndpoint": "endpoint and model_id are required",
+  "@runtimeModelEndpoint": {
+    "x-runtime": "model.endpoint"
+  },
+  "runtimeModelKey": "api_key is required",
+  "@runtimeModelKey": {
+    "x-runtime": "model.key"
+  },
+  "runtimeModelTimeout": "Image endpoint probe timed out",
+  "@runtimeModelTimeout": {
+    "x-runtime": "model.timeout"
+  },
+  "runtimeModelEmpty": "Model returned empty response",
+  "@runtimeModelEmpty": {
+    "x-runtime": "model.empty"
+  },
+  "runtimeModelSimple": "Simple task probe returned empty",
+  "@runtimeModelSimple": {
+    "x-runtime": "model.simple"
+  },
+  "runtimeModelTest": "model.test must succeed before model.add",
+  "@runtimeModelTest": {
+    "x-runtime": "model.test"
+  },
+  "runtimeModelProbeInvalid": "Unknown or expired probe_id",
+  "@runtimeModelProbeInvalid": {
+    "x-runtime": "model.probeInvalid"
+  },
+  "runtimeModelProbeFailed": "Probe did not pass",
+  "@runtimeModelProbeFailed": {
+    "x-runtime": "model.probeFailed"
+  },
+  "runtimeModelProbeExpired": "Probe expired; re-test required",
+  "@runtimeModelProbeExpired": {
+    "x-runtime": "model.probeExpired"
+  },
+  "runtimeModelProbeChanged": "endpoint/api_key/model_id/provider/purpose changed after test; re-test required",
+  "@runtimeModelProbeChanged": {
+    "x-runtime": "model.probeChanged"
+  },
+  "runtimeAgentBudget": "Budget exceeded: {name} ({limit})",
+  "@runtimeAgentBudget": {
+    "x-runtime": "agent.budget",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeAgentContext": "Context budget exceeded: required {required} tokens exceeds available input budget {available} (window={window}).",
+  "@runtimeAgentContext": {
+    "x-runtime": "agent.context",
+    "placeholders": {
+      "required": {
+        "type": "num"
+      },
+      "available": {
+        "type": "num"
+      },
+      "window": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeAgentInference": "LLM inference failed: {error}",
+  "@runtimeAgentInference": {
+    "x-runtime": "agent.inference",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeAgentPrivacy": "Security Policy Violation: Model \"{model}\" is blocked under {mode} mode.",
+  "@runtimeAgentPrivacy": {
+    "x-runtime": "agent.privacy",
+    "placeholders": {
+      "model": {
+        "type": "String"
+      },
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeToolMissing": "Tool not found: {name}",
+  "@runtimeToolMissing": {
+    "x-runtime": "tool.missing",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeToolTimeout": "Tool timed out after {ms}ms",
+  "@runtimeToolTimeout": {
+    "x-runtime": "tool.timeout",
+    "placeholders": {
+      "ms": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeToolFileMissing": "File not found: {path}",
+  "@runtimeToolFileMissing": {
+    "x-runtime": "tool.fileMissing",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeToolPersist": "Failed to persist tool outcome: {message}",
+  "@runtimeToolPersist": {
+    "x-runtime": "tool.persist",
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeModelAuth": "Authentication failed ({status})",
+  "@runtimeModelAuth": {
+    "x-runtime": "model.auth",
+    "placeholders": {
+      "status": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeModelUpstream": "Upstream error ({status})",
+  "@runtimeModelUpstream": {
+    "x-runtime": "model.upstream",
+    "placeholders": {
+      "status": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeModelHttp": "Model HTTP Error: {status} - {message}",
+  "@runtimeModelHttp": {
+    "x-runtime": "model.http",
+    "placeholders": {
+      "status": {
+        "type": "num"
+      },
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeToolFileRead": "Read the contents of a local file within the workspace or an offloaded artifact URI (artifact://...). Supports line pagination (offset/limit) and character pagination (charOffset/charLimit).",
+  "@runtimeToolFileRead": {
+    "x-runtime": "tool.file.read"
+  },
+  "runtimeToolFileWrite": "Create or overwrite a local file with specific text content inside the workspace.",
+  "@runtimeToolFileWrite": {
+    "x-runtime": "tool.file.write"
+  },
+  "runtimeToolShellRun": "Execute a local shell command on the host operating system.",
+  "@runtimeToolShellRun": {
+    "x-runtime": "tool.shell.run"
+  },
+  "runtimeToolScreenCapture": "Capture the current desktop screen to a PNG. Requires approval when the run is remote or privacy is not local-only.",
+  "@runtimeToolScreenCapture": {
+    "x-runtime": "tool.screen.capture"
+  },
+  "runtimeToolImageGenerate": "Generate image(s) from a text prompt using the configured image generation model.",
+  "@runtimeToolImageGenerate": {
+    "x-runtime": "tool.image.generate"
+  },
+  "runtimeToolMemorySearch": "Search Zora's local long-term memory (facts, preferences, episodes, notes). Use when you need prior context or user preferences.",
+  "@runtimeToolMemorySearch": {
+    "x-runtime": "tool.memory.search"
+  },
+  "runtimeToolMemoryWrite": "Persist a concise, verified fact, note, or user preference into Zora's local long-term memory. Never store secrets or tokens.",
+  "@runtimeToolMemoryWrite": {
+    "x-runtime": "tool.memory.write"
+  },
+  "runtimeToolMemoryDelete": "Soft-delete a specific memory item by id so it is forgotten.",
+  "@runtimeToolMemoryDelete": {
+    "x-runtime": "tool.memory.delete"
+  },
+  "runtimeToolZoraStatus": "Local Zora status and counts",
+  "@runtimeToolZoraStatus": {
+    "x-runtime": "tool.zora.status"
+  },
+  "runtimeToolZoraHistoryPreview": "Count inactive conversations before a local cutoff",
+  "@runtimeToolZoraHistoryPreview": {
+    "x-runtime": "tool.zora.history.preview"
+  },
+  "runtimeToolZoraHistoryDelete": "Permanently delete only reviewed inactive conversations",
+  "@runtimeToolZoraHistoryDelete": {
+    "x-runtime": "tool.zora.history.delete"
+  },
+  "runtimeImageAborted": "Image generation aborted",
+  "@runtimeImageAborted": {
+    "x-runtime": "image.aborted"
+  },
+  "runtimeImageEmptyBase64": "Image API returned empty base64 image payload.",
+  "@runtimeImageEmptyBase64": {
+    "x-runtime": "image.emptyBase64"
+  },
+  "runtimeImageDownloadBlocked": "Privacy policy blocked image download URL",
+  "@runtimeImageDownloadBlocked": {
+    "x-runtime": "image.downloadBlocked"
+  },
+  "runtimeImageDownloadRange": "Downloaded image size out of allowed range.",
+  "@runtimeImageDownloadRange": {
+    "x-runtime": "image.downloadRange"
+  },
+  "runtimeImageNoInline": "no image inlineData returned",
+  "@runtimeImageNoInline": {
+    "x-runtime": "image.noInline"
+  },
+  "runtimeImageNoTaskId": "missing task_id",
+  "@runtimeImageNoTaskId": {
+    "x-runtime": "image.noTaskId"
+  },
+  "runtimeImageTaskTimeout": "DashScope image generation timed out while polling task status.",
+  "@runtimeImageTaskTimeout": {
+    "x-runtime": "image.taskTimeout"
+  },
+  "runtimeImageInvalidUrls": "DashScope image results contained no valid image URLs.",
+  "@runtimeImageInvalidUrls": {
+    "x-runtime": "image.invalidUrls"
+  },
+  "runtimeImageTaskFailed": "Task failed",
+  "@runtimeImageTaskFailed": {
+    "x-runtime": "image.taskFailed"
+  },
+  "runtimeImageTaskPoll": "DashScope task poll failed",
+  "@runtimeImageTaskPoll": {
+    "x-runtime": "image.taskPoll"
+  },
+  "runtimeImageApi": "Image API",
+  "@runtimeImageApi": {
+    "x-runtime": "image.api"
+  },
+  "runtimeImageEndpointBlocked": "Privacy policy blocked the image endpoint.",
+  "@runtimeImageEndpointBlocked": {
+    "x-runtime": "image.endpointBlocked"
+  },
+  "runtimeImageNoResults": "DashScope task succeeded without output image results.",
+  "@runtimeImageNoResults": {
+    "x-runtime": "image.noResults"
+  },
+  "runtimeErrorUnknown": "Unknown error",
+  "@runtimeErrorUnknown": {
+    "x-runtime": "error.unknown"
+  },
+  "runtimeImageUnknownFormat": "unknown format",
+  "@runtimeImageUnknownFormat": {
+    "x-runtime": "image.unknownFormat"
+  },
+  "runtimeImageGeneratedLimit": "Generated image exceeds {limit} byte limit.",
+  "@runtimeImageGeneratedLimit": {
+    "x-runtime": "image.generatedLimit",
+    "placeholders": {
+      "limit": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeImageDownloadLimit": "Downloaded image exceeds {limit} byte limit.",
+  "@runtimeImageDownloadLimit": {
+    "x-runtime": "image.downloadLimit",
+    "placeholders": {
+      "limit": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeImageDownloadFailed": "Failed to download generated image (HTTP {status}).",
+  "@runtimeImageDownloadFailed": {
+    "x-runtime": "image.downloadFailed",
+    "placeholders": {
+      "status": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeImageUnsupported": "Downloaded resource is not a supported image ({mime}).",
+  "@runtimeImageUnsupported": {
+    "x-runtime": "image.unsupported",
+    "placeholders": {
+      "mime": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeImageHttp": "{api} HTTP {status}: {detail}",
+  "@runtimeImageHttp": {
+    "x-runtime": "image.http",
+    "placeholders": {
+      "api": {
+        "type": "String"
+      },
+      "status": {
+        "type": "num"
+      },
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeImageApiError": "{api} error ({code}): {detail}",
+  "@runtimeImageApiError": {
+    "x-runtime": "image.apiError",
+    "placeholders": {
+      "api": {
+        "type": "String"
+      },
+      "code": {
+        "type": "num"
+      },
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeImageNoData": "{api} returned no image data.",
+  "@runtimeImageNoData": {
+    "x-runtime": "image.noData",
+    "placeholders": {
+      "api": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeImageNoPayload": "{api} item contains neither b64_json nor url.",
+  "@runtimeImageNoPayload": {
+    "x-runtime": "image.noPayload",
+    "placeholders": {
+      "api": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeImageGeminiEmpty": "Gemini Image API returned no images ({detail}).",
+  "@runtimeImageGeminiEmpty": {
+    "x-runtime": "image.geminiEmpty",
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeImageTaskCreate": "DashScope Image API failed to create task ({detail}).",
+  "@runtimeImageTaskCreate": {
+    "x-runtime": "image.taskCreate",
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeImageTaskStatus": "DashScope image task {status} ({code}): {detail}",
+  "@runtimeImageTaskStatus": {
+    "x-runtime": "image.taskStatus",
+    "placeholders": {
+      "status": {
+        "type": "String"
+      },
+      "code": {
+        "type": "String"
+      },
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimePairingInactive": "No active pairing session",
+  "@runtimePairingInactive": {
+    "x-runtime": "pairing.inactive"
+  },
+  "runtimePairingExpired": "Pairing code expired",
+  "@runtimePairingExpired": {
+    "x-runtime": "pairing.expired"
+  },
+  "runtimePairingInvalid": "Invalid pairing code",
+  "@runtimePairingInvalid": {
+    "x-runtime": "pairing.invalid"
+  },
+  "runtimeArgumentReadPath": "The relative path from the workspace root, or an artifact://... URI for offloaded tool output.",
+  "@runtimeArgumentReadPath": {
+    "x-runtime": "argument.readPath"
+  },
+  "runtimeArgumentOffset": "Optional 1-based starting line number (default 1). Recommended for multiline files or artifacts.",
+  "@runtimeArgumentOffset": {
+    "x-runtime": "argument.offset"
+  },
+  "runtimeArgumentLineLimit": "Optional maximum number of lines to return (clamped to 1..500).",
+  "@runtimeArgumentLineLimit": {
+    "x-runtime": "argument.lineLimit"
+  },
+  "runtimeArgumentCharOffset": "Optional 0-based character offset (use instead of offset/limit for minified or ultra-long single-line files).",
+  "@runtimeArgumentCharOffset": {
+    "x-runtime": "argument.charOffset"
+  },
+  "runtimeArgumentCharLimit": "Optional maximum characters to return when paging by character (clamped to 1..8000, default 3000).",
+  "@runtimeArgumentCharLimit": {
+    "x-runtime": "argument.charLimit"
+  },
+  "runtimeArgumentWritePath": "The relative path to the file from the workspace root.",
+  "@runtimeArgumentWritePath": {
+    "x-runtime": "argument.writePath"
+  },
+  "runtimeArgumentWriteContent": "The text content to write into the file.",
+  "@runtimeArgumentWriteContent": {
+    "x-runtime": "argument.writeContent"
+  },
+  "runtimeArgumentShell": "The exact shell command line string to run.",
+  "@runtimeArgumentShell": {
+    "x-runtime": "argument.shell"
+  },
+  "runtimeArgumentScreen": "Optional display identifier. Default is the main screen.",
+  "@runtimeArgumentScreen": {
+    "x-runtime": "argument.screen"
+  },
+  "runtimeArgumentMemoryQuery": "Search query text (supports Chinese and English).",
+  "@runtimeArgumentMemoryQuery": {
+    "x-runtime": "argument.memoryQuery"
+  },
+  "runtimeArgumentMemoryLimit": "Max hits to return (default 5).",
+  "@runtimeArgumentMemoryLimit": {
+    "x-runtime": "argument.memoryLimit"
+  },
+  "runtimeArgumentMemoryContent": "Concise text to remember.",
+  "@runtimeArgumentMemoryContent": {
+    "x-runtime": "argument.memoryContent"
+  },
+  "runtimeArgumentMemorySummary": "Optional short summary for prompt injection.",
+  "@runtimeArgumentMemorySummary": {
+    "x-runtime": "argument.memorySummary"
+  },
+  "runtimeArgumentMemoryId": "Memory ID (e.g. mem_...).",
+  "@runtimeArgumentMemoryId": {
+    "x-runtime": "argument.memoryId"
+  },
+  "runtimeArgumentImagePrompt": "Subject, style, composition and lighting.",
+  "@runtimeArgumentImagePrompt": {
+    "x-runtime": "argument.imagePrompt"
+  },
+  "runtimeModelStreamTimeout": "The model did not respond within {seconds} seconds.",
+  "@runtimeModelStreamTimeout": {
+    "x-runtime": "model.streamTimeout",
+    "placeholders": {
+      "seconds": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeModelProbeTimeout": "The model connection test timed out. Please try again.",
+  "@runtimeModelProbeTimeout": {
+    "x-runtime": "model.probeTimeout"
+  },
+  "runtimeModelSampleTimeout": "The sample image request timed out. Please try again.",
+  "@runtimeModelSampleTimeout": {
+    "x-runtime": "model.sampleTimeout"
+  },
+  "runtimeModelConnectionError": "Could not connect to the model service. Check the endpoint and network. Details: {detail}",
+  "@runtimeModelConnectionError": {
+    "x-runtime": "model.connectionError",
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeModelInvalidResponse": "The model service returned an invalid response. Details: {detail}",
+  "@runtimeModelInvalidResponse": {
+    "x-runtime": "model.invalidResponse",
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeModelParameterFormat": "Invalid format for parameter {key}.",
+  "@runtimeModelParameterFormat": {
+    "x-runtime": "model.parameterFormat",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeModelNoParameters": "This model does not support parameter {key}.",
+  "@runtimeModelNoParameters": {
+    "x-runtime": "model.noParameters",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeToolErrorDetail": "Tool execution failed: {detail}",
+  "@runtimeToolErrorDetail": {
+    "x-runtime": "tool.errorDetail",
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeToolErrorSummary": "ERROR: {message}",
+  "@runtimeToolErrorSummary": {
+    "x-runtime": "tool.errorSummary",
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeToolKillSwitch": "The emergency stop blocked this tool call.",
+  "@runtimeToolKillSwitch": {
+    "x-runtime": "tool.killSwitch"
+  },
+  "runtimeToolInvalidArgument": "Provide a valid text value for {argument}.",
+  "@runtimeToolInvalidArgument": {
+    "x-runtime": "tool.invalidArgument",
+    "placeholders": {
+      "argument": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeAgentSteps": "Execution steps",
+  "@runtimeAgentSteps": {
+    "x-runtime": "agent.steps"
+  },
+  "runtimeAgentToolCalls": "Tool calls",
+  "@runtimeAgentToolCalls": {
+    "x-runtime": "agent.toolCalls"
+  },
+  "runtimeAgentModelCalls": "Model calls",
+  "@runtimeAgentModelCalls": {
+    "x-runtime": "agent.modelCalls"
+  },
+  "runtimeAgentRuntime": "Run duration (ms)",
+  "@runtimeAgentRuntime": {
+    "x-runtime": "agent.runtime"
+  },
+  "runtimeMemoryEmpty": "Memory content cannot be empty.",
+  "@runtimeMemoryEmpty": {
+    "x-runtime": "memory.empty"
+  },
+  "runtimeMemoryTooLong": "Memory content exceeds {limit} characters.",
+  "@runtimeMemoryTooLong": {
+    "x-runtime": "memory.tooLong",
+    "placeholders": {
+      "limit": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeMemorySecret": "This memory may contain a secret, token or private key and was not saved.",
+  "@runtimeMemorySecret": {
+    "x-runtime": "memory.secret"
+  },
+  "runtimeMemoryInjection": "This memory may contain prompt injection instructions and was not saved.",
+  "@runtimeMemoryInjection": {
+    "x-runtime": "memory.injection"
+  },
+  "runtimeMemoryUnknownCommand": "Unknown memory command: {command}",
+  "@runtimeMemoryUnknownCommand": {
+    "x-runtime": "memory.unknownCommand",
+    "placeholders": {
+      "command": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeMemoryOperationFailed": "The memory operation failed. Please try again.",
+  "@runtimeMemoryOperationFailed": {
+    "x-runtime": "memory.operationFailed"
+  },
+  "runtimeWorkspaceOutside": "Security Violation: Path \"{path}\" is outside of workspace boundaries.",
+  "@runtimeWorkspaceOutside": {
+    "x-runtime": "workspace.outside",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeCaptureUnsupported": "{tool} is not supported on {platform}.",
+  "@runtimeCaptureUnsupported": {
+    "x-runtime": "capture.unsupported",
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      },
+      "platform": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeCaptureMacos": "Screen capture failed on macOS (exit {exitCode}). Grant Screen Recording permission. {detail}",
+  "@runtimeCaptureMacos": {
+    "x-runtime": "capture.macos",
+    "placeholders": {
+      "exitCode": {
+        "type": "num"
+      },
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeCaptureEmpty": "Screen capture produced an empty image.",
+  "@runtimeCaptureEmpty": {
+    "x-runtime": "capture.empty"
+  },
+  "runtimeCaptureWindows": "Windows screen capture failed (exit {exitCode}). {detail}",
+  "@runtimeCaptureWindows": {
+    "x-runtime": "capture.windows",
+    "placeholders": {
+      "exitCode": {
+        "type": "num"
+      },
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeSecurityUnknownCommand": "Unknown security command: {command}",
+  "@runtimeSecurityUnknownCommand": {
+    "x-runtime": "security.unknownCommand",
+    "placeholders": {
+      "command": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeSecurityOperationFailed": "The security operation failed. Please try again.",
+  "@runtimeSecurityOperationFailed": {
+    "x-runtime": "security.operationFailed"
+  },
+  "runtimeArtifactOutside": "Security Violation: Path \"{path}\" is outside of artifacts boundaries.",
+  "@runtimeArtifactOutside": {
+    "x-runtime": "artifact.outside",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeHistorySkipped": "Skipped {skipped} that changed or no longer exist. ",
+  "@runtimeHistorySkipped": {
+    "x-runtime": "history.skipped",
+    "placeholders": {
+      "skipped": {
+        "type": "num"
+      }
+    }
+  },
+  "runtimeHistoryDeletedOne": "Permanently deleted {count} conversation. {skipped}{retained}Long-term memory, audit records and user files were kept.",
+  "@runtimeHistoryDeletedOne": {
+    "x-runtime": "history.deletedOne",
+    "placeholders": {
+      "count": {
+        "type": "num"
+      },
+      "skipped": {
+        "type": "String"
+      },
+      "retained": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeHistoryConfirmOne": "Permanently delete {count} conversation {scope}{breakdown}? Only the last update time is checked. Titles and content are ignored. The current conversation, active tasks and tasks awaiting approval are excluded. This cannot be undone.",
+  "@runtimeHistoryConfirmOne": {
+    "x-runtime": "history.confirmOne",
+    "placeholders": {
+      "count": {
+        "type": "num"
+      },
+      "scope": {
+        "type": "String"
+      },
+      "breakdown": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeAgentEpisodeBrief": "Completed “{text}” using [{tools}]",
+  "@runtimeAgentEpisodeBrief": {
+    "x-runtime": "agent.episodeBrief",
+    "placeholders": {
+      "text": {
+        "type": "String"
+      },
+      "tools": {
+        "type": "String"
+      }
+    }
+  }
+}

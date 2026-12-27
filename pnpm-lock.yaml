@@ -24,7 +24,7 @@ importers:
         specifier: ^8.77.0
         version: 8.77.0(eslint@10.17.0)(typescript@5.9.3)
 
-  core/zora_agent:
+  agent:
     dependencies:
       '@ag-ui/core':
         specifier: 1.0.8

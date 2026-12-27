@@ -1,6 +1,6 @@
 # Zora Plugin SDK · 可信内置页面 v1
 
-macOS 桌面端将 [SDK](zora.js) 和[翻译页](../../apps/zora_flutter/assets/plugins/translation.html)作为本地资产打包。宿主在页面脚本之前注入 `window.zora`。可用类型见 [zora.d.ts](zora.d.ts)。
+macOS 桌面端将 [SDK](zora.js) 和[翻译页](../../client/assets/plugins/translation.html)作为本地资产打包。宿主在页面脚本之前注入 `window.zora`。可用类型见 [zora.d.ts](zora.d.ts)。
 
 ## 发起翻译
 
@@ -37,8 +37,8 @@ Flutter 经原有 AgentClient 连接本机 Bun。每次请求先用 `plugin.open
 
 ```sh
 bun test packages/plugin-sdk/zora.test.ts
-(cd core/zora_agent && bun test test/plugin_gateway.test.ts)
-(cd apps/zora_flutter && flutter pub get && flutter test test/workspace_host)
+(cd agent && bun test test/plugin_gateway.test.ts)
+(cd client && flutter pub get && flutter test test/workspace_host)
 bun scripts/test_translation.ts
 ```
 

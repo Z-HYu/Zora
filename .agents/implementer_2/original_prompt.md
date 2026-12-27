@@ -4,7 +4,7 @@
 任务目标：
 根据 explorer_2 的修复方案，对 Zora Flutter 项目应用以下修改，以解决布局溢出与测试用例回归问题：
 
-1. apps/zora_flutter/lib/ui/app_shell.dart
+1. client/lib/ui/app_shell.dart
    - 约第 832 行附近的 Row（底部迷你终端信息行）：
      使用 Flexible 包裹内部的两个 Text 子项，并在 Text 属性中添加 `overflow: TextOverflow.ellipsis, maxLines: 1`，两项之间添加 `const SizedBox(width: 8),`。示例如下：
      ```dart
@@ -56,19 +56,19 @@
      )
      ```
 
-2. apps/zora_flutter/test/widget_test.dart
+2. client/test/widget_test.dart
    - 修改第 10 行：
      将 `expect(find.text('Zora Node Status'), findsOneWidget);`
      修改为 `expect(find.textContaining('本地节点状态'), findsOneWidget);`
 
-3. apps/zora_flutter/integration_test/simple_test.dart
+3. client/integration_test/simple_test.dart
    - 修改第 10 行：
      将 `expect(find.text('Zora Node Status'), findsOneWidget);`
      修改为 `expect(find.textContaining('本地节点状态'), findsOneWidget);`
 
 修改完成后，请执行以下命令验证代码的正确性：
-- 在 `apps/zora_flutter` 目录下运行 `flutter analyze` 确保没有任何 error 级别的报错。
-- 在 `apps/zora_flutter` 目录下运行 `flutter test` 确保所有测试用例通过。
+- 在 `client` 目录下运行 `flutter analyze` 确保没有任何 error 级别的报错。
+- 在 `client` 目录下运行 `flutter test` 确保所有测试用例通过。
 
 输出文档要求：
 - 在你的工作目录下编写 `changes.md`（修改记录）与 `handoff.md`（移交报告，包含你所执行的编译/检查/测试命令及其完整输出结果）。

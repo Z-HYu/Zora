@@ -1,6 +1,6 @@
 # Forensic Audit Report
 
-**Work Product**: `apps/zora_flutter/` 下的鼠标悬浮光标手势优化
+**Work Product**: `client/` 下的鼠标悬浮光标手势优化
 **Profile**: General Project
 **Verdict**: CLEAN
 
@@ -40,7 +40,7 @@
 
 1. **静态编译分析（Build and run - flutter analyze）**:
    * **结果**: **PASS**
-   * **详情**: 在 `apps/zora_flutter` 目录下执行了 `/opt/homebrew/bin/flutter analyze`，输出结果显示：**0 error**，含有 33 个 info（主要为原应用存在的过时成员提示与空安全标记优化，不影响编译）。修改代码符合 Flutter 语法规范。
+   * **详情**: 在 `client` 目录下执行了 `/opt/homebrew/bin/flutter analyze`，输出结果显示：**0 error**，含有 33 个 info（主要为原应用存在的过时成员提示与空安全标记优化，不影响编译）。修改代码符合 Flutter 语法规范。
 
 2. **单元/集成测试运行（Output verification - flutter test）**:
    * **结果**: **FAIL (历史遗留问题，非本次修改引入)**

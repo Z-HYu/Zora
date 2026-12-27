@@ -1,26 +1,30 @@
 /**
- * Create apps/zora_flutter/rust_builder/zora_core_link → core/zora_core.
+ * Create client/rust_builder/zora_core_link → native.
  *
  * Unix: symlink. Windows: directory junction (no admin / Developer Mode).
- * Never recursive-delete the link: a junction must not walk into zora_core.
+ * A junction must never be traversed when replacing the link.
  */
-import { existsSync, lstatSync, rmSync, symlinkSync } from "fs";
+import { existsSync, lstatSync, readFileSync, rmSync, symlinkSync } from "fs";
 import { spawnSync } from "child_process";
 import path from "path";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
-const target = path.join(repoRoot, "core", "zora_core");
-const link = path.join(
-  repoRoot,
-  "apps",
-  "zora_flutter",
-  "rust_builder",
-  "zora_core_link"
-);
+const target = path.join(repoRoot, "native");
+const link = path.join(repoRoot, "client", "rust_builder", "zora_core_link");
+
+const relativeTarget = path.relative(path.dirname(link), target);
 
 function removeLink(linkPath: string): void {
-  if (!existsSync(linkPath)) return;
-  const st = lstatSync(linkPath);
+  const st = lstatSync(linkPath, { throwIfNoEntry: false });
+  if (!st) return;
+  if (!st.isSymbolicLink()) {
+    // Git on Windows can check out a symlink as a text file containing its target.
+    if (st.isFile() && readFileSync(linkPath, "utf8").trim() === relativeTarget.split(path.sep).join("/")) {
+      rmSync(linkPath);
+      return;
+    }
+    throw new Error(`Refusing to replace a non-link at ${linkPath}`);
+  }
   if (process.platform === "win32") {
     // rmdir on a junction removes the link, not the target tree.
     const result = spawnSync("cmd", ["/c", "rmdir", linkPath], {
@@ -34,8 +38,8 @@ function removeLink(linkPath: string): void {
   rmSync(linkPath, { force: true });
 }
 
-if (!existsSync(target)) {
-  console.error(`zora_core not found at ${target}`);
+if (!existsSync(path.join(target, "Cargo.toml"))) {
+  console.error(`Native Rust crate not found at ${target}`);
   process.exit(1);
 }
 
@@ -52,7 +56,7 @@ if (process.platform === "win32") {
     process.exit(result.status ?? 1);
   }
 } else {
-  symlinkSync(target, link);
+  symlinkSync(relativeTarget, link);
 }
 
 console.log(`zora_core_link -> ${target}`);

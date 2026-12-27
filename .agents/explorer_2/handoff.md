@@ -4,16 +4,16 @@
 
 ### 1.1 测试回归问题
 * **测试用例文件及失败断言**：
-  * `apps/zora_flutter/test/widget_test.dart` 第 10 行：
+  * `client/test/widget_test.dart` 第 10 行：
     ```dart
     expect(find.text('Zora Node Status'), findsOneWidget);
     ```
-  * `apps/zora_flutter/integration_test/simple_test.dart` 第 10 行：
+  * `client/integration_test/simple_test.dart` 第 10 行：
     ```dart
     expect(find.text('Zora Node Status'), findsOneWidget);
     ```
 * **源文件与当前界面**：
-  * `apps/zora_flutter/lib/ui/app_shell.dart` 中原本显示状态的位置在第 224 行，当前内容为：
+  * `client/lib/ui/app_shell.dart` 中原本显示状态的位置在第 224 行，当前内容为：
     ```dart
     Text(
       '本地节点状态: 正常运行 (127.0.0.1)',
@@ -24,10 +24,10 @@
       ),
     ),
     ```
-  * 通过全局 `grep_search`，在 `apps/zora_flutter/lib/` 目录下找不到任何包含 `"Zora Node Status"` 的文本组件。
+  * 通过全局 `grep_search`，在 `client/lib/` 目录下找不到任何包含 `"Zora Node Status"` 的文本组件。
 
 ### 1.2 底部迷你终端在 800x600 下溢出 (RenderFlex overflow 311 pixels)
-* **发生位置**：`apps/zora_flutter/lib/ui/app_shell.dart` 第 832 行附近的 Row：
+* **发生位置**：`client/lib/ui/app_shell.dart` 第 832 行附近的 Row：
   ```dart
   Row(
     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -50,7 +50,7 @@
   * 这里的两个 `Text` 均没有任何宽度限制（如 `Flexible`），导致水平排列时计算宽度超过限制。
 
 ### 1.3 右侧代码提示栏标题溢出 (RenderFlex overflow 49 pixels)
-* **发生位置**：`apps/zora_flutter/lib/ui/app_shell.dart` 第 1000 行附近的 Row：
+* **发生位置**：`client/lib/ui/app_shell.dart` 第 1000 行附近的 Row：
   ```dart
   Row(
     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -105,8 +105,8 @@
 ## 4. Conclusion (结论与修复方案)
 
 ### 4.1 测试回归修复方案
-* **修改目标 1**：`apps/zora_flutter/test/widget_test.dart` 第 10 行。
-* **修改目标 2**：`apps/zora_flutter/integration_test/simple_test.dart` 第 10 行。
+* **修改目标 1**：`client/test/widget_test.dart` 第 10 行。
+* **修改目标 2**：`client/integration_test/simple_test.dart` 第 10 行。
 * **重构策略**：将测试断言中精确查找的文本修改为中文化的模糊/精确匹配：
   ```dart
   // 替换为包含模糊查找的文本以提高稳健性，或直接换成中文化后的精确文本：
@@ -114,7 +114,7 @@
   ```
 
 ### 4.2 底部迷你终端溢出修复方案
-* **修改目标**：`apps/zora_flutter/lib/ui/app_shell.dart` 约第 832 行附近的 Row 组件。
+* **修改目标**：`client/lib/ui/app_shell.dart` 约第 832 行附近的 Row 组件。
 * **重构策略**：将子组件包裹在 `Flexible` 中：
   ```dart
   Row(
@@ -142,7 +142,7 @@
   ```
 
 ### 4.3 右侧提示栏标题溢出修复方案
-* **修改目标**：`apps/zora_flutter/lib/ui/app_shell.dart` 约第 1000 行附近的 Row 组件。
+* **修改目标**：`client/lib/ui/app_shell.dart` 约第 1000 行附近的 Row 组件。
 * **重构策略**：使用 `Expanded` 包裹标题文本以限制其最大边界，并加上省略号截断：
   ```dart
   Row(
@@ -173,7 +173,7 @@
 
 请实现人员在应用上述方案后，执行以下验证步骤：
 1. **测试用例运行**：
-   在 `apps/zora_flutter` 目录下，运行以下 Flutter 测试指令：
+   在 `client` 目录下，运行以下 Flutter 测试指令：
    ```bash
    flutter test test/widget_test.dart
    ```

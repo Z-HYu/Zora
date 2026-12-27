@@ -20,7 +20,7 @@
 - Updated: not yet
 
 ## Audit Scope
-- **Work product**: apps/zora_flutter 下的鼠标悬停手势优化
+- **Work product**: client 下的鼠标悬停手势优化
 - **Profile loaded**: General Project (Development Mode)
 - **Audit type**: forensic integrity check
 

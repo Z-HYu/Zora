@@ -1,7 +1,7 @@
 # Zora Agent Loop 实现方案
 
 日期：2026-06-24  
-状态：v0.2，核心 loop 已落地（L1–L5 级别 MVP，见 `core/zora_agent/src/agent/`）
+状态：v0.2，核心 loop 已落地（L1–L5 级别 MVP，见 `agent/src/agent/`）
 
 ## 1. 目标
 
@@ -77,10 +77,10 @@ Tool Call Request -> Tool Registry -> Policy Engine -> Approval -> Executor -> A
 
 ## 3. 代码结构
 
-从 [AgentRunner](../core/zora_agent/src/agent/runner.ts) 进入 [agentLoop](../core/zora_agent/src/agent/loop/agent-loop.ts)。每次启动或恢复时，[prepareTurn](../core/zora_agent/src/agent/loop/prepare-turn.ts) 先处理输入、待执行的已批准工具和路由。直接生图、本地回复和自管理请求在准备阶段完成或暂停。需要模型推理的任务进入主循环。
+从 [AgentRunner](../agent/src/agent/runner.ts) 进入 [agentLoop](../agent/src/agent/loop/agent-loop.ts)。每次启动或恢复时，[prepareTurn](../agent/src/agent/loop/prepare-turn.ts) 先处理输入、待执行的已批准工具和路由。直接生图、本地回复和自管理请求在准备阶段完成或暂停。需要模型推理的任务进入主循环。
 
 ```text
-core/zora_agent/src/
+agent/src/
   agent/
     runner.ts             # 对外命令入口
     loop/
@@ -100,14 +100,14 @@ core/zora_agent/src/
   tools/                  # 工具注册、分发和实现
 ```
 
-[RunnerContext](../core/zora_agent/src/agent/run/runner-context.ts) 由每个 AgentRunner 独立持有，管理中断信号、审批凭据和本轮路由。[runStore](../core/zora_agent/src/agent/run/store.ts) 管理运行状态。审批决定提交后，[审批处理函数](../core/zora_agent/src/agent/execution/approval.ts) 通过 AgentRunner 继续执行同一个 run。
+[RunnerContext](../agent/src/agent/run/runner-context.ts) 由每个 AgentRunner 独立持有，管理中断信号、审批凭据和本轮路由。[runStore](../agent/src/agent/run/store.ts) 管理运行状态。审批决定提交后，[审批处理函数](../agent/src/agent/execution/approval.ts) 通过 AgentRunner 继续执行同一个 run。
 
 ### 3.1 意图识别与本轮权限
 
 1. 用户显式指定的生图模式、带分隔符的生图命令以及本机 `/status`、`/history` 命令不需要自然语言识别。模拟后端保留显式演示命令，其余输入仅模拟回答。
-2. [classifyTask](../core/zora_agent/src/agent/routing/classify-task.ts) 在隐私、紧急停止和预算允许时调用当前聊天模型一次。分类阶段禁用工具，只提供当前消息文本、附件类型、工具名和候选技能摘要。正式回复的模型调用另计入预算。分类失败、输出截断或请求范围不明确时停止并提示用户。
-3. [任务路由](../core/zora_agent/src/agent/routing/task-router.ts) 严格校验结构化结果。咨询、规划和普通回答没有工具权限。单步操作提供 `tool`，多步操作提供 `tools` 数组。Runtime 只保留声明范围与技能清单、当前策略的交集。模型返回的说明文字不能改变执行路径。
-4. 自动选择仅接受本轮候选目录内的有效技能。手动选择限定技能，关闭技能时不提供候选。触发词仅用于设置页预览。自管理使用[独立的参数校验](../core/zora_agent/src/agent/routing/management-route.ts)并在本机执行，详见[审批范围](skills-management.md)。
+2. [classifyTask](../agent/src/agent/routing/classify-task.ts) 在隐私、紧急停止和预算允许时调用当前聊天模型一次。分类阶段禁用工具，只提供当前消息文本、附件类型、工具名和候选技能摘要。正式回复的模型调用另计入预算。分类失败、输出截断或请求范围不明确时停止并提示用户。
+3. [任务路由](../agent/src/agent/routing/task-router.ts) 严格校验结构化结果。咨询、规划和普通回答没有工具权限。单步操作提供 `tool`，多步操作提供 `tools` 数组。Runtime 只保留声明范围与技能清单、当前策略的交集。模型返回的说明文字不能改变执行路径。
+4. 自动选择仅接受本轮候选目录内的有效技能。手动选择限定技能，关闭技能时不提供候选。触发词仅用于设置页预览。自管理使用[独立的参数校验](../agent/src/agent/routing/management-route.ts)并在本机执行，详见[审批范围](skills-management.md)。
 5. 按 `runId` 保留本轮决策。审批、工具结果和可恢复的暂停沿用同一范围，下一轮重新分类。追踪事件用 `purpose=routing` 区分分类请求，用 `route_model_calls` 记录此次路由的调用次数。
 
 ## 4. 核心状态模型
@@ -484,7 +484,7 @@ approval.resolve
 
 任务：
 
-- 创建 `core/zora_agent/src/agent/run/state.ts`。
+- 创建 `agent/src/agent/run/state.ts`。
 - 定义 `RunStatus`、`RunState`、`RunBudgets`。
 - 实现 `RunStore` in-memory 版本。
 - 实现 `createRun`、`cancelRun`、`getRun`。
@@ -499,7 +499,7 @@ approval.resolve
 Agent prompt：
 
 ```text
-请实现 Zora Agent Loop Phase L1。新增 core/zora_agent/src/agent/run/state.ts 和 runner.ts，定义 RunStatus/RunState/RunBudgets，实现 in-memory RunStore、createRun、cancelRun、getRun，并通过 EventBus 发布 run.started/run.status_changed/run.cancelled。不要接真实模型和工具。
+请实现 Zora Agent Loop Phase L1。新增 agent/src/agent/run/state.ts 和 runner.ts，定义 RunStatus/RunState/RunBudgets，实现 in-memory RunStore、createRun、cancelRun、getRun，并通过 EventBus 发布 run.started/run.status_changed/run.cancelled。不要接真实模型和工具。
 ```
 
 ### Phase L2：Mock Model Loop
@@ -725,12 +725,12 @@ event seq monotonic
 event replay
 ```
 
-相关测试位于 `core/zora_agent/test/`。
+相关测试位于 `agent/test/`。
 
-- [agent-loop.test.ts](../core/zora_agent/test/agent-loop.test.ts) 覆盖主循环、预算检查和输出解析。
-- [approval-recovery.test.ts](../core/zora_agent/test/approval-recovery.test.ts) 覆盖审批、暂停恢复和重复执行保护。
-- [resume-reply.test.ts](../core/zora_agent/test/resume-reply.test.ts) 覆盖中断回复的续写。
-- [prompt-policy.test.ts](../core/zora_agent/test/prompt-policy.test.ts) 覆盖提示词与工具策略。
+- [agent-loop.test.ts](../agent/test/agent-loop.test.ts) 覆盖主循环、预算检查和输出解析。
+- [approval-recovery.test.ts](../agent/test/approval-recovery.test.ts) 覆盖审批、暂停恢复和重复执行保护。
+- [resume-reply.test.ts](../agent/test/resume-reply.test.ts) 覆盖中断回复的续写。
+- [prompt-policy.test.ts](../agent/test/prompt-policy.test.ts) 覆盖提示词与工具策略。
 
 ## 14. MVP Done Definition
 

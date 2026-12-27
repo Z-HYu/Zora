@@ -5,3 +5,4 @@
 **/coverage/
 pnpm-lock.yaml
 eslint-suppressions.json
+i18n/runtime/keys.generated.ts

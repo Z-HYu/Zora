@@ -7,7 +7,7 @@
 
 这份文档规定 Zora Flutter 客户端的文件结构、分层边界、命名规则、测试规则和禁止项。它的目标是让不同 coding agent 新增页面、组件、状态和 Agent Runtime 通信代码时，不会破坏架构边界。
 
-**落地结构速查（含扩展指引）：** [`apps/zora_flutter/lib/README.md`](../apps/zora_flutter/lib/README.md)。  
+**落地结构速查（含扩展指引）：** [`client/lib/README.md`](../client/lib/README.md)。
 各关键源文件顶部有「本文件包含 / 未来扩展」注释，改代码前请先读文件头。
 
 一句话原则：
@@ -55,7 +55,7 @@ Feature A -> Feature B internal widget
 目标结构：
 
 ```text
-apps/zora_flutter/lib/
+client/lib/
   main.dart
   main.widgetbook.dart
   app/

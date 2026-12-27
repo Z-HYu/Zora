@@ -8,18 +8,18 @@
 
 ### 1.1 问题现象与定位
 在运行测试用例时，以下两个测试文件报错，提示查找 `"Zora Node Status"` 文本失败：
-* **测试文件 A**：`apps/zora_flutter/test/widget_test.dart` 第 10 行：
+* **测试文件 A**：`client/test/widget_test.dart` 第 10 行：
   ```dart
   expect(find.text('Zora Node Status'), findsOneWidget);
   ```
-* **测试文件 B**：`apps/zora_flutter/integration_test/simple_test.dart` 第 10 行：
+* **测试文件 B**：`client/integration_test/simple_test.dart` 第 10 行：
   ```dart
   expect(find.text('Zora Node Status'), findsOneWidget);
   ```
 
 ### 1.2 根本原因
-经过全局搜索，在 `apps/zora_flutter/lib/ui/app_shell.dart` 及其子组件中，已经不存在完全匹配 `"Zora Node Status"` 的文本组件。
-在重构过程中，该部分的顶部状态栏文本（`apps/zora_flutter/lib/ui/app_shell.dart` 第 224 行）被中文化，变更为：
+经过全局搜索，在 `client/lib/ui/app_shell.dart` 及其子组件中，已经不存在完全匹配 `"Zora Node Status"` 的文本组件。
+在重构过程中，该部分的顶部状态栏文本（`client/lib/ui/app_shell.dart` 第 224 行）被中文化，变更为：
 ```dart
 Text(
   '本地节点状态: 正常运行 (127.0.0.1)',
@@ -47,7 +47,7 @@ Text(
   * **缺点**：如果后续本地状态文字（例如在线状态、IP）发生动态改变，测试用例可能也需要再次更新。为此，也可以考虑改用模糊匹配 `find.textContaining('本地节点状态')`。
 
 #### 方案 B：在界面中引入用于测试的隐藏/辅助文本
-* **做法**：如果测试断言内容不可更改，可以在 `apps/zora_flutter/lib/ui/app_shell.dart` 的 `TopHeader` 布局中，以不可见的方式注入该文本以通过测试查找。
+* **做法**：如果测试断言内容不可更改，可以在 `client/lib/ui/app_shell.dart` 的 `TopHeader` 布局中，以不可见的方式注入该文本以通过测试查找。
 * **修改细节**：在 `app_shell.dart` 的第 224 行 `Text` 组件下方或同一 Row 中增加一个零大小且透明的 Text 组件：
   ```dart
   const SizedBox(
@@ -69,7 +69,7 @@ Text(
 
 ### 2.1 问题现象与定位
 在 800x600 的测试分辨率下，底部迷你终端在右侧代码指南栏展开时会出现 `RenderFlex overflowed by 311 pixels on the right` 的布局溢出报错。
-* **相关代码定位**：`apps/zora_flutter/lib/ui/app_shell.dart` 约第 832 行附近的 Row 组件，包含在 `_buildBottomInputArea` 中：
+* **相关代码定位**：`client/lib/ui/app_shell.dart` 约第 832 行附近的 Row 组件，包含在 `_buildBottomInputArea` 中：
   ```dart
   Row(
     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -142,7 +142,7 @@ Row(
 
 ### 3.1 问题现象与定位
 右侧代码提示栏内的标题和复制按钮在宽度受限或排版拥挤时，会触发 `RenderFlex overflowed by 49 pixels on the right` 的错误。
-* **相关代码定位**：`apps/zora_flutter/lib/ui/app_shell.dart` 约第 1000 行附近的 Row 组件，包含在 `_buildCodeSnippetSection` 中：
+* **相关代码定位**：`client/lib/ui/app_shell.dart` 约第 1000 行附近的 Row 组件，包含在 `_buildCodeSnippetSection` 中：
   ```dart
   Row(
     mainAxisAlignment: MainAxisAlignment.spaceBetween,

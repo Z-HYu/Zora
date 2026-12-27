@@ -1,0 +1,234 @@
+import { t } from "../../i18n/locale";
+import { logger } from "../../host/logger";
+import { modelParameterTrace } from "../../models/parameterTrace";
+import { permitsTool, type InferencePolicy } from "../../models/policy";
+import type { ModelBackend } from "../../models/types";
+import type { ModelContext } from "../context/context-builder";
+import { failRun } from "../run/lifecycle";
+import { type RunnerContext, RunPausedError } from "../run/runner-context";
+import type { ToolCallRequest } from "../run/state";
+import { runStore } from "../run/store";
+import { finishAssistant } from "./assistant-message";
+import { collectModelResult } from "./output-parser";
+
+const STREAM_TIMEOUT_MS = 120_000;
+
+/** Stream one model step, resuming a partial reply when available. */
+export async function streamAssistant(
+  runtime: RunnerContext,
+  runId: string,
+  context: ModelContext,
+  policy: InferencePolicy,
+  backend: ModelBackend,
+  openReply?: { id: string; text: string }
+): Promise<
+  | { kind: "final"; text: string }
+  | { kind: "tool_call"; toolCall: ToolCallRequest }
+  | { kind: "failed" }
+  | { kind: "paused" }
+> {
+  const state = runStore.require(runId);
+  const signal = runtime.signalFor(runId);
+  const interrupted = () => signal.aborted || runStore.get(runId) !== state || state.status !== "running";
+  if (interrupted()) return { kind: "paused" };
+  const assistantMsgId = openReply?.id ?? crypto.randomUUID();
+  const reasoningMsgId = crypto.randomUUID();
+  const modelStart = Date.now();
+  let firstTokenAt: number | undefined;
+  const modelStartEvt = await runtime.emit(
+    state,
+    "model.started",
+    {
+      model_id: backend.id,
+      model_name: backend.name,
+      step: state.counters.steps
+    },
+    "model"
+  );
+  if (interrupted()) return { kind: "paused" };
+  const modelSpanId = modelStartEvt.event_id;
+  let reasoningOpen = false;
+  let reasoningObserved = false;
+  let resolved: Record<string, unknown> = {};
+  const parameters = () => modelParameterTrace(policy, resolved, reasoningObserved);
+  // Emit reasoning.* only when the model actually streams reasoning content.
+  const openReasoning = async () => {
+    if (reasoningOpen) return;
+    reasoningOpen = true;
+    await runtime.emit(
+      state,
+      "reasoning.started",
+      { message_id: reasoningMsgId },
+      "agent",
+      modelSpanId
+    );
+    if (interrupted()) return;
+    await runtime.emit(
+      state,
+      "reasoning.message.started",
+      { message_id: reasoningMsgId, role: "reasoning" },
+      "agent",
+      modelSpanId
+    );
+  };
+  const closeReasoning = async () => {
+    if (!reasoningOpen) return;
+    await runtime.emit(
+      state,
+      "reasoning.message.completed",
+      { message_id: reasoningMsgId },
+      "agent",
+      modelSpanId
+    );
+    if (interrupted()) return;
+    await runtime.emit(
+      state,
+      "reasoning.completed",
+      { message_id: reasoningMsgId },
+      "agent",
+      modelSpanId
+    );
+    reasoningOpen = false;
+  };
+
+  if (!openReply) {
+    await runtime.emit(
+      state,
+      "message.started",
+      { message_id: assistantMsgId, role: "assistant" },
+      "agent",
+      modelSpanId
+    );
+  }
+
+  try {
+    if (interrupted()) return {kind: "paused"};
+    const stream = backend.generateStream({
+      model: backend.id,
+      messages: context.messages,
+      stream: true,
+      signal,
+      onParameters: fields => { resolved = fields; },
+      policy
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const result = await Promise.race([
+      collectModelResult(stream, {
+        runId,
+        messageId: assistantMsgId,
+        replyPrefix: openReply?.text,
+        echoPrefix: context.echoPrefix,
+        skillId: state.activeSkillId,
+        onReasoningDelta: async (delta) => {
+          reasoningObserved = true;
+          if (interrupted()) throw new RunPausedError();
+          firstTokenAt ??= Date.now();
+          // Model produced thinking → show in UI as 思考中
+          await openReasoning();
+          if (interrupted()) throw new RunPausedError();
+          await runtime.emit(
+            state,
+            "reasoning.message.delta",
+            { message_id: reasoningMsgId, delta },
+            "agent",
+            modelSpanId
+          );
+        },
+        onDelta: async (messageId, delta) => {
+          if (interrupted()) throw new RunPausedError();
+          firstTokenAt ??= Date.now();
+          await closeReasoning();
+          if (interrupted()) throw new RunPausedError();
+          await runtime.emit(
+            state,
+            "message.delta",
+            { message_id: messageId, role: "assistant", delta },
+            "agent",
+            modelSpanId
+          );
+        }
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(t("model.streamTimeout", STREAM_TIMEOUT_MS / 1000))),
+          STREAM_TIMEOUT_MS
+        );
+      })
+    ]).finally(() => clearTimeout(timer));
+    if (interrupted()) return { kind: "paused" };
+    await closeReasoning();
+
+    if (interrupted()) {
+      return { kind: "paused" };
+    }
+
+    const modelDurationMs = Math.max(0, Date.now() - modelStart);
+    const ttftMs =
+      firstTokenAt !== undefined ? Math.max(0, firstTokenAt - modelStart) : undefined;
+
+    const call = result.type === "tool_call" ? result.toolCall : undefined;
+    if (call && !permitsTool(policy, call.toolName)) {
+      throw new Error(t("agent.denied"));
+    }
+    if (result.type !== "tool_call" && !(result.type === "message_delta" ? result.delta : result.text).trim()) {
+      await runtime.emit(
+        state,
+        "message.delta",
+        { message_id: assistantMsgId, role: "assistant", delta: t("agent.empty") },
+        "agent",
+        modelSpanId
+      );
+    }
+    if (interrupted()) return { kind: "paused" };
+    const text = await finishAssistant(runtime, state, assistantMsgId, modelSpanId, call);
+    if (interrupted()) return { kind: "paused" };
+    await runtime.emit(
+      state,
+      "model.completed",
+      {
+        model_id: backend.id,
+        model_name: backend.name,
+        duration_ms: modelDurationMs,
+        ttft_ms: ttftMs,
+        parameters: parameters(),
+        outcome: result.type
+      },
+      "model",
+      modelSpanId
+    );
+    return call ? { kind: "tool_call", toolCall: call } : { kind: "final", text };
+  } catch (err: unknown) {
+    if (err instanceof RunPausedError || interrupted()) {
+      return { kind: "paused" };
+    }
+    const message = err instanceof Error ? err.message : t("agent.modelFailed");
+    logger.error("runner", `Model error run=${runId}`, { error: message });
+    await closeReasoning();
+    if (interrupted()) return { kind: "paused" };
+    await runtime.emit(
+      state,
+      "message.completed",
+      {
+        message_id: assistantMsgId,
+        role: "assistant"
+      },
+      "agent",
+      modelSpanId
+    );
+    await runtime.emit(
+      state,
+      "model.failed",
+      {
+        model_id: backend.id,
+        model_name: backend.name,
+        duration_ms: Math.max(0, Date.now() - modelStart),
+        parameters: parameters(),
+        error: message
+      },
+      "model",
+      modelSpanId
+    );
+    await failRun(runtime, runId, t("agent.inference", message));
+    return { kind: "failed" };
+  }
+}

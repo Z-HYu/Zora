@@ -700,7 +700,7 @@ CREATE TABLE event_log (
 CREATE UNIQUE INDEX uq_event_log_run_seq ON event_log(run_id, seq);
 ```
 
-开发阶段直接初始化当前 [SQLite 表结构](../core/zora_agent/src/database/db.ts)。首次打开缺少 `runs.run_seq` 的旧库时会重建会话相关表，旧会话会丢失。没有备份、数据迁移或降级模式。
+开发阶段直接初始化当前 [SQLite 表结构](../agent/src/database/db.ts)。首次打开缺少 `runs.run_seq` 的旧库时会重建会话相关表，旧会话会丢失。没有备份、数据迁移或降级模式。
 
 `event_log` 和 `audit_events` 的区别：
 

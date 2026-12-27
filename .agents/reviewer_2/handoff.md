@@ -3,7 +3,7 @@
 ## 1. Observation
 - **修改文件及悬浮手势设置项**：
   通过 `git diff` 与代码走读，确认以下文件和行数已添加 `SystemMouseCursors.click`：
-  - `apps/zora_flutter/lib/ui/app_shell.dart`：
+  - `client/lib/ui/app_shell.dart`：
     - 行 193、201、209：用 `MouseRegion(cursor: SystemMouseCursors.click)` 包裹 macOS 控制按钮与下载按钮。
     - 行 348：`InkWell` (新对话按钮) 属性 `mouseCursor: SystemMouseCursors.click`。
     - 行 482：`InkWell` (系统设置按钮) 属性 `mouseCursor: SystemMouseCursors.click`。
@@ -12,7 +12,7 @@
     - 行 584：`InkWell` (文件夹头部) 属性 `mouseCursor: SystemMouseCursors.click`。
     - 行 654：`InkWell` (运行历史项) 属性 `mouseCursor: SystemMouseCursors.click`。
     - 行 1045：用 `MouseRegion(cursor: SystemMouseCursors.click)` 包裹右侧边栏浮动开关。
-  - `apps/zora_flutter/lib/ui/pages/pages.dart`：
+  - `client/lib/ui/pages/pages.dart`：
     - 行 111：`InkWell` (快捷建议卡片) 属性 `mouseCursor: SystemMouseCursors.click`。
     - 行 294：`ShadButton` (返回主页按钮) 外层包裹 `MouseRegion(cursor: SystemMouseCursors.click)`。
     - 行 332：设置菜单 Tab 按钮外层包裹 `MouseRegion(cursor: SystemMouseCursors.click)`。
@@ -20,12 +20,12 @@
     - 行 657：`IconButton` (删除配置按钮) 属性 `mouseCursor: SystemMouseCursors.click`。
     - 行 688：`ShadSelect` (服务商选择器) 外层包裹 `MouseRegion(cursor: SystemMouseCursors.click)`。
     - 行 770：`ShadButton` (注册并激活模型按钮) 外层包裹 `MouseRegion(cursor: SystemMouseCursors.click)`。
-  - `apps/zora_flutter/lib/ui/widgets/voice_input.dart`：
+  - `client/lib/ui/widgets/voice_input.dart`：
     - 行 91：录音大麦克风按钮外层包裹 `MouseRegion(cursor: SystemMouseCursors.click)`。
     - 行 166：`IconButton` (发送录音命令按钮) 属性 `mouseCursor: SystemMouseCursors.click`。
 
 - **静态分析检查**：
-  在 `apps/zora_flutter` 目录下执行 `/opt/homebrew/bin/flutter analyze`，输出结果如下：
+  在 `client` 目录下执行 `/opt/homebrew/bin/flutter analyze`，输出结果如下：
   ```
   Analyzing zora_flutter...                                       
      info • Use the null-aware marker '?' rather than a null check via an 'if'. ...
@@ -48,11 +48,11 @@
 ## 5. Verification Method
 - 独立验证命令：
   ```bash
-  cd apps/zora_flutter
+  cd client
   /opt/homebrew/bin/flutter analyze
   ```
 - 检查文件确认：
-  - `/Users/a1111/workspace/Zora/apps/zora_flutter/lib/ui/app_shell.dart`
-  - `/Users/a1111/workspace/Zora/apps/zora_flutter/lib/ui/pages/pages.dart`
-  - `/Users/a1111/workspace/Zora/apps/zora_flutter/lib/ui/widgets/voice_input.dart`
+  - `/Users/a1111/workspace/Zora/client/lib/ui/app_shell.dart`
+  - `/Users/a1111/workspace/Zora/client/lib/ui/pages/pages.dart`
+  - `/Users/a1111/workspace/Zora/client/lib/ui/widgets/voice_input.dart`
 - 失效判定：如果执行 `flutter analyze` 产出了任何 `error` 报错，则验证失败。

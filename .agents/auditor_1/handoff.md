@@ -2,13 +2,13 @@
 
 ## 1. Observation
 - **修改文件及位置**:
-  - `apps/zora_flutter/lib/ui/app_shell.dart`:
+  - `client/lib/ui/app_shell.dart`:
     - 行 193, 201, 209: `cursor: SystemMouseCursors.click` (macOS 样式导航与下载按钮包裹在 `MouseRegion` 中)
     - 行 348: `mouseCursor: SystemMouseCursors.click` (新对话 `InkWell` 属性)
     - 行 482, 506: `mouseCursor: SystemMouseCursors.click` (设置与升级 Plus 按钮 `InkWell` 属性)
     - 行 538, 584, 654: `mouseCursor: SystemMouseCursors.click` (侧边栏链接、文件夹头、历史运行项 `InkWell` 属性)
     - 行 1045: `cursor: SystemMouseCursors.click` (侧边栏展开 floating toggle)
-  - `apps/zora_flutter/lib/ui/pages/pages.dart`:
+  - `client/lib/ui/pages/pages.dart`:
     - 行 111: `mouseCursor: SystemMouseCursors.click` (快速建议卡片 `InkWell` 属性)
     - 行 294: `cursor: SystemMouseCursors.click` (返回主页 `ShadButton` 包裹在 `MouseRegion` 中)
     - 行 332: `cursor: SystemMouseCursors.click` (设置选项卡 `GestureDetector` 包裹在 `MouseRegion` 中)
@@ -16,7 +16,7 @@
     - 行 657: `mouseCursor: SystemMouseCursors.click` (删除配置 `IconButton` 属性)
     - 行 688: `cursor: SystemMouseCursors.click` (服务商选择 `ShadSelect` 包裹在 `MouseRegion` 中)
     - 行 770: `cursor: SystemMouseCursors.click` (注册激活 `ShadButton` 包裹在 `MouseRegion` 中)
-  - `apps/zora_flutter/lib/ui/widgets/voice_input.dart`:
+  - `client/lib/ui/widgets/voice_input.dart`:
     - 行 91: `cursor: SystemMouseCursors.click` (录音按钮 `GestureDetector` 包裹在 `MouseRegion` 中)
     - 行 166: `mouseCursor: SystemMouseCursors.click` (发送录音 `IconButton` 属性)
 
@@ -52,12 +52,12 @@
 - **独立验证步骤**:
   1. 运行静态代码分析：
      ```bash
-     cd apps/zora_flutter
+     cd client
      /opt/homebrew/bin/flutter analyze
      ```
      验证其返回结果中是否不包含任何 `error` 级别的警告。
   2. 检查具体的修改位置：
-     - `git diff apps/zora_flutter/lib/ui/app_shell.dart`
-     - `git diff apps/zora_flutter/lib/ui/pages/pages.dart`
-     - `git diff apps/zora_flutter/lib/ui/widgets/voice_input.dart`
+     - `git diff client/lib/ui/app_shell.dart`
+     - `git diff client/lib/ui/pages/pages.dart`
+     - `git diff client/lib/ui/widgets/voice_input.dart`
      以确认这些 `mouseCursor` 和 `MouseRegion` 的添加符合 Flutter SDK 规范并直接起效。

@@ -42,7 +42,7 @@ const free = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } 
 const port = free.port;
 free.stop(true);
 const runtime = Bun.spawn([process.execPath, "src/index.ts"], {
-  cwd: path.join(root, "core/zora_agent"), stdout: "inherit", stderr: "inherit",
+  cwd: path.join(root, "agent"), stdout: "inherit", stderr: "inherit",
   env: { ...process.env, ZORA_HOME: home, ZORA_USER: "default",
     ZORA_WORKSPACE: home, ZORA_BIND_HOST: "127.0.0.1", ZORA_AGENT_PORT: String(port) }
 });
@@ -57,7 +57,7 @@ try {
     "--dart-define=INTEGRATION_TEST_SHOULD_REPORT_RESULTS_TO_NATIVE=false",
     "--dart-define=ZORA_TEST_LIVE=" + Boolean(localModel),
     "--dart-define=ZORA_TEST_PORT=" + port, "--dart-define=ZORA_TEST_STATE=" + path.join(home, "state")
-  ], { cwd: path.join(root, "apps/zora_flutter"), stdout: "inherit", stderr: "inherit" });
+  ], { cwd: path.join(root, "client"), stdout: "inherit", stderr: "inherit" });
   assert.equal(await test.exited, 0, "macOS integration failed");
   assert.equal(calls, 1);
   assert.equal(db.query("SELECT id FROM runs").all().length, 0);

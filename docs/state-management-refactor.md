@@ -48,12 +48,17 @@ Zora 已经拥有适合 Agent 产品的 Feature-first MVVM、Repository、EventR
 
 迁移前源码核对（固定至 c4e68f1，非 R0 完成后的现状）：`main.dart` 现在持有五个全局主题 ValueNotifier，并在 runApp 前恢复配对和连接；`app_shell.dart` 实例化、启动、释放 RunViewModel；Settings、Devices、Skills 页面拥有各自 ChangeNotifier，Composer 还会按需创建 summaryOnly SkillsViewModel。AgentClient 当前为 factory 单例，SkillsRepository/SettingsRepository 多处直接取该单例，不能仅替换 Widget 订阅而不收敛 DI。`pubspec.yaml` Dart `^3.12.0`，lockfile Flutter `>=3.44.0`，目前无 flutter_riverpod 依赖。
 
-源码锚点（固定到本次基线）：
+下表以[迁移前的版本 c4e68f1](https://github.com/Z-HYu/Zora/tree/c4e68f1) 为基线。行号对应当时的源码，右栏链接到当前仓库的实现。
 
-- [RunViewModel 订阅/重连及分发](https://github.com/Z-HYu/Zora/blob/c4e68f1/apps/zora_flutter/lib/features/runs/run_view_model.dart#L77-L237)；[历史加载](https://github.com/Z-HYu/Zora/blob/c4e68f1/apps/zora_flutter/lib/features/runs/run_view_model.dart#L319-L349)；[乐观与发送失败](https://github.com/Z-HYu/Zora/blob/c4e68f1/apps/zora_flutter/lib/features/runs/run_view_model.dart#L386-L619)。
-- [EventReducer](https://github.com/Z-HYu/Zora/blob/c4e68f1/apps/zora_flutter/lib/agent_client/event_reducer.dart#L27-L217)；[AgentClient 错误处理和 sendCommand](https://github.com/Z-HYu/Zora/blob/c4e68f1/apps/zora_flutter/lib/agent_client/agent_client.dart#L194-L259)；[Replay 调用](https://github.com/Z-HYu/Zora/blob/c4e68f1/apps/zora_flutter/lib/agent_client/agent_client.dart#L418-L425)。
-- [Runtime Replay handler](https://github.com/Z-HYu/Zora/blob/c4e68f1/core/zora_agent/src/index.ts#L497-L504)；[SQLite 事件查询（>= fromSeq）](https://github.com/Z-HYu/Zora/blob/c4e68f1/core/zora_agent/src/database/repository.ts#L248-L284)；[EventBus](https://github.com/Z-HYu/Zora/blob/c4e68f1/core/zora_agent/src/agent/events.ts#L21-L106)；[event_log schema](https://github.com/Z-HYu/Zora/blob/c4e68f1/core/zora_agent/src/database/schema.ts#L48-L63)。
-- [RunTimeline 监听](https://github.com/Z-HYu/Zora/blob/c4e68f1/apps/zora_flutter/lib/features/runs/widgets/run_timeline.dart#L92-L125)；[TimelineBuilder 全量投影](https://github.com/Z-HYu/Zora/blob/c4e68f1/apps/zora_flutter/lib/features/runs/widgets/timeline_builder.dart#L426-L458)；[Shell 订阅](https://github.com/Z-HYu/Zora/blob/c4e68f1/apps/zora_flutter/lib/ui/app_shell.dart#L237-L290)；[详情状态](https://github.com/Z-HYu/Zora/blob/c4e68f1/apps/zora_flutter/lib/features/runs/widgets/run_detail_pane.dart#L35-L73)。
+| 功能 | 基线文件及行号 | 当前入口 |
+| --- | --- | --- |
+| 订阅、重连、历史加载和发送失败 | `run_view_model.dart` 77–237、319–349、386–619 | [事件协调器](../client/lib/features/runs/state/run_event_coordinator.dart)、[运行投影](../client/lib/features/runs/state/run_projection.dart)、[命令处理](../client/lib/features/runs/state/run_commands.dart) |
+| 客户端事件处理、命令发送和回放 | `event_reducer.dart` 27–217，`agent_client.dart` 194–259、418–425 | [EventReducer](../client/lib/agent_client/event_reducer.dart)、[AgentClient](../client/lib/agent_client/agent_client.dart) |
+| Runtime 回放和事件分发 | `index.ts` 497–504，`events.ts` 21–106 | [Replay](../agent/src/events/replay.ts)、[EventBus](../agent/src/events/bus.ts) |
+| SQLite 事件查询和表结构 | `repository.ts` 248–284，`schema.ts` 48–63 | [事件查询](../agent/src/database/repository.ts)、[事件表](../agent/src/database/schema.ts) |
+| 时间线监听和投影 | `run_timeline.dart` 92–125，`timeline_builder.dart` 426–458 | [RunTimeline](../client/lib/features/runs/widgets/run_timeline.dart)、[TimelineBuilder](../client/lib/features/runs/widgets/timeline_builder.dart) |
+| Shell 订阅和详情状态 | `app_shell.dart` 237–290，`run_detail_pane.dart` 35–73 | [AppShell](../client/lib/ui/app_shell.dart)、[RunDetailPane](../client/lib/features/runs/widgets/run_detail_pane.dart) |
+
 - 原规范 [Flutter Architecture Rules](https://github.com/Z-HYu/Zora/blob/c4e68f1/docs/flutter-architecture-rules.md#L280-L317) 已明确要求 seq 排序与补偿；[Event Protocol](https://github.com/Z-HYu/Zora/blob/c4e68f1/docs/event-protocol.md#L586-L588) 给出 Replay 目标。
 
 ## 3. 目标架构：Riverpod + Feature-first MVVM
@@ -212,7 +217,7 @@ Runtime 和 Flutter 只使用 Replay V2。历史消息按 `thread_id` 翻页，�
 }
 ```
 - 对空记录也返回确认；不存在/无权限/被删除返回明确错误，不当作空的成功历史；限制 limit，校验 from_seq / through_seq。
-- 新事件类型同步更新 `core/zora_agent/src/events/protocol.ts`、Flutter 的管理响应解析、`docs/event-protocol.md` 与其他共享协议消费者。沿用现有授权边界，禁止因 Replay/多端适配而放宽身份校验。
+- 新事件类型同步更新 `agent/src/events/protocol.ts`、Flutter 的管理响应解析、`docs/event-protocol.md` 与其他共享协议消费者。沿用现有授权边界，禁止因 Replay/多端适配而放宽身份校验。
 - 推荐先做分页 + 完成回执；历史存储不连续则返回可诊断的 HISTORY_GAP。未设计快照格式前不可直接跳过缺口。高水位之外的 live 事件可以缓冲，不阻塞接收。
 
 ### 4.3 Coordinator 状态机
@@ -347,7 +352,7 @@ idle -> submitting -> awaitingAck -> accepted -> confirmedByEvent
 
 ModelCatalogNotifier 唯一维护 ModelConfig 列表、加载/错误状态，通过 chatModelsProvider / imageModelsProvider / activeModelProvider 派生；支持 active flag 和选中模型失效后的明确回退。Settings 的模型增删、测试分别落到 ModelCatalogNotifier 的命令入口与 ModelProbeNotifier / Repository，安全设置独立 SecurityNotifier；成功后通过统一 Catalog 同步，失败/拒绝保留最后确认值。API key 不进入 UI 通用调试导出或共享目录。
 
-主题状态由 [ThemeSettingsNotifier](../apps/zora_flutter/lib/app/theme_provider.dart) 统一发布。应用在首帧前恢复 `theme_mode`、`use_material_you` 和 `user_image_path`。图片路径与浅色、深色配色同时生效。图片失效时保留已有偏好并回退到系统或默认配色。新选择、清除图片、关闭动态配色或容器销毁都会使未完成的旧取色请求失效。设置页和顶栏分别订阅需要的字段。
+主题状态由 [ThemeSettingsNotifier](../client/lib/app/theme_provider.dart) 统一发布。应用在首帧前恢复 `theme_mode`、`use_material_you` 和 `user_image_path`。图片路径与浅色、深色配色同时生效。图片失效时保留已有偏好并回退到系统或默认配色。新选择、清除图片、关闭动态配色或容器销毁都会使未完成的旧取色请求失效。设置页和顶栏分别订阅需要的字段。
 
 ## 7. P2：有界缓存与生命周期
 
@@ -363,7 +368,7 @@ ModelCatalogNotifier 唯一维护 ModelConfig 列表、加载/错误状态，通
 以下路径为建议（新增文件为设计名；仓库原路径保留）。按 Feature-first 组织，Provider 放在同领域，避免所有 providers 塞进一个全局文件。
 
 ```text
-apps/zora_flutter/
+client/
   pubspec.yaml / pubspec.lock       # 新增 flutter_riverpod，锁定经解析的 3.x
   lib/
     main.dart                        # bootstrap + 根 scope；移除主题全局 notifier
@@ -421,7 +426,7 @@ apps/zora_flutter/
       compact_chrome.dart
     workspace_host/
       plugin_repository.dart        # 注入共享 transport；独立插件流契约
-core/zora_agent/src/
+agent/src/
   events/protocol.ts
   events/bus.ts
   database/repository.ts
@@ -498,7 +503,7 @@ class RunTimelineHost extends ConsumerWidget {
 
 ### R1.2 连接状态
 
-桌面顶栏、紧凑顶栏和设置页共享 [connectionProvider](../apps/zora_flutter/lib/app/connection_provider.dart)。它从应用注入的传输层读取当前地址与连接阶段，首次读取时订阅状态变化，随容器释放。它不创建 WebSocket，也不订阅业务事件。启动或应用新地址时尝试连接一次。握手失败或连接断开后显示「未连接」，等待用户点击「重新连接」。新对话在连接成功后可发送首条消息。已有会话须等历史页面加载和事件回放完成，且没有活跃 Run，才能发送或重试消息。
+桌面顶栏、紧凑顶栏和设置页共享 [connectionProvider](../client/lib/app/connection_provider.dart)。它从应用注入的传输层读取当前地址与连接阶段，首次读取时订阅状态变化，随容器释放。它不创建 WebSocket，也不订阅业务事件。启动或应用新地址时尝试连接一次。握手失败或连接断开后显示「未连接」，等待用户点击「重新连接」。新对话在连接成功后可发送首条消息。已有会话须等历史页面加载和事件回放完成，且没有活跃 Run，才能发送或重试消息。
 
 设置页保留未提交的地址草稿。应用地址后，保存成功只会触发连接尝试。重连后的模型列表由 Runs 协调器请求一次，安全页打开时额外刷新安全状态。旧布尔流继续服务 Runs、Skills 和插件，事件归约和 Runtime 协议保持不变。
 
@@ -506,28 +511,28 @@ class RunTimelineHost extends ConsumerWidget {
 
 Flutter 用 `selectedThreadId` 选择会话并拉取历史。每次发送创建独立 Run，`activeRunId` 仅对应当前活跃执行。停止和恢复按 Run 寻址，审批还需匹配工具调用。消息按 `message_id` 汇合，事件按 `event_id` 去重。
 
-- [会话表](../core/zora_agent/src/database/db.ts) 使用外键级联删除。`uq_event_log_run_seq(run_id, seq)` 在每个 Run 内约束序号唯一。
+- [会话表](../agent/src/database/db.ts) 使用外键级联删除。`uq_event_log_run_seq(run_id, seq)` 在每个 Run 内约束序号唯一。
 - `EventBus.publish` 在 SQLite 写事务中按 `MAX(seq) + 1` 分配序号，原子提交 `transition.persist()`、`event_log` 与 `audit_events`，提交后通知订阅者。`persist: false` 和 `run.create` 失败回执使用 `seq = 0`。
-- 新增能力协商（`system.capabilities` 建连推送与查询、`/health`、`device.paired`、`device.hello_ok`）与 Replay V2 分页回放（[replay.ts](../core/zora_agent/src/events/replay.ts)）：固定 `through_seq` 高水位快照、前缀连续性校验、`events.replay_response` 显式回执与 `INVALID_INPUT` / `UNSUPPORTED_REPLAY_VERSION` / `FORBIDDEN` / `RUN_NOT_FOUND` / `CURSOR_AHEAD` / `HISTORY_GAP` / `INTERNAL_ERROR` 错误码。
+- 新增能力协商（`system.capabilities` 建连推送与查询、`/health`、`device.paired`、`device.hello_ok`）与 Replay V2 分页回放（[replay.ts](../agent/src/events/replay.ts)）：固定 `through_seq` 高水位快照、前缀连续性校验、`events.replay_response` 显式回执与 `INVALID_INPUT` / `UNSUPPORTED_REPLAY_VERSION` / `FORBIDDEN` / `RUN_NOT_FOUND` / `CURSOR_AHEAD` / `HISTORY_GAP` / `INTERNAL_ERROR` 错误码。
 
 ### R2 Runs 事件协调与快照（2026-12-25）
 
-- [AppBootstrap](../apps/zora_flutter/lib/app/app_bootstrap.dart) 在连接前启动 [RunProjection](../apps/zora_flutter/lib/features/runs/state/run_projection.dart)。它在根容器中持有唯一的 [RunEventCoordinator](../apps/zora_flutter/lib/features/runs/state/run_event_coordinator.dart)，把每次连续归约后的工作区、会话时间线和同步状态合并为不可变的 `RunsSnapshot`。旧 `RunViewModel` 仅读取快照、转发命令和通知现有 Widget。
-- [threadTimelineProvider](../apps/zora_flutter/lib/features/runs/run_providers.dart) 按 `(scope, threadId)` 读取时间线。释放读者不影响后台事件、审批和游标。切换地址、身份或配对后清空原作用域，已认证的连接在解除配对时关闭，等待手动重连。
+- [AppBootstrap](../client/lib/app/app_bootstrap.dart) 在连接前启动 [RunProjection](../client/lib/features/runs/state/run_projection.dart)。它在根容器中持有唯一的 [RunEventCoordinator](../client/lib/features/runs/state/run_event_coordinator.dart)，把每次连续归约后的工作区、会话时间线和同步状态合并为不可变的 `RunsSnapshot`。旧 `RunViewModel` 仅读取快照、转发命令和通知现有 Widget。
+- [threadTimelineProvider](../client/lib/features/runs/run_providers.dart) 按 `(scope, threadId)` 读取时间线。释放读者不影响后台事件、审批和游标。切换地址、身份或配对后清空原作用域，已认证的连接在解除配对时关闭，等待手动重连。
 - 同源重连从已知活跃 Run 的第一个缺失序号补齐，即使没有后续实时事件。每个 Run 同时最多一页回放。只有命令、范围、分页水位和本地连续前缀均通过校验才确认该页。历史页与回放页分别关联请求，单页超时 30 秒。单 Run 最多暂存 1,000 条乱序事件。发生冲突、溢出或读取失败后保留已归约前缀，等待用户重试同步，禁止重发输入。
-- [协调器测试](../apps/zora_flutter/test/features/runs/run_event_coordinator_test.dart)、[投影测试](../apps/zora_flutter/test/features/runs/run_projection_provider_test.dart) 和 [本地 WebSocket 断线测试](../apps/zora_flutter/test/features/runs/run_reconnect_test.dart) 覆盖乱序、空回放、离线终态、迟到回执、切换作用域、读者释放与请求超时。WebSocket 测试使用模拟服务端。
+- [协调器测试](../client/test/features/runs/run_event_coordinator_test.dart)、[投影测试](../client/test/features/runs/run_projection_provider_test.dart) 和 [本地 WebSocket 断线测试](../client/test/features/runs/run_reconnect_test.dart) 覆盖乱序、空回放、离线终态、迟到回执、切换作用域、读者释放与请求超时。WebSocket 测试使用模拟服务端。
 - 本次 Flutter 全量回归通过 257 项，代码生成成功。`dart analyze` 无错误或警告，保留 105 条 info。尚未验证真实 Bun 双端联调、各平台原生构建和 profile 性能。
 - 本阶段的乱序上限仅约束缺口等待队列。历史复制、帧级发布和完成会话缓存预算留给 R4。
 
 ### R3 命令确认与工作区订阅（2026-12-25）
 
-- [RunCommands](../apps/zora_flutter/lib/features/runs/state/run_commands.dart) 在发出写命令前分配唯一 ID。[RunOperationTracker](../apps/zora_flutter/lib/features/runs/state/run_operation_tracker.dart) 跟踪本地派发、等待回执、受理、确认、拒绝和结果未知。配对创建保留签名内外一致的 ID。[命令回执协议](event-protocol.md#71-命令回执与状态确认) 允许业务事件先到。超过 30 秒未确认、断线或收到 `COMMAND_OUTCOME_UNKNOWN` 时只做读取校准。只有用户再次操作才会创建新的写请求。
+- [RunCommands](../client/lib/features/runs/state/run_commands.dart) 在发出写命令前分配唯一 ID。[RunOperationTracker](../client/lib/features/runs/state/run_operation_tracker.dart) 跟踪本地派发、等待回执、受理、确认、拒绝和结果未知。配对创建保留签名内外一致的 ID。[命令回执协议](event-protocol.md#71-命令回执与状态确认) 允许业务事件先到。超过 30 秒未确认、断线或收到 `COMMAND_OUTCOME_UNKNOWN` 时只做读取校准。只有用户再次操作才会创建新的写请求。
 - 发送中的用户消息独立于 Runtime 事件和历史正文。确认前后按本轮 `run_id` 保持气泡标识稳定。发送失败保留上一轮的真实状态，用户可在失败提示旁重试。启动后立即停止导致用户正文事件缺失时，客户端重新读取已保存的消息。重连时单独核对本机待确认的执行和服务端当前执行。即使最新轮次未变，重连后也会重新读取已打开会话的最新消息页。
 - 会话摘要按 `latest_run_seq` 和 `latest_event_seq` 比较版本。暂停、恢复、切换模型等命令记录发出时已知的事件序号，旧回放不能确认新请求。审批面板和时间线按同一个审批 ID 禁止重复提交，已解决或过期的审批不会被旧列表恢复。
-- [工作区选择器](../apps/zora_flutter/lib/features/runs/workspace_providers.dart) 和按会话读取的时间线驱动桌面与紧凑布局。Shell 借用根容器的命令适配器。会话选择、草稿模型和数据源代次在同一投影中，选择文件、粘贴或校验技能的异步结果须匹配原会话与代次。收到 `THREAD_DELETED` 后，客户端清除原会话的待处理命令和回放游标。
-- [RunDrafts](../apps/zora_flutter/lib/features/runs/state/run_drafts.dart) 在应用的 Riverpod 容器中按会话 ID 保存未发送文字和选区，`null` 对应首页。打开设置或技能页后仍可恢复草稿。当前会话被删除时，未发送的文字转到首页。多次恢复时先显示最近一份，发送后再点「新对话」可取回上一份。后台任务不会接管正在编辑的草稿。草稿只存在内存中，切换数据源或身份后清空。
+- [工作区选择器](../client/lib/features/runs/workspace_providers.dart) 和按会话读取的时间线驱动桌面与紧凑布局。Shell 借用根容器的命令适配器。会话选择、草稿模型和数据源代次在同一投影中，选择文件、粘贴或校验技能的异步结果须匹配原会话与代次。收到 `THREAD_DELETED` 后，客户端清除原会话的待处理命令和回放游标。
+- [RunDrafts](../client/lib/features/runs/state/run_drafts.dart) 在应用的 Riverpod 容器中按会话 ID 保存未发送文字和选区，`null` 对应首页。打开设置或技能页后仍可恢复草稿。当前会话被删除时，未发送的文字转到首页。多次恢复时先显示最近一份，发送后再点「新对话」可取回上一份。后台任务不会接管正在编辑的草稿。草稿只存在内存中，切换数据源或身份后清空。
 - 设备页从客户端读取当前配对凭据，连接状态另行显示。解除配对会关闭已认证的连接，用户在设备页手动重连后可以重新输入配对码。连接或身份变化后不会自动转发原先的配对码。
-- [命令测试](../apps/zora_flutter/test/features/runs/pending_run_operations_test.dart) 和 [布局测试](../apps/zora_flutter/test/ui/workspace_rebuild_test.dart) 覆盖命令乱序、连续相同输入、双击重试、审批、断线和后台输出。安装 Bun 及 Runtime 依赖后，在 `apps/zora_flutter` 运行 `flutter test --no-pub tool/run_commands_smoke_test.dart`，可用独立的本地 Runtime 和模拟模型验证两轮发送、拒绝、删除以及删除后迟到的发送请求。该测试使用临时用户目录和回环端口，独立于 Flutter 常规套件。
+- [命令测试](../client/test/features/runs/pending_run_operations_test.dart) 和 [布局测试](../client/test/ui/workspace_rebuild_test.dart) 覆盖命令乱序、连续相同输入、双击重试、审批、断线和后台输出。安装 Bun 及 Runtime 依赖后，在 `client` 运行 `flutter test --no-pub tool/run_commands_smoke_test.dart`，可用独立的本地 Runtime 和模拟模型验证两轮发送、拒绝、删除以及删除后迟到的发送请求。该测试使用临时用户目录和回环端口，独立于 Flutter 常规套件。
 - R3 保留 `RunViewModel` 兼容接口和现有传输层的布尔派发结果。客户端在命令层区分派发和执行。运行中消息的增量计算、缓存回收、实机性能测试与其他领域迁移仍按 R4–R6 计划推进。
 
 ### R4–R6 实施与验证（2026-12-26）
@@ -537,7 +542,7 @@ Flutter 用 `selectedThreadId` 选择会话并拉取历史。每次发送创建�
 - R5 通过 `runtimeEventsProvider` 共享传输订阅。模型目录、配对身份、安全状态与技能目录分别管理。打开模型设置时复用在途请求。探测和保存按 `command_id` 关联，请先升级 Runtime。配对码随面板释放或到期清除，配对响应继续由应用级会话处理。侧栏只响应当前会话的实时生图事件。
 - R6 删除应用级和功能级 ChangeNotifier 桥接。无状态的 `RunActions` 转发操作，仓库通过根容器注入。每个 WebView 单独释放插件网关。
 
-[CPU 基准](../apps/zora_flutter/tool/timeline_projection_benchmark_test.dart) 每个会话包含 4 轮，每批 50 个事件。预热后测量 5 次，核对游标、展示条目摘要、终态及审批结果。该测试不包含组件布局、光栅化和网络耗时。
+[CPU 基准](../client/tool/timeline_projection_benchmark_test.dart) 每个会话包含 4 轮，每批 50 个事件。预热后测量 5 次，核对游标、展示条目摘要、终态及审批结果。该测试不包含组件布局、光栅化和网络耗时。
 
 | Events per thread | One thread median / p95 (ms) | Three threads median / p95 (ms) |
 | --- | --- | --- |
@@ -546,7 +551,7 @@ Flutter 用 `selectedThreadId` 选择会话并拉取历史。每次发送创建�
 | 10,000 | 14.08 / 18.27 | 40.19 / 46.14 |
 | 50,000 | 72.51 / 74.55 | 219.84 / 256.11 |
 
-从 1 万增至 5 万事件，单会话和三会话并发的中位耗时分别为原来的 5.15 倍和 5.47 倍。另有[混合历史测试](../apps/zora_flutter/test/features/runs/timeline_projection_test.dart)覆盖部分回放中带推理、工具和活动卡片的历史页。同一轮 1,000 条事件分 40 批投影时，索引处理次数从 20,667 降至 1,004，逐批结果与完整投影一致。
+从 1 万增至 5 万事件，单会话和三会话并发的中位耗时分别为原来的 5.15 倍和 5.47 倍。另有[混合历史测试](../client/test/features/runs/timeline_projection_test.dart)覆盖部分回放中带推理、工具和活动卡片的历史页。同一轮 1,000 条事件分 40 批投影时，索引处理次数从 20,667 降至 1,004，逐批结果与完整投影一致。
 
 [macOS Profile 对照](../tasks/plan.md#验证与回退)使用相同的模拟输入和 60 Hz 桌面窗口。R3 和本轮各采集 505 帧，均无超预算帧。当前 UI 和光栅化 P95 中位数为 5.359 ms 与 3.237 ms，R3 为 5.104 ms 与 3.171 ms。进程峰值 RSS 从 203.30 MiB 变为 215.45 MiB。该数据只描述本次模拟，未测量回收后的保留堆，也没有覆盖真实模型输出或移动端原生渲染。
 
@@ -584,8 +589,8 @@ Flutter 用 `selectedThreadId` 选择会话并拉取历史。每次发送创建�
 | RP-08 | 旧 UI bridge 与 Consumer 并存，再移除 bridge | 单一订阅/单写者；一次事件确认和一次命令；移除后所有入口可用 |
 
 测试入口：
-- 新增 `apps/zora_flutter/test/app/app_bootstrap_test.dart`、`test/app/theme_provider_test.dart`、`test/features/runs/run_projection_provider_test.dart`、`test/features/models/model_catalog_provider_test.dart`、`test/features/skills/skill_catalog_provider_test.dart`。使用 [ProviderContainer 独立测试及 override](https://riverpod.dev/docs/concepts2/containers)，widget test 外层注入 ProviderScope；fake transport 提供订阅计数、事件/回执、断线和命令发送记录，fake scheduler 决定 flush 时机。断言 Provider 监听结果、真实渲染、销毁资源三条线而非仅查看 state。
-- 新增 `apps/zora_flutter/test/features/runs/run_event_coordinator_test.dart`、`pending_run_operations_test.dart`、`timeline_accumulator_test.dart`、`timeline_cache_test.dart`。
+- 新增 `client/test/app/app_bootstrap_test.dart`、`test/app/theme_provider_test.dart`、`test/features/runs/run_projection_provider_test.dart`、`test/features/models/model_catalog_provider_test.dart`、`test/features/skills/skill_catalog_provider_test.dart`。使用 [ProviderContainer 独立测试及 override](https://riverpod.dev/docs/concepts2/containers)，widget test 外层注入 ProviderScope；fake transport 提供订阅计数、事件/回执、断线和命令发送记录，fake scheduler 决定 flush 时机。断言 Provider 监听结果、真实渲染、销毁资源三条线而非仅查看 state。
+- 新增 `client/test/features/runs/run_event_coordinator_test.dart`、`pending_run_operations_test.dart`、`timeline_accumulator_test.dart`、`timeline_cache_test.dart`。
 - 复用现有 `test/features/runs/event_reducer_test.dart`、`run_view_model_test.dart`、`timeline_builder_test.dart`、`turn_retry_test.dart`、`run_timeline_scroll_test.dart`，以及 `test/agent_client/agent_client_connect_test.dart`、`test/features/settings/settings_view_model_test.dart`。
 - 现有某些 run 测试用 seq=0 伪造事件；切换到严格同步前更新 fixture 为真实 seq>=1；管理响应和本地操作仍保持独立控制流。
 - Runtime 新增 replay 契约、持久化失败、权限隔离、分页/空历史、拒绝旧协议测试；使用测试 SQLite，不触碰用户数据。
@@ -596,7 +601,7 @@ Flutter 用 `selectedThreadId` 选择会话并拉取历史。每次发送创建�
 make test-agent
 make test-dart
 bun scripts/test_translation.ts
-cd apps/zora_flutter
+cd client
 flutter analyze
 flutter test test/features/runs test/agent_client test/features/settings
 flutter test tool/run_commands_smoke_test.dart

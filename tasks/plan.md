@@ -1,6 +1,6 @@
 # Zora Flutter 渐进迁移 Riverpod
 
-本文保留迁移前的四阶段拆分和[执行清单](todo.md)。实际实施采用 [Riverpod 重构方案第 9 节](../docs/state-management-refactor.md#9-实施路线与可独立合并的任务) 的 R0–R6 划分。下文提到的旧 ViewModel、单例和过渡接口描述原始基线，当前状态归属见 [Flutter 架构说明](../apps/zora_flutter/lib/README.md)。
+本文保留迁移前的四阶段拆分和[执行清单](todo.md)。实际实施采用 [Riverpod 重构方案第 9 节](../docs/state-management-refactor.md#9-实施路线与可独立合并的任务) 的 R0–R6 划分。下文提到的旧 ViewModel、单例和过渡接口描述原始基线，当前状态归属见 [Flutter 架构说明](../client/lib/README.md)。
 
 ## 迁移目标
 
@@ -15,11 +15,11 @@
 
 ## 代码现状与迁移边界
 
-- [启动入口](../apps/zora_flutter/lib/main.dart) 在首帧前恢复主题、准备桌面 sidecar、恢复配对，再调用连接。[AgentClient](../apps/zora_flutter/lib/agent_client/agent_client.dart) 是进程单例，事件与连接状态都是广播流。保留这条启动路径，将同一实例注入根作用域。不要在 Provider 重算、页面进入或组件构建时再次连接。连接视图读取初始快照，再跟踪连接变化与地址切换。
-- [RunViewModel](../apps/zora_flutter/lib/features/runs/run_view_model.dart) 的事件入口还处理历史删除、状态补丁、自动选中、刷新命令、乐观消息和重放。[EventReducer](../apps/zora_flutter/lib/agent_client/event_reducer.dart) 负责纯归约。拆分前先把这些行为写成测试，保留现有事件顺序和通知合并语义。
+- [启动入口](../client/lib/main.dart) 在首帧前恢复主题、准备桌面 sidecar、恢复配对，再调用连接。[AgentClient](../client/lib/agent_client/agent_client.dart) 是进程单例，事件与连接状态都是广播流。保留这条启动路径，将同一实例注入根作用域。不要在 Provider 重算、页面进入或组件构建时再次连接。连接视图读取初始快照，再跟踪连接变化与地址切换。
+- 原 RunViewModel 的职责已拆分到 [事件协调器](../client/lib/features/runs/state/run_event_coordinator.dart)、[运行投影](../client/lib/features/runs/state/run_projection.dart)和[命令处理](../client/lib/features/runs/state/run_commands.dart)，涵盖历史删除、状态补丁、自动选中、刷新命令、乐观消息和重放。[EventReducer](../client/lib/agent_client/event_reducer.dart) 负责纯归约。拆分前先把这些行为写成测试，保留现有事件顺序和通知合并语义。
 - “唯一订阅”限定在 **Runs 工作区的事件归约**。Skills 按 command_id 匹配请求，Devices、Settings 和插件也有自己的响应流。保留这些通道的职责和取消逻辑。禁止在每个时间线、审批面板或派生 Provider 里再订阅原始事件。
-- [SettingsViewModel](../apps/zora_flutter/lib/features/settings/settings_view_model.dart) 和 Runs 都接收模型列表并在重连时拉取。阶段 2 保持兼容，阶段 3 将目录和重连刷新一起交给同一所有者。设置页保留探测、参数校验、保存结果和安全操作，聊天页保留草稿模型选择。
-- [AppShell](../apps/zora_flutter/lib/ui/app_shell.dart) 除了刷新还会响应选中变化、驱动右侧栏。[CompactChrome](../apps/zora_flutter/lib/ui/compact_chrome.dart) 有独立的列表和审批入口。两种布局都要迁移。输入草稿、悬停、动画、滚动和侧栏开合继续由组件及现有控制器管理。
+- 原 SettingsViewModel 和 Runs 的模型目录与重连刷新由[共享模型目录](../client/lib/features/settings/model_catalog.dart)统一管理。设置页保留探测、参数校验、保存结果和安全操作，聊天页保留草稿模型选择。
+- [AppShell](../client/lib/ui/app_shell.dart) 除了刷新还会响应选中变化、驱动右侧栏。[CompactChrome](../client/lib/ui/compact_chrome.dart) 有独立的列表和审批入口。两种布局都要迁移。输入草稿、悬停、动画、滚动和侧栏开合继续由组件及现有控制器管理。
 
 ## 目标结构
 
@@ -64,7 +64,7 @@
 | 超预算帧 / 采集帧 | 0 / 505 | 0 / 505 |
 | 进程峰值 RSS | 203.30 MiB | 215.45 MiB |
 
-测量使用 [stream_profile_test.dart](../apps/zora_flutter/integration_test/stream_profile_test.dart) 与 [workspace_rebuild_test.dart](../apps/zora_flutter/test/ui/workspace_rebuild_test.dart)。两次运行均满足帧预算。当前版本的两项 P95 和进程峰值略高，这组结果不足以说明整体提速或持续内存增长。长历史归约和缓存测试见[实施记录](../docs/state-management-refactor.md#9-实施路线与可独立合并的任务)。
+测量使用 [stream_profile_test.dart](../client/integration_test/stream_profile_test.dart) 与 [workspace_rebuild_test.dart](../client/test/ui/workspace_rebuild_test.dart)。两次运行均满足帧预算。当前版本的两项 P95 和进程峰值略高，这组结果不足以说明整体提速或持续内存增长。长历史归约和缓存测试见[实施记录](../docs/state-management-refactor.md#9-实施路线与可独立合并的任务)。
 
 **回退单位。** 依赖注入或功能页失败时只退对应接线。工作区或时间线出现漏事件、重复命令、错误选中或后台停止更新时，按依赖倒序退回最近通过检查的版本，连同该域的读写与释放逻辑一起恢复。保留基线测试。
 

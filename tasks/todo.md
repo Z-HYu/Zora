@@ -1,6 +1,6 @@
 # Riverpod 迁移执行清单
 
-配套 [迁移方案、状态归属和测量记录](plan.md)。下表保留原方案的阶段、过渡文件名和检查点。当前实现和实测数据见 [R0–R6 实施记录](../docs/state-management-refactor.md)。编号项按最终功能核对，历史阶段未单独执行的检查点保留未勾选。下文省略 Flutter 应用目录 `apps/zora_flutter/`，业务源码路径从 `lib/` 起算，单独的文件名按所属功能目录查找。`docs/` 和 `.agents/` 位于仓库根目录。M 表示每批主要改动约 3–5 个文件。
+配套 [迁移方案、状态归属和测量记录](plan.md)。下表保留原方案的阶段、过渡文件名和检查点。当前实现和实测数据见 [R0–R6 实施记录](../docs/state-management-refactor.md)。编号项按最终功能核对，历史阶段未单独执行的检查点保留未勾选。下文省略 Flutter 应用目录 `client/`，业务源码路径从 `lib/` 起算，单独的文件名按所属功能目录查找。`docs/` 和 `.agents/` 位于仓库根目录。M 表示每批主要改动约 3–5 个文件。
 
 每项执行对应的 `flutter test`，例如 `flutter test test/features/runs/run_view_model_test.dart`。下表中的测试名省略 `_test.dart`。新增测试与对应功能放在同一测试目录。每个检查点执行 `flutter analyze`、`flutter test` 和 `flutter build macos --debug`，对照迁移前已有失败，检查无新增问题。通过后再继续。其他开发平台替换为实际目标构建命令。
 

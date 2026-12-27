@@ -56,7 +56,7 @@ Current `createRun` boolean reports local dispatch, not Runtime acceptance or co
 
 ## Verification
 
-Review the smallest necessary changes. In `apps/zora_flutter` use Flutter's bundled Dart, matching the committed constraints and lockfile:
+Review the smallest necessary changes. In `client` use Flutter's bundled Dart, matching the committed constraints and lockfile:
 ```sh
 flutter pub get
 dart run build_runner build

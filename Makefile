@@ -1,8 +1,8 @@
 # Zora Project automation Makefile
 
-AGENT_ROOT = core/zora_agent
-RUST_ROOT = core/zora_core
-DART_ROOT = apps/zora_flutter
+AGENT_ROOT = agent
+RUST_ROOT = native
+DART_ROOT = client
 
 BUN = $(shell which bun || echo bun)
 CARGO = $(shell which cargo || echo $(HOME)/.cargo/bin/cargo)
@@ -14,7 +14,7 @@ FRB_CODEGEN = $(shell which flutter_rust_bridge_codegen || echo $(HOME)/.cargo/b
 export PATH := $(PATH):$(dir $(FLUTTER)):$(dir $(CARGO)):/opt/homebrew/bin:$(HOME)/.bun/bin
 
 
-.PHONY: all check-env check-agent-env check-flutter-env dev-agent dev lint test test-agent test-rust test-dart format format-agent format-rust format-dart clean run build-rust generate
+.PHONY: all check-env check-agent-env check-flutter-env dev-agent dev lint test test-agent test-rust test-dart format format-agent format-rust format-dart clean run build-rust generate i18n check-i18n
 
 all: test
 
@@ -28,9 +28,9 @@ dev: check-agent-env check-flutter-env
 dev-agent: check-agent-env
 	cd $(AGENT_ROOT) && $(BUN) run dev
 
-build-rust: check-env
+build-rust:
 	@echo "Compiling Rust core in release mode..."
-	cd $(RUST_ROOT) && $(CARGO) build --release
+	cd $(RUST_ROOT) && $(CARGO) build --release --locked
 
 
 check-env:
@@ -47,31 +47,40 @@ check-flutter-env:
 	@echo "Checking Flutter tools..."
 	@$(FLUTTER) --version > /dev/null || (echo "flutter not found. Please install Flutter." && exit 1)
 
-generate: check-env
+# Resolve crate metadata first. The bridge generator otherwise accepts an UNKNOWN library name.
+generate: check-env check-agent-env
 	@echo "Creating cargokit path bridge..."
 	$(BUN) scripts/link_zora_core.ts
 	@echo "Generating Flutter <-> Rust FFI bindings..."
-	$(FRB_CODEGEN) generate \
-		--rust-root $(RUST_ROOT) \
-		--rust-input crate::api \
-		--dart-output $(DART_ROOT)/lib/src/rust
+	$(CARGO) metadata --locked --format-version 1 --manifest-path $(RUST_ROOT)/Cargo.toml > /dev/null
+	cd $(DART_ROOT) && $(FRB_CODEGEN) generate
+	$(CARGO) fmt --manifest-path $(RUST_ROOT)/Cargo.toml
 
 lint:
 	pnpm lint
 
-test: test-agent test-dart
+i18n: check-agent-env check-flutter-env
+	$(BUN) scripts/i18n.ts
+	cd i18n && $(FLUTTER) gen-l10n
 
-test-agent: check-agent-env
+check-i18n: check-agent-env
+	$(BUN) scripts/i18n.ts --check
+
+test: test-agent test-dart test-rust
+
+test-agent: check-i18n
 	@echo "Running Bun/TypeScript agent tests..."
 	cd $(AGENT_ROOT) && $(BUN) test
-	$(BUN) test packages/plugin-sdk
+	$(BUN) test packages/plugin-sdk i18n/runtime
 
-test-rust: check-env
+test-rust:
 	@echo "Running Rust core unit tests..."
-	cd $(RUST_ROOT) && $(CARGO) test
+	cd $(RUST_ROOT) && $(CARGO) test --locked
 
 test-dart: check-flutter-env
 	@echo "Running Flutter Dart tests..."
+	cd i18n && $(FLUTTER) test
+	cd packages/web_host && $(FLUTTER) test
 	cd $(DART_ROOT) && $(FLUTTER) test
 
 format: format-agent format-dart
@@ -86,7 +95,7 @@ format-rust: check-env
 
 format-dart: check-flutter-env
 	@echo "Formatting Dart code..."
-	cd $(DART_ROOT) && $(DART) format .
+	$(DART) format $(DART_ROOT) packages/web_host i18n/lib/i18n.dart i18n/test
 
 clean:
 	@echo "Cleaning build artifacts..."
@@ -94,4 +103,3 @@ clean:
 	cd $(AGENT_ROOT) && rm -rf node_modules
 	cd $(RUST_ROOT) && $(CARGO) clean
 	cd $(DART_ROOT) && $(FLUTTER) clean
-	rm -f apps/zora_flutter/rust_builder/zora_core_link

@@ -1,2 +1,2 @@
 [test]
-preload = ["./core/zora_agent/test/preload.ts"]
+preload = ["./agent/test/preload.ts"]

@@ -8,19 +8,19 @@
 
 ### [Major] Finding 1: 测试用例发生回归失效 (Test Regression)
 - **问题**: `widget_test.dart` 和 `integration_test/simple_test.dart` 中的测试用例失败，原因是其断言期望寻找页面中的 "Zora Node Status" 文本，而在新版的控制台界面中该文本已不存在。
-- **位置**: `apps/zora_flutter/test/widget_test.dart` (第 10 行), `apps/zora_flutter/integration_test/simple_test.dart` (第 10 行)
+- **位置**: `client/test/widget_test.dart` (第 10 行), `client/integration_test/simple_test.dart` (第 10 行)
 - **原因**: 这破坏了持续集成 (CI) 流程，且无法通过基础冒烟测试。
 - **建议**: 更新测试断言以适配修改后的新版 UI 文本（例如寻找“本地节点状态”相关文本），或者在新版顶部状态栏重新添加 "Zora Node Status" 的文本或语义标识。
 
 ### [Major] Finding 2: 底部迷你终端在窄屏下出现 RenderFlex 渲染溢出
 - **问题**: 在较窄屏幕（如测试环境默认的 800x600 像素）下运行时，底部嵌入式迷你终端的 Row 组件由于其子组件（两段长文本）超出容器宽度，在右侧溢出了 311 像素。
-- **位置**: `apps/zora_flutter/lib/ui/app_shell.dart` (第 832 行 Row)
+- **位置**: `client/lib/ui/app_shell.dart` (第 832 行 Row)
 - **原因**: 产生严重的视觉 UI 缺陷（出现黄黑相间的溢出条纹），且在小屏或侧边栏展开时无法看清终端状态。
 - **建议**: 使用 `Flexible` 或 `Expanded` 包裹 Row 内部的 Text，或者在宽度受限时采用自适应缩略布局或多行布局。
 
 ### [Major] Finding 3: 右侧代码提示栏标题处 RenderFlex 渲染溢出
 - **问题**: 右侧侧边栏展示代码片段标题的 Row 组件在小屏下右侧溢出 49 像素。由于 "1. 折叠树组件 (Folder tree)" 标题文本过长，并且与 IconButton (复制按钮) 处于同一 Row 中，在侧边栏物理宽度为 280 像素且有左右 padding 的情况下无法放全。
-- **位置**: `apps/zora_flutter/lib/ui/app_shell.dart` (第 1000 行 Row)
+- **位置**: `client/lib/ui/app_shell.dart` (第 1000 行 Row)
 - **原因**: 导致右侧面板边缘出现布局异常及黄色条纹。
 - **建议**: 使用 `Expanded` 将标题 Text 组件包裹，使其能自动换行或自适应截断。
 

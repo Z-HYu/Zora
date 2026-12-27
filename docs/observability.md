@@ -18,12 +18,12 @@
 
 | 位置 | 已有能力 | 待补齐 |
 |---|---|---|
-| `core/zora_agent/src/events/bus.ts` | EventBus 持久化、审计和订阅分发 | 追踪上下文、真实 actor、监听器故障隔离 |
-| `core/zora_agent/src/events/protocol.ts` | 可选 `trace_id`、`parent_event_id` | execution/span/command 关联字段 |
-| `core/zora_agent/src/database/schema.ts`、`repository.ts` | event_log、audit_events | 事件追踪字段的写入和读取；当前未保存 trace_id |
-| `core/zora_agent/src/agent/loop/agent-loop.ts` | 模型流、工具调度、暂停检查 | 调用级 span、时间和模型快照、恢复关联 |
-| `core/zora_agent/src/index.ts` | 暂停与模型切换 command | 请求与生效分离；替换原始 command 日志 |
-| `core/zora_agent/src/host/paths.ts` | 平台标准 data/log/cache 目录 | 复用路径，增加配额和保留策略 |
+| `agent/src/events/bus.ts` | EventBus 持久化、审计和订阅分发 | 追踪上下文、真实 actor、监听器故障隔离 |
+| `agent/src/events/protocol.ts` | 可选 `trace_id`、`parent_event_id` | execution/span/command 关联字段 |
+| `agent/src/database/schema.ts`、`repository.ts` | event_log、audit_events | 事件追踪字段的写入和读取；当前未保存 trace_id |
+| `agent/src/agent/loop/agent-loop.ts` | 模型流、工具调度、暂停检查 | 调用级 span、时间和模型快照、恢复关联 |
+| `agent/src/index.ts` | 暂停与模型切换 command | 请求与生效分离；替换原始 command 日志 |
+| `agent/src/host/paths.ts` | 平台标准 data/log/cache 目录 | 复用路径，增加配额和保留策略 |
 
 当前 package.json 未声明 OpenTelemetry SDK。不得假设接入已完成，也不要把现有 run 直接当作永久会话；先核对 UI 的会话与后端 run 的真实关系。
 
@@ -148,7 +148,7 @@ run
 推荐新增位置（已有等价模块则复用）：
 
 ```text
-core/zora_agent/src/observability/
+agent/src/observability/
   context.ts          # 标识和上下文
   tracer.ts           # span 生命周期，统一 finally 收尾
   logger.ts           # 结构化日志

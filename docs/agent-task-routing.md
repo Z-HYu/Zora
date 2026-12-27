@@ -4,7 +4,7 @@
 
 日期：2026-07-19  
 状态：设计稿 v0.1（在现有 Agent Loop / Model Router 上增量，不推翻 v0.2 loop）  
-关联：`docs/agent-loop.md`、`docs/event-protocol.md`、`core/zora_agent/src/models/`
+关联：`docs/agent-loop.md`、`docs/event-protocol.md`、`agent/src/models/`
 
 ---
 
@@ -575,7 +575,7 @@ export interface ModelRequest {
 ## 10. 目录建议
 
 ```text
-core/zora_agent/src/
+agent/src/
   agent/
     loop/prepare-turn.ts        # 路由与技能激活
     routing/task-router.ts      # 规则分类

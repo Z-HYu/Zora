@@ -11,7 +11,7 @@
 - Milestone: Reviewer feedback resolution
 
 ## 🔒 Key Constraints
-- Read-only investigation — do NOT implement (Do not modify code in apps/zora_flutter directly)
+- Read-only investigation — do NOT implement (Do not modify code in client directly)
 - Reply in Chinese (使用中文回复)
 
 ## Current Parent
@@ -20,10 +20,10 @@
 
 ## Investigation State
 - **Explored paths**:
-  - `apps/zora_flutter/test/widget_test.dart`
-  - `apps/zora_flutter/integration_test/simple_test.dart`
-  - `apps/zora_flutter/lib/ui/app_shell.dart`
-  - `apps/zora_flutter/lib/ui/pages/pages.dart`
+  - `client/test/widget_test.dart`
+  - `client/integration_test/simple_test.dart`
+  - `client/lib/ui/app_shell.dart`
+  - `client/lib/ui/pages/pages.dart`
 - **Key findings**:
   - "Zora Node Status" 文本确实因为中文化（"本地节点状态: 正常运行 (127.0.0.1)"）而在 UI 中不复存在，导致测试精确匹配失败。
   - 832行附近的 Row 缺乏 Flexible 包裹，导致 800x600 临界布局下压缩溢出 311 像素。

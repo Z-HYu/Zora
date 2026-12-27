@@ -38,10 +38,10 @@
 | `lib/features/runs/widgets/run_detail_pane.dart` | 固定 RunTimeline、模型菜单、暂停按钮 | timeline 可复用到助手面板，模型/暂停控制由宿主统一提供 |
 | `lib/features/runs/run_view_model.dart` | 管理 run 和事件订阅 | 保留执行状态，避免再承载所有编辑器文档状态 |
 | `lib/agent_client/event_reducer.dart` | 消费 agent 事件 | 分发 workspace/document/job 事件到独立 repository |
-| `apps/zora_flutter/packages/zora_web_host/` | 管理可信 HTML、可见性与内存快照，支持显式绑定实例级 Bridge | 保留可信页面适配器，另行验证插件来源、存储和网络隔离 |
-| `core/zora_agent/src/devices/presence.ts`、`core/zora_agent/src/devices/access.ts` | 按本机地址识别 `local_ui`，按宿主或配对设备身份授权 | 宿主连接独立认证，插件会话单独登记，不继承本机管理员或配对设备权限 |
-| `core/zora_agent/src/index.ts` | 普通 run 事件向已授权连接广播，plugin.* 由受限网关单独校验和单播 | 明确区分连接类型，插件请求和事件均走专用网关 |
-| `core/zora_agent/src/agent/routing/task-router.ts` | 已有任务路由入口 | 经独立插件匹配服务选择可用工作区 |
+| `packages/web_host/` | 管理可信 HTML、可见性与内存快照，支持显式绑定实例级 Bridge | 保留可信页面适配器，另行验证插件来源、存储和网络隔离 |
+| `agent/src/devices/presence.ts`、`agent/src/devices/access.ts` | 按本机地址识别 `local_ui`，按宿主或配对设备身份授权 | 宿主连接独立认证，插件会话单独登记，不继承本机管理员或配对设备权限 |
+| `agent/src/index.ts` | 普通 run 事件向已授权连接广播，plugin.* 由受限网关单独校验和单播 | 明确区分连接类型，插件请求和事件均走专用网关 |
+| `agent/src/agent/routing/task-router.ts` | 已有任务路由入口 | 经独立插件匹配服务选择可用工作区 |
 | `docs/skills.md` | skill 可声明 UI 需求 | UI 声明引用已注册插件能力，不负责加载任意代码 |
 
 现有 AppShell 和宿主启动相关文件有其它工作区改动。实现时先复查 diff，增量接入，禁止整文件覆盖已有布局与生命周期修复。
@@ -435,13 +435,13 @@ UI 插件升级不运行包内 migration script。首版迁移仅支持宿主受
 ## 12. 代码结构与现有协议衔接
 
 ```text
-apps/zora_flutter/lib/
+client/lib/
   workspace_host/       # registry、host、lifecycle、SDK、surface/web adapters
   features/workspaces/ # workspace list/repository/view model
   features/artifacts/  # 文档与成果预览、版本、导出
   plugins/
     chat/              # 包装已有 Runs UI
-core/zora_agent/src/
+agent/src/
   plugins/             # manifest、registry、resolver、actions
     gateway/           # 进程内插件会话、授权、请求分发、事件过滤和可选直连入口
     development/       # 草稿、受控构建、预览候选、测试与启用编排

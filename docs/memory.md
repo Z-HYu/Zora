@@ -119,7 +119,7 @@ Bun/TS Agent Runtime
 推荐目录：
 
 ```text
-core/zora_agent/src/
+agent/src/
   memory/
     types.ts          # MemoryItem, MemoryHit, SearchQuery
     store.ts          # CRUD
@@ -137,7 +137,7 @@ core/zora_agent/src/
 测试：
 
 ```text
-core/zora_agent/test/
+agent/test/
   memory_store.test.ts
   memory_search.test.ts
   memory_inject.test.ts
@@ -526,7 +526,7 @@ MVP 页面能力：
 Agent prompt：
 
 ```text
-请实现 Zora Memory Phase M0。在 core/zora_agent 新增 memory/types.ts 与 store.ts，SQLite memories 表支持 fact/chunk/preference，含 soft delete 与 expires_at 过滤。先不要接 FTS、Agent Loop 或 UI。
+请实现 Zora Memory Phase M0。在 agent 新增 memory/types.ts 与 store.ts，SQLite memories 表支持 fact/chunk/preference，含 soft delete 与 expires_at 过滤。先不要接 FTS、Agent Loop 或 UI。
 ```
 
 ### Phase M1：FTS + memory.search

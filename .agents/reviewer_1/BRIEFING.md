@@ -21,10 +21,10 @@
 
 ## Review Scope
 - **Files to review**:
-  - apps/zora_flutter/lib/ui/app_shell.dart
-  - apps/zora_flutter/lib/ui/pages/pages.dart
-  - apps/zora_flutter/lib/ui/widgets/voice_input.dart
-- **Interface contracts**: apps/zora_flutter
+  - client/lib/ui/app_shell.dart
+  - client/lib/ui/pages/pages.dart
+  - client/lib/ui/widgets/voice_input.dart
+- **Interface contracts**: client
 - **Review criteria**: 静态分析、语法正确性、修改逻辑覆盖度、无编译警告、无隐患
 
 ## Key Decisions Made

@@ -11,6 +11,6 @@ if (-not (Get-Command flutter -ErrorAction SilentlyContinue)) {
 }
 
 bun scripts/link_zora_core.ts
-Set-Location apps/zora_flutter
+Set-Location client
 flutter pub get
 flutter run -d windows

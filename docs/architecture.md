@@ -598,76 +598,60 @@ PDF/文件
 
 目标目录、SDK、版本迁移、跨端降级与阶段验收以子文档为准，均为待实现设计。
 
-## 6. 推荐仓库结构
+## 6. 仓库结构
+
+三个运行模块按职责平级放置。目录深度和工具链无关，Pub、pnpm 和 Cargo 分别管理各自的依赖。
 
 ```text
 Zora/
-  README.md
-  LICENSE
-  docs/
-    architecture.md
-    event-protocol.md
-    observability.md
-    workspace-plugins.md
-    flutter-architecture-rules.md
-    skills.md
-    security.md
-    api.md
-    agent-tasks.md
-  apps/
-    zora_flutter/
-      lib/
-        app/
-        ui/
-        features/
-        agent_client/
-      widgetbook/
-  core/
-    zora_agent/
-      package.json
-      bunfig.toml
-      src/
-        agent/
-        events/
-        observability/
-        model/
-        policy/
-        skills/
-        tools/
-        memory/
-        remote/
-        audit/
-        server/
+  client/
+    lib/
+      app/
+      ui/
+      features/
+      agent_client/
+      sidecar/
+    pubspec.yaml
+    flutter_rust_bridge.yaml
+    rust_builder/
+  agent/
+    package.json
+    bunfig.toml
+    src/
+      agent/
+      events/
+      host/
+      models/
+      skills/
+      tools/
+      memory/
+      security/
   native/
-    zora_kernel/
-      README.md
-      rust/
-      apple/
-      android/
-      windows/
-  adapters/
-    macos_automation/
-    windows_automation/
-    linux_automation/
-    ios_intents/
-    android_accessibility/
-  runtimes/
-    llama_cpp/
-    onnx/
-    coreml/
-    litert/
-  relay/
-    zora_relay/
+    Cargo.toml
+    Cargo.lock
+    src/
+      api.rs
+      lib.rs
+      frb_generated.rs
+  i18n/
+    arb/
+    lib/
+    runtime/
+  packages/
+    web_host/
+    plugin-sdk/
   skills/
-    file-organizer/
-      skill.json
-      SKILL.md
-  schemas/
-    zora-event.schema.json
-    command-envelope.schema.json
-    tool-call.schema.json
-    model-request.schema.json
+  scripts/
+  examples/
+  docs/
+  pubspec.yaml
+  pnpm-workspace.yaml
+  Makefile
 ```
+
+桌面端从仓库中的 `agent/src/index.ts` 启动本地 Runtime。打包时，`agent/build.ts` 将内置技能与校验清单放在发布入口旁。Flutter 原生插件通过 CargoKit 构建 `native/Cargo.toml` 定义的库，详见 [Native Kernel](../native/README.md)。语言资源和 Dart 工作区分工见 [Pub Workspaces](pub-workspaces.md)。
+
+平台适配器、推理后端、远程中继和协议 schema 可按后续阶段需要独立拆分。
 
 ## 7. UI 方案
 
@@ -748,7 +732,7 @@ Bottom tabs
 
 ## 8. 数据模型
 
-会话相关的 SQLite 表由 [db.ts](../core/zora_agent/src/database/db.ts) 初始化，[schema.ts](../core/zora_agent/src/database/schema.ts) 定义对应的 Drizzle 模型。开发版首次打开旧库时会重建会话表，原会话记录会丢失。
+会话相关的 SQLite 表由 [db.ts](../agent/src/database/db.ts) 初始化，[schema.ts](../agent/src/database/schema.ts) 定义对应的 Drizzle 模型。开发版首次打开旧库时会重建会话表，原会话记录会丢失。
 
 | 表 | 归属和用途 |
 |---|---|
@@ -829,15 +813,15 @@ CREATE TABLE skill_activations (
 - 建立 monorepo。
 - 创建 Flutter app。
 - 创建 Bun/TypeScript agent runtime。
-- 预留 Native Kernel 目录。
+- 建立 Native Kernel 的 Rust 工程。
 - 打通基础 CI 和格式化。
 
 任务：
 
-- 初始化 `apps/zora_flutter`。
-- 初始化 `core/zora_agent`。
+- 初始化 `client`。
+- 初始化 `agent`。
 - 接入 Bun、TypeScript、Zod、基础测试。
-- 创建 `native/zora_kernel` 占位目录。
+- 初始化 `native/Cargo.toml` 和 Flutter Rust Bridge 版本接口。
 - 定义 Flutter 与 Bun sidecar 的本地 transport 方案。
 - 添加 `justfile` 或 `Makefile`。
 - 添加 README 开发说明。
@@ -853,7 +837,7 @@ CREATE TABLE skill_activations (
 Agent prompt：
 
 ```text
-请在当前仓库初始化 Zora monorepo。创建 Flutter app apps/zora_flutter，创建 Bun/TypeScript runtime core/zora_agent，并提供 health/version endpoint。Flutter 通过本地 WebSocket 或 HTTP IPC 调用 health/version。创建 native/zora_kernel 占位目录但不要实现 native 能力。更新 README，加入本地开发命令。完成后运行 formatter 和最小 smoke test。
+请在当前仓库初始化 Zora monorepo。创建 Flutter app client，创建 Bun/TypeScript runtime agent，并提供 health/version endpoint。Flutter 通过本地 WebSocket 或 HTTP IPC 调用 health/version。在 native 下建立 Rust 库和 Flutter 版本接口，保留后续的平台能力扩展点。更新 README，加入本地开发命令。完成后运行 formatter 和最小 smoke test。
 ```
 
 ### Phase 1：UI 壳和设计系统
@@ -930,7 +914,7 @@ Phase 3 再把事件和审计持久化。
 
 任务：
 
-- 创建 `core/zora_agent/src/events/`。
+- 创建 `agent/src/events/`。
 - 定义 `ZoraEvent`、`EventBus`、`EventSource`、`EventScope`。
 - 实现 `subscribeEvents(runId?, fromSeq?)` 本地 stream API。
 - 实现 `run.started`、`message.delta`、`run.completed`。
@@ -948,7 +932,7 @@ Phase 3 再把事件和审计持久化。
 Agent prompt：
 
 ```text
-请实现 Zora Event Protocol MVP。依据 docs/event-protocol.md，在 core/zora_agent 中新增 events 模块，定义 ZoraEvent、EventBus、EventSource、EventScope，并通过本地 WebSocket/IPC 暴露 subscribeEvents。Agent Runtime 发布 run.started、message.delta、run.completed。Flutter 使用统一 reducer 消费事件并渲染 timeline。
+请实现 Zora Event Protocol MVP。依据 docs/event-protocol.md，在 agent 中新增 events 模块，定义 ZoraEvent、EventBus、EventSource、EventScope，并通过本地 WebSocket/IPC 暴露 subscribeEvents。Agent Runtime 发布 run.started、message.delta、run.completed。Flutter 使用统一 reducer 消费事件并渲染 timeline。
 ```
 
 ### Phase 3：本地存储、事件回放和审计日志
@@ -1110,7 +1094,7 @@ Skill 本身不直接执行动作。
 
 任务：
 
-- 创建 `core/zora_agent/src/skills/`。
+- 创建 `agent/src/skills/`。
 - 定义 `SkillMetadata`、`SkillMatch`、`LoadedSkill`。
 - 实现 `SkillRegistry`。
 - 读取根目录 `skills/*/skill.json` 和 `SKILL.md`。
@@ -1131,7 +1115,7 @@ Skill 本身不直接执行动作。
 Agent prompt：
 
 ```text
-请实现 Zora Skill System MVP。依据 docs/skills.md 和 docs/architecture.md 的 Phase 6.5，在 core/zora_agent 中新增 skills 模块，支持扫描本地 skills/*/skill.json、读取 SKILL.md、规则匹配、启用/禁用、run timeline 中发送 zora.skill.activated 事件。Flutter 增加 Skills 页面。Skill 不能直接执行工具，所有工具调用必须走现有 Tool Registry、Policy Engine 和 Approval flow。
+请实现 Zora Skill System MVP。依据 docs/skills.md 和 docs/architecture.md 的 Phase 6.5，在 agent 中新增 skills 模块，支持扫描本地 skills/*/skill.json、读取 SKILL.md、规则匹配、启用/禁用、run timeline 中发送 zora.skill.activated 事件。Flutter 增加 Skills 页面。Skill 不能直接执行工具，所有工具调用必须走现有 Tool Registry、Policy Engine 和 Approval flow。
 ```
 
 ### Phase 6.7：任务工作区插件 MVP

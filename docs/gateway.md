@@ -326,7 +326,7 @@ Future<ThreadPage> list({int page = 1, int pageSize = 30}) {
 
 ### WebView
 
-以下示例面向获得会话读取权限的页面。宿主通过现有 [JS Bridge](../apps/zora_flutter/lib/workspace_host/plugin_bridge.dart) 转发请求，网页无需持有服务地址、设备密钥或原生连接。
+以下示例面向获得会话读取权限的页面。宿主通过现有 [JS Bridge](../client/lib/workspace_host/plugin_bridge.dart) 转发请求，网页无需持有服务地址、设备密钥或原生连接。
 
 ```ts
 const result = await zora.gateway.request("thread.list", {
@@ -344,7 +344,7 @@ const unsubscribe = zora.gateway.on("message.delta", event => {
 ### 权限边界
 
 - HTTP 请求和 WebSocket 握手分别认证，绑定同一调用身份与目标设备。即使连接来自本机，也要验证宿主凭据。身份由服务端确认，拒绝通过 `params` 自报管理权限。
-- 已配对设备沿用[现有访问规则](../core/zora_agent/src/devices/access.ts)。远程发起执行仍由宿主构造签名的 `device.command` 信封，覆盖 `threadId` 和 `runId`。撤销配对后，拒绝新请求并关闭该设备的订阅。
+- 已配对设备沿用[现有访问规则](../agent/src/devices/access.ts)。远程发起执行仍由宿主构造签名的 `device.command` 信封，覆盖 `threadId` 和 `runId`。撤销配对后，拒绝新请求并关闭该设备的订阅。
 - WebView 默认无权访问聊天数据。Bridge 按实例检查方法、资源和订阅范围，服务端按受限身份再次校验。`events.replay` 与实时订阅使用相同的数据权限。
 - 保持[内置翻译插件](../packages/plugin-sdk/README.md)的动作白名单、一次性挑战和任务隔离。插件回调只投递到发起任务的实例。切换传输时，插件挑战和技能导入预览继续绑定发起者的已认证会话，断开后失效。
 
@@ -352,8 +352,8 @@ const unsubscribe = zora.gateway.on("message.delta", event => {
 
 | 现状 | 目标 |
 |---|---|
-| [Bun 入口](../core/zora_agent/src/index.ts) 通过 WebSocket 接收 `type + payload` 命令 | `src/gateway/` 负责 HTTP、事件连接、认证与分发，`methods/` 按领域注册 |
-| [AgentClient](../apps/zora_flutter/lib/agent_client/agent_client.dart) 为每个方法提供发送函数 | Flutter `lib/gateway/` 负责通用传输，业务参数和解码留在各领域 Repository |
+| [Bun 入口](../agent/src/index.ts) 通过 WebSocket 接收 `type + payload` 命令 | `src/gateway/` 负责 HTTP、事件连接、认证与分发，`methods/` 按领域注册 |
+| [AgentClient](../client/lib/agent_client/agent_client.dart) 为每个方法提供发送函数 | Flutter `lib/gateway/` 负责通用传输，业务参数和解码留在各领域 Repository |
 | `thread.list` 返回全部记录，`thread.messages` 使用 `before_id` | 普通列表统一使用 `page`、`pageSize` 和 `hasMore` |
 | 列表通过 `thread.list_response` 等管理事件返回，回放逐帧发送后附回执 | HTTP 返回查询结果与回放页，移除对应的 WebSocket 响应事件 |
 | [内置页面 SDK](../packages/plugin-sdk/zora.js) 只提供受限的翻译能力 | 在 `packages/plugin-sdk/` 增加受控的通用调用和订阅，按实例授权 |

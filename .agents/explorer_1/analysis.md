@@ -1,6 +1,6 @@
 # Zora Flutter 交互元素鼠标手势调研报告 (analysis.md)
 
-本报告对 `/Users/a1111/workspace/Zora/apps/zora_flutter` 项目中关键交互元素对应的具体 Dart 代码文件与 Widget 结构进行了分析和确认，并针对桌面端/Web 端所需的鼠标悬浮手势（`SystemMouseCursors.click`）提出了具体修改建议。
+本报告对 `/Users/a1111/workspace/Zora/client` 项目中关键交互元素对应的具体 Dart 代码文件与 Widget 结构进行了分析和确认，并针对桌面端/Web 端所需的鼠标悬浮手势（`SystemMouseCursors.click`）提出了具体修改建议。
 
 ---
 

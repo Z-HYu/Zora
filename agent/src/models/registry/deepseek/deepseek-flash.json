@@ -1,0 +1,10 @@
+{
+  "id": "deepseek-flash",
+  "aliases": ["deepseek-v4-flash", "deepseek-v4-pro"],
+  "provider": "deepseek",
+  "purpose": "chat",
+  "parameters": {
+    "thinking": { "type": "string", "enum": ["auto", "on", "off"], "default": "auto" },
+    "reasoningEffort": { "type": "string", "enum": ["low", "high", "max"], "default": "high" }
+  }
+}

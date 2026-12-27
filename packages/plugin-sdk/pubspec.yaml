@@ -1,4 +1,5 @@
 name: zora_plugin_sdk
+resolution: workspace
 description: Host-bundled browser SDK for Zora workspace plugins.
 version: 0.1.0
 publish_to: none
