@@ -60,3 +60,49 @@ test("dev starts the watcher before the UI and stops it on UI exit", async () =>
   expect(await app.exited).toBe(0);
   expect(readAgentLock(path.join(home, "state", "agent.lock"))).toBeNull();
 }, 20000);
+
+function liveLockWithoutListener() {
+  home = fs.mkdtempSync(path.join(os.tmpdir(), "zora-dev-"));
+  const file = path.join(home, "state", "agent.lock");
+  const server = Bun.serve({ hostname: host, port: 0, fetch: () => new Response() });
+  const port = server.port!;
+  server.stop(true);
+  const lock = { pid: process.pid, port, hostname: host, url: `ws://${host}:${port}`, startedAt: Date.now() };
+  writeAgentLock(lock, file);
+  return { file, lock, port };
+}
+
+test("dev replaces a live PID lock after persistent connection refusal and verifies the new watcher", async () => {
+  const { file, port } = liveLockWithoutListener();
+  const app = launch(port, `
+    const lock = await Bun.file("state/agent.lock").json();
+    const health = await fetch("http://127.0.0.1:${port}/health").then(r => r.json());
+    process.exit(lock.pid !== ${process.pid} && health.pid === lock.pid && health.ok ? 0 : 1);
+  `);
+  expect(await app.exited).toBe(0);
+  expect(readAgentLock(file)).toBeNull();
+}, 20000);
+
+test("dev reuses a watcher that resumes listening during a reload", async () => {
+  const { file, lock, port } = liveLockWithoutListener();
+  const app = launch(port, "process.exit(7)");
+  await Bun.sleep(250);
+  const server = Bun.serve({
+    hostname: host, port,
+    fetch: () => Response.json({ ok: true, name: "@zora/agent", pid: lock.pid })
+  });
+  try {
+    expect(await app.exited).toBe(7);
+    expect(readAgentLock(file)).toEqual(lock);
+  } finally {
+    server.stop(true);
+  }
+});
+
+test("dev preserves a live lock for a different configured port", async () => {
+  const { file, lock, port } = liveLockWithoutListener();
+  const app = launch(port === 65535 ? 65534 : port + 1, "process.exit(7)");
+  expect(await app.exited).toBe(1);
+  expect(await new Response(app.stderr).text()).toContain("already uses");
+  expect(readAgentLock(file)).toEqual(lock);
+});

@@ -40,8 +40,8 @@ import { AgentRunner, InvalidRunCommand } from "./agent/runner";
 import { EventBus } from "./events/bus";
 import { runStore, threadStore } from "./agent/run/store";
 import type { ContentPart, PrivacyMode } from "./events/protocol";
+import { findRunningAgent } from "./host/agent-health";
 import {
-  assertLockAvailable,
   currentLock,
   ensureWorkspaceRoot,
   getListenHostname,
@@ -106,7 +106,7 @@ eventBus.subscribe(deliverEvent);
 
 if (import.meta.main) {
   const workspaceRoot = ensureWorkspaceRoot();
-  const existing = assertLockAvailable(undefined, { ignoreSelf: true });
+  const existing = await findRunningAgent(hostname, port);
   if (existing) {
     logger.error("server", `Zora Agent already running pid=${existing.pid} at ${existing.url}`);
     process.exit(1);
