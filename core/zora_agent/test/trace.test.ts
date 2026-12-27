@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { EventBus } from "../src/agent/events";
+import { EventBus } from "../src/events/bus";
 import { AgentRunner } from "../src/agent/runner";
-import { runStore, threadStore } from "../src/agent/store";
-import { contextBuilder } from "../src/agent/context";
+import { runStore, threadStore } from "../src/agent/run/store";
+import { contextBuilder } from "../src/agent/context/context-builder";
 import { eventRepository, messageRepository, runRepository } from "../src/database/repository";
 import type { ZoraEvent } from "../src/events/protocol";
 

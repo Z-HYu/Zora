@@ -10,6 +10,7 @@ This repository-scoped engineering Skill applies to source and tests. It is not 
 ## Code style
 
 - All new or updated source comments, API documentation, technical identifiers, and engineering Skill instructions use English. Preserve localized UI strings and unrelated existing comments.
+- Use lowercase `kebab-case` for new or renamed TypeScript and JavaScript source and test files. Separate words with a single hyphen and preserve suffixes such as `.test.ts` and `.d.ts`. Use `agent-loop.ts`, `task-router.ts`, and `agent-loop.test.ts`. When renaming a file, update all imports, re-exports, and other path references.
 - Dart files use `snake_case.dart`; classes/enums/typedefs use `UpperCamelCase`; methods/fields/variables use `lowerCamelCase`. Prefer domain names over generic catch-all files.
 - Use feature-first layout: shared UI in `ui/`, feature-specific widgets/state under `features/<feature>/`, composition in `app/`, and transport under `agent_client/`. Avoid giant aggregation files.
 - Prefer typed immutable domain values, explicit constructor dependencies, stable keys, and immutable state snapshots. Decode DTOs at boundaries. Do not expose mutable collections as provider state.

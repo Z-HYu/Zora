@@ -3,9 +3,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { EventBus } from "../src/agent/events";
+import { EventBus } from "../src/events/bus";
 import { AgentRunner } from "../src/agent/runner";
-import { RunStore } from "../src/agent/store";
+import { RunStore } from "../src/agent/run/store";
 import {
   forgetClientSockets,
   handleDeviceCommand,
@@ -48,7 +48,7 @@ import {
 } from "../src/security";
 import { dispatchTool } from "../src/tools/dispatcher";
 import { auditRepository } from "../src/database/repository";
-import type { ToolCallRequest } from "../src/agent/state";
+import type { ToolCallRequest } from "../src/agent/run/state";
 import { setWorkspaceRoot } from "../src/host";
 
 function cmd(type: ZoraCommand["type"], payload: unknown, actor = "user_local"): ZoraCommand {

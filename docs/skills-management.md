@@ -42,8 +42,8 @@
 | --- | --- |
 | [Registry](../core/zora_agent/src/skills/registry.ts) 启动时扫描两个目录，SQLite 保存开关 | 同 ID 后扫描者覆盖先扫描者。入口缺失会合成正文，删包后旧记录仍可能参与匹配。扫描时读取全部正文 |
 | [Matcher](../core/zora_agent/src/skills/matcher.ts) 通过触发词选一个候选 | 短输入「整理」也能命中「整理文件」。当前缺少显式选择、冲突提示和平台过滤 |
-| [Runner](../core/zora_agent/src/agent/runner.ts) 记录激活事件和工具的技能 ID | 激活发生在任务分类前。已有激活会跳过匹配，需明确同一会话中新消息的边界 |
-| [PromptBuilder](../core/zora_agent/src/agent/prompt/promptBuilder.ts) 拼接技能说明 | 只有存在可用工具时才注入正文。工具范围尚未与技能声明求交集 |
+| [技能激活](../core/zora_agent/src/agent/routing/skill-bootstrap.ts) 和 [工具调用](../core/zora_agent/src/agent/execution/tool-call.ts) 记录激活事件和技能 ID | 激活发生在任务分类前。已有激活会跳过匹配，需明确同一会话中新消息的边界 |
+| [PromptBuilder](../core/zora_agent/src/agent/context/prompt/prompt-builder.ts) 拼接技能说明 | 只有存在可用工具时才注入正文。工具范围尚未与技能声明求交集 |
 | [命令处理](../core/zora_agent/src/index.ts) 和 [技能页](../apps/zora_flutter/lib/features/skills/skills_page.dart) 支持列表、详情展示和开关 | 列表和切换响应都下发所有正文。缺少导入、更新、卸载、失败恢复和独立详情请求 |
 
 ## 2. 用户如何使用
@@ -142,7 +142,7 @@ Flutter 复用 `SkillsPage → SkillsViewModel → SkillsRepository → AgentCli
 | P1 本地接入与管理 | 导入器、版本存储、命令、技能页、输入框 | 从空用户目录导入上述会议纪要包，启用、指定、查看记录、重启、停用、卸载均符合预期。更新失败旧版可用，回滚后摘要一致，重复确认不产生重复版本。远程管理请求被拒绝 |
 | P2 扩展分发 | 受控文件工具、压缩包、可信来源和签名验证 | 文件整理先预览后执行，拒绝审批时目录不变。损坏包、解压越界、签名失败均不影响现有版本。再评估 Git 来源、目录服务和多技能协作 |
 
-测试优先覆盖 Bun 临时用户目录下的迁移和版本切换、模拟模型请求中的正文与工具范围、审批恢复与事件回放，以及 Flutter Repository、ViewModel 和交互测试。首版交付以 P0、P1 通过为准。现有 [技能测试](../core/zora_agent/test/skills.test.ts) 和 [提示词策略测试](../core/zora_agent/test/prompt_policy.test.ts) 仅作为回归基线。
+测试优先覆盖 Bun 临时用户目录下的迁移和版本切换、模拟模型请求中的正文与工具范围、审批恢复与事件回放，以及 Flutter Repository、ViewModel 和交互测试。首版交付以 P0、P1 通过为准。现有 [技能测试](../core/zora_agent/test/skills.test.ts) 和 [提示词策略测试](../core/zora_agent/test/prompt-policy.test.ts) 仅作为回归基线。
 
 
 ### 回归验证

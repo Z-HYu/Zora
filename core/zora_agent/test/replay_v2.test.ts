@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { EventBus } from "../src/agent/events";
+import { EventBus } from "../src/events/bus";
 import { sqlite } from "../src/database/db";
 import { eventRepository, runRepository, threadRepository } from "../src/database/repository";
 import {

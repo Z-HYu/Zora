@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { EventBus } from "../src/agent/events";
+import { EventBus } from "../src/events/bus";
 import { sqlite } from "../src/database/db";
 import { eventRepository, runRepository, threadRepository } from "../src/database/repository";
 

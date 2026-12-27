@@ -2,7 +2,7 @@ import type { PrivacyMode } from "../events/protocol";
 
 export interface ToolExecutionContext {
   exactImageSize?: string;
-  imageAttachments?: readonly import("../agent/state").MessageAttachment[];
+  imageAttachments?: readonly import("../agent/run/state").MessageAttachment[];
   allowLocalImages?: boolean;
   runId: string;
   toolCallId: string;

@@ -4,7 +4,7 @@ import { EventSchema, MessageSchema } from "@ag-ui/core/schemas";
 import { Database } from "bun:sqlite";
 import fs from "node:fs";
 import path from "node:path";
-import { EventBus } from "../src/agent/events";
+import { EventBus } from "../src/events/bus";
 import { AgentRunner } from "../src/agent/runner";
 import { sqlite } from "../src/database/db";
 import { eventRepository, messageRepository, runRepository, threadRepository, toolCallRepository } from "../src/database/repository";

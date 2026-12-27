@@ -8,7 +8,7 @@ import { skillMatcher } from "../src/skills/matcher";
 import { skillCommand } from "../src/skills/commands";
 import { identifySocket, noteSocketClose } from "../src/devices/presence";
 import { AgentRunner } from "../src/agent/runner";
-import { EventBus } from "../src/agent/events";
+import { EventBus } from "../src/events/bus";
 import { modelRouter } from "../src/models/router";
 import type { ModelRequest, ModelStreamEvent } from "../src/models/types";
 import type { ZoraEvent } from "../src/events/protocol";

@@ -575,9 +575,9 @@ export interface ModelRequest {
 ```text
 core/zora_agent/src/
   agent/
-    runner.ts          # 接 TaskRouter + policy
-    task_router.ts     # L1/L2 分类（新建）
-    context.ts         # build() / buildSimple()
+    loop/prepare-turn.ts        # 路由与技能激活
+    routing/task-router.ts      # 规则分类
+    context/context-builder.ts  # 构建模型上下文
   models/
     types.ts
     capability.ts      # 默认能力表 + 校验

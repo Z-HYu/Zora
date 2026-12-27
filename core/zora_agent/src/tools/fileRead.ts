@@ -1,7 +1,7 @@
 import { throwIfAborted, type Tool } from "./types";
 import fs from "fs";
 import { resolveWorkspacePath } from "../host";
-import { isArtifactPath, resolveArtifactPath } from "../agent/artifacts";
+import { isArtifactPath, resolveArtifactPath } from "../artifacts";
 
 const MAX_READ_LIMIT = 500;
 const MAX_CHAR_LIMIT = 8000;

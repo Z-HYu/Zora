@@ -1,4 +1,4 @@
-import { detectImageMime, probeImageDimensions } from "../../agent/artifacts";
+import { detectImageMime, probeImageDimensions } from "../../artifacts";
 import { validateEndpointPrivacy } from "../networkPrivacy";
 import type { GeneratedImage } from "./types";
 

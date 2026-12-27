@@ -1,6 +1,6 @@
 import { primaryMessage, toAgUi } from "../events/agui";
 import { appendFrame, projectRow, restoreStaging } from "./messageFrames";
-import type { AgentMessage, RunStatus } from "../agent/state";
+import type { AgentMessage, RunStatus } from "../agent/run/state";
 import type { SkillSelection } from "../skills/matcher";
 import db, { sqlite } from "./db";
 import { eq, and, gte, asc, desc, getTableColumns, inArray, sql } from "drizzle-orm";

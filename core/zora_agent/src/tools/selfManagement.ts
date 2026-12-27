@@ -9,8 +9,8 @@ import {
   toolCallRepository,
 } from "../database/repository";
 import { createZoraEvent } from "../events/protocol";
-import { runStore } from "../agent/store";
-import type { RunState, ToolCallRequest } from "../agent/state";
+import { runStore } from "../agent/run/store";
+import type { RunState, ToolCallRequest } from "../agent/run/state";
 import {
   cutoffFor,
   DELETE,

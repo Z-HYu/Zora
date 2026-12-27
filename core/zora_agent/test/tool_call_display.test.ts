@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
-import { EventBus } from "../src/agent/events";
-import { collectModelResult } from "../src/agent/output_parser";
+import { EventBus } from "../src/events/bus";
+import { collectModelResult } from "../src/agent/inference/output-parser";
 import { AgentRunner } from "../src/agent/runner";
 import { modelRouter } from "../src/models/router";
 import type { ModelBackend } from "../src/models/types";

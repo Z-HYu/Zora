@@ -2,18 +2,18 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { offloadLargeToolOutput, setArtifactsDir } from "../src/agent/artifacts";
+import { offloadLargeToolOutput, setArtifactsDir } from "../src/artifacts";
 import {
   compactMessages,
   estimateMessagesTokens,
   estimateTokens,
   formatCompactionSummary
-} from "../src/agent/compactor";
+} from "../src/agent/context/compactor";
 import { buildAnthropicPayload } from "../src/models/openai";
-import { ContextBudgetExceededError, contextBuilder } from "../src/agent/context";
-import { EventBus } from "../src/agent/events";
+import { ContextBudgetExceededError, contextBuilder } from "../src/agent/context/context-builder";
+import { EventBus } from "../src/events/bus";
 import { AgentRunner } from "../src/agent/runner";
-import { RunStore } from "../src/agent/store";
+import { RunStore } from "../src/agent/run/store";
 import {
   messageRepository,
   runRepository,

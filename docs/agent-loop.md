@@ -75,48 +75,32 @@ User Input
 Tool Call Request -> Tool Registry -> Policy Engine -> Approval -> Executor -> Audit Log
 ```
 
-## 3. 推荐目录结构
+## 3. 代码结构
+
+从 [AgentRunner](../core/zora_agent/src/agent/runner.ts) 进入 [agentLoop](../core/zora_agent/src/agent/loop/agent-loop.ts)。每次启动或恢复时，[prepareTurn](../core/zora_agent/src/agent/loop/prepare-turn.ts) 先处理输入、待执行的已批准工具和路由。直接生图、本地回复和自管理请求在准备阶段完成或暂停。需要模型推理的任务进入主循环。
 
 ```text
 core/zora_agent/src/
   agent/
-    runner.ts             # Agent loop 主入口
-    state.ts              # RunState / StepState / budgets
-    context.ts            # 构造模型上下文
-    output_parser.ts      # 解析模型输出为 text/tool/final
-    resume.ts             # pause/resume/recover
-    budgets.ts            # step/tool/runtime/token 限制
-  approvals/
-    store.ts              # approval 创建、等待、resolve
-  events/
-    bus.ts                # ZoraEvent publish/subscribe/replay
-    types.ts
-  model/
-    router.ts             # ModelBackend 选择与调用
-  policy/
-    engine.ts             # 风险判断和权限裁决
-  tools/
-    registry.ts           # ToolSpec 注册
-    dispatcher.ts         # 统一工具执行入口
-  database/
-    schema.ts
-    repository.ts
-  skills/
-    registry.ts
-    matcher.ts
+    runner.ts             # 对外命令入口
+    loop/
+      agent-loop.ts       # 预算检查、上下文组装、模型推理和工具调用
+      prepare-turn.ts     # 初始化、恢复和路由
+      budgets.ts          # 步数、工具调用次数和运行时间限制
+    run/                  # 状态、存储、生命周期和重启恢复
+    routing/              # 规则分类、模型分类和技能激活
+    context/              # 提示词、上下文构建和历史压缩
+    inference/            # 流式推理、输出解析和消息提交
+    execution/            # 工具请求、审批、执行和结果记录
+    handlers/             # 直接生图、自管理和本地回复
+  artifacts/              # 工具产物存储和读取
+  events/bus.ts           # 事件持久化、审计和订阅分发
+  models/                 # 模型后端和推理策略
+  policies/               # 权限策略
+  tools/                  # 工具注册、分发和实现
 ```
 
-测试目录：
-
-```text
-core/zora_agent/test/
-  agent_loop.test.ts
-  agent_resume.test.ts
-  agent_approval.test.ts
-  agent_budget.test.ts
-  model_router.test.ts
-  tool_policy.test.ts
-```
+[RunnerContext](../core/zora_agent/src/agent/run/runner-context.ts) 由每个 AgentRunner 独立持有，管理中断信号、审批凭据和本轮路由。[runStore](../core/zora_agent/src/agent/run/store.ts) 管理运行状态。审批决定提交后，[审批处理函数](../core/zora_agent/src/agent/execution/approval.ts) 通过 AgentRunner 继续执行同一个 run。
 
 ## 4. 核心状态模型
 
@@ -492,7 +476,7 @@ approval.resolve
 
 任务：
 
-- 创建 `core/zora_agent/src/agent/state.ts`。
+- 创建 `core/zora_agent/src/agent/run/state.ts`。
 - 定义 `RunStatus`、`RunState`、`RunBudgets`。
 - 实现 `RunStore` in-memory 版本。
 - 实现 `createRun`、`cancelRun`、`getRun`。
@@ -507,7 +491,7 @@ approval.resolve
 Agent prompt：
 
 ```text
-请实现 Zora Agent Loop Phase L1。新增 core/zora_agent/src/agent/state.ts 和 runner.ts，定义 RunStatus/RunState/RunBudgets，实现 in-memory RunStore、createRun、cancelRun、getRun，并通过 EventBus 发布 run.started/run.status_changed/run.cancelled。不要接真实模型和工具。
+请实现 Zora Agent Loop Phase L1。新增 core/zora_agent/src/agent/run/state.ts 和 runner.ts，定义 RunStatus/RunState/RunBudgets，实现 in-memory RunStore、createRun、cancelRun、getRun，并通过 EventBus 发布 run.started/run.status_changed/run.cancelled。不要接真实模型和工具。
 ```
 
 ### Phase L2：Mock Model Loop
@@ -518,7 +502,7 @@ Agent prompt：
 
 任务：
 
-- 创建 `context.ts` 和 `output_parser.ts`。
+- 创建 `context/context-builder.ts` 和 `inference/output-parser.ts`。
 - 创建 `MockModelBackend`，返回 message delta 或 final。
 - `executeRun()` 调用 mock model。
 - Flutter timeline 能看到流式文本。
@@ -595,7 +579,7 @@ Agent prompt：
 
 任务：
 
-- 实现 `budgets.ts`。
+- 实现 `loop/budgets.ts`。
 - 检查 `maxSteps`、`maxToolCalls`、`maxRuntimeMs`、`maxModelCalls`。
 - ToolDispatcher 支持 timeout。
 - `run.cancel` 使用 AbortSignal。
@@ -733,13 +717,12 @@ event seq monotonic
 event replay
 ```
 
-测试建议：
+相关测试位于 `core/zora_agent/test/`。
 
-- `agent_loop.test.ts`：主循环 happy path。
-- `agent_approval.test.ts`：审批暂停/恢复。
-- `agent_budget.test.ts`：预算和超时。
-- `agent_resume.test.ts`：持久化恢复。
-- `agent_skill.test.ts`：skill 注入和权限边界。
+- [agent-loop.test.ts](../core/zora_agent/test/agent-loop.test.ts) 覆盖主循环、预算检查和输出解析。
+- [approval-recovery.test.ts](../core/zora_agent/test/approval-recovery.test.ts) 覆盖审批、暂停恢复和重复执行保护。
+- [resume-reply.test.ts](../core/zora_agent/test/resume-reply.test.ts) 覆盖中断回复的续写。
+- [prompt-policy.test.ts](../core/zora_agent/test/prompt-policy.test.ts) 覆盖提示词与工具策略。
 
 ## 14. MVP Done Definition
 

@@ -1,7 +1,7 @@
 import { managementTools, SELF_MANAGEMENT } from "./selfManagementIntent";
-import type { RiskLevel, RunState, ToolCallRequest } from "../agent/state";
-import type { RouteResult } from "../agent/task_router";
-import { capabilityResolver } from "../agent/prompt/capabilityResolver";
+import type { RiskLevel, RunState, ToolCallRequest } from "../agent/run/state";
+import type { RouteResult } from "../agent/routing/task-router";
+import { capabilityResolver } from "../agent/context/prompt/capability-resolver";
 import { toolRegistry } from "../tools/registry";
 import { skillRegistry } from "./registry";
 

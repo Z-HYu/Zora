@@ -1,5 +1,5 @@
 import { readReferences } from "./imageReferences";
-import { saveBinaryArtifact } from "../agent/artifacts";
+import { saveBinaryArtifact } from "../artifacts";
 import { createImageProvider } from "../models/image";
 import { modelRouter, validateEndpointPrivacy } from "../models/router";
 import { imageToolSchema, resolveImageParameters } from "../models/parameterResolver";

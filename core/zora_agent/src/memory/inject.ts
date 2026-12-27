@@ -1,4 +1,4 @@
-import { estimateTokens } from "../agent/compactor";
+import { estimateTokens } from "../agent/context/compactor";
 import { memoryStore } from "./store";
 import type { MemoryContextBlock, MemoryHit, MemoryKind } from "./types";
 

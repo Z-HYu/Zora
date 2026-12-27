@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { EventBus } from "../src/agent/events";
+import { EventBus } from "../src/events/bus";
 import { AgentRunner } from "../src/agent/runner";
 import { runRepository } from "../src/database/repository";
 import type { ZoraEvent } from "../src/events/protocol";

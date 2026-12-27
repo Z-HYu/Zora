@@ -6,12 +6,12 @@ import {
   probeImageDimensions,
   saveBinaryArtifact,
   setArtifactsDir
-} from "../src/agent/artifacts";
-import { contextBuilder } from "../src/agent/context";
-import { EventBus } from "../src/agent/events";
+} from "../src/artifacts";
+import { contextBuilder } from "../src/agent/context/context-builder";
+import { EventBus } from "../src/events/bus";
 import { AgentRunner } from "../src/agent/runner";
-import { classifyTaskHeuristic } from "../src/agent/task_router";
-import { dispatchOutcome } from "../src/agent/toolOutcome";
+import { classifyTaskHeuristic } from "../src/agent/routing/task-router";
+import { dispatchOutcome } from "../src/agent/execution/tool-outcome";
 import { sqlite } from "../src/database/db";
 import { eventRepository, threadRepository } from "../src/database/repository";
 import type { ZoraEvent } from "../src/events/protocol";

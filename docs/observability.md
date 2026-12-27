@@ -18,10 +18,10 @@
 
 | 位置 | 已有能力 | 待补齐 |
 |---|---|---|
-| `core/zora_agent/src/agent/events.ts` | EventBus 持久化、审计和订阅分发 | 追踪上下文、真实 actor、监听器故障隔离 |
+| `core/zora_agent/src/events/bus.ts` | EventBus 持久化、审计和订阅分发 | 追踪上下文、真实 actor、监听器故障隔离 |
 | `core/zora_agent/src/events/protocol.ts` | 可选 `trace_id`、`parent_event_id` | execution/span/command 关联字段 |
 | `core/zora_agent/src/database/schema.ts`、`repository.ts` | event_log、audit_events | 事件追踪字段的写入和读取；当前未保存 trace_id |
-| `core/zora_agent/src/agent/runner.ts` | 模型流、工具调度、暂停检查 | 调用级 span、时间和模型快照、恢复关联 |
+| `core/zora_agent/src/agent/loop/agent-loop.ts` | 模型流、工具调度、暂停检查 | 调用级 span、时间和模型快照、恢复关联 |
 | `core/zora_agent/src/index.ts` | 暂停与模型切换 command | 请求与生效分离；替换原始 command 日志 |
 | `core/zora_agent/src/host/paths.ts` | 平台标准 data/log/cache 目录 | 复用路径，增加配额和保留策略 |
 
@@ -231,7 +231,7 @@ interface SpanHandle {
 
 | 阶段 | 工作项与代码落点 | 验收 |
 |---|---|---|
-| O1 关联与日志 | events/protocol、agent/events、database 和 observability/context/logger/redaction；关联字段贯穿；替换原始日志 | 旧事件可读、新事件回放不丢 ID；两个并发 run 不串上下文；秘密不进入日志 |
+| O1 关联与日志 | events/protocol、events/bus、database 和 observability/context/logger/redaction；关联字段贯穿；替换原始日志 | 旧事件可读、新事件回放不丢 ID；两个并发 run 不串上下文；秘密不进入日志 |
 | O2 执行追踪 | runner、models、tools/dispatcher；execution 生命周期、模型快照、span finally 收尾 | 成功、错误、超时、取消各关闭一次；一轮多工具可分别关联 |
 | O3 暂停和换模型 | index command handler 与 runner；请求/生效区分、恢复 link | 无 chunk 时暂停也能报告真实状态；切换期间旧调用保留旧模型；重启恢复可关联 |
 | O4 本地存储与指标 | 诊断库、轮转日志、有界队列、聚合查询 | 断网仍可查；写盘失败/队列满不拖死 runtime；清理不删业务/审计 |

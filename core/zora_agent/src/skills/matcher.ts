@@ -1,6 +1,6 @@
 import { managementRequest, SELF_MANAGEMENT } from "./selfManagementIntent";
 import { skillRegistry } from "./registry";
-import { classifyTaskHeuristic } from "../agent/task_router";
+import { classifyTaskHeuristic } from "../agent/routing/task-router";
 import type { TaskIntent } from "../models/policy";
 import { z } from "zod";
 import { skillId } from "./pack";

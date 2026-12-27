@@ -1,6 +1,6 @@
 import { open } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { detectImageMime } from "../agent/artifacts";
+import { detectImageMime } from "../artifacts";
 import type { ImageReference } from "../models/image/types";
 import { throwIfAborted, type ToolExecutionContext } from "./types";
 

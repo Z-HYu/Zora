@@ -1,10 +1,10 @@
 import type { PrivacyMode } from "../events/protocol";
 import { toolRegistry } from "./registry";
-import type { ToolCallRequest } from "../agent/state";
+import type { ToolCallRequest } from "../agent/run/state";
 
 export interface DispatchOptions {
   exactImageSize?: string;
-  imageAttachments?: readonly import("../agent/state").MessageAttachment[];
+  imageAttachments?: readonly import("../agent/run/state").MessageAttachment[];
   allowLocalImages?: boolean;
   timeoutMs: number;
   signal?: AbortSignal;

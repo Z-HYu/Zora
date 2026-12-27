@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { AgentRunner } from "../src/agent/runner";
-import { EventBus } from "../src/agent/events";
-import { runStore } from "../src/agent/store";
-import { classifyTaskHeuristic } from "../src/agent/task_router";
-import type { RunStatus } from "../src/agent/state";
+import { EventBus } from "../src/events/bus";
+import { runStore } from "../src/agent/run/store";
+import { classifyTaskHeuristic } from "../src/agent/routing/task-router";
+import type { RunStatus } from "../src/agent/run/state";
 import { sqlite } from "../src/database/db";
 import { assertTestDatabase } from "../src/database/testHome";
 import {
@@ -25,7 +25,7 @@ import {
 import { skillMatcher } from "../src/skills/matcher";
 import { createZoraEvent, type ZoraEvent } from "../src/events/protocol";
 import { toolRegistry } from "../src/tools/registry";
-import { capabilityResolver } from "../src/agent/prompt/capabilityResolver";
+import { capabilityResolver } from "../src/agent/context/prompt/capability-resolver";
 import { getSecurityPolicy, setSecurityPolicy } from "../src/security/policy";
 
 const threadIds = new Set<string>();

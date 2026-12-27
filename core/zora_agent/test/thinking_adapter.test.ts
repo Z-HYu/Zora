@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { applyThinkingToRequestBody } from "../src/models/adapters/thinking";
 import { mergeCapability } from "../src/models/capability";
-import { parseModelRouteJson } from "../src/agent/task_router";
+import { parseModelRouteJson } from "../src/agent/routing/task-router";
 
 describe("thinking adapter R4", () => {
   test("openai off sets reasoning_effort none", () => {

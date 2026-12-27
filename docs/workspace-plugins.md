@@ -41,7 +41,7 @@
 | `apps/zora_flutter/packages/zora_web_host/` | 管理可信 HTML、可见性与内存快照，支持显式绑定实例级 Bridge | 保留可信页面适配器，另行验证插件来源、存储和网络隔离 |
 | `core/zora_agent/src/devices/presence.ts`、`core/zora_agent/src/devices/access.ts` | 按本机地址识别 `local_ui`，按宿主或配对设备身份授权 | 宿主连接独立认证，插件会话单独登记，不继承本机管理员或配对设备权限 |
 | `core/zora_agent/src/index.ts` | 普通 run 事件向已授权连接广播，plugin.* 由受限网关单独校验和单播 | 明确区分连接类型，插件请求和事件均走专用网关 |
-| `core/zora_agent/src/agent/task_router.ts` | 已有任务路由入口 | 经独立插件匹配服务选择可用工作区 |
+| `core/zora_agent/src/agent/routing/task-router.ts` | 已有任务路由入口 | 经独立插件匹配服务选择可用工作区 |
 | `docs/skills.md` | skill 可声明 UI 需求 | UI 声明引用已注册插件能力，不负责加载任意代码 |
 
 现有 AppShell 和宿主启动相关文件有其它工作区改动。实现时先复查 diff，增量接入，禁止整文件覆盖已有布局与生命周期修复。

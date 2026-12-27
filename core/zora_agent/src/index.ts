@@ -7,7 +7,7 @@ import { selectionSchema, type SkillSelection } from "./skills/matcher";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { resolveArtifactPath } from "./agent/artifacts";
+import { resolveArtifactPath } from "./artifacts";
 import {
   ContentPartSchema,
   commandAck,
@@ -36,8 +36,8 @@ import {
 import { modelRouter } from "./models/router";
 import { skillRegistry } from "./skills/registry";
 import { AgentRunner, InvalidRunCommand } from "./agent/runner";
-import { EventBus } from "./agent/events";
-import { runStore, threadStore } from "./agent/store";
+import { EventBus } from "./events/bus";
+import { runStore, threadStore } from "./agent/run/store";
 import type { ContentPart, PrivacyMode } from "./events/protocol";
 import {
   assertLockAvailable,

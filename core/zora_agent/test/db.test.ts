@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { RunStore } from "../src/agent/store";
+import { RunStore } from "../src/agent/run/store";
 import { initDatabase, sqlite } from "../src/database/db";
 import {
   approvalRepository,

@@ -2,10 +2,10 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { setArtifactsDir } from "../src/agent/artifacts";
-import { contextBuilder } from "../src/agent/context";
-import { RunStore } from "../src/agent/store";
-import { dispatchOutcome } from "../src/agent/toolOutcome";
+import { setArtifactsDir } from "../src/artifacts";
+import { contextBuilder } from "../src/agent/context/context-builder";
+import { RunStore } from "../src/agent/run/store";
+import { dispatchOutcome } from "../src/agent/execution/tool-outcome";
 import { setWorkspaceRoot } from "../src/host";
 import { FileReadTool } from "../src/tools/fileRead";
 

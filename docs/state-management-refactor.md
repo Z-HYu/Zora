@@ -423,7 +423,7 @@ apps/zora_flutter/
       plugin_repository.dart        # 注入共享 transport；独立插件流契约
 core/zora_agent/src/
   events/protocol.ts
-  agent/events.ts
+  events/bus.ts
   database/repository.ts
   database/schema.ts
   index.ts
