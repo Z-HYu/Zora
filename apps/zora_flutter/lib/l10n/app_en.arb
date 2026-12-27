@@ -1,0 +1,1116 @@
+{
+  "@@locale": "en",
+  "appLanguage": "Language",
+  "appFollowSystem": "System default",
+  "appChinese": "简体中文",
+  "appEnglish": "English",
+  "appAssistant": "Assistant",
+  "appThreads": "Chats",
+  "appApprovals": "Approvals",
+  "appSkills": "Skills",
+  "appSettings": "Settings",
+  "appSuccess": "Success",
+  "appError": "Error",
+  "appLoading": "In progress",
+  "appWelcomeTitle": "What would you like to build or run in Zora Node?",
+  "appWelcomeHint": "Ask your local Zora agent to clean up files, load a local model or coordinate events on this device.",
+  "appCleanupTitle": "🧹 Disk cleanup suggestions",
+  "appCleanupPrompt": "Check CPU usage on this device and clean up junk files",
+  "appModelTitle": "🤖 Connect a local AI model",
+  "appModelPrompt": "Start Ollama locally and load the Llama model",
+  "appTranslate": "Translate",
+  "appNewChat": "New chat",
+  "appRetry": "Retry",
+  "appConnected": "Connected",
+  "appConnecting": "Connecting",
+  "appDisconnected": "Disconnected",
+  "appReconnect": "Reconnect",
+  "appDeletedDuringSend": "This chat was deleted while sending. Resend your message in a new chat to continue.",
+  "appTrace": "Trace",
+  "appMedia": "Media and attachments",
+  "appChatAssistant": "AI assistant",
+  "appProperties": "Properties",
+  "appPluginPanel": "Plugins",
+  "appCollapse": "Collapse sidebar",
+  "appExpand": "Expand sidebar",
+  "appSwitchPanel": "Switch sidebar panel",
+  "appSend": "Send",
+  "appRemove": "Remove",
+  "appHome": "Assistant",
+  "appManageSkills": "Manage skills",
+  "appSystemSettings": "Settings",
+  "appDebug": "Chat diagnostics",
+  "appTheme": "Switch theme",
+  "appVoiceExample": "Tell Zora to search the web for 'agent skills'",
+  "appListening": "Listening...",
+  "appTapToSpeak": "Tap the microphone to speak",
+  "appSpeak": "Speak your command clearly",
+  "appTypeInstead": "Or type your command below",
+  "appCommandHint": "Enter command for Zora...",
+  "approvalPendingBadge": "Pending approvals ({count})",
+  "@approvalPendingBadge": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "approvalPendingTitle": "Pending approvals ({count})",
+  "@approvalPendingTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "approvalClosePanel": "Close",
+  "approvalEmptyPanel": "No pending approvals",
+  "approvalActionRequired": "Action requires approval",
+  "approvalViewChat": "View chat",
+  "approvalRejectAction": "Reject",
+  "approvalApproveAction": "Approve",
+  "devicePanelTitle": "Local Node and paired Controls",
+  "devicePanelIntro": "Scan the QR code or enter the six-digit pairing code on your phone. Your desktop Node runs commands from your phone and sends approval requests back to it.",
+  "devicePairedList": "Paired devices",
+  "deviceEmptyList": "No Controls paired yet.",
+  "deviceLocalNode": "Local Node",
+  "devicePairTitle": "Pair a phone with this Node",
+  "deviceGenerateCode": "Generate code",
+  "deviceRefreshCode": "Refresh code",
+  "deviceCodeExpiry": "Enter this code in Settings → Devices on your phone within 5 minutes.",
+  "deviceCodeCopied": "Pairing code copied",
+  "deviceCopyCode": "Copy",
+  "devicePairedNode": "Paired with desktop Node",
+  "deviceEnterCode": "Enter the six-digit code shown on your desktop",
+  "devicePairAction": "Pair",
+  "deviceUnpairAction": "Unpair",
+  "deviceOnlineLabel": "Online",
+  "deviceOfflineLabel": "Offline",
+  "deviceRevoke": "Revoke pairing",
+  "deviceCodeNotSent": "Pairing code not sent. Check the connection and try again.",
+  "deviceCodeError": "Could not send the pairing code. Try again.",
+  "deviceClearError": "Could not clear local pairing data.",
+  "devicePairError": "Pairing failed",
+  "deviceOperationError": "Device operation failed",
+  "deviceSaveError": "Could not save local pairing data.",
+  "securityPanelTitle": "Security",
+  "securityIntro": "Pause automation or export audit logs. Remote commands are signed and encrypted so the relay cannot read them.",
+  "securityKillSwitch": "Global kill switch",
+  "securityPaused": "All tools and desktop automation are paused. You can still chat.",
+  "securityPauseHint": "Turn on to stop active tool calls immediately and block new automation.",
+  "securityEmergencyStop": "Emergency stop",
+  "securityToolPolicy": "Tool policy",
+  "securityNoAllowlist": "The allowlist is off. Tools outside the blocklist can run according to their risk level.",
+  "securityAllowlist": "Allowlist: {items}",
+  "@securityAllowlist": {
+    "placeholders": {
+      "items": {
+        "type": "String"
+      }
+    }
+  },
+  "securityEmpty": "(empty)",
+  "securityNoDenylist": "The blocklist is empty.",
+  "securityDenylist": "Blocklist: {items}",
+  "@securityDenylist": {
+    "placeholders": {
+      "items": {
+        "type": "String"
+      }
+    }
+  },
+  "securityAuditExport": "Audit log export",
+  "securityAuditHint": "Tokens, API keys, and private keys are redacted before export. Only local administrators can export logs.",
+  "securityExporting": "Exporting…",
+  "securityExportJson": "Export audit log as JSON",
+  "securityDisconnect": "Disconnected. Check whether the operation completed.",
+  "securityExportError": "Audit export failed",
+  "securityOperationError": "Security operation failed",
+  "securityStatusMissing": "No security status received. Check again.",
+  "securityExportTimeout": "Audit export timed out.",
+  "settingsConnectNode": "Connect to the desktop Node first.",
+  "settingsExportDialog": "Export audit log",
+  "settingsExportSuccess": "Audit log exported",
+  "settingsExportError": "Export failed: {error}",
+  "@settingsExportError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsUrlError": "Could not apply the address. Try again.",
+  "settingsPageTitle": "Settings",
+  "settingsGeneralTab": "General",
+  "settingsDevicesTab": "Devices",
+  "settingsModelsTab": "Models",
+  "settingsNavigationLabel": "Settings",
+  "settingsGeneralNav": "General",
+  "settingsDevicesNav": "Devices",
+  "settingsModelsNav": "Models",
+  "settingsSecurityNav": "Security & privacy",
+  "settingsPrivacyTitle": "Privacy routing",
+  "settingsPrivacyHint": "Prefer local models for sensitive context.",
+  "settingsGeneralTitle": "General settings",
+  "settingsGeneralHint": "Configure your local Zora Node and appearance.",
+  "settingsAgentUrl": "Agent Runtime address",
+  "settingsAgentUrlHelp": "Use ws://127.0.0.1:8080 on desktop or ws://10.0.2.2:8080 in the Android emulator. On a phone, enter the desktop Node’s LAN address.",
+  "settingsReconnect": "Apply and reconnect",
+  "settingsDynamicColors": "Use Material You colors",
+  "settingsDynamicColorsHint": "Use colors from your system or a local image. Turn off to use sage green in light mode and the default palette in dark mode.",
+  "settingsDynamicTheme": "Material You theme colors",
+  "settingsDynamicImageHint": "Choose a local image to create a custom accent color for Zora.",
+  "settingsSelectedImage": "Selected image: {filename}",
+  "@settingsSelectedImage": {
+    "placeholders": {
+      "filename": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsNoImage": "No image selected. Using system or default colors.",
+  "settingsClearImage": "Clear",
+  "settingsThemeUpdated": "Theme colors updated from the image",
+  "settingsThemeError": "Could not extract colors. Try a different image.",
+  "settingsImageSelectionFailed": "Could not select image: {error}",
+  "@settingsImageSelectionFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsSelectImage": "Choose image",
+  "settingsModelCatalogError": "Invalid model catalog format.",
+  "settingsModelUpdateError": "Could not update the model catalog.",
+  "settingsModelTimeout": "No response from the model service. Check the connection.",
+  "settingsProbeExpired": "The previous test expired. Test the connection again.",
+  "settingsModelSaveFailed": "Save failed",
+  "settingsProbeFailed": "Test failed",
+  "settingsProbeThinkingIgnored": "The model still returned reasoning after thinking was turned off. The endpoint may ignore this setting.",
+  "settingsProbeNoReasoning": "The model returned no reasoning with thinking on, so the setting could not be verified.",
+  "settingsProbeThinkingVerified": "Verified that thinking can be turned off for this endpoint.",
+  "settingsProbeThinkingUnknown": "Could not verify the thinking setting for this endpoint.",
+  "settingsProbePassed": "Test passed",
+  "settingsProbeRunning": "Testing…",
+  "settingsParameterChoice": "Choose an option from the list",
+  "settingsParameterInteger": "Enter a whole number within the allowed range",
+  "settingsParameterFormat": "Invalid format",
+  "settingsParamAuto": "Auto",
+  "settingsParamOn": "On",
+  "settingsParamOff": "Off",
+  "settingsParamLow": "Low",
+  "settingsParamMedium": "Medium",
+  "settingsParamHigh": "High",
+  "settingsParamMax": "Max",
+  "settingsModelParameters": "Model parameters",
+  "settingsModelGlm": "Zhipu GLM",
+  "settingsModelQwen": "Qwen",
+  "settingsModelCogView": "Zhipu CogView",
+  "settingsModelSeedream": "Volcengine · Doubao Seedream",
+  "settingsModelSiliconFlow": "SiliconFlow",
+  "settingsModelWan": "Wan (Alibaba Cloud)",
+  "settingsModelCustom": "OpenAI compatible (custom)",
+  "settingsModelSandbox": "Local sandbox",
+  "settingsModelWanLabel": "Wan",
+  "settingsModelCompatible": "OpenAI compatible",
+  "settingsModelSiliconLabel": "SiliconFlow",
+  "settingsModelVolcengine": "Volcengine",
+  "settingsModelLocal": "localhost (offline)",
+  "settingsModelRequired": "Enter a name, base URL, and model ID.",
+  "settingsModelKeyRequired": "Enter an API key.",
+  "settingsModelFieldsRequired": "Complete all required fields.",
+  "settingsTestBeforeSave": "Test the connection successfully before saving.",
+  "settingsTestBeforeAdd": "Test the connection successfully before adding the model.",
+  "settingsAddingModel": "Adding “{name}”…",
+  "@settingsAddingModel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsSavingModel": "Saving “{name}”…",
+  "@settingsSavingModel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsModelAdd": "+ Add model",
+  "settingsModelTitle": "Agent models",
+  "settingsModelIntro": "Choose a default model or manage local and cloud connections.",
+  "settingsModelChatCount": "Chat ({count})",
+  "@settingsModelChatCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsModelImageCount": "Images ({count})",
+  "@settingsModelImageCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsImagePreferred": "Preferred for image generation",
+  "settingsChatPreferred": "Preferred for new chats",
+  "settingsActiveDefault": "Current default",
+  "settingsNoImageModel": "No image model configured. Add OpenAI Image or a compatible endpoint below.",
+  "settingsNoChatModel": "No default chat model. Activate an existing model or add one.",
+  "settingsConfigureModel": "Configure",
+  "settingsOtherModels": "Other models ({count})",
+  "@settingsOtherModels": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsActivateHint": "Select Activate to change the default.",
+  "settingsNoOtherModels": "No other models. Add an endpoint below.",
+  "settingsEmptyModels": "No models yet. Add a model below.",
+  "settingsEditModel": "Edit model",
+  "settingsRegisterModel": "Add a model",
+  "settingsCancelEdit": "Cancel",
+  "settingsKeychainHint": "Keys are stored in your local encrypted keychain.",
+  "settingsModelPurpose": "Model purpose",
+  "settingsChatPurpose": "Chat",
+  "settingsImagePurpose": "Image generation",
+  "settingsBaseUrl": "Base URL",
+  "settingsModelId": "Model ID",
+  "settingsApiKey": "API key",
+  "settingsKeepKey": "Leave blank to keep the existing key",
+  "settingsCustomProvider": "Custom provider name",
+  "settingsCustomExample": "e.g. My Custom LLM",
+  "settingsImageTest": "Generate a sample image during the test. Charges may apply. By default, only credentials are checked.",
+  "settingsTestConnection": "Test connection",
+  "settingsSaveChanges": "Save changes",
+  "settingsSaveAndAdd": "Save and connect",
+  "settingsUnnamedModel": "Untitled",
+  "settingsInUse": "In use",
+  "settingsEditConfig": "Edit configuration",
+  "settingsRemoveModel": "Delete",
+  "settingsActivateModel": "Activate",
+  "settingsEditAction": "Edit",
+  "settingsProviderLabel": "Model provider",
+  "settingsSelectProvider": "Choose a provider",
+  "settingsParamCount": "Number of images",
+  "settingsParamSize": "Image size",
+  "settingsParamAspect": "Aspect ratio",
+  "settingsParamThinking": "Thinking mode",
+  "settingsParamEffort": "Reasoning effort",
+  "settingsParamQuality": "Image quality",
+  "settingsParamSizeHint": "Width × height, e.g. 1024x1024",
+  "settingsParamEffortHint": "Only applies when thinking is on.",
+  "skillPickerTitle": "Skill for this message",
+  "skillSearchHint": "Search by name or description",
+  "skillAutoMatch": "Automatic selection",
+  "skillNoneForMessage": "Skip skills for this message",
+  "skillDisabled": "Disabled",
+  "skillBuiltIn": "Built-in",
+  "skillMigrate": "Migration needed",
+  "skillImported": "Imported",
+  "skillPermissionDelete": "Deletion needs approval",
+  "skillPermissionNone": "No sensitive permissions",
+  "skillPermissionReadOnly": "Read-only analysis",
+  "skillPermissionRisk": "High risk · approval required",
+  "skillPermissionTools": "Tools or permissions declared",
+  "skillDisconnected": "Disconnected",
+  "skillRetryOperation": "Skill operation failed. Try again.",
+  "skillReadFailed": "Could not load this skill",
+  "skillDismiss": "Dismiss",
+  "skillDesktopOnly": "Manage skills on the desktop running the Agent.",
+  "skillRetryDetail": "Retry loading details",
+  "skillVersions": "Version history",
+  "skillVersionCurrent": "Current",
+  "skillRollback": "Roll back",
+  "skillUninstallAction": "Uninstall skill",
+  "skillToolsPermissions": "Tools and permissions",
+  "skillRecent": "Recent use",
+  "skillManual": "Manual",
+  "skillAutomatic": "Automatic",
+  "skillAutoHint": "Let the model choose skills based on your request and the skill description.",
+  "skillRemoved": "This skill was removed",
+  "skillSourceCaption": "{source} skill · {selection}",
+  "@skillSourceCaption": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      },
+      "selection": {
+        "type": "String"
+      }
+    }
+  },
+  "skillAutoEnabled": "Automatic selection on",
+  "skillManualOnly": "Manual only",
+  "skillToggle": "Enable or disable skill",
+  "skillDetailsLabel": "Skill details",
+  "skillCloseDetails": "Close details",
+  "skillClose": "Close",
+  "skillUseChat": "Use in chat",
+  "skillCopyInstructions": "Copy instructions",
+  "skillCopied": "Copied",
+  "skillCopyError": "Copy failed",
+  "skillChooseFolder": "Choose a folder containing SKILL.md",
+  "skillPickerUnavailable": "Could not open the file picker",
+  "skillAlreadyInstalled": "This version is already installed",
+  "skillConfirmImport": "Confirm import",
+  "skillConfirmUpdate": "Confirm update",
+  "skillSourcePath": "Source: {path}",
+  "@skillSourcePath": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "skillIncludedFiles": "Files: {files}",
+  "@skillIncludedFiles": {
+    "placeholders": {
+      "files": {
+        "type": "String"
+      }
+    }
+  },
+  "skillBlockers": "Compatibility issues: {items}",
+  "@skillBlockers": {
+    "placeholders": {
+      "items": {
+        "type": "String"
+      }
+    }
+  },
+  "skillPreviousVersion": "Previous version: {version}",
+  "@skillPreviousVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "skillShowPrevious": "View previous instructions",
+  "skillReviewNotice": "Review the instructions and permissions. Installation runs no scripts. Enabling a skill preserves all tool approval requirements.",
+  "skillCancel": "Cancel",
+  "skillInstallOnly": "Install only",
+  "skillUpdateDisable": "Update and disable",
+  "skillInstallEnable": "Install and enable",
+  "skillUpdateEnable": "Update and enable",
+  "skillTriggers": "Triggers: {triggers}",
+  "@skillTriggers": {
+    "placeholders": {
+      "triggers": {
+        "type": "String"
+      }
+    }
+  },
+  "skillTools": "Tools: {tools}",
+  "@skillTools": {
+    "placeholders": {
+      "tools": {
+        "type": "String"
+      }
+    }
+  },
+  "skillNoTools": "None",
+  "skillUninstall": "Uninstall",
+  "skillChangeQuestion": "{action} “{name}”?",
+  "@skillChangeQuestion": {
+    "placeholders": {
+      "action": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "skillUninstallWarning": "Tasks using this skill will stop and pending approvals will be canceled. Original files, history, and your work will be kept.",
+  "skillRollbackWarning": "Restore version {version}. New tasks will use the tools and permissions below.",
+  "@skillRollbackWarning": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "skillConnectionChanged": "The connection changed. Reopen skill management.",
+  "skillPreviewTriggers": "Preview triggers",
+  "skillPreviewIntro": "This preview checks trigger words locally. In chats, the model selects skills based on meaning.",
+  "skillPreviewHint": "Enter a sample message. No tasks will run.",
+  "skillTryAgain": "Try again",
+  "skillNoTriggers": "No available triggers matched",
+  "skillTest": "Test",
+  "skillEnableName": "Enable {name}",
+  "@skillEnableName": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "skillEnabled": "Enabled",
+  "skillDetailsButton": "Details",
+  "skillIssue": "Skill error",
+  "skillNotConnected": "Not connected to the Agent. Try again.",
+  "skillTimeout": "Request timed out. Refresh to check the result.",
+  "skillFailed": "Operation failed",
+  "skillLoading": "Loading skills…",
+  "skillNoneInstalled": "No skills installed",
+  "skillNoResults": "No matching skills",
+  "skillPageTitle": "Local agent skills",
+  "skillPageHint": "Manage installed skills and control which ones the model can select in chats.",
+  "skillImportAction": "Import skill",
+  "skillBackHome": "Home",
+  "skillMenuTooltip": "Filters and more",
+  "skillRefresh": "Refresh skills",
+  "skillFilterAll": "All",
+  "skillFilterEnabled": "Enabled",
+  "skillFilterDisabled": "Disabled",
+  "skillFilterIssue": "Issues",
+  "skillFilterImported": "Imported",
+  "skillPreviewReason": "Matched trigger “{trigger}”",
+  "@skillPreviewReason": {
+    "placeholders": {
+      "trigger": {
+        "type": "String"
+      }
+    }
+  },
+  "skillOnlyManual": "Manual only",
+  "skillManagerName": "Zora self-management",
+  "skillManagerDescription": "Check Zora’s status and count or remove local chats by last update. Removal requires approval and preserves long-term memory and user files.",
+  "translationTitle": "Translate",
+  "translationNotice": "Text is sent to the current chat model and discarded when you close this page.",
+  "translationLoadError": "Could not load the translation plugin",
+  "translationSource": "Source",
+  "translationDetect": "Detect language",
+  "translationInputHint": "Enter or paste text to translate",
+  "translationClear": "Clear",
+  "translationResult": "Translation",
+  "translationLanguage": "Target language",
+  "translationChinese": "Chinese",
+  "translationEnglish": "English",
+  "translationJapanese": "Japanese",
+  "translationKorean": "Korean",
+  "translationFrench": "French",
+  "translationGerman": "German",
+  "translationSpanish": "Spanish",
+  "translationOutputHint": "Your translation will appear here",
+  "translationModel": "Zora · Current chat model",
+  "translationCopy": "Copy translation",
+  "translationConnecting": "Connecting to plugin…",
+  "translationNoModel": "Enable a chat model in Settings and try again.",
+  "translationDisconnected": "Local Zora is disconnected. Check the connection and try again.",
+  "translationDenied": "Could not verify plugin permissions. Restart or update Zora.",
+  "translationPrivacy": "Privacy settings block the current model.",
+  "translationPaused": "Zora is paused. Resume it in Security.",
+  "translationInvalid": "Check the text length and target language.",
+  "translationQuota": "Too many requests. Try again later.",
+  "translationInterrupted": "Translation was interrupted. Try again.",
+  "translationTimeout": "Request timed out. Check the local Agent version and the model connection.",
+  "translationStop": "Stop",
+  "translationError": "Translation failed. Check your model settings and try again.",
+  "translationShortcut": "Press ⌘ / Ctrl + Enter to translate",
+  "translationCopied": "Translation copied",
+  "translationSelected": "Translation selected. Use your system shortcut to copy.",
+  "translationStopError": "Could not stop translation. Try again.",
+  "translationBusy": "Translating…",
+  "translationDone": "Translation complete",
+  "translationStopped": "Stopped. The partial translation was kept.",
+  "skillOrganizerDescription": "Suggest categories for a pasted list of files without opening or moving them.",
+  "runMessageCopied": "Message copied",
+  "runCopyFailed": "Couldn’t copy. Try again.",
+  "runRemoteCommand": "Encrypted remote command · scope: remote",
+  "runCopyMessage": "Copy message",
+  "runStreaming": "Streaming",
+  "runReasoningStream": "Reasoning",
+  "runReasoned": "Finished reasoning",
+  "runEncryptionVerified": "Encryption verified",
+  "runRouting": "Routing",
+  "runGenerateImageTitle": "Image generation",
+  "runBlocked": "Blocked by policy",
+  "runExecutionFailed": "Execution failed",
+  "runExecuting": "Running",
+  "runExecutionSuccess": "✓ Completed",
+  "runExecutingProgress": "Running…",
+  "runToolResultPreview": "Tool result preview (TOOL_CALL_RESULT)",
+  "runStateDelta": "State changes",
+  "runRecoverableError": "Recoverable error (RUN_ERROR)",
+  "runPausedContext": "Generation paused · Context preserved",
+  "runContinueGenerating": "Resume generation",
+  "runCompleted": "Completed",
+  "runCopy": "Copy",
+  "runAwaitInput": "Component allowed. Waiting for input.",
+  "runUploadImage": "Upload image",
+  "runAttachFile": "Attach file",
+  "runExitDirectImage": "Exit image mode",
+  "runGenerateImage": "Generate image",
+  "runCloseAddMenu": "Close add menu",
+  "runAddMedia": "Add files or images",
+  "runReading": "Reading",
+  "runReady": "Ready",
+  "runRemoveAttachment": "Remove attachment",
+  "runReadingImage": "Reading image",
+  "runRetryUpload": "Retry upload",
+  "runCancelUpload": "Cancel upload",
+  "runRemove": "Remove",
+  "runMessageHint": "Ask a follow-up, paste a screenshot, or enter a multiline prompt…",
+  "runReturnToAttach": "Return to the chat to add files",
+  "runDropFiles": "Drop to attach",
+  "runPickOrDrop": "Click or drop files here",
+  "runSupportedFormats": "Supports PNG, JPG, WebP, MD and CSV",
+  "runFilePickerFailed": "Can’t select files. Check file access permissions.",
+  "runPasteFailed": "Couldn’t paste. Try again.",
+  "runReferenceFormats": "Only PNG, JPEG and WebP references are supported. Remove other attachments.",
+  "runReferenceLimits": "Use up to 4 reference images, 10 MB each.",
+  "runImagePromptRequired": "Enter a prompt for your image.",
+  "runViewUploads": "Please look at the images I uploaded.",
+  "runProcessUploads": "Please help me with the files I uploaded.",
+  "runSkillChanged": "The skill is unavailable or the input changed. Check and try again.",
+  "runSelectSkill": "Select skill",
+  "runDirectImage": "Image mode",
+  "runSendShortcut": "Enter to send · Shift+Enter for a new line",
+  "runStop": "Stop",
+  "runChatNotReady": "Chat isn’t ready yet",
+  "runSend": "Send",
+  "runWaitForUploads": "Wait for files to finish loading, or retry or remove failed attachments.",
+  "runUnnamedModel": "Unnamed model",
+  "runSwitchModel": "Switch this chat’s model",
+  "runSelectModel": "Select model",
+  "runDefault": "Default",
+  "runSending": "Sending",
+  "runReceived": "Received",
+  "runAwaitingConfirmation": "Awaiting confirmation",
+  "runSendFailed": "Send failed",
+  "runRequestRejected": "Request rejected",
+  "runAguiStreaming": "AG-UI streaming",
+  "runPaused": "Paused",
+  "runFailed": "Run failed",
+  "runCancelled": "Cancelled",
+  "runConversation": "Chat",
+  "runDetails": "Chat details",
+  "runResume": "Resume",
+  "runPause": "Pause",
+  "runBackToDashboard": "Back to dashboard",
+  "runZoom": "Zoom in",
+  "runSaveOriginal": "Save original",
+  "runCopyImage": "Copy image",
+  "runRevealFolder": "Show in folder",
+  "runScreenCaptured": "Screenshot captured",
+  "runGeneratingImage": "Generating image",
+  "runWaitingForImage": "Waiting for image generation",
+  "runGeneratingImageProgress": "Generating image…",
+  "runOpenFolder": "Open folder",
+  "runClosePreview": "Close preview",
+  "runImageMissing": "Image file is missing or has moved",
+  "runImageCopied": "Image copied to clipboard",
+  "runOriginalMissing": "Can’t read the original. Check whether the file has moved.",
+  "runCopyImageFailed": "Couldn’t copy image",
+  "runImageSaved": "Image saved",
+  "runSaveFailed": "Couldn’t save. Check the destination folder’s permissions.",
+  "runPasteMedia": "Paste images or files",
+  "runCollapseSidebar": "Collapse sidebar",
+  "runAttachMethods": "Drag, paste, or click to attach",
+  "runViewLarge": "Click to enlarge",
+  "runEmptyImages": "Images you send or generate will appear here",
+  "runGenerating": "Generating…",
+  "runClickInsert": "Click to insert",
+  "runImageUnavailable": "Image unavailable",
+  "runNotLocal": "Unavailable locally",
+  "runAttachmentReadFailed": "Can’t read attachment. Check the file and access permissions.",
+  "runNoFileSelected": "No file selected",
+  "runNoClipboardFiles": "No usable images or files in the clipboard",
+  "runFileUnavailable": "Can’t attach file. Make sure it exists and is readable.",
+  "runReject": "Reject",
+  "runApprove": "Approve",
+  "runEarlierMessages": "Load earlier messages",
+  "runRetrySync": "Retry sync",
+  "runReceivedPending": "Received, waiting to run",
+  "runReplyInterrupted": "Reply interrupted",
+  "runTaskCancelled": "Task cancelled",
+  "runWaitingForEvents": "Waiting for events…",
+  "runWaitingApproval": "Awaiting approval",
+  "runProcessRunning": "Running…",
+  "runApprovalNeeded": "Your approval is required",
+  "runSensitiveRequest": "The agent is requesting a sensitive action",
+  "runCopyTrace": "Copy full trace JSON",
+  "runNoTrace": "No trace data yet",
+  "runTraceHint": "Select or start a chat to see routing, time to first token, tool timings and the trace waterfall.",
+  "runTotalDuration": "Duration",
+  "runFirstTokenTime": "First token",
+  "runModelTools": "Model / Tools",
+  "runEventStream": "Events",
+  "runRunning": "Running",
+  "runCopySpan": "Copy span details",
+  "runTrace": "Trace",
+  "runDebugChat": "Chat diagnostics",
+  "runDebugNoChat": "No chat selected. Workspace data is still available.",
+  "runFullJson": "Full JSON",
+  "runCopyAll": "Copy all",
+  "runClose": "Close",
+  "runEvent": "Event",
+  "runDebugFocus": "What to check",
+  "runDebugChecklist": "Connection · thread_id/status · Event counts and types · Messages · UI item order · is_replay",
+  "runCaptureTime": "Captured",
+  "runConnected": "Connected",
+  "runDisconnected": "Disconnected",
+  "runSelectedChat": "Selected chat",
+  "runNone": "(None)",
+  "runActiveRun": "Active run",
+  "runTitle": "Title",
+  "runRowStatus": "Status in list",
+  "runEventCount": "Events",
+  "runMessageCount": "Messages",
+  "runCachedTimelines": "Chats with cached timelines",
+  "runEventHistogram": "Events by type",
+  "runNoEvents": "No events",
+  "runNoSelectedRow": "No chat selected or the chat isn’t in the list",
+  "runRawThread": "Raw thread.list row (workspace)",
+  "runRawThreadHint": "Compare this thread.list_response row with the sidebar and timeline.",
+  "runExecutions": "Run history",
+  "runNoChatEvents": "No events in this chat",
+  "runNoMessages": "No aggregated messages (empty reducer message map)",
+  "runNoUiItems": "No derived UI items",
+  "runOverview": "Overview",
+  "runThreadRow": "Chat row",
+  "runMessages": "Messages",
+  "runUiItems": "UI items",
+  "runNewChat": "New chat",
+  "runSearchChats": "Search chats…",
+  "runPlugins": "Plugins",
+  "runManageSkills": "Skills",
+  "runAutomations": "Automations",
+  "runChatHistory": "Chat history",
+  "runCoreChats": "Zora chats",
+  "runCleanupTasks": "Testing and cleanup",
+  "runSecurityApprovals": "Security approvals",
+  "runSystemSettings": "Settings",
+  "runOpeningSubscription": "Opening subscription options…",
+  "runUpgradePlus": "💎 Upgrade to Plus",
+  "runRenameChat": "Rename chat",
+  "runCancel": "Cancel",
+  "runSave": "Save",
+  "runUnnamedChat": "Untitled chat",
+  "runConfirmDelete": "Delete this chat?",
+  "runDeleteConfirm": "Delete",
+  "runChatActions": "Chat options",
+  "runDeleteChat": "Delete chat",
+  "runToolStatusUnavailable": "Can’t display tool status",
+  "runThinkingStillReceived": "Reasoning was disabled but the model still returned it",
+  "runThinkingOff": "Requested reasoning off",
+  "runThinkingOn": "Requested reasoning on",
+  "runThinkingAuto": "Automatic reasoning",
+  "runImageViaModel": "Model routed · Image generation",
+  "runImageExplicit": "Image mode · Chat model skipped",
+  "runManagementViaModel": "Model routed · Self-management · Local execution",
+  "runManagementLocal": "Local self-management · No model call",
+  "runHelpViaModel": "Model routed · Local help",
+  "runHelpLocal": "Local help · No model call",
+  "runRouteFailed": "Routing failed · Please clarify your request",
+  "runConfirmRange": "Model routed · Confirm the scope",
+  "runCheckedLocally": "Local check · No model call",
+  "runAutoMatch": "Auto",
+  "runModelRoute": "Model routing",
+  "runChosenSkillUnavailable": "The skill selected by the model is unavailable",
+  "runSkillUnavailable": "Skill unavailable",
+  "runConfirmAction": "Model routed · Confirm the action",
+  "runLocalConfirm": "Local check · Confirm the action",
+  "runMockCommand": "Mock model · Explicit command",
+  "runMockChat": "Mock model · Chat only",
+  "runRouteFallback": "Routing failed · Using fallback",
+  "runInjectionNotice": "Possible prompt injection detected. The content was isolated as untrusted data.",
+  "runInjectionTitle": "Possible prompt injection",
+  "runCloudModel": "Cloud model",
+  "runMultipleSkills": "Multiple skills matched. Select one to continue.",
+  "runNoImagePreview": "No image available to preview",
+  "runApproved": "Approved",
+  "runDenied": "Rejected",
+  "runExpired": "Approval expired",
+  "runApprovalHandled": "Approval handled",
+  "runTraceRoute": "Task routing",
+  "runTraceLocal": "Local execution",
+  "runTraceHybrid": "Model routing · Local execution",
+  "runTraceApproval": "Human approval",
+  "runTool": "Tool",
+  "runSkill": "Skill",
+  "runRuntimeError": "Runtime error",
+  "runUnsupported": "Unsupported on this platform",
+  "runEmptyMessage": "(Empty message)",
+  "runOneSecondAgo": "1s ago",
+  "runJustNow": "Just now",
+  "runSendError": "Couldn’t send. Check your connection.",
+  "runNotCreated": "The run wasn’t created. Please resend.",
+  "runRejected": "Request rejected.",
+  "runSyncPending": "The outcome is unknown. Syncing…",
+  "runDisconnectedSync": "Disconnected. Results will sync after reconnection.",
+  "runLocal": "Local",
+  "runExecutionTurn": "Run turn",
+  "runReasoningEncrypted": "Reasoning (encrypted)",
+  "runPolicyViolation": "Policy violation",
+  "runInjectionHint": "Possible prompt injection",
+  "runDebugTerminal": "Terminal",
+  "runDebugApprovals": "Pending approvals",
+  "runDebugThreads": "Workspace chats",
+  "runSpanDetails": "Span details",
+  "runExpiredBadge": "Expired",
+  "runTimeLabel": "Time",
+  "runRiskHigh": "High risk",
+  "runRiskLow": "Low risk",
+  "runRiskMedium": "Medium risk",
+  "runRiskCritical": "Critical risk",
+  "runRemoteElevation": "Remote escalation",
+  "runReasonedTime": "Reasoned for {time}",
+  "@runReasonedTime": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "runExecutionTime": "✓ Completed ({time})",
+  "@runExecutionTime": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "runFailedTime": "Run failed · {time}",
+  "@runFailedTime": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "runModelChanged": "✦ Switched this chat to {model}",
+  "@runModelChanged": {
+    "placeholders": {
+      "model": {
+        "type": "Object"
+      }
+    }
+  },
+  "runA2uiRejected": "A2UI rejected unregistered component “{component}” ({error})",
+  "@runA2uiRejected": {
+    "placeholders": {
+      "component": {
+        "type": "Object"
+      },
+      "error": {
+        "type": "Object"
+      }
+    }
+  },
+  "runA2uiComponent": "A2UI component · {component}",
+  "@runA2uiComponent": {
+    "placeholders": {
+      "component": {
+        "type": "Object"
+      }
+    }
+  },
+  "runReadRetry": "Couldn’t read {file}. Click to retry.",
+  "@runReadRetry": {
+    "placeholders": {
+      "file": {
+        "type": "Object"
+      }
+    }
+  },
+  "runPreview": "Preview {name}",
+  "@runPreview": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "runZoomImage": "Enlarge {name}",
+  "@runZoomImage": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "runInsertImage": "Insert {name}",
+  "@runInsertImage": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "runSwitchToModel": "Switch chat model · {name}",
+  "@runSwitchToModel": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "runChatMedia": "Chat media ({count})",
+  "@runChatMedia": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "runGeneratePercent": "Generating {percent}%",
+  "@runGeneratePercent": {
+    "placeholders": {
+      "percent": {
+        "type": "Object"
+      }
+    }
+  },
+  "runAttachments": "Attachments ({count})",
+  "@runAttachments": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "runStarted": "Started · {time}",
+  "@runStarted": {
+    "placeholders": {
+      "time": {
+        "type": "Object"
+      }
+    }
+  },
+  "runWaterfall": "Span waterfall ({count})",
+  "@runWaterfall": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "runMemories": "Memories recalled: {count}",
+  "@runMemories": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "runCompactions": "Compactions: {count}",
+  "@runCompactions": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "runCopied": "Copied {label}",
+  "@runCopied": {
+    "placeholders": {
+      "label": {
+        "type": "Object"
+      }
+    }
+  },
+  "runSnapshotFailed": "Snapshot failed: {error}",
+  "@runSnapshotFailed": {
+    "placeholders": {
+      "error": {
+        "type": "Object"
+      }
+    }
+  },
+  "runDebugFailed": "Couldn’t open diagnostics: {error}",
+  "@runDebugFailed": {
+    "placeholders": {
+      "error": {
+        "type": "Object"
+      }
+    }
+  },
+  "runDeleteWarning": "Permanently delete “{title}” and all its messages and events?\nThis can’t be undone.",
+  "@runDeleteWarning": {
+    "placeholders": {
+      "title": {
+        "type": "Object"
+      }
+    }
+  },
+  "runInjectionRule": "Rule {rule} matched “{text}”. The text was isolated as data and the run continued.",
+  "@runInjectionRule": {
+    "placeholders": {
+      "rule": {
+        "type": "Object"
+      },
+      "text": {
+        "type": "Object"
+      }
+    }
+  },
+  "runPrivacyBlocked": "Blocked by privacy policy ({mode})",
+  "@runPrivacyBlocked": {
+    "placeholders": {
+      "mode": {
+        "type": "Object"
+      }
+    }
+  },
+  "runPrivacyMessage": "Your privacy settings prevent sharing context with {model}.",
+  "@runPrivacyMessage": {
+    "placeholders": {
+      "model": {
+        "type": "Object"
+      }
+    }
+  },
+  "runSkillActivated": "Skill activated · {name}",
+  "@runSkillActivated": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "runSkillScore": "Match score: {score}%",
+  "@runSkillScore": {
+    "placeholders": {
+      "score": {
+        "type": "Object"
+      }
+    }
+  },
+  "runModelSkill": "Model-selected skill · {skill}",
+  "@runModelSkill": {
+    "placeholders": {
+      "skill": {
+        "type": "Object"
+      }
+    }
+  },
+  "runImagesCreated": "Generated {count} images{meta}",
+  "@runImagesCreated": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      },
+      "meta": {
+        "type": "Object"
+      }
+    }
+  },
+  "runMatch": "{score}% match",
+  "@runMatch": {
+    "placeholders": {
+      "score": {
+        "type": "Object"
+      }
+    }
+  },
+  "runRoutingModel": "Routing model · {name}",
+  "@runRoutingModel": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "runTraceContext": "Context {used} / {total}",
+  "@runTraceContext": {
+    "placeholders": {
+      "used": {
+        "type": "Object"
+      },
+      "total": {
+        "type": "Object"
+      }
+    }
+  },
+  "runTraceMemory": "Memories recalled ({count})",
+  "@runTraceMemory": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "runMinutesAgo": "{count}m ago",
+  "@runMinutesAgo": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "runHoursAgo": "{count}h ago",
+  "@runHoursAgo": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "runTraceStep": "Step · {name}",
+  "@runTraceStep": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "runTraceModel": "Model · {name}",
+  "@runTraceModel": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "runTraceContextStrategy": "Context · {name}",
+  "@runTraceContextStrategy": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "runStepNumber": "Step {step}",
+  "@runStepNumber": {
+    "placeholders": {
+      "step": {
+        "type": "Object"
+      }
+    }
+  },
+  "runJsonEncodeFailed": "Couldn’t encode JSON: {error}",
+  "@runJsonEncodeFailed": {
+    "placeholders": {
+      "error": {
+        "type": "Object"
+      }
+    }
+  },
+  "runToolSteps": "{count, plural, =1{1 tool step} other{{count} tool steps}}",
+  "@runToolSteps": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "runSteps": "{count, plural, =1{Execution · 1 step} other{Execution · {count} steps}}",
+  "@runSteps": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
+}

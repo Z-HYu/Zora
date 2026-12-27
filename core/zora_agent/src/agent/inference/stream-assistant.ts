@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { logger } from "../../host/logger";
 import { modelParameterTrace } from "../../models/parameterTrace";
 import { permitsTool, type InferencePolicy } from "../../models/policy";
@@ -164,13 +165,13 @@ export async function streamAssistant(
 
     const call = result.type === "tool_call" ? result.toolCall : undefined;
     if (call && !permitsTool(policy, call.toolName)) {
-      throw new Error("Tool call outside the current turn's permitted scope");
+      throw new Error(t("agent.denied"));
     }
     if (result.type !== "tool_call" && !(result.type === "message_delta" ? result.delta : result.text).trim()) {
       await runtime.emit(
         state,
         "message.delta",
-        { message_id: assistantMsgId, role: "assistant", delta: "（模型未返回文本）" },
+        { message_id: assistantMsgId, role: "assistant", delta: t("agent.empty") },
         "agent",
         modelSpanId
       );
@@ -197,7 +198,7 @@ export async function streamAssistant(
     if (err instanceof RunPausedError || interrupted()) {
       return { kind: "paused" };
     }
-    const message = err instanceof Error ? err.message : "Model inference failed";
+    const message = err instanceof Error ? err.message : t("agent.modelFailed");
     logger.error("runner", `Model error run=${runId}`, { error: message });
     await closeReasoning();
     if (interrupted()) return { kind: "paused" };
@@ -224,7 +225,7 @@ export async function streamAssistant(
       "model",
       modelSpanId
     );
-    await failRun(runtime, runId, `LLM inference failed: ${message}`);
+    await failRun(runtime, runId, t("agent.inference", message));
     return { kind: "failed" };
   }
 }

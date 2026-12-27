@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 /**
  * In-memory model.test probes. Must pass before model.add.
  */
@@ -204,7 +205,7 @@ export async function runModelTest(input: ModelTestInput): Promise<{
       type: "model.test_response",
       payload: {
         ok: false,
-        error: { code: "INVALID_INPUT", message: "endpoint and model_id are required" }
+        error: { code: "INVALID_INPUT", message: t("model.endpoint") }
       }
     };
   }
@@ -218,7 +219,7 @@ export async function runModelTest(input: ModelTestInput): Promise<{
       type: "model.test_response",
       payload: {
         ok: false,
-        error: { code: "INVALID_INPUT", message: "api_key is required" }
+        error: { code: "INVALID_INPUT", message: t("model.key") }
       }
     };
   }
@@ -247,7 +248,7 @@ export async function runModelTest(input: ModelTestInput): Promise<{
               checks: { connectivity: { ok: false, status: res.status } },
               error: {
                 code: "UNAUTHORIZED",
-                message: `Authentication failed (${res.status})`
+                message: t("model.auth", res.status)
               }
             }
           };
@@ -261,7 +262,7 @@ export async function runModelTest(input: ModelTestInput): Promise<{
               checks: { connectivity: { ok: false, status: res.status } },
               error: {
                 code: "CONNECTIVITY_FAILED",
-                message: `Upstream error (${res.status})`
+                message: t("model.upstream", res.status)
               }
             }
           };
@@ -281,7 +282,7 @@ export async function runModelTest(input: ModelTestInput): Promise<{
             checks: { connectivity: { ok: false, detail: msg } },
             error: {
               code: timedOut ? "TIMEOUT" : "CONNECTIVITY_FAILED",
-              message: timedOut ? "Image endpoint probe timed out" : msg
+              message: timedOut ? t("model.timeout") : msg
             }
           }
         };
@@ -412,7 +413,7 @@ export async function runModelTest(input: ModelTestInput): Promise<{
             : t1.error === "TIMEOUT"
               ? "TIMEOUT"
               : "CONNECTIVITY_FAILED",
-          message: t1.error || "Model returned empty response"
+          message: t1.error || t("model.empty")
         }
       }
     };
@@ -476,7 +477,7 @@ export async function runModelTest(input: ModelTestInput): Promise<{
         },
         error: {
           code: "SIMPLE_TASK_FAILED",
-          message: t5.error || "Simple task probe returned empty"
+          message: t5.error || t("model.simple")
         }
       }
     };
@@ -545,18 +546,18 @@ export function validateProbeForAdd(input: {
   modelId: string;
 }): { ok: true; capability: ModelCapability } | { ok: false; code: AddProbeError; message: string } {
   if (!input.probeId) {
-    return { ok: false, code: "PROBE_REQUIRED", message: "model.test must succeed before model.add" };
+    return { ok: false, code: "PROBE_REQUIRED", message: t("model.test") };
   }
   const rec = probes.get(input.probeId);
   if (!rec) {
-    return { ok: false, code: "PROBE_REQUIRED", message: "Unknown or expired probe_id" };
+    return { ok: false, code: "PROBE_REQUIRED", message: t("model.probeInvalid") };
   }
   if (!rec.ok) {
-    return { ok: false, code: "PROBE_FAILED", message: "Probe did not pass" };
+    return { ok: false, code: "PROBE_FAILED", message: t("model.probeFailed") };
   }
   if (rec.expiresAt < Date.now()) {
     probes.delete(input.probeId);
-    return { ok: false, code: "PROBE_EXPIRED", message: "Probe expired; re-test required" };
+    return { ok: false, code: "PROBE_EXPIRED", message: t("model.probeExpired") };
   }
   const fp = fingerprint({
     provider: parseProvider(input.provider),
@@ -569,7 +570,7 @@ export function validateProbeForAdd(input: {
     return {
       ok: false,
       code: "PROBE_MISMATCH",
-      message: "endpoint/api_key/model_id/provider/purpose changed after test; re-test required"
+      message: t("model.probeChanged")
     };
   }
   return { ok: true, capability: rec.capability };

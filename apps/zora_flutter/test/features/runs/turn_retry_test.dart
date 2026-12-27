@@ -290,6 +290,53 @@ void main() {
     },
   );
 
+  for (final fromHistory in [false, true]) {
+    testWidgets(
+      'retry reclassifies a model-selected render, history=$fromHistory',
+      (tester) async {
+        const prompt = '帮我生成一张海报';
+        if (fromHistory) {
+          openThread(
+            rows: [
+              {
+                'id': 'm1',
+                'thread_id': 't',
+                'run_id': 'r1',
+                'run_seq': 1,
+                'role': 'user',
+                'created_at': 1,
+                'content_json': [
+                  {
+                    'id': 'm1',
+                    'role': 'user',
+                    'content': prompt,
+                    'metadata': {'model_image': true},
+                  },
+                ],
+                'terminal': {'status': 'failed'},
+              },
+            ],
+          );
+        } else {
+          openThread();
+          repo.turn(prompt);
+          repo.emit('step.finished', {
+            'step_name': 'task_route',
+            'reason': 'image_direct',
+            'source': 'model',
+            'classifier': 'matched',
+          });
+          repo.emit('run.failed', {'error': 'failed'});
+        }
+        await mount(tester);
+        await tester.tap(retry);
+        expect(repo.sent.single.single, {'type': 'text', 'text': prompt});
+        await tester.pumpWidget(const SizedBox.shrink());
+        vm.dispose();
+      },
+    );
+  }
+
   testWidgets('cancelled task retries its chosen skill but no tool decision', (
     tester,
   ) async {

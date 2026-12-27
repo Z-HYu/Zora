@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 export type EndpointNetworkClass = "local" | "lan" | "cloud";
 
 function isPrivateIpv4(host: string): boolean {
@@ -48,14 +49,14 @@ export function validateEndpointPrivacy(
     return {
       allowed: false,
       network,
-      reason: `隐私模式 local_only 禁止访问非本机图片端点 (${endpoint})`
+      reason: t("image.local", endpoint)
     };
   }
   if (privacyMode === "allow_lan" && network === "cloud") {
     return {
       allowed: false,
       network,
-      reason: `隐私模式 allow_lan 禁止访问公网云端图片端点 (${endpoint})`
+      reason: t("image.lan", endpoint)
     };
   }
   return { allowed: true, network };

@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -50,7 +51,8 @@ export interface Snapshot {
   digest: string;
   files: Map<string, Buffer>;
   instructions: string;
-  blockers: string[];
+  readonly blockers: string[];
+  readonly usesResources: boolean;
 }
 
 const frontmatterSchema = z.object({
@@ -78,9 +80,15 @@ function splitUnique(raw: string | undefined, pattern: RegExp): string[] {
   return out;
 }
 
+function declaredPlatforms(value?: string): Platform[] | undefined {
+  const parts = splitUnique(value, /[,，、/\s]+/).map((p) => p.toLowerCase());
+  if (parts.length && parts.every((p) => platformSet.has(p))) return parts as Platform[];
+  return undefined;
+}
+
 export function compatibility(
   m: SkillMetadata,
-  options?: { isBuiltin?: boolean },
+  options?: { isBuiltin?: boolean; usesResources?: boolean },
 ): string[] {
   const platform: Platform = process.platform === "darwin"
     ? "macos"
@@ -88,21 +96,25 @@ export function compatibility(
     ? "windows"
     : "linux";
   const reasons: string[] = [];
-  for (const t of m.tools) {
-    if (!toolRegistry.getTool(t)) {
-      reasons.push("缺少工具 " + t);
-    } else if (!options?.isBuiltin && managementTools.has(t)) {
-      reasons.push("仅内置自管理技能可使用 " + t);
+  if (m.compatibility && !declaredPlatforms(m.compatibility)) {
+    reasons.push(t("skill.environment", m.compatibility));
+  }
+  if (options?.usesResources) reasons.push(t("skill.resources"));
+  for (const toolName of m.tools) {
+    if (!toolRegistry.getTool(toolName)) {
+      reasons.push(t("skill.missingTool", toolName));
+    } else if (!options?.isBuiltin && managementTools.has(toolName)) {
+      reasons.push(t("skill.restrictedTool", toolName));
     }
   }
-  if (!m.platforms.includes(platform)) reasons.push("不支持当前平台");
-  if (m.permissions.some((p) => p.risk === "critical")) reasons.push("暂不支持 critical 权限");
+  if (!m.platforms.includes(platform)) reasons.push(t("skill.platform"));
+  if (m.permissions.some((p) => p.risk === "critical")) reasons.push(t("skill.critical"));
   return reasons;
 }
 
 function regular(file: string, limit: number) {
   const stat = fs.lstatSync(file);
-  check(stat.isFile() && stat.nlink === 1 && stat.size <= limit, "文件类型或大小不受支持");
+  check(stat.isFile() && stat.nlink === 1 && stat.size <= limit, t("skill.file"));
   return stat;
 }
 
@@ -113,10 +125,10 @@ function read(file: string, limit: number) {
     const opened = fs.fstatSync(fd);
     check(
       opened.ino === stat.ino && opened.dev === stat.dev && opened.size === stat.size,
-      "文件已变化，请重新选择",
+      t("skill.fileChanged"),
     );
     const bytes = Buffer.alloc(stat.size);
-    check(fs.readSync(fd, bytes, 0, bytes.length, 0) === bytes.length, "读取技能文件失败");
+    check(fs.readSync(fd, bytes, 0, bytes.length, 0) === bytes.length, t("skill.read"));
     return bytes;
   } finally {
     fs.closeSync(fd);
@@ -130,33 +142,26 @@ export function parseSkillMarkdown(
 ): { metadata: SkillMetadata; instructions: string; blockers: string[] } {
   const text = rawText.trim();
   const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
-  check(header && header[1]!.length <= 16384, "SKILL.md 缺少有效的 YAML 头");
+  check(header && header[1]!.length <= 16384, t("skill.yamlMissing"));
 
   let parsedYaml: unknown;
   try {
     parsedYaml = Bun.YAML.parse(header[1]!);
   } catch {
-    throw new SkillError("INVALID_PACK", "SKILL.md YAML 头解析失败");
+    throw new SkillError("INVALID_PACK", t("skill.yamlInvalid"));
   }
   const info = frontmatterSchema.safeParse(parsedYaml);
   check(
     info.success && info.data.name === folder,
-    "请检查 SKILL.md 中的 name（须与目录名一致）和 description",
+    t("skill.header"),
   );
   const data = info.data;
   const instructions = text.slice(header[0].length).trim();
-  check(instructions, "技能正文不能为空");
+  check(instructions, t("skill.noInstructions"));
 
-  const blockers: string[] = [];
-  let platforms: Platform[] = ["macos", "windows", "linux"];
-  if (data.compatibility?.trim()) {
-    const parts = splitUnique(data.compatibility, /[,，、/\s]+/).map((p) => p.toLowerCase());
-    if (parts.length > 0 && parts.every((p) => platformSet.has(p))) {
-      platforms = parts as Platform[];
-    } else {
-      blockers.push("需要确认环境依赖 " + data.compatibility);
-    }
-  }
+  const declared = declaredPlatforms(data.compatibility);
+  const platforms: Platform[] = declared ?? ["macos", "windows", "linux"];
+  const blockers = data.compatibility && !declared ? [t("skill.environment", data.compatibility)] : [];
 
   const tools = splitUnique(data["allowed-tools"], /\s+/);
   const triggers = splitUnique(data.metadata?.["triggers"], /[,，\n]/);
@@ -181,11 +186,11 @@ export function parseSkillMarkdown(
 }
 
 export function checkEntry(root: string, name = "SKILL.md") {
-  check(fs.lstatSync(root).isDirectory(), "版本目录丢失");
-  check(name === "SKILL.md", "入口无效");
+  check(fs.lstatSync(root).isDirectory(), t("skill.directoryMissing"));
+  check(name === "SKILL.md", t("skill.entry"));
   const entry = path.join(root, name);
-  check(fs.realpathSync(entry) === path.join(fs.realpathSync(root), name), "入口路径不安全");
-  check(regular(entry, 128 * 1024).size > 0, "技能入口为空");
+  check(fs.realpathSync(entry) === path.join(fs.realpathSync(root), name), t("skill.entryPath"));
+  check(regular(entry, 128 * 1024).size > 0, t("skill.entryEmpty"));
 }
 
 function hashSingleFile(name: string, bytes: Buffer): string {
@@ -196,7 +201,7 @@ function hashSingleFile(name: string, bytes: Buffer): string {
 
 // Scanning a directory only opens SKILL.md and never stores instructions in the index.
 export function indexSkill(root: string, folder = path.basename(root)): SkillMetadata {
-  check(fs.lstatSync(root).isDirectory(), "请选择普通目录");
+  check(fs.lstatSync(root).isDirectory(), t("skill.folder"));
   checkEntry(root, "SKILL.md");
   const bytes = read(path.join(root, "SKILL.md"), 128 * 1024);
   const raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -208,22 +213,22 @@ export function snapshot(
   folder = path.basename(root),
   options?: { isBuiltin?: boolean },
 ): Snapshot {
-  check(path.isAbsolute(root) && fs.lstatSync(root).isDirectory(), "请选择本机技能目录");
+  check(path.isAbsolute(root) && fs.lstatSync(root).isDirectory(), t("skill.localFolder"));
   const files = new Map<string, Buffer>();
   const seen = new Set<string>();
   let left = 4 * 1024 * 1024;
   const base = fs.realpathSync(root);
   function visit(relative: string, depth: number) {
-    check(depth <= 8, "技能目录层级过深");
+    check(depth <= 8, t("skill.depth"));
     for (const name of fs.readdirSync(path.join(base, relative)).sort()) {
-      check(!/[\\:\x00-\x1f]/.test(name) && !/[. ]$/.test(name), "不安全的文件名");
+      check(!/[\\:\x00-\x1f]/.test(name) && !/[. ]$/.test(name), t("skill.filename"));
       const key = relative ? relative + "/" + name : name;
       const normalized = key.normalize("NFC").toLowerCase();
-      check(!seen.has(normalized) && seen.size < 256 && key.length <= 480, "路径重复或包内文件过多");
+      check(!seen.has(normalized) && seen.size < 256 && key.length <= 480, t("skill.paths"));
       seen.add(normalized);
       const file = path.join(base, key);
       const stat = fs.lstatSync(file);
-      check(!stat.isSymbolicLink() && fs.realpathSync(file) === file, "不允许链接或目录越界");
+      check(!stat.isSymbolicLink() && fs.realpathSync(file) === file, t("skill.links"));
       if (stat.isDirectory()) visit(key, depth + 1);
       else {
         const bytes = read(file, Math.min(left, 1024 * 1024));
@@ -237,17 +242,17 @@ export function snapshot(
   for (const [name, bytes] of files) hash.update(JSON.stringify([name, bytes.length])).update(bytes);
   const digest = hash.digest("hex");
   const entry = files.get("SKILL.md");
-  check(entry && entry.length <= 128 * 1024, "缺少 SKILL.md 或正文过大");
+  check(entry && entry.length <= 128 * 1024, t("skill.size"));
   const raw = new TextDecoder("utf-8", { fatal: true }).decode(entry);
-  const { metadata, instructions, blockers } = parseSkillMarkdown(raw, folder, digest.slice(0, 12));
-  if (/\b(?:scripts|references|assets)\/[\w.-]+/.test(instructions)) {
-    blockers.push("正文依赖包内资源，需要适配");
-  }
+  const { metadata, instructions } = parseSkillMarkdown(raw, folder, digest.slice(0, 12));
+  const usesResources = /\b(?:scripts|references|assets)\/[\w.-]+/.test(instructions);
   return {
     metadata,
     instructions,
     files,
     digest,
-    blockers: [...blockers, ...compatibility(metadata, options)],
+    usesResources,
+    // A preview and its commit may arrive in different languages.
+    get blockers() { return compatibility(metadata, { ...options, usesResources }); },
   };
 }

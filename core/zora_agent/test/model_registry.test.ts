@@ -101,7 +101,9 @@ test("multi-step generation keeps legacy tool arguments, model spans and actual 
       } }] } }] });
     }
     const delta = {
-      content: probing ? "391" : requests.length === 1 ? envelope : "图片已生成",
+      content: probing ? "391" : requests.length === 1
+        ? JSON.stringify({ intent: "execution", complexity: "complex", tools: ["image.generate"] })
+        : requests.length === 2 ? envelope : "图片已生成",
       ...(body.thinking?.type === "enabled" ? { reasoning_content: "observed" } : {})
     };
     return new Response("data: " + JSON.stringify({ choices: [{ delta }] }) + "\n\ndata: [DONE]\n\n");
@@ -121,17 +123,18 @@ test("multi-step generation keeps legacy tool arguments, model spans and actual 
   runs.push(state.id);
   await runner.startRun(state.id);
   expect(state.status).toBe("completed");
-  expect(requests).toHaveLength(3);
+  expect(requests).toHaveLength(4);
   expect(requests[0]?.["thinking"]).toEqual({ type: "disabled" });
-  expect(requests[2]?.["thinking"]).toEqual({ type: "disabled" });
-  expect(JSON.stringify(requests[0]?.["messages"])).toContain("768x1344");
-  expect(requests[1]?.["generationConfig"]).toMatchObject({ imageConfig: { aspectRatio: "9:16" } });
+  expect(requests[3]?.["thinking"]).toEqual({ type: "disabled" });
+  expect(JSON.stringify(requests[1]?.["messages"])).toContain("768x1344");
+  expect(requests[2]?.["generationConfig"]).toMatchObject({ imageConfig: { aspectRatio: "9:16" } });
   expect(history.filter(e => e.type.startsWith("reasoning."))).toHaveLength(0);
   const requested = history.find(e => e.type === "tool.requested")!;
   expect(requested.payload).toMatchObject({ tool_name: "image.generate", preview: legacy,
     image_layout: { width: 768, height: 1344, aspect_ratio: "9:16", count: 1 } });
   expect(requested.seq).toBeLessThan(history.find(e => e.type === "tool.started")!.seq);
-  const models = history.filter(e => e.type === "model.completed");
+  const models = history.filter(e => e.type === "model.completed" && e.payload.purpose !== "routing");
+  expect(history.filter(e => e.type === "model.completed" && e.payload.purpose === "routing")).toHaveLength(1);
   expect(models).toHaveLength(2);
   for (const call of models) {
     expect(call.payload).toMatchObject({ parameters: {
@@ -147,7 +150,7 @@ test("multi-step generation keeps legacy tool arguments, model spans and actual 
       warnings: ["SIZE_MAPPED_TO_ASPECT_RATIO", "QUALITY_UNSUPPORTED", "OUTPUT_SIZE_MISMATCH"]
     } }
   });
-  expect(JSON.stringify(requests[2]?.["messages"])).toContain("OUTPUT_SIZE_MISMATCH");
+  expect(JSON.stringify(requests[3]?.["messages"])).toContain("OUTPUT_SIZE_MISMATCH");
 });
 
 test("a saved DeepSeek preference reaches both the wire and the model span without credentials", async () => {
@@ -155,7 +158,9 @@ test("a saved DeepSeek preference reaches both the wire and the model span witho
   globalThis.fetch = (async (_url, init) => {
     const body = JSON.parse(String(init?.body));
     bodies.push(body);
-    const delta = { content: "ok", ...(body.thinking?.type === "enabled" ? {reasoning_content:"summary"} : {}) };
+    const content = body.messages?.[0]?.content?.includes("Classify the user")
+      ? JSON.stringify({ intent: "conversation", complexity: "simple" }) : "ok";
+    const delta = { content, ...(body.thinking?.type === "enabled" ? {reasoning_content:"summary"} : {}) };
     return new Response("data: " + JSON.stringify({choices:[{delta}]}) + "\n\ndata: [DONE]\n\n");
   }) as typeof fetch;
   const probe = await modelRouter.testEndpoint(chat);

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+import 'package:zora_flutter/app/language_provider.dart';
 
 import '../../agent_client/models.dart';
 import '../../app/app_providers.dart';
@@ -89,10 +90,12 @@ class DeviceSession extends _$DeviceSession {
     try {
       final sent = await _repository.pair(code);
       if (!sent && ref.mounted && attempt == _attempt) {
-        _message('配对码未发送，请确认连接后重试。');
+        _message(ref.read(appStringsProvider).deviceCodeNotSent);
       }
     } catch (_) {
-      if (ref.mounted && attempt == _attempt) _message('无法发送配对码，请重试。');
+      if (ref.mounted && attempt == _attempt) {
+        _message(ref.read(appStringsProvider).deviceCodeError);
+      }
     }
   }
 
@@ -106,7 +109,7 @@ class DeviceSession extends _$DeviceSession {
     try {
       await _repository.clearPairing();
     } catch (_) {
-      if (ref.mounted) _message('无法清除本机配对信息。');
+      if (ref.mounted) _message(ref.read(appStringsProvider).deviceClearError);
     }
   }
 
@@ -151,17 +154,26 @@ class DeviceSession extends _$DeviceSession {
             device.isNotEmpty) {
           unawaited(_install(token, device, p));
         } else {
-          _message(p['error']?.toString() ?? '配对失败');
+          _message(
+            p['error']?.toString() ??
+                ref.read(appStringsProvider).devicePairError,
+          );
         }
       case 'device.error':
-        _message(p['error']?.toString() ?? '配对失败');
+        _message(
+          p['error']?.toString() ??
+              ref.read(appStringsProvider).devicePairError,
+        );
       case 'error':
         if (const {
           'device.pairing.start',
           'device.pair',
           'device.revoke',
         }.contains(p['command_type'])) {
-          _message(p['message']?.toString() ?? '设备操作失败');
+          _message(
+            p['message']?.toString() ??
+                ref.read(appStringsProvider).deviceOperationError,
+          );
         }
       case 'device.revoked':
         refresh();
@@ -181,7 +193,7 @@ class DeviceSession extends _$DeviceSession {
         url: payload['url']?.toString(),
       );
     } catch (_) {
-      if (ref.mounted) _message('无法保存本机配对信息。');
+      if (ref.mounted) _message(ref.read(appStringsProvider).deviceSaveError);
     }
   }
 }

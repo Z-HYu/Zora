@@ -2,13 +2,14 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 
+import 'skill_catalog.dart';
 import 'skill_controls.dart';
 import 'skill_detail_body.dart';
 import 'skill_models.dart';
-import 'skill_catalog.dart';
 
 Future<void> showSkillDetails(
   BuildContext context,
@@ -96,9 +97,9 @@ class _SkillDialog extends ConsumerWidget {
                   : null,
             );
             final body = skill == null
-                ? const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text('该技能已移除'),
+                ? Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(context.l10n.skillRemoved),
                   )
                 : SkillDetailBody(
                     vm: vm,
@@ -115,7 +116,12 @@ class _SkillDialog extends ConsumerWidget {
               surface: surface,
               caption: skill == null || detail == null
                   ? ''
-                  : '${skill.sourceLabel}技能 · ${detail.strings('triggers').isEmpty ? '仅手动选择' : '支持自动意图匹配'}',
+                  : context.l10n.skillSourceCaption(
+                      skill.sourceLabel(context.l10n),
+                      skill.automatic
+                          ? context.l10n.skillAutoEnabled
+                          : context.l10n.skillManualOnly,
+                    ),
               showUse: catalog.canManage && hasComposer && skill != null,
               onUse:
                   skill != null &&
@@ -126,7 +132,7 @@ class _SkillDialog extends ConsumerWidget {
                       loading?.isLoading != true
                   ? () => Navigator.pop(
                       context,
-                      SkillChoice(skill.id, skill.name),
+                      SkillChoice(skill.id, skill.displayName(context.l10n)),
                     )
                   : null,
             );
@@ -199,9 +205,9 @@ class _Header extends StatelessWidget {
                     children: [
                       Flexible(
                         child: Tooltip(
-                          message: item.name,
+                          message: item.displayName(context.l10n),
                           child: Text(
-                            item.name,
+                            item.displayName(context.l10n),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -213,14 +219,14 @@ class _Header extends StatelessWidget {
                       ),
                       if (!compact) ...[
                         const SizedBox(width: 8),
-                        ZoraBadge(item.sourceLabel),
+                        ZoraBadge(item.sourceLabel(context.l10n)),
                       ],
                     ],
                   ),
                   const SizedBox(height: 2),
                   SelectableText(
                     [
-                      if (compact) item.sourceLabel,
+                      if (compact) item.sourceLabel(context.l10n),
                       item.id,
                       if (item.version.isNotEmpty) 'v${item.version}',
                     ].join(' · '),
@@ -243,16 +249,16 @@ class _Header extends StatelessWidget {
             if (showToggle) ...[
               SizedBox(width: compact ? 8 : 16),
               ZoraSwitch(
-                label: '启用或停用技能',
+                label: context.l10n.skillToggle,
                 value: item.enabled,
                 onChanged: onToggle,
               ),
             ],
           ] else
-            const Expanded(child: Text('技能详情')),
+            Expanded(child: Text(context.l10n.skillDetailsLabel)),
           SizedBox(width: compact ? 4 : 10),
           ZoraIconButton(
-            tooltip: '关闭详情',
+            tooltip: context.l10n.skillCloseDetails,
             icon: LucideIcons.x,
             onPressed: () => Navigator.pop(context),
           ),
@@ -309,10 +315,13 @@ class _Footer extends StatelessWidget {
                     variant: ZoraButtonVariant.outline,
 
                     onPressed: () => Navigator.pop(context),
-                    child: const Text('关闭'),
+                    child: Text(context.l10n.skillClose),
                   ),
                   if (showUse)
-                    ZoraButton(onPressed: onUse, child: const Text('在对话中使用')),
+                    ZoraButton(
+                      onPressed: onUse,
+                      child: Text(context.l10n.skillUseChat),
+                    ),
                 ],
               ),
             ),

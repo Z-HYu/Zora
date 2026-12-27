@@ -1,3 +1,4 @@
+import { commandErrorMessage, t } from "../i18n/locale";
 import {
   commandAck,
   ContentPartSchema,
@@ -91,7 +92,7 @@ export function handleDeviceCommand(
           payload.client_ecdh_public_key ?? payload.clientEcdhPublicKey ?? ""
         );
         if (!code || !clientId) {
-          throw new Error("code and client_id required");
+          throw new Error(t("host.pairInput"));
         }
         const result = pairClient(
           code,
@@ -182,7 +183,7 @@ export function handleDeviceCommand(
           thread_id: DomainIdSchema.safeParse(preview?.threadId).data
         };
         const reject = (error: string) => {
-          deps.send(ws, event("error", { ...target, code: error.toUpperCase(), message: error }));
+          deps.send(ws, event("error", { ...target, code: error.toUpperCase(), message: commandErrorMessage(error) }));
           // Retain the existing wire response for clients predating command.ack.
           deps.send(ws, event("device.command_rejected", {
             command_id: preview?.commandId ?? cmd.command_id,
@@ -267,7 +268,7 @@ export function handleDeviceCommand(
         command_id: env?.commandId ?? cmd.command_id, command_type: "run.create",
         run_id: DomainIdSchema.safeParse(env?.runId).data,
         thread_id: DomainIdSchema.safeParse(env?.threadId).data,
-        code: "COMMAND_OUTCOME_UNKNOWN", message: "Could not verify command outcome"
+        code: "COMMAND_OUTCOME_UNKNOWN", message: t("host.outcome")
       }));
       return true;
     }

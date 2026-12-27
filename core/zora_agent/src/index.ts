@@ -1,5 +1,6 @@
+import { commandErrorMessage, currentLocale, normalizeLocale, t, withLocale } from "./i18n/locale";
 import { encodeFrame } from "./events/agui";
-import { managementRequest, SELF_MANAGEMENT } from "./skills/selfManagementIntent";
+import { parseManagementCommand, SELF_MANAGEMENT } from "./skills/selfManagementIntent";
 import { z } from "zod";
 import { expireHistoryApprovals } from "./tools/selfManagement";
 import { skillCommand } from "./skills/commands";
@@ -171,45 +172,49 @@ if (import.meta.main) {
               error: result.error.message
             });
             sendJson(ws, createZoraEvent("error", 0, {
-              command_id: json.command_id,
+              command_id: json?.command_id,
               code: "INVALID_COMMAND",
-              message: result.error.message
+              message: withLocale(typeof json?.locale === "string" ? normalizeLocale(json.locale) : currentLocale(),
+                () => t("host.invalidCommand"))
             }, { source: "system" }));
             return;
           }
 
-          // Plugin traffic has its own authorization and unicast responses.
-          if (result.data.type.startsWith("plugin.")) {
-            plugins.handle(ws, result.data);
-          } else {
-            const cmd = result.data;
-            void handleCommand(ws, cmd).catch((err: unknown) => {
-              logger.error("ws", "Command failed", {
-                command_id: cmd.command_id,
-                error: err instanceof Error ? err.message : String(err)
+          const cmd = result.data;
+          const locale = cmd.locale ? normalizeLocale(cmd.locale) : currentLocale();
+          withLocale(locale, () => {
+            // Plugin traffic has its own authorization and unicast responses.
+            if (cmd.type.startsWith("plugin.")) {
+              plugins.handle(ws, cmd);
+            } else {
+              void handleCommand(ws, cmd).catch((err: unknown) => {
+                logger.error("ws", "Command failed", {
+                  command_id: cmd.command_id,
+                  error: err instanceof Error ? err.message : String(err)
+                });
+                const scope = isLocalAdmin(ws) ? "local" : "remote";
+                const message = t("host.failure");
+                const mutation = WorkspaceCommandTypeSchema.safeParse(cmd.type).success;
+                const failure = cmd.type === "events.replay"
+                  ? createReplayErrorEvent({
+                      commandId: cmd.command_id, rawPayload: cmd.payload,
+                      code: "INTERNAL_ERROR", message, scope
+                    })
+                  : createZoraEvent("error", 0, {
+                      command_id: cmd.command_id, command_type: cmd.type,
+                      code: mutation ? "COMMAND_OUTCOME_UNKNOWN" : "INTERNAL_ERROR", message,
+                      thread_id: cmd.payload?.thread_id, run_id: cmd.payload?.run_id,
+                      approval_id: cmd.payload?.approval_id, tool_call_id: cmd.payload?.tool_call_id
+                    }, { source: "system", scope });
+                sendJson(ws, failure);
               });
-              const scope = isLocalAdmin(ws) ? "local" : "remote";
-              const message = "Command processing failed";
-              const mutation = WorkspaceCommandTypeSchema.safeParse(cmd.type).success;
-              const failure = cmd.type === "events.replay"
-                ? createReplayErrorEvent({
-                    commandId: cmd.command_id, rawPayload: cmd.payload,
-                    code: "INTERNAL_ERROR", message, scope
-                  })
-                : createZoraEvent("error", 0, {
-                    command_id: cmd.command_id, command_type: cmd.type,
-                    code: mutation ? "COMMAND_OUTCOME_UNKNOWN" : "INTERNAL_ERROR", message,
-                    thread_id: cmd.payload?.thread_id, run_id: cmd.payload?.run_id,
-                    approval_id: cmd.payload?.approval_id, tool_call_id: cmd.payload?.tool_call_id
-                  }, { source: "system", scope });
-              sendJson(ws, failure);
-            });
-          }
+            }
+          });
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : "Unknown error";
           logger.error("ws", "Error processing websocket message", { error: message });
           sendJson(ws, createZoraEvent("error", 0, {
-            code: "INVALID_COMMAND", message
+            code: "INVALID_COMMAND", message: t("host.invalidCommand")
           }, { source: "system" }));
         }
       },
@@ -379,14 +384,14 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
         accepted = true;
         acknowledge(target);
       });
-      if (!accepted) reject("Could not verify command outcome", "COMMAND_OUTCOME_UNKNOWN");
+      if (!accepted) reject(t("host.outcome"), "COMMAND_OUTCOME_UNKNOWN");
     } catch (err) {
       if (accepted) {
         logger.error("run", "Execution failed after command acceptance", { command_id: cmd.command_id });
       } else if (err instanceof InvalidRunCommand) {
         reject(err.message, "INVALID_RUN_STATE");
       } else {
-        reject("Could not verify command outcome", "COMMAND_OUTCOME_UNKNOWN");
+        reject(t("host.outcome"), "COMMAND_OUTCOME_UNKNOWN");
       }
     }
   }
@@ -400,13 +405,13 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
           commandId: cmd.command_id,
           rawPayload: payload,
           code: "FORBIDDEN",
-          message: auth.error,
+          message: commandErrorMessage(auth.error),
           scope: "remote"
         })
       );
       return;
     }
-    return reject(auth.error, "FORBIDDEN");
+    return reject(commandErrorMessage(auth.error), "FORBIDDEN");
   }
 
   if (
@@ -459,7 +464,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
     if (ws.data?.browser && type !== "skill.list") {
       sendJson(ws, {schema_version:"zora.event.v1",type:"skill.error",event_id:crypto.randomUUID(),
         seq:0,created_at:Date.now(),source:"system",scope:"local",
-        payload:{command_id:cmd.command_id,code:"FORBIDDEN",message:"请通过桌面应用管理技能"}});
+        payload:{command_id:cmd.command_id,code:"FORBIDDEN",message:t("host.desktopSkills")}});
       return;
     }
     sendJson(ws, skillCommand(ws,type,payload,cmd.command_id, () => broadcastJson({
@@ -472,16 +477,16 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
   switch (type) {
     case "thread.create": {
       const id = payload.thread_id === undefined ? crypto.randomUUID() : payload.thread_id;
-      const title = payload.title ?? "新对话";
+      const title = payload.title ?? t("host.newChat");
       if (!DomainIdSchema.safeParse(id).success || typeof title !== "string" || !title.trim()) {
-        return reject("Invalid thread_id or title");
+        return reject(t("host.threadTitle"));
       }
-      if (threadStore.get(id)) return reject("Thread already exists", "THREAD_ALREADY_EXISTS");
+      if (threadStore.get(id)) return reject(t("host.threadExists"), "THREAD_ALREADY_EXISTS");
       let row;
       try {
         row = threadStore.create(id, title.trim());
       } catch (err) {
-        if (err instanceof Error && err.message === "THREAD_DELETED") return reject(err.message, err.message);
+        if (err instanceof Error && err.message === "THREAD_DELETED") return reject(commandErrorMessage(err.message), err.message);
         throw err;
       }
       broadcastJson(response("thread.created", { thread_id: id, title: row.title, thread: threadRow(row) }));
@@ -496,27 +501,27 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
     case "thread.messages":
     case "run.list": {
       const id = payload.thread_id;
-      if (!DomainIdSchema.safeParse(id).success) return reject("Invalid thread_id");
-      if (!threadStore.get(id)) return reject("Thread not found", "THREAD_NOT_FOUND");
+      if (!DomainIdSchema.safeParse(id).success) return reject(t("host.threadId"));
+      if (!threadStore.get(id)) return reject(t("host.threadMissing"), "THREAD_NOT_FOUND");
       if (type === "thread.delete") {
-        if (!runner.deleteThread(id)) return reject("Thread not found", "THREAD_NOT_FOUND");
+        if (!runner.deleteThread(id)) return reject(t("host.threadMissing"), "THREAD_NOT_FOUND");
         broadcastJson(response("thread.deleted", { thread_id: id }));
         acknowledge({ thread_id: id });
       } else if (type === "thread.rename") {
         const title = payload.title;
-        if (typeof title !== "string" || !title.trim()) return reject("Title is required");
+        if (typeof title !== "string" || !title.trim()) return reject(t("host.titleRequired"));
         const row = threadStore.rename(id, title.trim())!;
         broadcastJson(response("thread.renamed", { thread_id: id, title: row.title, thread: threadRow(row) }));
         acknowledge({ thread_id: id });
       } else if (type === "thread.messages") {
         const page = messagePageSchema.safeParse(payload);
-        if (!page.success) return reject("Invalid before_id or limit");
+        if (!page.success) return reject(t("host.cursorLimit"));
         const { before_id, limit } = page.data;
         let pageResult;
         try {
           pageResult = threadStore.messages(id, before_id, limit);
         } catch (err) {
-          if (err instanceof Error && err.message === "INVALID_MESSAGE_CURSOR") return reject("Invalid before_id");
+          if (err instanceof Error && err.message === "INVALID_MESSAGE_CURSOR") return reject(t("host.cursor"));
           throw err;
         }
         const { messages, hasMore, nextBeforeId } = pageResult;
@@ -551,11 +556,11 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
 
     case "run.create": {
       const parsed = createRunSchema.safeParse(payload);
-      if (!parsed.success) return reject(parsed.error.issues[0]!.path.join(".") + " is invalid");
+      if (!parsed.success) return reject(t("host.fieldInvalid", parsed.error.issues[0]!.path.join(".")));
       const request = parsed.data;
       if (ws.data?.browser && (request.skill_selection?.mode === "explicit" && request.skill_selection.id === SELF_MANAGEMENT ||
-          request.input.some(part => part.type === "text" && managementRequest(part.text)))) {
-        return reject("请在本机桌面端使用 Zora 自管理", "FORBIDDEN");
+          request.input.some(part => part.type === "text" && parseManagementCommand(part.text)))) {
+        return reject(t("host.desktopManagement"), "FORBIDDEN");
       }
       try {
         const runId = startCreatedRun(ws, {
@@ -570,7 +575,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
         acknowledge({ run_id: runId, thread_id: request.thread_id });
       } catch (err) {
         const code = runCreationRejection(err);
-        if (code) return reject(code, code);
+        if (code) return reject(commandErrorMessage(code), code);
         throw err;
       }
       break;
@@ -581,14 +586,14 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
     case "run.resume":
     case "run.model.set": {
       const runId = payload.run_id;
-      if (!DomainIdSchema.safeParse(runId).success) return reject("Invalid run_id");
+      if (!DomainIdSchema.safeParse(runId).success) return reject(t("host.runId"));
       const run = runRepository.getRun(runId);
-      if (!run) return reject("Run not found", "RUN_NOT_FOUND");
+      if (!run) return reject(t("host.runMissing"), "RUN_NOT_FOUND");
       owner = run.threadId;
-      if (run.completedAt !== null) return reject("Run has ended", "INVALID_RUN_STATE");
+      if (run.completedAt !== null) return reject(t("host.runEnded"), "INVALID_RUN_STATE");
       const modelId = payload.model_id;
       if (type === "run.model.set" && (typeof modelId !== "string" || !modelId.trim())) {
-        return reject("Invalid model_id");
+        return reject(t("host.modelId"));
       }
       return runCommand({ run_id: runId, thread_id: owner }, async committed => {
         if (type === "run.cancel") {
@@ -743,7 +748,7 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
             payload: {
               command_id: cmd.command_id,
               ok: false,
-              error: { code: "INVALID_INPUT", message: "id required" }
+              error: { code: "INVALID_INPUT", message: t("host.idRequired") }
             }
           })
         );
@@ -866,14 +871,14 @@ async function handleCommand(ws: any, cmd: ZoraCommand): Promise<void> {
       const { run_id, tool_call_id, approval_id, decision } = payload;
       if (!DomainIdSchema.safeParse(run_id).success || !DomainIdSchema.safeParse(tool_call_id).success ||
           !DomainIdSchema.safeParse(approval_id).success ||
-          (decision !== "approved" && decision !== "denied")) return reject("Invalid approval request");
+          (decision !== "approved" && decision !== "denied")) return reject(t("host.approvalInvalid"));
       owner = runRepository.getRun(run_id)?.threadId;
       const pending = toolCallRepository.getPendingApprovalForRun(run_id);
       if (!owner || !pending || pending.approvalId !== approval_id || pending.toolCall.id !== tool_call_id) {
-        return reject("No matching pending approval", "APPROVAL_NOT_FOUND");
+        return reject(t("host.approvalMissing"), "APPROVAL_NOT_FOUND");
       }
       if (pending.toolCall.skillId === SELF_MANAGEMENT && (!isLocalAdmin(ws) || ws.data?.browser)) {
-        return reject("请在本机桌面端审批历史清理", "FORBIDDEN");
+        return reject(t("host.desktopApproval"), "FORBIDDEN");
       }
       return runCommand({ run_id, thread_id: owner, approval_id, tool_call_id },
         committed => runner.resolveApproval(approval_id, decision, committed));

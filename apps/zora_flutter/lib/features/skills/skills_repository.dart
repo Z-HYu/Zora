@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:uuid/uuid.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
 
 import '../../agent_client/agent_transport.dart';
 import '../../agent_client/event_reducer.dart';
@@ -34,8 +35,10 @@ final class RuntimeSkillsRepository implements SkillsRepository {
   RuntimeSkillsRepository(
     this._client,
     Stream<ZoraEvent> events,
-    Stream<bool> connections,
-  ) : _scope = _client.runScope {
+    Stream<bool> connections, {
+    AppLocalizations Function()? strings,
+  }) : _getStrings = strings,
+       _scope = _client.runScope {
     _events = events.listen(_receive);
     _connections = connections.listen((open) {
       if (!open || _scope != scope) {
@@ -46,6 +49,8 @@ final class RuntimeSkillsRepository implements SkillsRepository {
     });
   }
 
+  final AppLocalizations Function()? _getStrings;
+  AppLocalizations get _strings => _getStrings?.call() ?? defaultStrings;
   final AgentTransport _client;
   Object _scope;
   final _pending =
@@ -66,15 +71,18 @@ final class RuntimeSkillsRepository implements SkillsRepository {
   @override
   Future<SkillData> request(String type, [SkillData payload = const {}]) {
     if (_changes.isClosed || !connected || scope != _scope) {
-      return Future.error(StateError('未连接到 Agent，请重试'));
+      return Future.error(StateError(_strings.skillNotConnected));
     }
     if (!type.startsWith('skill.') || (type != 'skill.list' && !local)) {
-      return Future.error(StateError('请在运行 Agent 的桌面端管理技能。'));
+      return Future.error(StateError(_strings.skillDesktopOnly));
     }
     final id = const Uuid().v4();
     final reply = Completer<SkillData>();
     final timer = Timer(const Duration(seconds: 10), () {
-      _pending.remove(id)?.reply.completeError(StateError('请求超时，请刷新确认'));
+      _pending
+          .remove(id)
+          ?.reply
+          .completeError(StateError(_strings.skillTimeout));
     });
     _pending[id] = (type: type, reply: reply, timer: timer);
     try {
@@ -83,7 +91,7 @@ final class RuntimeSkillsRepository implements SkillsRepository {
         type: type,
         payload: payload,
       )) {
-        throw StateError('未连接到 Agent，请重试');
+        throw StateError(_strings.skillNotConnected);
       }
     } catch (error, stack) {
       timer.cancel();
@@ -115,7 +123,7 @@ final class RuntimeSkillsRepository implements SkillsRepository {
     request.timer.cancel();
     if (error) {
       request.reply.completeError(
-        StateError(data['message']?.toString() ?? '操作失败'),
+        StateError(data['message']?.toString() ?? _strings.skillFailed),
       );
     } else {
       request.reply.complete(data);
@@ -125,7 +133,7 @@ final class RuntimeSkillsRepository implements SkillsRepository {
   void _cancelPending() {
     for (final request in _pending.values) {
       request.timer.cancel();
-      request.reply.completeError(StateError('连接已断开'));
+      request.reply.completeError(StateError(_strings.skillDisconnected));
     }
     _pending.clear();
   }

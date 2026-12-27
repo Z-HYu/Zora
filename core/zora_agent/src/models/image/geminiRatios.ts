@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import flash from "../registry/google/gemini-2.5-flash-image.json";
 
 export const geminiResolutions: Readonly<Record<string, string>> = flash.resolutions;
@@ -12,13 +13,13 @@ export function isOfficialGoogleHost(endpoint: string): boolean {
 export function geminiAspectRatio(ratio?: string, size?: string, allowed = geminiRatios): string | undefined {
   if (ratio !== undefined) {
     if (!allowed.includes(ratio)) {
-      throw new Error("Unsupported aspectRatio. Expected " + allowed.join(", "));
+      throw new Error(t("model.enum", "aspectRatio", allowed.join(t("list.separator"))));
     }
     return ratio;
   }
   if (size === undefined) return undefined;
   const match = /^([1-9]\d{0,5})[x×*]([1-9]\d{0,5})$/i.exec(size.trim());
-  if (!match) throw new Error("Expected image size WIDTHxHEIGHT");
+  if (!match) throw new Error(t("image.dimensions"));
   const target = Number(match[1]) / Number(match[2]);
   // Compare in log space to treat portrait and landscape symmetrically.
   const distance = (label: string) => {

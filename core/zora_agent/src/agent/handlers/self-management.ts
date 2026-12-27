@@ -1,5 +1,6 @@
+import { t } from "../../i18n/locale";
 import { scopedRoute } from "../../skills/runtime";
-import { SELF_MANAGEMENT, managementHelp, managementRequest } from "../../skills/selfManagementIntent";
+import { SELF_MANAGEMENT } from "../../skills/selfManagementIntent";
 import { ManagementTurn } from "../../tools/selfManagement";
 import { handleToolCall } from "../execution/tool-call";
 import { checkBudgets } from "../loop/budgets";
@@ -12,9 +13,9 @@ import { localReply } from "./local-reply";
 
 /** Process local history operations without exposing the cleanup plan to a model. */
 export async function executeManagement(runtime: RunnerContext, state: RunState, route: RouteResult) {
-  const request = route.management ?? managementRequest(state.messages.findLast(m => m.role === "user")?.content ?? "");
+  const request = route.management;
   if (!request || route.intent !== "execution" || route.reason !== "self_management") {
-    await localReply(runtime, state, managementHelp);
+    await localReply(runtime, state, t("history.help"));
     return;
   }
   const signal = runtime.signalFor(state.id);
@@ -32,7 +33,7 @@ export async function executeManagement(runtime: RunnerContext, state: RunState,
     }
     const budget = checkBudgets(state, false);
     if (!budget.ok) {
-      await failRun(runtime, state.id, budget.reason ?? "Budget exceeded");
+      await failRun(runtime, state.id, budget.reason ?? t("agent.limit"));
       return;
     }
     runStore.incrementSteps(state.id);

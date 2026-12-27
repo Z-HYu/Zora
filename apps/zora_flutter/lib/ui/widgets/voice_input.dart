@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
@@ -39,7 +40,7 @@ class _VoiceInputWidgetState extends State<VoiceInputWidget>
         _animationController.repeat(reverse: true);
       } else {
         _animationController.stop();
-        _textController.text = "Tell Zora to search the web for 'agent skills'";
+        _textController.text = context.l10n.appVoiceExample;
       }
     });
   }
@@ -120,14 +121,12 @@ class _VoiceInputWidgetState extends State<VoiceInputWidget>
         ),
         const SizedBox(height: 32),
         Text(
-          _isListening ? 'Listening...' : 'Tap the microphone to speak',
+          _isListening ? context.l10n.appListening : context.l10n.appTapToSpeak,
           style: ShadTheme.of(context).textTheme.large,
         ),
         const SizedBox(height: 8),
         Text(
-          _isListening
-              ? 'Speak your command clearly'
-              : 'Or type your command below',
+          _isListening ? context.l10n.appSpeak : context.l10n.appTypeInstead,
           style: ShadTheme.of(context).textTheme.muted,
         ),
         const SizedBox(height: 48),
@@ -149,7 +148,7 @@ class _VoiceInputWidgetState extends State<VoiceInputWidget>
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: ZoraField(
                       controller: _textController,
-                      hint: 'Enter command for Zora...',
+                      hint: context.l10n.appCommandHint,
                       onSubmitted: (val) {
                         if (val.isNotEmpty) {
                           widget.onSubmitted?.call(val);
@@ -161,7 +160,7 @@ class _VoiceInputWidgetState extends State<VoiceInputWidget>
                 ),
                 ZoraIconButton(
                   icon: Icons.send,
-                  tooltip: '发送',
+                  tooltip: context.l10n.appSend,
                   onPressed: () {
                     if (_textController.text.isNotEmpty) {
                       widget.onSubmitted?.call(_textController.text);

@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 
+import 'skill_catalog.dart';
 import 'skill_dialogs.dart';
 import 'skill_instructions.dart';
 import 'skill_models.dart';
-import 'skill_catalog.dart';
 
 class SkillDetailBody extends StatelessWidget {
   const SkillDetailBody({
@@ -50,29 +51,29 @@ class SkillDetailBody extends StatelessWidget {
               catalog.error!,
               tone: ZoraTone.danger,
               trailing: ZoraIconButton(
-                tooltip: '关闭提示',
+                tooltip: context.l10n.skillDismiss,
                 onPressed: vm.clearError,
                 icon: Icons.close,
                 size: 24,
               ),
             ),
           if (details?.error case final error?)
-            ZoraAlert(skillError(error), tone: ZoraTone.danger),
-          if (skill.description.isNotEmpty)
+            ZoraAlert(skillError(error, context.l10n), tone: ZoraTone.danger),
+          if (skill.displayDescription(context.l10n).isNotEmpty)
             Text(
-              skill.description,
+              skill.displayDescription(context.l10n),
               style: const TextStyle(fontSize: 13, height: 1.625),
             ),
           if (issue.isNotEmpty) ZoraAlert(issue, tone: ZoraTone.danger),
           if (!catalog.canManage)
-            const Text('请在运行 Agent 的桌面端管理技能。')
+            Text(context.l10n.skillDesktopOnly)
           else if (details?.isLoading == true)
             const ZoraProgress(minHeight: 2)
           else if (detail == null && skill['revision'] != null)
             ZoraButton(
               variant: ZoraButtonVariant.ghost,
               onPressed: retry,
-              child: const Text('重试加载详情'),
+              child: Text(context.l10n.skillRetryDetail),
             )
           else if (detail != null) ...[
             _AutoMatch(
@@ -94,7 +95,7 @@ class SkillDetailBody extends StatelessWidget {
             SkillInstructions(instructions: detail.instructions, panel: panel),
             if (skill.source == 'managed') ...[
               _Disclosure(
-                title: '版本记录',
+                title: context.l10n.skillVersions,
                 summary: 'v${skill.version}',
                 panel: panel,
                 children: [
@@ -107,7 +108,7 @@ class SkillDetailBody extends StatelessWidget {
                           ),
                         ),
                         if (version['digest'] == skill['digest'])
-                          const Text('当前')
+                          Text(context.l10n.skillVersionCurrent)
                         else
                           ZoraButton(
                             variant: ZoraButtonVariant.ghost,
@@ -120,7 +121,7 @@ class SkillDetailBody extends StatelessWidget {
                                     scope: catalog.scope,
                                     version: version,
                                   ),
-                            child: const Text('回滚'),
+                            child: Text(context.l10n.skillRollback),
                           ),
                       ],
                     ),
@@ -140,7 +141,7 @@ class SkillDetailBody extends StatelessWidget {
                           scope: catalog.scope,
                         ),
                   icon: const Icon(LucideIcons.trash2, size: 16),
-                  child: const Text('卸载技能'),
+                  child: Text(context.l10n.skillUninstallAction),
                 ),
               ),
             ],
@@ -168,8 +169,8 @@ class SkillDetailBody extends StatelessWidget {
     final cards = [
       if (tools.isNotEmpty || permissions.isNotEmpty)
         _Disclosure(
-          title: '工具与权限',
-          summary: skill.permissionLabel,
+          title: context.l10n.skillToolsPermissions,
+          summary: skill.permissionLabel(context.l10n),
           panel: panel,
           children: [
             if (tools.isNotEmpty) SelectableText(tools.join(' · ')),
@@ -179,13 +180,13 @@ class SkillDetailBody extends StatelessWidget {
         ),
       if (history.isNotEmpty)
         _Disclosure(
-          title: '最近使用',
+          title: context.l10n.skillRecent,
           summary: time(history.first),
           panel: panel,
           children: [
             for (final h in history)
               Text(
-                '${time(h)} · ${h["version"] ?? "—"} · ${h["selection"] == "explicit" ? "手动" : "自动"} · ${h["status"]}',
+                '${time(h)} · ${h["version"] ?? "—"} · ${h["selection"] == "explicit" ? context.l10n.skillManual : context.l10n.skillAutomatic} · ${h["status"]}',
               ),
           ],
         ),
@@ -234,15 +235,15 @@ class _AutoMatch extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      '自动匹配',
-                      style: TextStyle(
+                    Text(
+                      context.l10n.skillAutoMatch,
+                      style: const TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                     Text(
-                      triggers.isEmpty ? '仅手动选择' : '对话命中以下意图词时自动唤醒该技能',
+                      context.l10n.skillAutoHint,
                       style: TextStyle(
                         fontSize: 11,
                         color: colors.mutedForeground,
@@ -251,8 +252,11 @@ class _AutoMatch extends StatelessWidget {
                   ],
                 ),
               ),
-              if (triggers.isNotEmpty)
-                ZoraSwitch(label: '自动匹配', value: value, onChanged: onChanged),
+              ZoraSwitch(
+                label: context.l10n.skillAutoMatch,
+                value: value,
+                onChanged: onChanged,
+              ),
             ],
           ),
           if (triggers.isNotEmpty)

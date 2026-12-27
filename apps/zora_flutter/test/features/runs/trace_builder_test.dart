@@ -251,9 +251,9 @@ void main() {
     expect(find.text('链路追踪'), findsOneWidget);
     expect(find.text('200ms'), findsNWidgets(2));
     expect(find.text('42ms'), findsOneWidget);
-    expect(find.textContaining('Model · Gemini Pro'), findsOneWidget);
+    expect(find.textContaining('模型 · Gemini Pro'), findsOneWidget);
 
-    await tester.tap(find.textContaining('Model · Gemini Pro'));
+    await tester.tap(find.textContaining('模型 · Gemini Pro'));
     await tester.pump();
     expect(find.textContaining('span: evt_m1'), findsOneWidget);
     expect(find.textContaining('parent: evt_run'), findsOneWidget);
@@ -352,11 +352,11 @@ void main() {
     await tester.pump();
 
     expect(tester.takeException(), isNull);
-    expect(find.textContaining('Context 23k / 33k'), findsOneWidget);
+    expect(find.textContaining('上下文 23k / 33k'), findsOneWidget);
     expect(find.text('70%'), findsOneWidget);
     expect(find.text('记忆命中 2'), findsOneWidget);
     expect(find.text('压缩 1 次'), findsOneWidget);
-    expect(find.text('Memory Recalled (2)'), findsOneWidget);
-    expect(find.text('Context · micro'), findsOneWidget);
+    expect(find.text('已召回记忆 (2)'), findsOneWidget);
+    expect(find.text('上下文 · micro'), findsOneWidget);
   });
 }

@@ -1,10 +1,11 @@
-import { auditRepository } from "../../database/repository";
+import { t } from "../../i18n/locale";
 import { buildInferencePolicy } from "../../models/policy";
 import { modelRouter } from "../../models/router";
 import { skillRegistry } from "../../skills/registry";
 import { scopedRoute } from "../../skills/runtime";
 import { assembleContextWithTelemetry } from "../context/context-assembly";
 import { handleToolCall } from "../execution/tool-call";
+import { requireModelAccess } from "../inference/model-access";
 import { streamAssistant } from "../inference/stream-assistant";
 import { completeRun, failRun } from "../run/lifecycle";
 import type { RunnerContext } from "../run/runner-context";
@@ -29,28 +30,16 @@ export async function agentLoop(
   while (running()) {
     const budget = checkBudgets(state);
     if (!budget.ok) {
-      await failRun(runtime, runId, budget.reason ?? "Budget exceeded");
+      await failRun(runtime, runId, budget.reason ?? t("agent.limit"));
       return;
     }
 
     runStore.incrementSteps(runId);
 
-    const backend = modelRouter.getBackend(state.modelId);
-    const allowed = modelRouter.validatePrivacyPolicy(backend, state.privacyMode);
-    if (!allowed) {
-      const err = `Security Policy Violation: Cloud model "${backend.name}" is blocked under LocalOnly mode.`;
-      auditRepository.addAuditEvent(runId, "system", "policy.violation", {
-        backend_id: backend.id,
-        backend_name: backend.name,
-        privacy_mode: state.privacyMode
-      });
-      await failRun(runtime, runId, err);
-      return;
-    }
-
+    const backend = requireModelAccess(state);
     const policy = buildInferencePolicy(scopedRoute(state, route), modelRouter.getCapability(state.modelId));
     if (state.skill && !skillRegistry.valid(state.skill)) {
-      await failRun(runtime, runId, "技能已停用或文件校验失败");
+      await failRun(runtime, runId, t("agent.skillInvalid"));
       return;
     }
     const context = await assembleContextWithTelemetry(runtime, state, policy, backend, signal, openReply?.text);

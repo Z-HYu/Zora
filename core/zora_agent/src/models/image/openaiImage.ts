@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { validateEndpointPrivacy } from "../networkPrivacy";
 import type {
   GeneratedImage,
@@ -32,7 +33,7 @@ export class OpenAIImageProvider implements ImageProvider {
 
     const privacy = validateEndpointPrivacy(this.config.endpoint, this.privacyMode);
     if (!privacy.allowed) {
-      throw new Error(privacy.reason || "Privacy policy blocked image endpoint");
+      throw new Error(privacy.reason || t("image.endpointBlocked"));
     }
 
     const count = Math.min(4, Math.max(1, request.count ?? 1));
@@ -104,7 +105,7 @@ export class OpenAIImageProvider implements ImageProvider {
     let payloadBody: string | FormData;
     if (request.referenceImages?.length) {
       if (!/^gpt-image-/i.test(this.config.modelId.trim())) {
-        throw new Error("当前生图接口不支持参考图，请切换到支持图片编辑的模型。");
+        throw new Error(t("image.openai"));
       }
       url = url.replace(/\/images\/generations$/i, "/images/edits");
       const form = new FormData();
@@ -128,7 +129,7 @@ export class OpenAIImageProvider implements ImageProvider {
     if (!response.ok) {
       const errorText = await response.text().catch(() => "");
       throw new Error(
-        `Image API HTTP ${response.status}: ${errorText.slice(0, 400) || response.statusText}`
+        t("image.http", t("image.api"), response.status, errorText.slice(0, 400) || response.statusText)
       );
     }
 
@@ -151,7 +152,7 @@ export class OpenAIImageProvider implements ImageProvider {
         ? payload.images
         : [];
     if (items.length === 0) {
-      throw new Error("Image API returned empty data array.");
+      throw new Error(t("image.noData", t("image.api")));
     }
 
     const results: GeneratedImage[] = [];
@@ -178,7 +179,7 @@ export class OpenAIImageProvider implements ImageProvider {
         continue;
       }
 
-      throw new Error("Image API item contains neither b64_json nor url.");
+      throw new Error(t("image.noPayload", t("image.api")));
     }
 
     return results;

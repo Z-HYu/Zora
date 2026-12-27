@@ -1,10 +1,11 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 
-import 'skill_models.dart';
 import 'skill_catalog.dart';
+import 'skill_models.dart';
 
 Future<void> importSkill(
   BuildContext context,
@@ -15,12 +16,13 @@ Future<void> importSkill(
   String? folder;
   try {
     folder = await FilePicker.getDirectoryPath(
-      dialogTitle: '选择包含 SKILL.md 的文件夹',
+      dialogTitle: context.l10n.skillChooseFolder,
     );
   } catch (_) {
     if (context.mounted) {
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(const SnackBar(content: Text('无法打开文件选择器')));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(context.l10n.skillPickerUnavailable)),
+      );
     }
     return;
   }
@@ -38,10 +40,10 @@ Future<void> importSkill(
     builder: (context) => AlertDialog(
       title: Text(
         same
-            ? '当前版本已安装'
+            ? context.l10n.skillAlreadyInstalled
             : old == null
-            ? '确认导入'
-            : '确认更新',
+            ? context.l10n.skillConfirmImport
+            : context.l10n.skillConfirmUpdate,
       ),
       content: SizedBox(
         width: 520,
@@ -55,30 +57,38 @@ Future<void> importSkill(
               ),
               Text("${result['description']}"),
               const SizedBox(height: 10),
-              SelectableText('来源  $folder'),
-              Text('包含文件  ${pack.strings("files").join("、")}'),
+              SelectableText(context.l10n.skillSourcePath(folder!)),
+              Text(
+                context.l10n.skillIncludedFiles(
+                  pack.strings('files').join(_separator(context)),
+                ),
+              ),
               if (blocked.isNotEmpty)
                 Text(
-                  '需要适配  ${blocked.join("，")}',
+                  context.l10n.skillBlockers(blocked.join(_separator(context))),
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               if (old != null && !same) ...[
                 const Divider(height: 28),
-                Text('原版本  ${old.data["version"]}'),
-                _declarations(old),
+                Text(
+                  context.l10n.skillPreviousVersion(
+                    old.data['version'].toString(),
+                  ),
+                ),
+                _declarations(context, old),
                 ExpansionTile(
-                  title: const Text('查看旧版指令'),
+                  title: Text(context.l10n.skillShowPrevious),
                   children: [SelectableText(old.instructions)],
                 ),
               ],
               const Divider(height: 28),
-              _declarations(pack),
+              _declarations(context, pack),
               for (final tool in pack.records('tools_available'))
                 Text('${tool["name"]} · ${tool["risk"]}'),
               const SizedBox(height: 8),
               SelectableText(pack.instructions),
               const SizedBox(height: 12),
-              const Text('请核对指令和权限。安装不会运行脚本，启用也不会跳过工具审批。'),
+              Text(context.l10n.skillReviewNotice),
             ],
           ),
         ),
@@ -87,18 +97,28 @@ Future<void> importSkill(
         ZoraButton(
           variant: ZoraButtonVariant.ghost,
           onPressed: () => Navigator.pop(context),
-          child: Text(same ? '关闭' : '取消'),
+          child: Text(
+            same ? context.l10n.skillClose : context.l10n.skillCancel,
+          ),
         ),
         if (!same)
           ZoraButton(
             variant: ZoraButtonVariant.secondary,
             onPressed: () => Navigator.pop(context, false),
-            child: Text(old == null ? '仅安装' : '更新并停用'),
+            child: Text(
+              old == null
+                  ? context.l10n.skillInstallOnly
+                  : context.l10n.skillUpdateDisable,
+            ),
           ),
         if (!same && blocked.isEmpty)
           ZoraButton(
             onPressed: () => Navigator.pop(context, true),
-            child: Text(old == null ? '安装并启用' : '更新并启用'),
+            child: Text(
+              old == null
+                  ? context.l10n.skillInstallEnable
+                  : context.l10n.skillUpdateEnable,
+            ),
           ),
       ],
     ),
@@ -114,12 +134,23 @@ Future<void> importSkill(
   }
 }
 
-Widget _declarations(SkillDetail detail) => Column(
+String _separator(BuildContext context) =>
+    context.l10n.localeName == 'zh' ? '、' : ', ';
+
+Widget _declarations(BuildContext context, SkillDetail detail) => Column(
   crossAxisAlignment: CrossAxisAlignment.start,
   children: [
-    Text('触发词  ${detail.strings("triggers").join("、")}'),
     Text(
-      '工具  ${detail.strings("tools").isEmpty ? "无" : detail.strings("tools").join("、")}',
+      context.l10n.skillTriggers(
+        detail.strings('triggers').join(_separator(context)),
+      ),
+    ),
+    Text(
+      context.l10n.skillTools(
+        detail.strings('tools').isEmpty
+            ? context.l10n.skillNoTools
+            : detail.strings('tools').join(_separator(context)),
+      ),
     ),
     for (final p in detail.records('permissions'))
       Text('${p["risk"]} · ${p["id"]} · ${p["reason"]}'),
@@ -135,11 +166,18 @@ Future<void> confirmSkillChange(
 }) async {
   if (!vm.owns(scope)) return;
   final remove = version == null;
-  final label = remove ? '卸载' : '回滚';
+  final label = remove
+      ? context.l10n.skillUninstall
+      : context.l10n.skillRollback;
   final ok = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
-      title: Text('$label「${skill.name}」？'),
+      title: Text(
+        context.l10n.skillChangeQuestion(
+          label,
+          skill.displayName(context.l10n),
+        ),
+      ),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -147,10 +185,12 @@ Future<void> confirmSkillChange(
           children: [
             Text(
               remove
-                  ? '将停止使用该技能的任务并撤销待审批操作。原始文件、历史记录及用户产物会保留。'
-                  : '恢复到 ${version["version"]}，新任务将使用以下工具和权限。',
+                  ? context.l10n.skillUninstallWarning
+                  : context.l10n.skillRollbackWarning(
+                      version['version'].toString(),
+                    ),
             ),
-            if (!remove) _declarations(SkillDetail(version)),
+            if (!remove) _declarations(context, SkillDetail(version)),
           ],
         ),
       ),
@@ -158,7 +198,7 @@ Future<void> confirmSkillChange(
         ZoraButton(
           variant: ZoraButtonVariant.ghost,
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(context.l10n.skillCancel),
         ),
         ZoraButton(
           variant: remove
@@ -195,19 +235,21 @@ class _MatchPreviewState extends ConsumerState<MatchPreview> {
       skillCatalogProvider.select((state) => state.scope),
     );
     if (scope != widget.scope) {
-      return const AlertDialog(content: Text('连接已切换，请重新打开技能管理'));
+      return AlertDialog(content: Text(context.l10n.skillConnectionChanged));
     }
     return AlertDialog(
-      title: const Text('测试自动匹配'),
+      title: Text(context.l10n.skillPreviewTriggers),
       content: SizedBox(
         width: 420,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Text(context.l10n.skillPreviewIntro),
+            const SizedBox(height: 12),
             ZoraField(
               autofocus: true,
-              hint: '输入示例消息，不会执行任务',
+              hint: context.l10n.skillPreviewHint,
               onChanged: (v) => text = v,
             ),
             if (result != null)
@@ -222,7 +264,7 @@ class _MatchPreviewState extends ConsumerState<MatchPreview> {
         ZoraButton(
           variant: ZoraButtonVariant.ghost,
           onPressed: () => Navigator.pop(context),
-          child: const Text('关闭'),
+          child: Text(context.l10n.skillClose),
         ),
         ZoraButton(
           onPressed: () async {
@@ -236,17 +278,16 @@ class _MatchPreviewState extends ConsumerState<MatchPreview> {
             setState(
               () => result = [
                 if (reply == null)
-                  ref.read(skillCatalogProvider).error ?? '请重试'
+                  ref.read(skillCatalogProvider).error ??
+                      context.l10n.skillTryAgain
                 else if (hits.isEmpty)
-                  '没有匹配的技能'
-                else if (hits.length > 1)
-                  '匹配到多个技能，请手动选择',
+                  context.l10n.skillNoTriggers,
                 for (final hit in hits) '${hit["skillId"]} · ${hit["reason"]}',
                 ...data.strings('blocked'),
               ].join('\n'),
             );
           },
-          child: const Text('测试'),
+          child: Text(context.l10n.skillTest),
         ),
       ],
     );

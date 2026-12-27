@@ -159,12 +159,17 @@ Domain-specific events use `CUSTOM` with the domain name in `name` and its data 
 
 前端到 agent 的操作使用 command。远程场景下 command 被放入加密的 `CommandEnvelope`。
 
+命令顶层可选的 `locale` 指定系统提示、工具展示和错误消息的语言。Flutter 发送 `zh` 或 `en`，Runtime 也接受 `zh-CN`、`en-US` 等地区标签。缺少该字段时读取 `ZORA_LOCALE`，默认中文。配对控制端同样把 `locale` 放在 `device.command` 外层，保持已有签名和密文格式。该字段仅用于展示，不参与认证、授权或工具选择。
+
+Runtime 在创建任务时将语言写入 `runs.locale`。审批、恢复和重启后的续执行使用创建时的语言。不同连接和并发命令相互隔离。事件广播、历史回放和待审批摘要保留原始内容。状态码、事件名、工具名与用户输入保持原值。
+
 本地 command 示例：
 
 ```json
 {
   "command_id": "cmd_001",
   "type": "run.create",
+  "locale": "zh",
   "created_at": 1780000000000,
   "actor_id": "user_local",
   "target_device_id": "device_macbook",

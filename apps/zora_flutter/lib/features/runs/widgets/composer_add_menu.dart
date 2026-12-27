@@ -1,3 +1,4 @@
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart' show LucideIcons;
 import 'package:zora_flutter/ui/components/palette.dart';
@@ -96,13 +97,23 @@ class _ComposerAddMenuState extends State<ComposerAddMenu> {
         ),
       ),
       menuChildren: [
-        action(LucideIcons.image, '上传图片', widget.onUploadImage),
+        action(
+          LucideIcons.image,
+          context.l10n.runUploadImage,
+          widget.onUploadImage,
+        ),
         const SizedBox(height: 2),
-        action(LucideIcons.paperclip, '添加文件附件', widget.onAttachFile),
+        action(
+          LucideIcons.paperclip,
+          context.l10n.runAttachFile,
+          widget.onAttachFile,
+        ),
         const SizedBox(height: 2),
         action(
           Icons.auto_fix_high_outlined,
-          widget.imageMode ? '退出生图直连' : '生成图片',
+          widget.imageMode
+              ? context.l10n.runExitDirectImage
+              : context.l10n.runGenerateImage,
           widget.onToggleImageMode,
         ),
       ],
@@ -110,7 +121,9 @@ class _ComposerAddMenuState extends State<ComposerAddMenu> {
         expanded: menu.isOpen,
         child: IconButton(
           focusNode: _focus,
-          tooltip: menu.isOpen ? '关闭添加菜单' : '添加附件或图片',
+          tooltip: menu.isOpen
+              ? context.l10n.runCloseAddMenu
+              : context.l10n.runAddMedia,
           onPressed: () => menu.isOpen ? menu.close() : menu.open(),
           style: IconButton.styleFrom(
             fixedSize: const Size.square(32),

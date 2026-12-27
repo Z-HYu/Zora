@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import db from "../database/db";
 import { modelEndpoints } from "../database/schema";
 import { and, eq } from "drizzle-orm";
@@ -107,7 +108,7 @@ export const modelRouter = {
     const list: any[] = [
       {
         id: "mock-backend",
-        name: "Mock Local Model",
+        name: t("model.mock"),
         type: "mock",
         provider: "mock",
         purpose: "chat",
@@ -310,7 +311,7 @@ export const modelRouter = {
       .where(eq(modelEndpoints.id, input.id))
       .all()[0];
     if (!existing) {
-      return { ok: false, code: "NOT_FOUND", message: `Model ${input.id} not found` };
+      return { ok: false, code: "NOT_FOUND", message: t("host.modelMissing", input.id) };
     }
     const apiKey = input.apiKey?.trim() ? input.apiKey : existing.apiKey;
     const provider = parseProvider(input.provider ?? existing.provider);

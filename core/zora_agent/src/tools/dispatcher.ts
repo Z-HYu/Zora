@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import type { PrivacyMode } from "../events/protocol";
 import { toolRegistry } from "./registry";
 import type { ToolCallRequest } from "../agent/run/state";
@@ -29,11 +30,11 @@ export async function dispatchTool(
 ): Promise<DispatchResult> {
   const tool = toolRegistry.getTool(toolCall.toolName);
   if (!tool) {
-    return { ok: false, error: `Tool not found: ${toolCall.toolName}` };
+    return { ok: false, error: t("tool.missing", toolCall.toolName) };
   }
 
   if (options.signal?.aborted) {
-    return { ok: false, error: "Tool aborted" };
+    return { ok: false, error: t("tool.aborted") };
   }
 
   const timeoutMs = tool.timeoutMs ?? options.timeoutMs;
@@ -60,8 +61,8 @@ export async function dispatchTool(
       return {
         ok: false,
         error: timedOut
-          ? `Tool timed out after ${timeoutMs}ms`
-          : "Tool aborted",
+          ? t("tool.timeout", timeoutMs)
+          : t("tool.aborted"),
         timedOut
       };
     }
@@ -72,14 +73,14 @@ export async function dispatchTool(
       return {
         ok: false,
         error: timedOut
-          ? `Tool timed out after ${timeoutMs}ms`
-          : (e.message ?? "Tool aborted"),
+          ? t("tool.timeout", timeoutMs)
+          : (e.message ?? t("tool.aborted")),
         timedOut
       };
     }
     return {
       ok: false,
-      error: e.message ?? "Tool execution failed"
+      error: e.message ?? t("tool.error")
     };
   } finally {
     clearTimeout(timer);

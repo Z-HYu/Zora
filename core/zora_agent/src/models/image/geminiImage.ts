@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { validateEndpointPrivacy } from "../networkPrivacy";
 import type {
   GeneratedImage,
@@ -42,7 +43,7 @@ export class GeminiImageProvider implements ImageProvider {
 
     const privacy = validateEndpointPrivacy(this.config.endpoint, this.privacyMode);
     if (!privacy.allowed) {
-      throw new Error(privacy.reason || "Privacy policy blocked Gemini image endpoint");
+      throw new Error(privacy.reason || t("image.endpointBlocked"));
     }
 
     const modelId = this.config.modelId.trim();
@@ -55,7 +56,7 @@ export class GeminiImageProvider implements ImageProvider {
     }
 
     if (request.referenceImages?.length) {
-      throw new Error("当前 Gemini 兼容接口或 Imagen 不支持参考图，请使用 Gemini 原生生图接口。");
+      throw new Error(t("image.gemini"));
     }
     return this.generateCompatImages(request, modelId, isGoogle, isImagen, signal);
   }
@@ -101,7 +102,7 @@ export class GeminiImageProvider implements ImageProvider {
     if (!response.ok) {
       const errorText = await response.text().catch(() => "");
       throw new Error(
-        `Gemini Image API HTTP ${response.status}: ${errorText.slice(0, 400) || response.statusText}`
+        t("image.http", "Gemini " + t("image.api"), response.status, errorText.slice(0, 400) || response.statusText)
       );
     }
 
@@ -151,8 +152,8 @@ export class GeminiImageProvider implements ImageProvider {
     if (results.length === 0) {
       const reason = finishReasons.length ? `finishReason=${finishReasons.join(",")}` : "";
       const note = fallbackTexts.length ? fallbackTexts.join(" | ").slice(0, 200) : "";
-      const detail = [reason, note].filter(Boolean).join("; ") || "no image inlineData returned";
-      throw new Error(`Gemini Image API returned no images (${detail}).`);
+      const detail = [reason, note].filter(Boolean).join("; ") || t("image.noInline");
+      throw new Error(t("image.geminiEmpty", detail));
     }
 
     return results;
@@ -197,7 +198,7 @@ export class GeminiImageProvider implements ImageProvider {
     if (!response.ok) {
       const errorText = await response.text().catch(() => "");
       throw new Error(
-        `Gemini Image API HTTP ${response.status}: ${errorText.slice(0, 400) || response.statusText}`
+        t("image.http", "Gemini " + t("image.api"), response.status, errorText.slice(0, 400) || response.statusText)
       );
     }
 
@@ -210,7 +211,7 @@ export class GeminiImageProvider implements ImageProvider {
     };
     const items = Array.isArray(payload?.data) ? payload.data : [];
     if (items.length === 0) {
-      throw new Error("Gemini Image API returned empty data array.");
+      throw new Error(t("image.noData", "Gemini " + t("image.api")));
     }
 
     const results: GeneratedImage[] = [];
@@ -235,7 +236,7 @@ export class GeminiImageProvider implements ImageProvider {
         );
         continue;
       }
-      throw new Error("Gemini Image API item contains neither b64_json nor url.");
+      throw new Error(t("image.noPayload", "Gemini " + t("image.api")));
     }
 
     return results;

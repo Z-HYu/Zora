@@ -11,6 +11,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import 'zora_icon_button.dart';
@@ -41,9 +42,7 @@ class LeftNavigationRail extends StatelessWidget {
 
     return Container(
       width: 48,
-      decoration: BoxDecoration(
-        color: theme.colorScheme.muted,
-      ),
+      decoration: BoxDecoration(color: theme.colorScheme.muted),
       child: Column(
         children: [
           const SizedBox(height: 10),
@@ -72,7 +71,7 @@ class LeftNavigationRail extends StatelessWidget {
             icon: Icons.chat_bubble_outline_rounded,
             activeIcon: Icons.chat_bubble_rounded,
             isActive: isHomeActive,
-            tooltip: '智能助手',
+            tooltip: context.l10n.appHome,
             onTap: onHomeTap,
           ),
           const SizedBox(height: 10),
@@ -81,7 +80,7 @@ class LeftNavigationRail extends StatelessWidget {
             icon: Icons.auto_awesome_outlined,
             activeIcon: Icons.auto_awesome_rounded,
             isActive: isSkillsActive,
-            tooltip: '技能管理',
+            tooltip: context.l10n.appManageSkills,
             onTap: onSkillsTap,
           ),
 
@@ -92,7 +91,7 @@ class LeftNavigationRail extends StatelessWidget {
               icon: Icons.translate_rounded,
               activeIcon: Icons.translate_rounded,
               isActive: false,
-              tooltip: '翻译',
+              tooltip: context.l10n.appTranslate,
               onTap: open,
             ),
           ],
@@ -103,7 +102,7 @@ class LeftNavigationRail extends StatelessWidget {
             icon: Icons.settings_outlined,
             activeIcon: Icons.settings_rounded,
             isActive: isSettingsActive,
-            tooltip: '系统设置',
+            tooltip: context.l10n.appSystemSettings,
             onTap: onSettingsTap,
           ),
           const SizedBox(height: 12),

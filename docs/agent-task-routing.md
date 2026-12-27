@@ -1,5 +1,7 @@
 # 任务路由 × 思考开关 × 厂商适配 方案
 
+> 本文保留早期分层路由的设计记录。当前实现已移除自然语言规则分类，统一使用聊天模型。执行范围、调用预算和恢复规则见 [Agent Loop §3.1](agent-loop.md#31-意图识别与本轮权限)。
+
 日期：2026-07-19  
 状态：设计稿 v0.1（在现有 Agent Loop / Model Router 上增量，不推翻 v0.2 loop）  
 关联：`docs/agent-loop.md`、`docs/event-protocol.md`、`core/zora_agent/src/models/`

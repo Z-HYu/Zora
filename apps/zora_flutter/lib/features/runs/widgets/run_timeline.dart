@@ -12,6 +12,7 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zora_flutter/ui/components/components.dart';
@@ -154,7 +155,7 @@ class _RunTimelineState extends ConsumerState<RunTimeline> {
       threadTimelineProvider((scope: scope, threadId: id)),
     );
     final theme = ShadTheme.of(context);
-    final items = _projector.project(state);
+    final items = _projector.project(state, strings: context.l10n);
     // A saved window may replace or prepend any number of events, including
     // zero. Never infer effects from the difference in two list lengths.
     if (_historyRevision != revision) {
@@ -214,7 +215,7 @@ class _RunTimelineState extends ConsumerState<RunTimeline> {
                                 }
                                 _actions.loadOlderMessages(threadId);
                               },
-                              child: const Text('加载更早的消息'),
+                              child: Text(context.l10n.runEarlierMessages),
                             ),
                           ),
                         ),
@@ -241,7 +242,7 @@ class _RunTimelineState extends ConsumerState<RunTimeline> {
                           child: Center(
                             child: TextButton(
                               onPressed: () => _actions.retrySync(threadId),
-                              child: const Text('重试同步'),
+                              child: Text(context.l10n.runRetrySync),
                             ),
                           ),
                         ),
@@ -328,8 +329,10 @@ class _RunTimelineState extends ConsumerState<RunTimeline> {
           icon: op.failed ? Icons.error_outline : Icons.schedule,
           color: op.failed ? colors.destructive : colors.mutedForeground,
           text:
-              op.message ??
-              (op.phase == OperationPhase.accepted ? '已接收，等待执行' : '正在发送'),
+              op.localizedMessage(context.l10n) ??
+              (op.phase == OperationPhase.accepted
+                  ? context.l10n.runReceivedPending
+                  : context.l10n.runSending),
           onRetry: _retryAction(item),
         ),
       ],
@@ -354,7 +357,7 @@ class _RunTimelineState extends ConsumerState<RunTimeline> {
         AgUiFlatAssistantStream(text: text, streaming: streaming),
       TimelineMetaStarted(:final createdAt, :final live) => _MetaLine(
         icon: Icons.play_arrow_rounded,
-        text: '已开始 · ${_formatClock(createdAt)}',
+        text: context.l10n.runStarted(_formatClock(createdAt)),
         color: live
             ? ShadTheme.of(context).colorScheme.primary
             : ShadTheme.of(context).colorScheme.mutedForeground,
@@ -376,7 +379,7 @@ class _RunTimelineState extends ConsumerState<RunTimeline> {
         _MetaLine(
           icon: Icons.cancel_outlined,
           text:
-              '${interruptedReply ? '回复已中断' : '任务已取消'} · ${_formatClock(createdAt)}',
+              '${interruptedReply ? context.l10n.runReplyInterrupted : context.l10n.runTaskCancelled} · ${_formatClock(createdAt)}',
           onRetry: _retryAction(item.retryMessage),
           color: ShadTheme.of(context).colorScheme.mutedForeground,
         ),
@@ -474,7 +477,7 @@ class _EmptyConnecting extends StatelessWidget {
           const _PulsingDots(),
           const SizedBox(height: 16),
           Text(
-            '等待运行事件…',
+            context.l10n.runWaitingForEvents,
             style: TextStyle(
               color: theme.colorScheme.mutedForeground,
               fontSize: 13,
@@ -663,7 +666,11 @@ class _MetaLine extends StatelessWidget {
               ),
             ),
           ),
-          if (onRetry != null) ZoraIconButton.retry(onPressed: onRetry),
+          if (onRetry != null)
+            ZoraIconButton.retry(
+              tooltip: context.l10n.appRetry,
+              onPressed: onRetry,
+            ),
         ],
       ),
     );
@@ -762,16 +769,16 @@ class _ProcessCard extends StatelessWidget {
     this.onRevealArtifact,
   });
 
-  String get _headerLabel {
+  String _headerLabel(BuildContext context) {
     if (steps.any((s) => s.status == ProcessStepStatus.waiting)) {
-      return '等待审批';
+      return context.l10n.runWaitingApproval;
     }
     if (isRunning) {
       final running = steps.where((s) => s.status == ProcessStepStatus.running);
       if (running.isNotEmpty) return running.last.title;
-      return '执行过程…';
+      return context.l10n.runProcessRunning;
     }
-    return '执行过程 · ${steps.length} 步';
+    return context.l10n.runSteps(steps.length);
   }
 
   @override
@@ -816,7 +823,7 @@ class _ProcessCard extends StatelessWidget {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        _headerLabel,
+                        _headerLabel(context),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -929,7 +936,12 @@ class _ApprovalStepCard extends StatelessWidget {
     if (step.status == ProcessStepStatus.waiting && step.approvalId != null) {
       final warning = ZoraPalette.of(context).tone(ZoraTone.warning);
       final amber = warning.ink;
-      final riskText = (step.riskLevel ?? 'high').toUpperCase();
+      final riskText = switch (step.riskLevel) {
+        'low' => context.l10n.runRiskLow,
+        'medium' => context.l10n.runRiskMedium,
+        'critical' => context.l10n.runRiskCritical,
+        _ => context.l10n.runRiskHigh,
+      };
 
       return Container(
         width: double.infinity,
@@ -948,7 +960,7 @@ class _ApprovalStepCard extends StatelessWidget {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    '需要你的批准',
+                    context.l10n.runApprovalNeeded,
                     style: TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 12.5,
@@ -958,8 +970,13 @@ class _ApprovalStepCard extends StatelessWidget {
                 ),
                 Flexible(
                   child: ZoraBadge(
-                    step.isRemote ? '$riskText · 远程提权' : '$riskText RISK',
-                    tone: step.isRemote || riskText == 'HIGH'
+                    step.isRemote
+                        ? '$riskText · ${context.l10n.runRemoteElevation}'
+                        : riskText,
+                    tone:
+                        step.isRemote ||
+                            (step.riskLevel != 'low' &&
+                                step.riskLevel != 'medium')
                         ? ZoraTone.danger
                         : ZoraTone.warning,
                   ),
@@ -968,7 +985,9 @@ class _ApprovalStepCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              step.approvalSummary ?? step.detail ?? 'Agent 请求执行敏感操作',
+              step.approvalSummary ??
+                  step.detail ??
+                  context.l10n.runSensitiveRequest,
               style: TextStyle(
                 fontSize: 12,
                 color: theme.colorScheme.foreground,
@@ -1009,7 +1028,7 @@ class _ApprovalStepCard extends StatelessWidget {
                   onPressed: onResolve == null
                       ? null
                       : () => onResolve!(step.approvalId!, 'denied'),
-                  child: const Text('拒绝'),
+                  child: Text(context.l10n.runReject),
                 ),
                 const SizedBox(width: 8),
                 ZoraButton(
@@ -1017,7 +1036,7 @@ class _ApprovalStepCard extends StatelessWidget {
                   onPressed: onResolve == null
                       ? null
                       : () => onResolve!(step.approvalId!, 'approved'),
-                  child: const Text('批准执行'),
+                  child: Text(context.l10n.runApprove),
                 ),
               ],
             ),
@@ -1031,17 +1050,17 @@ class _ApprovalStepCard extends StatelessWidget {
       ProcessStepStatus.done => (
         Icons.check_circle_outline_rounded,
         const Color(0xFF047857),
-        'approved',
+        context.l10n.runApproved,
       ),
       ProcessStepStatus.denied => (
         Icons.cancel_outlined,
         theme.colorScheme.destructive,
-        'denied',
+        context.l10n.runDenied,
       ),
       ProcessStepStatus.expired => (
         Icons.timer_off_outlined,
         theme.colorScheme.mutedForeground,
-        'expired',
+        context.l10n.runExpiredBadge,
       ),
       _ => (
         Icons.gavel_outlined,

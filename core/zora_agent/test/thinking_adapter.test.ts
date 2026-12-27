@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { applyThinkingToRequestBody } from "../src/models/adapters/thinking";
 import { mergeCapability } from "../src/models/capability";
-import { parseModelRouteJson } from "../src/agent/routing/task-router";
+import { parseModelRoute } from "../src/agent/routing/task-router";
 
 describe("thinking adapter R4", () => {
   test("openai off sets reasoning_effort none", () => {
@@ -145,9 +145,9 @@ describe("thinking adapter R4", () => {
   });
 });
 
-describe("L2 route parse", () => {
+describe("model route parse", () => {
   test("parses json complexity", () => {
-    const r = parseModelRouteJson('{"complexity":"complex","reason":"needs shell"}');
+    const r = parseModelRoute({ intent: "execution", complexity: "complex", tool: "shell.run" });
     expect(r?.complexity).toBe("complex");
     expect(r?.source).toBe("model");
   });

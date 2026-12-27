@@ -9,7 +9,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'agent_client/agent_client.dart';
 import 'app/app_bootstrap.dart';
+import 'app/language_provider.dart';
 import 'app/theme_provider.dart';
+import 'l10n/l10n.dart';
 import 'features/devices/devices_repository.dart';
 import 'sidecar/agent_sidecar.dart';
 import 'theme.dart';
@@ -48,10 +50,14 @@ class MyApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(themeSettingsProvider);
+    final locale = ref.watch(languageSettingsProvider).locale;
     final colors = settings.image?.colors;
     return DynamicColorBuilder(
       builder: (lightDynamic, darkDynamic) => ShadApp(
         title: 'Zora',
+        locale: locale,
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
         theme: ZoraTheme.getLightTheme(
           dynamicScheme: settings.useMaterialYou
               ? colors?.light ?? lightDynamic

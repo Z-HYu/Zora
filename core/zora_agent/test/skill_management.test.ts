@@ -2,9 +2,10 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { zoraPaths } from "../src/host";
+import { withLocale } from "../src/i18n/locale";
 import { sqlite } from "../src/database/db";
 import { SkillRegistry, skillRegistry as registry } from "../src/skills/registry";
-import { skillMatcher } from "../src/skills/matcher";
+import { previewSkillTriggers } from "../src/skills/matcher";
 import { skillCommand } from "../src/skills/commands";
 import { identifySocket, noteSocketClose } from "../src/devices/presence";
 import { AgentRunner } from "../src/agent/runner";
@@ -113,6 +114,30 @@ test("preview pins bytes and owner, default off, duplicate commit, restart, roll
   expect(restarted.getSkill(id)).toBeNull();
 });
 
+test("incompatible skill imports preserve blockers across languages and restarts", () => {
+  const id = "qa-dependencies";
+  const dir = folder(id);
+  markdown(dir, "Read references/file.md.", "compatibility: Needs Git\nallowed-tools: qa.missing\n");
+  const preview = () => withLocale("zh", () => registry.preview(dir, owner));
+  const first = preview();
+  expect(first.blockers).toHaveLength(3);
+  expect(() => withLocale("en", () => registry.commit(first.token, owner, true))).toThrow("Missing tool: qa.missing");
+  const second = preview();
+  withLocale("en", () => registry.commit(second.token, owner, false));
+  const restarted = new SkillRegistry();
+  restarted.scan();
+  const read = () => restarted.getSkill(id)!;
+  const en = withLocale("en", read);
+  const zh = withLocale("zh", read);
+  expect(en.issue).toContain("Verify environment requirements: Needs Git");
+  expect(en.issue).toContain("bundled resources");
+  expect(en.issue).toContain("Missing tool: qa.missing");
+  expect(zh.issue).toBe(second.blockers.join("，"));
+  expect(en.metadata.description).toBe("会议纪要");
+  expect({ ...en, issue: zh.issue }).toEqual(zh);
+  expect(() => restarted.toggleSkill(id, true)).toThrow();
+});
+
 test("reject unsafe, invalid, conflicting, incompatible and remote imports", () => {
   const dir = folder("qa-untrusted");
   markdown(dir, "one", "allowed-tools: Bash(git:*)\n");
@@ -152,24 +177,29 @@ test("reject unsafe, invalid, conflicting, incompatible and remote imports", () 
     "skill.error",
   );
 });
-test("manual only, matching ties and hidden execution requests", () => {
-  expect(skillMatcher.match("整理")).toBeNull();
+test("local trigger previews report ties and disabled skills without inferring intent", () => {
+  expect(previewSkillTriggers("整理").match).toBeNull();
   for (const id of ["qa-first", "qa-second"]) {
     install(native(id, ["shell.run"]));
     expect(registry.getSkill(id)?.auto).toBe(false);
     registry.configure(id, true, registry.require(id).revision);
   }
-  expect(skillMatcher.match("运行专用任务")).toBeNull();
-  expect(skillMatcher.preview("运行专用任务").candidates).toHaveLength(2);
-  expect(skillMatcher.preview("你能运行专用任务吗").candidates).toHaveLength(0);
-  expect(skillMatcher.preview("不要运行专用任务").candidates).toHaveLength(0);
+  expect(previewSkillTriggers("运行专用任务").match).toBeNull();
+  expect(previewSkillTriggers("运行专用任务").candidates).toHaveLength(2);
+  expect(previewSkillTriggers("你能运行专用任务吗").candidates).toHaveLength(2);
+  expect(previewSkillTriggers("不要运行专用任务").candidates).toHaveLength(2);
   registry.toggleSkill("qa-first", false);
-  expect(skillMatcher.match("运行专用任务")?.skillId).toBe("qa-second");
+  const preview = skillCommand(owner, "skill.match.preview", { input: "运行专用任务" }, "preview", () => {});
+  expect(preview.payload).toMatchObject({
+    candidates: [{ skillId: "qa-second", reason: "匹配触发词「运行专用任务」", score: 1 }],
+    blocked: ["qa-first · 已停用"],
+  });
 });
 
 async function scripted(
   responses: ModelStreamEvent[],
   fn: (runner: AgentRunner, requests: ModelRequest[], seen: ZoraEvent[]) => Promise<void>,
+  type: "mock" | "openai-compatible" = "mock",
 ) {
   const requests: ModelRequest[] = [];
   const seen: ZoraEvent[] = [];
@@ -178,7 +208,7 @@ async function scripted(
     seen.push(e);
   });
   const spy = spyOn(modelRouter, "getBackend").mockReturnValue({
-    type: "mock",
+    type,
     id: "mock-backend",
     name: "mock",
     async *generateStream(req) {
@@ -192,6 +222,38 @@ async function scripted(
     spy.mockRestore();
   }
 }
+test("auto selection follows the model even with a literal trigger for a different skill", async () => {
+  const dir = folder("qa-notes");
+  markdown(dir, "QA_PRIVATE_NOTES");
+  const pack = install(dir);
+  expect(registry.getSkill(pack.id)?.metadata.triggers).toEqual([]);
+  expect(registry.getSkill(pack.id)?.auto).toBe(false);
+  registry.configure(pack.id, true, registry.require(pack.id).revision);
+  const ask = "整理文件";
+  expect(previewSkillTriggers(ask).match?.skillId).toBe("file-organizer");
+  const route = { intent: "execution", complexity: "simple" };
+  await scripted([
+    { done: true, text: JSON.stringify({ ...route, tool: "file.read" }) },
+    { done: true, text: "ok" },
+    { done: true, text: JSON.stringify({ ...route, skillId: pack.id }) },
+    { done: true, text: "ok" },
+  ], async (runner, requests, seen) => {
+    for (let i = 0; i < 2; i++) {
+      const state = runner.createRun({
+        input: [{ type: "text", text: ask }],
+        privacyMode: "allow_cloud",
+      });
+      await runner.startRun(state.id);
+      expect(state.status).toBe("completed");
+      const activations = seen.filter(e => e.run_id === state.id && e.type === "skill.activated");
+      expect(activations.map(e => e.payload.skill_id)).toEqual(i === 0 ? [] : [pack.id]);
+    }
+    expect(JSON.stringify(requests[0]?.messages)).toContain(pack.id);
+    expect(JSON.stringify(requests[0]?.messages)).not.toContain("QA_PRIVATE_NOTES");
+    expect(JSON.stringify(requests[3]?.messages)).toContain("QA_PRIVATE_NOTES");
+    expect(requests[3]?.policy?.allowTools).toBe(false);
+  }, "openai-compatible");
+});
 test("pure text instructions are lower priority, do not leak to next turn, reject forged tool calls", async () => {
   const dir = folder("qa-pure");
   markdown(dir, "QA_PRIVATE_RULE");
@@ -325,20 +387,22 @@ test("stale preview cannot overwrite a changed record and a failed version switc
 
 test("approval denial removes all skill tools, including alternative calls", async () => {
   const pack = install(native("qa-denied", ["shell.run", "file.read"]));
-  await scripted([{ done: true, toolCall: { name: "shell.run", arguments: { command: "echo stop" } } }, {
-    done: true,
-    toolCall: { name: "file.read", arguments: { path: "other" } },
-  }], async (runner, requests) => {
+  await scripted([
+    { done: true, text: JSON.stringify({ intent: "execution", complexity: "complex", tools: ["shell.run", "file.read"] }) },
+    { done: true, toolCall: { name: "shell.run", arguments: { command: "echo stop" } } },
+    { done: true, toolCall: { name: "file.read", arguments: { path: "other" } } },
+  ], async (runner, requests) => {
     const state = runner.createRun({
       input: [{ type: "text", text: "执行命令然后读取文件" }],
-      modelId: "mock-backend",
+      privacyMode: "allow_cloud",
       skillSelection: { mode: "explicit", id: pack.id },
     });
     await runner.startRun(state.id);
     expect(state.status).toBe("waiting_for_approval");
     await runner.resolveApproval(state.pendingApprovalId!, "denied");
-    expect(requests[1]?.policy?.toolNames).toEqual([]);
+    expect(requests[1]?.policy?.toolNames).toEqual(["shell.run", "file.read"]);
+    expect(requests[2]?.policy?.toolNames).toEqual([]);
     expect(state.counters.toolCalls).toBe(1);
     expect(state.status).toBe("failed");
-  });
+  }, "openai-compatible");
 });

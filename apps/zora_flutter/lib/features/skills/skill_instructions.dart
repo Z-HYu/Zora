@@ -1,9 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:zora_flutter/ui/components/components.dart';
 import 'package:flutter/services.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 
 class SkillInstructions extends StatefulWidget {
   const SkillInstructions({
@@ -21,23 +22,23 @@ class SkillInstructions extends StatefulWidget {
 
 class _SkillInstructionsState extends State<SkillInstructions> {
   Timer? _reset;
-  String _label = '复制指令';
+  bool? _copied;
 
   Future<void> _copy() async {
     final source = widget.instructions;
-    String label;
+    bool copied;
     try {
       await Clipboard.setData(ClipboardData(text: source));
-      label = '已复制';
+      copied = true;
     } on PlatformException {
-      label = '复制失败';
+      copied = false;
     }
     if (!mounted || source != widget.instructions) return;
-    setState(() => _label = label);
+    setState(() => _copied = copied);
     _reset?.cancel();
     _reset = Timer(
       const Duration(milliseconds: 1200),
-      () => setState(() => _label = '复制指令'),
+      () => setState(() => _copied = null),
     );
   }
 
@@ -55,10 +56,13 @@ class _SkillInstructionsState extends State<SkillInstructions> {
       children: [
         Row(
           children: [
-            const Expanded(
+            Expanded(
               child: Text(
-                '技能详情',
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                context.l10n.skillDetailsLabel,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
             ZoraButton(
@@ -67,10 +71,14 @@ class _SkillInstructionsState extends State<SkillInstructions> {
               onPressed: widget.instructions.isEmpty ? null : _copy,
 
               icon: Icon(
-                _label == '已复制' ? LucideIcons.check : LucideIcons.copy,
+                _copied == true ? LucideIcons.check : LucideIcons.copy,
                 size: 12,
               ),
-              child: Text(_label),
+              child: Text(switch (_copied) {
+                true => context.l10n.skillCopied,
+                false => context.l10n.skillCopyError,
+                null => context.l10n.skillCopyInstructions,
+              }),
             ),
           ],
         ),

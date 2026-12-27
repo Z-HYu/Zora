@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { sqlite } from "../../database/db";
 import {
   eventRepository,
@@ -63,9 +64,9 @@ export function cancelRun(runtime: RunnerContext, runId: string, reason?: string
 export function pauseRun(runtime: RunnerContext, runId: string): Promise<RunState> {
   const state = runStore.require(runId);
   if (state.status !== "running") {
-    throw new InvalidRunCommand(`Cannot pause a run in state ${state.status}`);
+    throw new InvalidRunCommand(t("host.cannotPause", state.status));
   }
-  if (state.executingToolCallId) throw new InvalidRunCommand("Cannot pause while a tool is running");
+  if (state.executingToolCallId) throw new InvalidRunCommand(t("host.toolRunning"));
   return runtime.emit(state, "run.paused", { status: "paused" }, "system", state.rootEventId, {
     persist: () => runRepository.updateRunStatus(runId, "paused"),
     apply: () => {
@@ -140,7 +141,7 @@ function recordEpisodeIfWorthy(state: RunState, finalText: string): void {
       .replace(/\s+/g, " ")
       .trim()
       .slice(0, 180);
-    const episodeSummary = `任务「${userText.slice(0, 80)}」使用工具 [${toolsUsed.join(", ")}] 完成${cleanFinal ? `：${cleanFinal}` : ""}`;
+    const episodeSummary = t("agent.episode", userText.slice(0, 80), toolsUsed.join(", "), cleanFinal);
     memoryStore.write({
       kind: "episode",
       content: episodeSummary,

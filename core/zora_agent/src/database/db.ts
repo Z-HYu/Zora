@@ -274,6 +274,9 @@ export function initDatabase() {
       );
     `);
 
+    if (!sqlite.query("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'locale'").get()) {
+      sqlite.exec("ALTER TABLE runs ADD COLUMN locale TEXT NOT NULL DEFAULT 'zh'");
+    }
     if (sqlite.query("SELECT 1 FROM pragma_table_info('messages')").get()) installMessageStorage();
 
     // Install on existing databases too. Deleting a thread and retiring its

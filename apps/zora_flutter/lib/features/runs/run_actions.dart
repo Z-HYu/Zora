@@ -3,8 +3,11 @@ library;
 
 import 'dart:convert';
 
+import 'package:zora_flutter/l10n/l10n.dart';
+
 import '../settings/settings_providers.dart';
 import '../../agent_client/event_reducer.dart';
+import '../../agent_client/run_operation.dart';
 import 'run_repository.dart';
 import 'state/run_drafts.dart';
 import 'state/run_projection.dart';
@@ -17,11 +20,18 @@ part 'run_debug.dart';
 /// Reads the same immutable projection as Riverpod consumers and forwards
 /// explicit actions. It owns neither event subscriptions nor business state.
 class RunActions {
-  RunActions(this._projection, this._repository, this.drafts, this._catalog);
+  RunActions(
+    this._projection,
+    this._repository,
+    this.drafts,
+    this._catalog, {
+    AppLocalizations Function()? strings,
+  }) : _strings = strings ?? (() => defaultStrings);
 
   final RunProjection _projection;
   final RunRepository _repository;
   final ModelCatalogState Function() _catalog;
+  final AppLocalizations Function() _strings;
 
   /// Container-owned text drafts survive editor and route disposal.
   final RunDrafts drafts;
@@ -208,7 +218,7 @@ class RunActions {
   }) {
     final attachments = _extractAttachmentsFromInput(input);
     _projection.submit(
-      prompt.trim().isEmpty ? '（空消息）' : prompt,
+      prompt.trim().isEmpty ? _strings().runEmptyMessage : prompt,
       threadId: threadId,
       modelId: composerModelId,
       input: input,
@@ -226,15 +236,30 @@ class RunActions {
   void resolveApproval(String approvalId, String decision) =>
       _projection.resolveApproval(approvalId, decision);
 
-  String formatTimeLabel(int? timestamp) {
+  String formatTimeLabel(int? timestamp, [AppLocalizations? strings]) {
+    final l10n = strings ?? _strings();
     if (timestamp == null) return '';
     final dt = DateTime.fromMillisecondsSinceEpoch(timestamp);
     final now = DateTime.now();
     final diff = now.difference(dt);
-    if (diff.inSeconds < 10) return '1秒前';
-    if (diff.inMinutes < 1) return '刚刚';
-    if (diff.inMinutes < 60) return '${diff.inMinutes}分钟前';
-    if (diff.inHours < 24) return '${diff.inHours}小时前';
+    if (diff.inSeconds < 10) return l10n.runOneSecondAgo;
+    if (diff.inMinutes < 1) return l10n.runJustNow;
+    if (diff.inMinutes < 60) return l10n.runMinutesAgo(diff.inMinutes);
+    if (diff.inHours < 24) return l10n.runHoursAgo(diff.inHours);
     return '${dt.month}-${dt.day}';
   }
+}
+
+/// Resolves local receipt failures at display time so a locale change also
+/// updates pending turns. Server-provided messages stay verbatim.
+extension LocalizedRunOperation on RunOperation {
+  /// Returns the explanation for this command, or null if no detail was recorded.
+  String? localizedMessage(AppLocalizations l10n) => switch (message) {
+    'run.dispatch_failed' => l10n.runSendError,
+    'run.not_created' => l10n.runNotCreated,
+    'run.rejected' => l10n.runRejected,
+    'run.sync_pending' => l10n.runSyncPending,
+    'run.disconnected_sync' => l10n.runDisconnectedSync,
+    _ => message,
+  };
 }

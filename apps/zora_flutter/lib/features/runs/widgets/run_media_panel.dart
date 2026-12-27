@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -70,19 +71,23 @@ class _RunMediaPanelState extends State<RunMediaPanel> {
         widget.onAttach?.call(files);
       }
     } catch (_) {
-      if (mounted) AppToast.error(context, '无法读取附件，请检查文件和访问权限');
+      if (mounted) {
+        AppToast.error(context, context.l10n.runAttachmentReadFailed);
+      }
     }
   }
 
   void _pick() => _attach(
     () async => (await FilePicker.pickFiles(allowMultiple: true))?.files,
-    '未选择文件',
+    context.l10n.runNoFileSelected,
   );
 
-  void _paste() => _attach(MediaInput.paste, '剪贴板里没有可用的图片或文件');
+  void _paste() => _attach(MediaInput.paste, context.l10n.runNoClipboardFiles);
 
-  void _insert(List<String> paths) =>
-      _attach(() => MediaInput.fromPaths(paths), '无法添加文件，请确认文件存在且可读取');
+  void _insert(List<String> paths) => _attach(
+    () => MediaInput.fromPaths(paths),
+    context.l10n.runFileUnavailable,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -117,19 +122,19 @@ class _RunMediaPanelState extends State<RunMediaPanel> {
                           icon: Icons.content_paste_rounded,
                           size: 28,
                           iconSize: 14,
-                          tooltip: '粘贴图片或文件',
+                          tooltip: context.l10n.runPasteMedia,
                           onPressed: enabled ? _paste : null,
                         ),
                         ZoraIconButton(
                           icon: Icons.chevron_right_rounded,
                           size: 28,
                           iconSize: 16,
-                          tooltip: '收起侧栏',
+                          tooltip: context.l10n.runCollapseSidebar,
                           onPressed: widget.onClose,
                         ),
                       ],
                     ),
-                    Text('支持拖拽上传、剪贴板粘贴与点击插入', style: caption),
+                    Text(context.l10n.runAttachMethods, style: caption),
                   ],
                 ),
               ),
@@ -148,8 +153,10 @@ class _RunMediaPanelState extends State<RunMediaPanel> {
                       ),
                     ),
                     _SectionTitle(
-                      '本会话媒体 (${_media.images.length})',
-                      hint: _media.images.isEmpty ? null : '点击查看大图',
+                      context.l10n.runChatMedia(_media.images.length),
+                      hint: _media.images.isEmpty
+                          ? null
+                          : context.l10n.runViewLarge,
                     ),
                     if (slots.isEmpty)
                       SliverToBoxAdapter(
@@ -159,7 +166,7 @@ class _RunMediaPanelState extends State<RunMediaPanel> {
                             horizontal: 14,
                           ),
                           child: Text(
-                            '发送或生成的图片会显示在这里',
+                            context.l10n.runEmptyImages,
                             textAlign: TextAlign.center,
                             style: caption,
                           ),
@@ -194,8 +201,10 @@ class _RunMediaPanelState extends State<RunMediaPanel> {
                                     child: Center(
                                       child: Text(
                                         step.progress == null
-                                            ? '生成中…'
-                                            : '生成中 ${(step.progress! * 100).round()}%',
+                                            ? context.l10n.runGenerating
+                                            : context.l10n.runGeneratePercent(
+                                                (step.progress! * 100).round(),
+                                              ),
                                         style: caption,
                                       ),
                                     ),
@@ -217,8 +226,8 @@ class _RunMediaPanelState extends State<RunMediaPanel> {
                     ),
                     if (files.isNotEmpty) ...[
                       _SectionTitle(
-                        '会话附件 (${files.length})',
-                        hint: enabled ? '点击插入' : null,
+                        context.l10n.runAttachments(files.length),
+                        hint: enabled ? context.l10n.runClickInsert : null,
                       ),
                       SliverPadding(
                         padding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
@@ -312,10 +321,10 @@ class _Thumbnail extends StatelessWidget {
                 width: double.infinity,
                 height: double.infinity,
                 fit: BoxFit.cover,
-                semanticLabel: '预览 ${image.name}',
+                semanticLabel: context.l10n.runPreview(image.name),
                 errorBuilder: (_, _, _) => Center(
                   child: Text(
-                    '图片不可用',
+                    context.l10n.runImageUnavailable,
                     style: TextStyle(
                       fontSize: 11,
                       color: colors.mutedForeground,
@@ -348,7 +357,7 @@ class _Thumbnail extends StatelessWidget {
                   if (onInsert != null)
                     ZoraIconButton(
                       icon: Icons.add_rounded,
-                      tooltip: '插入 ${image.name}',
+                      tooltip: context.l10n.runInsertImage(image.name),
                       size: 22,
                       iconSize: 14,
                       onPressed: onInsert,
@@ -402,7 +411,9 @@ class _FileTile extends StatelessWidget {
               ),
               const SizedBox(width: 6),
               Text(
-                file.path == null ? '本地不可用' : file.sizeLabel ?? '',
+                file.path == null
+                    ? context.l10n.runNotLocal
+                    : file.sizeLabel ?? '',
                 style: TextStyle(fontSize: 10, color: colors.mutedForeground),
               ),
               if (onInsert != null) ...[

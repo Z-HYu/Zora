@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:uuid/uuid.dart';
+import 'package:zora_flutter/app/language_provider.dart';
 
 import '../../agent_client/models.dart';
 import '../../app/app_providers.dart';

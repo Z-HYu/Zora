@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import { sqlite } from "../database/db";
 
 export interface HistoryTarget {
@@ -46,9 +47,9 @@ export function inspectHistory(threadId: string, cutoff: number) {
     }
   }
   const protectedGroups = [
-    pending ? `${pending} 条待审批` : "",
-    active ? `${active} 条尚未结束` : "",
+    pending ? t("history.pending", pending) : "",
+    active ? t("history.active", active) : "",
   ].filter(Boolean);
-  const retained = protectedGroups.length ? `已保留受保护的对话（${protectedGroups.join("，")}）。` : "";
+  const retained = protectedGroups.length ? t("history.retained", protectedGroups) : "";
   return { targets, interruptedCount, retained };
 }

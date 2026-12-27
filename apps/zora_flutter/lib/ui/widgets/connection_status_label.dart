@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
@@ -19,9 +20,18 @@ class ConnectionStatusLabel extends ConsumerWidget {
     final scheme = ShadTheme.of(context).colorScheme;
     final host = AgentEndpoint.displayHost(connection.url);
     final (label, color) = switch (connection.phase) {
-      ConnectionPhase.connected => ('已连接', const Color(0xFF10B981)),
-      ConnectionPhase.connecting => ('连接中', scheme.mutedForeground),
-      ConnectionPhase.disconnected => ('未连接', scheme.destructive),
+      ConnectionPhase.connected => (
+        context.l10n.appConnected,
+        const Color(0xFF10B981),
+      ),
+      ConnectionPhase.connecting => (
+        context.l10n.appConnecting,
+        scheme.mutedForeground,
+      ),
+      ConnectionPhase.disconnected => (
+        context.l10n.appDisconnected,
+        scheme.destructive,
+      ),
     };
     final size = desktop ? 7.0 : 8.0;
     return Row(
@@ -50,7 +60,7 @@ class ConnectionStatusLabel extends ConsumerWidget {
         if (connection.phase == ConnectionPhase.disconnected) ...[
           const SizedBox(width: 4),
           ZoraIconButton.retry(
-            tooltip: '重新连接',
+            tooltip: context.l10n.appReconnect,
             onPressed: () => ref.read(connectionProvider.notifier).reconnect(),
           ),
         ],

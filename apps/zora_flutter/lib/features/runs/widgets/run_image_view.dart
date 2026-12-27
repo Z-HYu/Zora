@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:pasteboard/pasteboard.dart';
@@ -63,11 +64,17 @@ class RunImage {
     try {
       final bytes = await File(path).readAsBytes();
       await Pasteboard.writeImage(bytes);
-      if (context.mounted) AppToast.success(context, '已复制图片到剪贴板');
+      if (context.mounted) {
+        AppToast.success(context, context.l10n.runImageCopied);
+      }
     } on FileSystemException {
-      if (context.mounted) AppToast.error(context, '无法读取原图，请检查文件是否已移动');
+      if (context.mounted) {
+        AppToast.error(context, context.l10n.runOriginalMissing);
+      }
     } catch (_) {
-      if (context.mounted) AppToast.error(context, '复制图片失败');
+      if (context.mounted) {
+        AppToast.error(context, context.l10n.runCopyImageFailed);
+      }
     }
   }
 
@@ -76,15 +83,19 @@ class RunImage {
       final bytes = await File(path).readAsBytes();
       if (!context.mounted) return;
       final saved = await FilePicker.saveFile(
-        dialogTitle: '保存原图',
+        dialogTitle: context.l10n.runSaveOriginal,
         fileName: name,
         bytes: bytes,
       );
-      if (saved != null && context.mounted) AppToast.success(context, '图片已保存');
+      if (saved != null && context.mounted) {
+        AppToast.success(context, context.l10n.runImageSaved);
+      }
     } on FileSystemException {
-      if (context.mounted) AppToast.error(context, '无法读取原图，请检查文件是否已移动');
+      if (context.mounted) {
+        AppToast.error(context, context.l10n.runOriginalMissing);
+      }
     } catch (_) {
-      if (context.mounted) AppToast.error(context, '保存失败，请检查目标目录的权限');
+      if (context.mounted) AppToast.error(context, context.l10n.runSaveFailed);
     }
   }
 
@@ -138,23 +149,23 @@ class RunImage {
                     if (canCopy)
                       ZoraIconButton(
                         icon: LucideIcons.copy,
-                        tooltip: '复制图片',
+                        tooltip: context.l10n.runCopyImage,
                         onPressed: () => copy(ctx),
                       ),
                     if (onReveal != null)
                       ZoraIconButton(
                         icon: Icons.folder_open_rounded,
-                        tooltip: '打开目录',
+                        tooltip: context.l10n.runOpenFolder,
                         onPressed: () => onReveal(path),
                       ),
                     ZoraIconButton(
                       icon: Icons.file_download_outlined,
-                      tooltip: '保存原图',
+                      tooltip: context.l10n.runSaveOriginal,
                       onPressed: () => save(ctx),
                     ),
                     ZoraIconButton(
                       icon: Icons.close_rounded,
-                      tooltip: '关闭预览',
+                      tooltip: context.l10n.runClosePreview,
                       onPressed: () => Navigator.pop(ctx),
                     ),
                   ],
@@ -240,7 +251,7 @@ class _MissingImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Center(
     child: Text(
-      '图片文件不存在或已移动',
+      context.l10n.runImageMissing,
       textAlign: TextAlign.center,
       style: TextStyle(
         fontSize: 11,
@@ -454,7 +465,10 @@ class _RunImageTileState extends State<RunImageTile> {
                 child: InkWell(
                   mouseCursor: SystemMouseCursors.click,
                   onTap: preview,
-                  child: Semantics(button: true, label: '放大 ${image.name}'),
+                  child: Semantics(
+                    button: true,
+                    label: context.l10n.runZoomImage(image.name),
+                  ),
                 ),
               ),
             ],

@@ -3,6 +3,7 @@ library;
 
 import 'dart:convert';
 
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -69,7 +70,7 @@ Future<void> showSessionDebugSheet({
   } catch (e, st) {
     debugPrint('showSessionDebugSheet failed: $e\n$st');
     if (!context.mounted) return;
-    AppToast.error(context, '打开调试面板失败: $e');
+    AppToast.error(context, context.l10n.runDebugFailed(e));
   }
 }
 
@@ -87,12 +88,19 @@ class _SessionDebugPanelState extends State<_SessionDebugPanel>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
 
-  static const _tabLabels = ['概览', '会话行', '事件', '消息', 'UI 项', 'JSON'];
+  List<String> get _tabLabels => [
+    context.l10n.runOverview,
+    context.l10n.runThreadRow,
+    context.l10n.runEvent,
+    context.l10n.runMessages,
+    context.l10n.runUiItems,
+    'JSON',
+  ];
 
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: _tabLabels.length, vsync: this);
+    _tabs = TabController(length: 6, vsync: this);
   }
 
   @override
@@ -117,14 +125,14 @@ class _SessionDebugPanelState extends State<_SessionDebugPanel>
     try {
       return widget.actions.debugSnapshotJson();
     } catch (e) {
-      return 'JSON encode failed: $e';
+      return context.l10n.runJsonEncodeFailed(e);
     }
   }
 
   Future<void> _copy(String text, String label) async {
     await Clipboard.setData(ClipboardData(text: text));
     if (!mounted) return;
-    AppToast.success(context, '已复制 $label');
+    AppToast.success(context, context.l10n.runCopied(label));
   }
 
   @override
@@ -165,7 +173,7 @@ class _SessionDebugPanelState extends State<_SessionDebugPanel>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '会话调试',
+                          context.l10n.runDebugChat,
                           style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.bold,
@@ -173,7 +181,7 @@ class _SessionDebugPanelState extends State<_SessionDebugPanel>
                           ),
                         ),
                         Text(
-                          threadId ?? '未选中会话（仍可查看工作区）',
+                          threadId ?? context.l10n.runDebugNoChat,
                           style: TextStyle(
                             fontSize: 11,
                             fontFamily: 'monospace',
@@ -186,16 +194,16 @@ class _SessionDebugPanelState extends State<_SessionDebugPanel>
                   ZoraButton(
                     small: true,
                     variant: ZoraButtonVariant.ghost,
-                    onPressed: () => _copy(_json, '完整 JSON'),
+                    onPressed: () => _copy(_json, context.l10n.runFullJson),
                     icon: const Icon(Icons.copy_all_outlined, size: 16),
-                    child: const Text('复制全部'),
+                    child: Text(context.l10n.runCopyAll),
                   ),
                   ZoraIconButton(
                     onPressed: widget.onClose,
                     icon: Icons.close_rounded,
                     iconSize: 18,
                     size: 30,
-                    tooltip: '关闭',
+                    tooltip: context.l10n.runClose,
                   ),
                 ],
               ),
@@ -212,7 +220,7 @@ class _SessionDebugPanelState extends State<_SessionDebugPanel>
                   _ThreadRowTab(snap: snap),
                   _EventsTab(
                     events: (snap['events'] as List?) ?? const [],
-                    onCopyEvent: (json) => _copy(json, '事件'),
+                    onCopyEvent: (json) => _copy(json, context.l10n.runEvent),
                   ),
                   _MessagesTab(
                     messages:
@@ -223,7 +231,10 @@ class _SessionDebugPanelState extends State<_SessionDebugPanel>
                   _UiItemsTab(
                     items: (snap['timeline_items'] as List?) ?? const [],
                   ),
-                  _JsonTab(json: _json, onCopy: () => _copy(_json, '完整 JSON')),
+                  _JsonTab(
+                    json: _json,
+                    onCopy: () => _copy(_json, context.l10n.runFullJson),
+                  ),
                 ],
               ),
             ),
@@ -248,7 +259,7 @@ class _OverviewTab extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Text(
-            '快照失败: ${snap['error']}',
+            context.l10n.runSnapshotFailed(snap['error'].toString()),
             style: TextStyle(color: theme.colorScheme.destructive),
           ),
         ),
@@ -267,9 +278,9 @@ class _OverviewTab extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       children: [
         _Section(
-          title: '建议关注',
+          title: context.l10n.runDebugFocus,
           child: Text(
-            '连接 · thread_id/status · 事件数/类型 · messages · UI 项顺序 · is_replay',
+            context.l10n.runDebugChecklist,
             style: TextStyle(
               fontSize: 12,
               height: 1.45,
@@ -278,31 +289,59 @@ class _OverviewTab extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
-        _kv(theme, '采集时间', snap['captured_at']?.toString() ?? '—'),
+        _kv(
+          theme,
+          context.l10n.runCaptureTime,
+          snap['captured_at']?.toString() ?? '—',
+        ),
         _kv(
           theme,
           'WebSocket',
           (conn['is_connected'] == true ||
                   conn['agent_client_connected'] == true)
-              ? '已连接'
-              : '未连接',
+              ? context.l10n.runConnected
+              : context.l10n.runDisconnected,
         ),
-        _kv(theme, '选中会话', sel['thread_id']?.toString() ?? '（无）'),
-        _kv(theme, '活跃 Run', ws['active_run_id']?.toString() ?? '（无）'),
-        _kv(theme, '标题', sel['title']?.toString() ?? '—'),
-        _kv(theme, 'status（列表行）', sel['status']?.toString() ?? '—'),
-        _kv(theme, '事件数', '${tl['event_count'] ?? 0}'),
-        _kv(theme, '消息条数', '${(tl['message_ids'] as List?)?.length ?? 0}'),
-        _kv(theme, 'terminal', '${tl['is_terminal'] ?? false}'),
-        _kv(theme, 'pending approvals', '${ws['approvals_count'] ?? 0}'),
-        _kv(theme, 'workspace threads', '${ws['threads_count'] ?? 0}'),
-        _kv(theme, '缓存 timeline 的会话', cached.isEmpty ? '—' : cached),
+        _kv(
+          theme,
+          context.l10n.runSelectedChat,
+          sel['thread_id']?.toString() ?? context.l10n.runNone,
+        ),
+        _kv(
+          theme,
+          context.l10n.runActiveRun,
+          ws['active_run_id']?.toString() ?? context.l10n.runNone,
+        ),
+        _kv(theme, context.l10n.runTitle, sel['title']?.toString() ?? '—'),
+        _kv(theme, context.l10n.runRowStatus, sel['status']?.toString() ?? '—'),
+        _kv(theme, context.l10n.runEventCount, '${tl['event_count'] ?? 0}'),
+        _kv(
+          theme,
+          context.l10n.runMessageCount,
+          '${(tl['message_ids'] as List?)?.length ?? 0}',
+        ),
+        _kv(
+          theme,
+          context.l10n.runDebugTerminal,
+          '${tl['is_terminal'] ?? false}',
+        ),
+        _kv(
+          theme,
+          context.l10n.runDebugApprovals,
+          '${ws['approvals_count'] ?? 0}',
+        ),
+        _kv(theme, context.l10n.runDebugThreads, '${ws['threads_count'] ?? 0}'),
+        _kv(
+          theme,
+          context.l10n.runCachedTimelines,
+          cached.isEmpty ? '—' : cached,
+        ),
         const SizedBox(height: 12),
         _Section(
-          title: '事件类型直方图',
+          title: context.l10n.runEventHistogram,
           child: hist.isEmpty
               ? Text(
-                  '无事件',
+                  context.l10n.runNoEvents,
                   style: TextStyle(
                     fontSize: 12,
                     color: theme.colorScheme.mutedForeground,
@@ -332,7 +371,7 @@ class _ThreadRowTab extends StatelessWidget {
     if (row == null) {
       return Center(
         child: Text(
-          '未选中会话，或列表中找不到该会话',
+          context.l10n.runNoSelectedRow,
           style: TextStyle(color: theme.colorScheme.mutedForeground),
         ),
       );
@@ -344,9 +383,9 @@ class _ThreadRowTab extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       children: [
         _Section(
-          title: 'thread.list 原始行（workspace）',
+          title: context.l10n.runRawThread,
           child: Text(
-            '来自 thread.list_response，用于核对侧栏与 timeline 是否脱节。',
+            context.l10n.runRawThreadHint,
             style: TextStyle(
               fontSize: 11,
               color: theme.colorScheme.mutedForeground,
@@ -358,7 +397,7 @@ class _ThreadRowTab extends StatelessWidget {
         if (runs.isNotEmpty) ...[
           const SizedBox(height: 12),
           _Section(
-            title: '执行记录',
+            title: context.l10n.runExecutions,
             child: Column(
               children: [
                 for (final run in runs.whereType<Map>())
@@ -384,7 +423,7 @@ class _EventsTab extends StatelessWidget {
     if (events.isEmpty) {
       return Center(
         child: Text(
-          '当前会话暂无事件',
+          context.l10n.runNoChatEvents,
           style: TextStyle(
             color: theme.colorScheme.mutedForeground,
             fontSize: 12,
@@ -496,7 +535,7 @@ class _MessagesTab extends StatelessWidget {
     if (messages.isEmpty) {
       return Center(
         child: Text(
-          '无聚合消息（reducer messages map 为空）',
+          context.l10n.runNoMessages,
           style: TextStyle(color: theme.colorScheme.mutedForeground),
         ),
       );
@@ -546,7 +585,7 @@ class _UiItemsTab extends StatelessWidget {
     if (items.isEmpty) {
       return Center(
         child: Text(
-          '无 UI 派生项',
+          context.l10n.runNoUiItems,
           style: TextStyle(color: theme.colorScheme.mutedForeground),
         ),
       );
@@ -610,7 +649,7 @@ class _JsonTab extends StatelessWidget {
             variant: ZoraButtonVariant.ghost,
             onPressed: onCopy,
             icon: const Icon(Icons.copy, size: 14),
-            child: const Text('复制'),
+            child: Text(context.l10n.runCopy),
           ),
         ),
         Expanded(

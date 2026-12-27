@@ -9,6 +9,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -69,7 +70,7 @@ class CompactChrome extends StatelessWidget {
                 sizing: StackFit.expand,
                 children: [
                   RunPage(composerKey: composerKey),
-                  _buildRunsTab(theme),
+                  _buildRunsTab(context, theme),
                   _buildApprovalsTab(),
                   SkillsPage(
                     onUseSkill: (choice) {
@@ -98,7 +99,7 @@ class CompactChrome extends StatelessWidget {
     );
   }
 
-  Widget _buildRunsTab(ShadThemeData theme) {
+  Widget _buildRunsTab(BuildContext context, ShadThemeData theme) {
     return ColoredBox(
       color: theme.colorScheme.card,
       child: ThreadListSidebar(
@@ -111,7 +112,8 @@ class CompactChrome extends StatelessWidget {
         onNewChatTap: _newChat,
         onSettingsTap: () => onTabChanged(CompactTab.settings),
         onSkillsTap: () => onTabChanged(CompactTab.skills),
-        onFormatTimeLabel: actions.formatTimeLabel,
+        onFormatTimeLabel: (time) =>
+            actions.formatTimeLabel(time, context.l10n),
       ),
     );
   }
@@ -146,14 +148,14 @@ class _CompactStatusBar extends StatelessWidget {
             const Expanded(child: ConnectionStatusLabel()),
             if (TranslationPage.supported)
               IconButton(
-                tooltip: '翻译',
+                tooltip: context.l10n.appTranslate,
                 onPressed: () => TranslationPage.open(context),
                 icon: const Icon(Icons.translate_rounded),
               ),
             ZoraButton(
               variant: ZoraButtonVariant.ghost,
               onPressed: onNewChat,
-              child: const Text('新对话'),
+              child: Text(context.l10n.appNewChat),
             ),
           ],
         ),

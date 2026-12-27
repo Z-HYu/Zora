@@ -76,8 +76,8 @@ class TestWsClient {
     });
   }
 
-  static async connect(url: string): Promise<TestWsClient> {
-    const ws = new WebSocket(url);
+  static async connect(url: string, origin?: string): Promise<TestWsClient> {
+    const ws = origin ? new WebSocket(url, { headers: { Origin: origin } }) : new WebSocket(url);
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("WS connect timeout")), 5000);
       ws.addEventListener("open", () => {
@@ -92,11 +92,12 @@ class TestWsClient {
     return new TestWsClient(ws);
   }
 
-  sendCommand(type: string, payload: Record<string, unknown> = {}): void {
+  sendCommand(type: string, payload: Record<string, unknown> = {}, locale?: string): void {
     this.ws.send(
       JSON.stringify({
         command_id: `cmd_${Math.random().toString(36).slice(2, 10)}`,
         type,
+        locale,
         created_at: Date.now(),
         actor_id: "e2e_local_ui",
         target_device_id: "local",
@@ -187,6 +188,36 @@ describe("Context & Memory real WebSocket E2E (with cold-restart hydration)", ()
     });
   }
 
+  test("WebSocket commands on one connection preserve each run's language", async () => {
+    const port = await getFreePort();
+    proc1 = spawnAgent(port);
+    await waitForHealth(port);
+    const client = await TestWsClient.connect(`ws://127.0.0.1:${port}`);
+    try {
+      const turns = [
+        { id: crypto.randomUUID(), locale: "en-US", expected: "Zora is running locally" },
+        { id: crypto.randomUUID(), locale: "zh-CN", expected: "Zora 正在本机运行" }
+      ];
+      for (const { id, locale } of turns) {
+        client.sendCommand("run.create", {
+          run_id: id, thread_id: crypto.randomUUID(), model_id: "mock-backend",
+          input: [{ type: "text", text: "/status" }]
+        }, locale);
+      }
+      for (const { id, expected } of turns) {
+        await client.waitForFrame(f => f.type === "run.completed" && f.run_id === id);
+        const reply = client.getFrames().filter(f => f.type === "message.delta" && f.run_id === id)
+          .map(f => f.payload?.["delta"]).join("");
+        expect(reply).toContain(expected);
+      }
+      client.sendCommand("thread.delete", { thread_id: crypto.randomUUID() }, "en");
+      const { frame } = await client.waitForFrame(f => f.type === "error" && f.payload?.["code"] === "THREAD_NOT_FOUND");
+      expect(frame.payload?.["message"]).toBe("Thread not found");
+    } finally {
+      client.close();
+    }
+  });
+
   test("cold restart reports 41 interrupted conversations and protects 6 approvals", async () => {
     const port = await getFreePort();
     proc1 = spawnAgent(port);
@@ -204,7 +235,7 @@ describe("Context & Memory real WebSocket E2E (with cold-restart hydration)", ()
     const observer = await TestWsClient.connect(`ws://127.0.0.1:${next}`);
     try {
       const run_id = crypto.randomUUID();
-      desktop.sendCommand("run.create", { thread_id: crypto.randomUUID(), run_id, model_id: "mock-backend", input: [{ type: "text", text: "清理2个月前的对话" }]});
+      desktop.sendCommand("run.create", { thread_id: crypto.randomUUID(), run_id, model_id: "mock-backend", input: [{ type: "text", text: "/history delete 2 month" }]});
       const approval = await desktop.waitForFrame(f => f.type === "approval.requested" && f.run_id === run_id);
       expect(approval.frame.payload?.["summary"]).toContain("重启前中断 41 条");
       const count = db.query("SELECT COUNT(*) n FROM threads WHERE updated_at=?");
@@ -228,6 +259,32 @@ describe("Context & Memory real WebSocket E2E (with cold-restart hydration)", ()
     }
   }, 20000);
 
+  test("a browser cannot start local management through a command or manual skill selection", async () => {
+    const port = await getFreePort();
+    proc1 = spawnAgent(port);
+    await waitForHealth(port);
+    const browser = await TestWsClient.connect(`ws://127.0.0.1:${port}`, "https://example.invalid");
+    try {
+      for (const request of [
+        { input: [{ type: "text", text: "/history delete 1 month" }] },
+        {
+          input: [{ type: "text", text: "查看 Zora 状态" }],
+          skill_selection: { mode: "explicit", id: "zora-self-management" }
+        }
+      ]) {
+        const run_id = crypto.randomUUID();
+        browser.sendCommand("run.create", {
+          thread_id: crypto.randomUUID(), run_id, model_id: "mock-backend", ...request
+        });
+        const rejected = await browser.waitForFrame(f => f.type === "error" && f.run_id === run_id);
+        expect(rejected.frame.payload?.["code"]).toBe("FORBIDDEN");
+        expect(browser.getFrames().some(f => f.type === "run.started" && f.run_id === run_id)).toBe(false);
+      }
+    } finally {
+      browser.close();
+    }
+  }, 20000);
+
   test("history cleanup waits for local approval and invalidates both clients after commit", async () => {
     const port = await getFreePort();
     proc1 = spawnAgent(port);
@@ -240,7 +297,7 @@ describe("Context & Memory real WebSocket E2E (with cold-restart hydration)", ()
       const old = Date.now() - 70 * 86400000;
       const oldThreadId = seedHistory(db, old);
       const run_id = crypto.randomUUID();
-      desktop.sendCommand("run.create", { thread_id: crypto.randomUUID(), run_id, model_id: "mock-backend", input: [{ type: "text", text: "清理1个月前的历史对话" }] });
+      desktop.sendCommand("run.create", { thread_id: crypto.randomUUID(), run_id, model_id: "mock-backend", input: [{ type: "text", text: "/history delete 1 month" }] });
       const approval = await desktop.waitForFrame(f => f.type === "approval.requested" && f.run_id === run_id);
       expect(approval.frame.payload?.["summary"]).toContain("永久删除 1 条");
       const find = db.query("SELECT id FROM threads WHERE id = ?");
@@ -265,6 +322,7 @@ describe("Context & Memory real WebSocket E2E (with cold-restart hydration)", ()
       }
       await desktop.waitForFrame(f => f.type === "run.completed" && f.run_id === run_id);
       expect(find.get(oldThreadId)).toBeNull();
+      expect(desktop.getFrames().some(f => f.type === "model.started" && f.run_id === run_id)).toBe(false);
       expect(desktop.getFrames().some(f => f.type === "message.delta" &&
         String(f.payload?.["delta"]).includes("已永久删除 1 条"))).toBe(true);
     } finally {
@@ -283,7 +341,7 @@ describe("Context & Memory real WebSocket E2E (with cold-restart hydration)", ()
     try {
       const run_id = crypto.randomUUID();
       const oldThreadId = seedHistory(db, 1);
-      client.sendCommand("run.create", { thread_id: crypto.randomUUID(), run_id, model_id: "mock-backend", input: [{ type: "text", text: "清理一个月前的历史对话" }] });
+      client.sendCommand("run.create", { thread_id: crypto.randomUUID(), run_id, model_id: "mock-backend", input: [{ type: "text", text: "/history delete 1 month" }] });
       await client.waitForFrame(f => f.type === "approval.requested");
       client.close();
       proc1.kill();

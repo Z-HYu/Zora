@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 
-import 'skill_models.dart';
 import 'skill_catalog.dart';
+import 'skill_models.dart';
 
 class SkillPicker extends StatefulWidget {
   const SkillPicker({super.key});
@@ -15,7 +16,7 @@ class _SkillPickerState extends State<SkillPicker> {
   String query = '';
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('本条消息使用的技能'),
+    title: Text(context.l10n.skillPickerTitle),
     content: SizedBox(
       width: 420,
       height: 360,
@@ -24,7 +25,7 @@ class _SkillPickerState extends State<SkillPicker> {
           ZoraField(
             kind: ZoraFieldKind.search,
             autofocus: true,
-            hint: '搜索名称或描述',
+            hint: context.l10n.skillSearchHint,
             onChanged: (value) =>
                 setState(() => query = value.trim().toLowerCase()),
           ),
@@ -34,17 +35,19 @@ class _SkillPickerState extends State<SkillPicker> {
                 children: [
                   if (query.isEmpty) ...[
                     ListTile(
-                      title: const Text('自动匹配'),
+                      title: Text(context.l10n.skillAutoMatch),
                       leading: const Icon(Icons.auto_awesome_outlined),
-                      onTap: () =>
-                          Navigator.pop(context, const SkillChoice('', '自动匹配')),
+                      onTap: () => Navigator.pop(
+                        context,
+                        SkillChoice('', context.l10n.skillAutoMatch),
+                      ),
                     ),
                     ListTile(
-                      title: const Text('本次不用技能'),
+                      title: Text(context.l10n.skillNoneForMessage),
                       leading: const Icon(Icons.block),
                       onTap: () => Navigator.pop(
                         context,
-                        const SkillChoice(null, '本次不用技能'),
+                        SkillChoice(null, context.l10n.skillNoneForMessage),
                       ),
                     ),
                     const Divider(),
@@ -52,24 +55,27 @@ class _SkillPickerState extends State<SkillPicker> {
                   for (final skill in ref.watch(
                     skillCatalogProvider.select((s) => s.skills),
                   ))
-                    if ('${skill.name} ${skill.description}'
+                    if ('${skill.displayName(context.l10n)} ${skill.displayDescription(context.l10n)}'
                         .toLowerCase()
                         .contains(query))
                       ListTile(
-                        title: Text(skill.name),
+                        title: Text(skill.displayName(context.l10n)),
                         enabled: skill.available,
                         subtitle: Text(
                           skill.available
-                              ? skill.description
+                              ? skill.displayDescription(context.l10n)
                               : skill.issue.isEmpty
-                              ? '已停用'
+                              ? context.l10n.skillDisabled
                               : skill.issue,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
                         onTap: () => Navigator.pop(
                           context,
-                          SkillChoice(skill.id, skill.name),
+                          SkillChoice(
+                            skill.id,
+                            skill.displayName(context.l10n),
+                          ),
                         ),
                       ),
                 ],

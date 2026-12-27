@@ -1,3 +1,4 @@
+import type { Locale } from "../../i18n/locale";
 import type { ContentPart, PrivacyMode } from "../../events/protocol";
 import type { CompactionSummary } from "../context/compactor";
 
@@ -90,6 +91,8 @@ export interface ToolCallRequest {
 }
 
 export interface RunState {
+  /** Captured once so approvals, pause/resume and recovery use the same language. */
+  readonly locale: Locale;
   id: string;
   /** UUID of the conversation that owns this execution. */
   threadId: string;

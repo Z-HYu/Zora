@@ -48,6 +48,13 @@ class AgentClient implements AgentTransport {
   /// Creates a disconnected, unpaired transport with an independent scope.
   AgentClient();
 
+  String? _locale;
+
+  @override
+  void setLocale(String languageCode) {
+    _locale = languageCode;
+  }
+
   WebSocket? _socket;
   final _eventController = StreamController<ZoraEvent>.broadcast();
   // A paused broadcast listener may resume after a socket or identity switch.
@@ -309,6 +316,7 @@ class AgentClient implements AgentTransport {
       'type': type,
       'created_at': DateTime.now().millisecondsSinceEpoch,
       'actor_id': actorId,
+      'locale': ?_locale,
       'target_device_id': targetDeviceId,
       'payload': payload,
     };

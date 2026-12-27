@@ -59,7 +59,7 @@ abstract final class MediaInput {
     // Stage raw clipboard images in a private OS temporary directory.
     final dir = await Directory.systemTemp.createTemp('zora_paste_');
     final name =
-        '剪贴板图片_${DateTime.now().millisecondsSinceEpoch}.${extension ?? 'png'}';
+        'clipboard_${DateTime.now().millisecondsSinceEpoch}.${extension ?? 'png'}';
     final file = await File.fromUri(dir.uri.resolve(name)).writeAsBytes(bytes);
     return [PlatformFile(name: name, path: file.path, size: bytes.length)];
   }

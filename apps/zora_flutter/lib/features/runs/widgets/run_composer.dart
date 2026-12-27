@@ -12,6 +12,7 @@
 /// 禁止：在此解析 ZoraEvent 或实现审批逻辑。
 library;
 
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
@@ -195,7 +196,7 @@ class RunComposerState extends State<RunComposer>
       }
     } catch (_) {
       if (mounted && _current(revision)) {
-        AppToast.error(context, '无法选择文件，请检查访问权限');
+        AppToast.error(context, context.l10n.runFilePickerFailed);
       }
     }
   }
@@ -238,7 +239,7 @@ class RunComposerState extends State<RunComposer>
       if (data?.text case final text?) insert(text);
     } catch (_) {
       if (mounted && _current(revision)) {
-        AppToast.error(context, '无法粘贴，请重试');
+        AppToast.error(context, context.l10n.runPasteFailed);
       }
     } finally {
       if (mounted && revision == _revision) setState(() => _pasting = false);
@@ -275,24 +276,26 @@ class RunComposerState extends State<RunComposer>
     final attachments = List.of(_selectedFiles);
     if (_imageMode &&
         attachments.any((item) => !item.isImage || item.mime == 'image/gif')) {
-      AppToast.error(context, '参考图仅支持 PNG、JPEG 和 WebP，请移除其他附件');
+      AppToast.error(context, context.l10n.runReferenceFormats);
       return;
     }
     if (_imageMode &&
         (attachments.length > 4 ||
             attachments.any((item) => item.file.size > 10 * 1024 * 1024))) {
-      AppToast.error(context, '最多使用 4 张参考图，每张不超过 10 MB');
+      AppToast.error(context, context.l10n.runReferenceLimits);
       return;
     }
     if (_imageMode && original.trim().isEmpty) {
-      AppToast.info(context, '请输入生图提示词');
+      AppToast.info(context, context.l10n.runImagePromptRequired);
       return;
     }
     var prompt = _imageMode ? original : original.trim();
     if (prompt.isEmpty && _selectedFiles.isEmpty) return;
     if (prompt.isEmpty) {
       final allImages = _selectedFiles.every((f) => f.isImage);
-      prompt = allImages ? '请查看我上传的图片。' : '我上传了文件，请帮我处理。';
+      prompt = allImages
+          ? context.l10n.runViewUploads
+          : context.l10n.runProcessUploads;
     }
 
     final inputList = <Map<String, dynamic>>[
@@ -325,7 +328,7 @@ class RunComposerState extends State<RunComposer>
             original != _controller.text ||
             !listEquals(attachments, _selectedFiles)) {
           setState(() => _sending = false);
-          AppToast.error(context, '技能不可用或输入已更改，请检查后重试');
+          AppToast.error(context, context.l10n.runSkillChanged);
           return;
         }
       }
@@ -389,7 +392,7 @@ class RunComposerState extends State<RunComposer>
             if (widget.actions.supportsSkillSelection)
               ZoraIconButton(
                 icon: Icons.extension_outlined,
-                tooltip: '选择技能',
+                tooltip: context.l10n.runSelectSkill,
                 onPressed: _sending ? null : _pickSkill,
                 isActive: _choice != null,
                 color: colors.foreground,
@@ -441,7 +444,7 @@ class RunComposerState extends State<RunComposer>
                   Align(
                     alignment: Alignment.centerLeft,
                     child: ZoraRemovableChip(
-                      label: '生图直连',
+                      label: context.l10n.runDirectImage,
                       onDeleted: () => setState(() => _imageMode = false),
                     ),
                   ),
@@ -473,7 +476,7 @@ class RunComposerState extends State<RunComposer>
                     if (showShortcuts)
                       Expanded(
                         child: Text(
-                          'Enter 发送 · Shift+Enter 换行',
+                          context.l10n.runSendShortcut,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -497,10 +500,10 @@ class RunComposerState extends State<RunComposer>
                         onPressed: widget.cancelling
                             ? null
                             : () => widget.actions.cancelRun(active),
-                        child: const Row(
+                        child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text('停止'),
+                            Text(context.l10n.runStop),
                             SizedBox(width: 6),
                             Icon(Icons.stop_rounded, size: 14),
                           ],
@@ -520,16 +523,16 @@ class RunComposerState extends State<RunComposer>
                         ]).animate(_sendPulse),
                         child: Tooltip(
                           message: !widget.actions.canSend
-                              ? '会话尚未就绪'
+                              ? context.l10n.runChatNotReady
                               : _canSend || _sending
-                              ? '发送'
-                              : '请等待读取完成，或重试、移除失败的附件',
+                              ? context.l10n.runSend
+                              : context.l10n.runWaitForUploads,
                           child: ZoraButton(
                             onPressed: _canSend ? _submit : null,
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                const Text('发送'),
+                                Text(context.l10n.runSend),
                                 const SizedBox(width: 6),
                                 Icon(
                                   _sending
@@ -565,24 +568,25 @@ class _ComposerModelPicker extends StatelessWidget {
   final RunActions actions;
   final Map<String, ModelConfig> models;
 
-  String _label(String id) => models[id]?.label ?? '未命名模型';
-
   @override
   Widget build(BuildContext context) {
+    String label(String id) =>
+        models[id]?.label ?? context.l10n.runUnnamedModel;
     final current = actions.composerModelId;
     final target = (actions.scope, actions.selectedThreadId);
     return Tooltip(
       message: current != null && models.containsKey(current)
-          ? '切换此会话的模型 · ${_label(current)}'
-          : '切换此会话的模型',
+          ? context.l10n.runSwitchToModel(label(current))
+          : context.l10n.runSwitchModel,
       child: ZoraSelect<String>(
         key: ValueKey(target),
         small: true,
         options: models.keys.toList(),
         value: models.containsKey(current) ? current : null,
-        placeholder: '选择模型',
-        label: _label,
-        tag: (id) => models[id]?.isActive == true ? '默认' : null,
+        placeholder: context.l10n.runSelectModel,
+        label: label,
+        tag: (id) =>
+            models[id]?.isActive == true ? context.l10n.runDefault : null,
         onChanged: changingModel
             ? null
             : (id) {

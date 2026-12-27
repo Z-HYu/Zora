@@ -1,3 +1,4 @@
+import { currentLocale, normalizeLocale, type Locale } from "../../i18n/locale";
 import path from "path";
 import { sqlite } from "../../database/db";
 import type { ContentPart, PrivacyMode } from "../../events/protocol";
@@ -66,6 +67,8 @@ export function extractAttachments(parts: ContentPart[]): MessageAttachment[] {
 }
 
 export interface CreateRunInput {
+  /** Overrides the calling command's presentation language for this turn. */
+  locale?: Locale;
   skillSelection?: RunState["skillSelection"];
   runId?: string;
   threadId?: string;
@@ -129,7 +132,8 @@ export class RunStore {
       const deviceId = input.deviceId ?? "device_local";
       const modelId = input.modelId ?? thread?.modelId ?? undefined;
       const privacyMode = input.privacyMode ?? "local_only";
-      const runSeq = runRepository.createRun(id, threadId, deviceId, input.input, modelId, privacyMode);
+      const locale = input.locale ?? currentLocale();
+      const runSeq = runRepository.createRun(id, threadId, deviceId, input.input, modelId, privacyMode, locale);
       const history = threadStore.history(threadId);
       if (input.input.length) {
         history.messages.push({
@@ -146,6 +150,7 @@ export class RunStore {
         id,
         threadId,
         runSeq,
+        locale,
         userId: input.userId ?? "user_local",
         deviceId,
         remote: input.remote === true,
@@ -285,6 +290,7 @@ export class RunStore {
       id: row.id,
       threadId: row.threadId,
       runSeq: row.runSeq,
+      locale: normalizeLocale(row.locale),
       rootEventId: root?.event_id,
       traceId: root?.trace_id ?? undefined,
       userId: "user_local",

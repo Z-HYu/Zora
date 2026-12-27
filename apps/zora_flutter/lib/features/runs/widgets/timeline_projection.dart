@@ -7,6 +7,7 @@ part of 'timeline_builder.dart';
 /// replaced history window invalidates only the affected segments.
 final class TimelineProjector {
   RunTimelineState? _previous;
+  String? _locale;
   List<TimelineItem> _items = const [];
   Map<String?, _TurnProjection> _turns = {};
   int _processed = 0;
@@ -24,7 +25,16 @@ final class TimelineProjector {
   }
 
   /// Repeated calls with the same [state] return the same read-only list.
-  List<TimelineItem> project(RunTimelineState state) {
+  List<TimelineItem> project(
+    RunTimelineState state, {
+    AppLocalizations? strings,
+  }) {
+    final l10n = strings ?? defaultStrings;
+    // A retained event prefix may already contain localized step descriptions.
+    if (_locale != l10n.localeName) {
+      clear();
+      _locale = l10n.localeName;
+    }
     if (identical(_previous, state)) return _items;
     final segments = switch (state.events) {
       ThreadEvents(:final turns) => turns,
@@ -42,7 +52,7 @@ final class TimelineProjector {
       final range = turn == null
           ? null
           : turnUpdateRange(segment, turn.turnEvents);
-      if (turn == null || range == null) turn = _TurnProjection();
+      if (turn == null || range == null) turn = _TurnProjection(l10n);
       next[id] = turn;
       if (!identical(turn.turnEvents, segment) ||
           active ||

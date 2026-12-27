@@ -1,6 +1,8 @@
 /// Project thread events into presentation items, one segment per run.
 library;
 
+import 'package:zora_flutter/l10n/l10n.dart';
+
 import 'dart:convert';
 
 import '../../../agent_client/event_reducer.dart';
@@ -451,8 +453,10 @@ class TimelineReasoning extends TimelineItem {
 
 /// Projects a detached snapshot from scratch with the streaming renderer's rules.
 /// Long-lived consumers should retain a [TimelineProjector] between frames.
-List<TimelineItem> buildTimelineItems(RunTimelineState state) =>
-    TimelineProjector().project(state);
+List<TimelineItem> buildTimelineItems(
+  RunTimelineState state, {
+  AppLocalizations? strings,
+}) => TimelineProjector().project(state, strings: strings);
 
 /// Message history has no lifecycle events. Run identity delimits each turn.
 List<List<ZoraEvent>> _splitTurns(List<ZoraEvent> events) {
@@ -588,6 +592,9 @@ String? _formatJsonPretty(dynamic value) {
 /// One turn's presentation indexes. Text and approval truth stay in the
 /// domain snapshot. Only newly appended events update these indexes.
 final class _TurnProjection {
+  _TurnProjection(this.l10n);
+
+  final AppLocalizations l10n;
   List<ZoraEvent> turnEvents = const [];
   List<TimelineItem> items = const [];
   bool active = false;
@@ -657,17 +664,23 @@ final class _TurnProjection {
       final complexity = p['complexity']?.toString();
       final thinking = p['thinking']?.toString();
       final reason = p['reason']?.toString();
-      if (name == 'task_route' && reason == 'image_direct') {
+      final modelRouted =
+          p['source'] == 'model' ||
+          p['classifier'] == 'matched' ||
+          p['classifier'] == 'clarify';
+      // Retry preserves explicit and legacy direct-mode input. A model's
+      // previous decision must not become an explicit client command.
+      if (name == 'task_route' && reason == 'image_direct' && !modelRouted) {
         directImage = true;
       }
       final parts = <String>[
         ?complexity,
         if (thinking != null)
           switch (thinking) {
-            'off' when hasReasoningDelta => '请求关闭思考，仍收到推理',
-            'off' => '请求关闭思考',
-            'on' => '请求开启思考',
-            'auto' => '思考模式自动',
+            'off' when hasReasoningDelta => l10n.runThinkingStillReceived,
+            'off' => l10n.runThinkingOff,
+            'on' => l10n.runThinkingOn,
+            'auto' => l10n.runThinkingAuto,
             _ => 'thinking: $thinking',
           },
         if (reason != null && reason.isNotEmpty && reason != 'model_route')
@@ -676,23 +689,30 @@ final class _TurnProjection {
       final summary = name != 'task_route'
           ? parts.join(' · ')
           : switch (reason) {
-              'image_direct' => '生图直连 · 已跳过主模型',
-              'self_management' when p['source'] == 'model' =>
-                '模型识别意图 · 自管理技能 · 本地执行',
-              'self_management' => '本地执行 · 自管理技能 · 未调用模型',
-              'history_help' => '本地帮助 · 未调用模型',
+              'image_direct' when modelRouted => l10n.runImageViaModel,
+              'image_direct' => l10n.runImageExplicit,
+              'self_management' when modelRouted => l10n.runManagementViaModel,
+              'self_management' => l10n.runManagementLocal,
+              'history_help' when modelRouted => l10n.runHelpViaModel,
+              'history_help' => l10n.runHelpLocal,
               'history_clarify' when p['classifier'] == 'failed' =>
-                '模型路由失败 · 请补充指令',
-              'history_clarify' when p['classifier'] == 'clarify' =>
-                '模型识别意图 · 需要确认范围',
-              'history_clarify' => '本地检查 · 未调用模型',
-              'model_skill' => '模型选择技能 · ${p['skill_id'] ?? '自动匹配'}',
-              'model_route' => ['模型路由', ...parts].join(' · '),
-              'skill_unavailable' => '模型选择的技能不可用',
+                l10n.runRouteFailed,
+              'history_clarify' when modelRouted => l10n.runConfirmRange,
+              'history_clarify' => l10n.runCheckedLocally,
+              'model_skill' => l10n.runModelSkill(
+                p['skill_id'] ?? l10n.runAutoMatch,
+              ),
+              'model_route' => [l10n.runModelRoute, ...parts].join(' · '),
+              'skill_unavailable' when modelRouted =>
+                l10n.runChosenSkillUnavailable,
+              'skill_unavailable' => l10n.runSkillUnavailable,
               'route_clarify' when p['classifier'] == 'failed' =>
-                '模型路由失败 · 请补充指令',
-              'route_clarify' => '本地检查 · 需要确认操作',
-              _ when p['classifier'] == 'failed' => '模型路由失败 · 已回退',
+                l10n.runRouteFailed,
+              'route_clarify' when modelRouted => l10n.runConfirmAction,
+              'route_clarify' => l10n.runLocalConfirm,
+              'mock_command' => l10n.runMockCommand,
+              'mock' => l10n.runMockChat,
+              _ when p['classifier'] == 'failed' => l10n.runRouteFallback,
               _ => parts.join(' · '),
             };
       final isDup = stepPills.any(
@@ -773,11 +793,11 @@ final class _TurnProjection {
           failError =
               p['error']?.toString() ??
               p['message']?.toString() ??
-              'Execution failed';
+              l10n.runExecutionFailed;
           failCode = p['code']?.toString();
           failRecoverable = p['recoverable'] == true;
         } else {
-          failError = 'Execution failed';
+          failError = l10n.runExecutionFailed;
         }
         break;
       case 'error':
@@ -786,7 +806,7 @@ final class _TurnProjection {
           final msg =
               p['message']?.toString() ??
               p['error']?.toString() ??
-              'Runtime error';
+              l10n.runRuntimeError;
           final code = p['code']?.toString();
           final rec = p['recoverable'] != false;
           recoverableErrors.add(
@@ -823,20 +843,20 @@ final class _TurnProjection {
           final p = e.payload as Map;
           final matches = p['matches'];
           String ruleId = 'injection_hint';
-          String detail = '检测到可疑提示词注入片段，已按低权限数据隔离处理。';
+          String detail = l10n.runInjectionNotice;
           if (matches is List && matches.isNotEmpty && matches.first is Map) {
             final first = matches.first as Map;
             ruleId = first['id']?.toString() ?? ruleId;
             final excerpt = first['excerpt']?.toString();
             if (excerpt != null && excerpt.isNotEmpty) {
-              detail = '命中规则 $ruleId（"$excerpt"），已按非指令数据隔离，未阻断运行。';
+              detail = l10n.runInjectionRule(ruleId, excerpt);
             }
           }
           securityAlerts.add(
             TimelineSecurityAlert(
               eventId: e.eventId,
               kind: SecurityAlertKind.injectionHint,
-              title: '提示词注入风险提示',
+              title: l10n.runInjectionTitle,
               detail: detail,
               ruleTag: ruleId,
               createdAt: e.createdAt,
@@ -847,15 +867,15 @@ final class _TurnProjection {
       case 'policy.violation':
         if (e.payload is Map) {
           final p = e.payload as Map;
-          final backend = p['backend_name']?.toString() ?? '云端模型';
+          final backend = p['backend_name']?.toString() ?? l10n.runCloudModel;
           final mode = p['privacy_mode']?.toString() ?? 'local_only';
           securityAlerts.add(
             TimelineSecurityAlert(
               eventId: e.eventId,
               kind: SecurityAlertKind.policyViolation,
-              title: '隐私边界拦截 ($mode)',
+              title: l10n.runPrivacyBlocked(mode),
               detail:
-                  p['message']?.toString() ?? '当前隐私模式禁止向云端模型 $backend 外传上下文。',
+                  p['message']?.toString() ?? l10n.runPrivacyMessage(backend),
               ruleTag: 'policy.violation',
               createdAt: e.createdAt,
             ),
@@ -1038,7 +1058,7 @@ final class _TurnProjection {
               id: 'skill_${e.eventId}',
               kind: ProcessStepKind.skill,
               status: ProcessStepStatus.done,
-              title: '多个技能匹配，请手动选择',
+              title: l10n.runMultipleSkills,
               detail: (e.payload['candidates'] as List).join(' · '),
               createdAt: e.createdAt,
             ),
@@ -1054,7 +1074,7 @@ final class _TurnProjection {
             'id': p['skill_id'],
           });
         }
-        final name = p['skill_name']?.toString() ?? 'Skill';
+        final name = p['skill_name']?.toString() ?? l10n.runSkill;
         final ver = p['version']?.toString() ?? '';
         final score = p['match_score'];
         skillSteps.add(
@@ -1062,10 +1082,12 @@ final class _TurnProjection {
             id: 'skill_${e.eventId}',
             kind: ProcessStepKind.skill,
             status: ProcessStepStatus.done,
-            title: '已激活技能 · $name${ver.isNotEmpty ? ' v$ver' : ''}',
+            title: l10n.runSkillActivated(
+              ver.isNotEmpty ? '$name v$ver' : name,
+            ),
             detail:
                 p['reason']?.toString() ??
-                (score != null ? '匹配评分 $score%' : null),
+                (score != null ? l10n.runSkillScore(score) : null),
             createdAt: e.createdAt,
           ),
         );
@@ -1162,7 +1184,10 @@ final class _TurnProjection {
           } else {
             final primaryMeta = imgs.first.sizeLabel;
             toolDetail[tid] = imgs.length > 1
-                ? '已生成 ${imgs.length} 张图片${primaryMeta.isNotEmpty ? ' · $primaryMeta' : ''}'
+                ? l10n.runImagesCreated(
+                    imgs.length,
+                    primaryMeta.isNotEmpty ? ' · $primaryMeta' : '',
+                  )
                 : (primaryMeta.isNotEmpty ? primaryMeta : 'PNG');
           }
           toolResult[tid] = toolDetail[tid]!;
@@ -1170,11 +1195,10 @@ final class _TurnProjection {
           toolStatus[tid] = ProcessStepStatus.failed;
           toolDetail[tid] = result is Map && result['error'] != null
               ? result['error'].toString()
-              : '没有收到可预览的图片';
+              : l10n.runNoImagePreview;
           toolResult[tid] = toolDetail[tid]!;
         } else if (result is Map && result['unsupported'] == true) {
-          toolDetail[tid] =
-              result['error']?.toString() ?? 'unsupported on this platform';
+          toolDetail[tid] = result['error']?.toString() ?? l10n.runUnsupported;
           toolResult[tid] = toolDetail[tid]!;
         } else if (result != null) {
           final s = result.toString();
@@ -1194,7 +1218,9 @@ final class _TurnProjection {
           toolDuration[tid] = e.createdAt - toolStartedAt[tid]!;
         }
         toolDetail[tid] =
-            p['result']?.toString() ?? p['error']?.toString() ?? 'failed';
+            p['result']?.toString() ??
+            p['error']?.toString() ??
+            l10n.runExecutionFailed;
         toolResult[tid] = toolDetail[tid]!;
         break;
       case 'tool.denied':
@@ -1205,7 +1231,7 @@ final class _TurnProjection {
             (toolOrder.isEmpty ? null : toolOrder.last);
         if (tid == null) break;
         toolStatus[tid] = ProcessStepStatus.denied;
-        toolDetail[tid] = p['reason']?.toString() ?? 'denied';
+        toolDetail[tid] = p['reason']?.toString() ?? l10n.runDenied;
         toolResult[tid] = toolDetail[tid]!;
         break;
       case 'approval.requested':
@@ -1223,7 +1249,7 @@ final class _TurnProjection {
             id: 'appr_$approvalId',
             kind: ProcessStepKind.approval,
             status: ProcessStepStatus.waiting,
-            title: '等待审批',
+            title: l10n.runWaitingApproval,
             detail: p['summary']?.toString(),
             createdAt: e.createdAt,
             approvalId: approvalId,
@@ -1249,7 +1275,7 @@ final class _TurnProjection {
               status: decision == 'approved'
                   ? ProcessStepStatus.done
                   : ProcessStepStatus.denied,
-              title: decision == 'approved' ? '已批准执行' : '已拒绝执行',
+              title: decision == 'approved' ? l10n.runApproved : l10n.runDenied,
               detail: approvalSteps[i].detail,
               createdAt: e.createdAt,
               approvalId: approvalId,
@@ -1268,7 +1294,7 @@ final class _TurnProjection {
               status: decision == 'approved'
                   ? ProcessStepStatus.done
                   : ProcessStepStatus.denied,
-              title: decision == 'approved' ? '已批准执行' : '已拒绝执行',
+              title: decision == 'approved' ? l10n.runApproved : l10n.runDenied,
               createdAt: e.createdAt,
               approvalId: approvalId,
             ),
@@ -1287,7 +1313,7 @@ final class _TurnProjection {
               id: approvalSteps[i].id,
               kind: ProcessStepKind.approval,
               status: ProcessStepStatus.expired,
-              title: '审批超时失效',
+              title: l10n.runExpired,
               detail: approvalSteps[i].detail,
               createdAt: e.createdAt,
               approvalId: approvalId,
@@ -1303,7 +1329,7 @@ final class _TurnProjection {
               id: 'appr_exp_$approvalId',
               kind: ProcessStepKind.approval,
               status: ProcessStepStatus.expired,
-              title: '审批超时失效',
+              title: l10n.runExpired,
               createdAt: e.createdAt,
               approvalId: approvalId,
             ),
@@ -1342,7 +1368,7 @@ final class _TurnProjection {
           id: tid,
           kind: ProcessStepKind.tool,
           status: toolStatus[tid] ?? ProcessStepStatus.pending,
-          title: '工具 · ${toolTitles[tid] ?? tid}',
+          title: '${l10n.runTool} · ${toolTitles[tid] ?? tid}',
           toolName: toolTitles[tid],
           detail: toolDetail[tid],
           createdAt: toolAt[tid] ?? 0,
@@ -1365,7 +1391,7 @@ final class _TurnProjection {
             id: step.id,
             kind: step.kind,
             status: ProcessStepStatus.done,
-            title: '审批已处理',
+            title: l10n.runApprovalHandled,
             detail: step.detail,
             createdAt: step.createdAt,
             approvalId: step.approvalId,

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { withLocale } from "../src/i18n/locale";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -49,16 +50,16 @@ describe("device identity, pairing, envelope", () => {
     expect(first.client.token.length).toBeGreaterThan(16);
     expect(findClientByToken(first.client.token)?.name).toBe("iPhone");
 
-    expect(() => pairClient(offer.code, "phone_2", "Pixel")).toThrow(
-      "No active pairing session"
-    );
+    const replay = () => pairClient(offer.code, "phone_2", "Pixel");
+    expect(() => withLocale("en", replay)).toThrow("No active pairing session");
+    expect(() => withLocale("zh", replay)).toThrow("当前没有进行中的配对会话");
   });
 
   test("rejects a wrong pairing code", () => {
-    startPairing();
-    expect(() => pairClient("000000", "phone_1", "iPhone")).toThrow(
-      "Invalid pairing code"
-    );
+    const { code } = startPairing();
+    const wrong = () => pairClient(code === "000000" ? "000001" : "000000", "phone_1", "iPhone");
+    expect(() => withLocale("en", wrong)).toThrow("Invalid pairing code");
+    expect(() => withLocale("zh", wrong)).toThrow("配对码无效");
   });
 
   test("CommandEnvelope HMAC verifies and rejects tampering", () => {

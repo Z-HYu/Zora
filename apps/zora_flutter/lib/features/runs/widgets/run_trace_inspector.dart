@@ -8,6 +8,7 @@ library;
 
 import 'dart:convert';
 
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 import 'package:flutter/services.dart';
@@ -48,14 +49,14 @@ class _RunTraceInspectorState extends State<RunTraceInspector> {
   void _copyJson(BuildContext context, Object data, String label) {
     final text = const JsonEncoder.withIndent('  ').convert(data);
     Clipboard.setData(ClipboardData(text: text));
-    AppToast.success(context, '已复制 $label');
+    AppToast.success(context, context.l10n.runCopied(label));
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
     final summary = widget.timelineState != null
-        ? _trace.project(widget.timelineState!)
+        ? _trace.project(widget.timelineState!, strings: context.l10n)
         : const RunTraceSummary(
             traceId: null,
             totalDurationMs: null,
@@ -87,7 +88,7 @@ class _RunTraceInspectorState extends State<RunTraceInspector> {
                   child:
                       widget.panelTitle ??
                       Text(
-                        '链路追踪',
+                        context.l10n.runTrace,
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
@@ -125,7 +126,7 @@ class _RunTraceInspectorState extends State<RunTraceInspector> {
                     icon: Icons.copy_rounded,
                     size: 26,
                     iconSize: 13,
-                    tooltip: '复制完整 Trace JSON',
+                    tooltip: context.l10n.runCopyTrace,
                     onPressed: () => _copyJson(context, {
                       'run_id': widget.runId,
                       'trace_id': summary.traceId,
@@ -153,7 +154,7 @@ class _RunTraceInspectorState extends State<RunTraceInspector> {
                   icon: Icons.chevron_right_rounded,
                   size: 28,
                   iconSize: 16,
-                  tooltip: '收起侧栏',
+                  tooltip: context.l10n.runCollapseSidebar,
                   onPressed: widget.onClose,
                 ),
               ],
@@ -169,7 +170,7 @@ class _RunTraceInspectorState extends State<RunTraceInspector> {
                       _buildMetricGrid(theme, summary),
                       const SizedBox(height: 14),
                       Text(
-                        'SPAN 瀑布流 (${summary.spans.length})',
+                        context.l10n.runWaterfall(summary.spans.length),
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w700,
@@ -236,7 +237,7 @@ class _RunTraceInspectorState extends State<RunTraceInspector> {
             ),
             const SizedBox(height: 12),
             Text(
-              '暂无运行链路数据',
+              context.l10n.runNoTrace,
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
@@ -245,7 +246,7 @@ class _RunTraceInspectorState extends State<RunTraceInspector> {
             ),
             const SizedBox(height: 6),
             Text(
-              '选择或发起一次对话，实时查看路由、模型首字、工具调用耗时与链路瀑布图。',
+              context.l10n.runTraceHint,
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 11,
@@ -273,7 +274,7 @@ class _RunTraceInspectorState extends State<RunTraceInspector> {
           children: [
             Expanded(
               child: _MetricTile(
-                label: '总耗时',
+                label: context.l10n.runTotalDuration,
                 value: totalLabel,
                 icon: Icons.timer_outlined,
                 color: theme.colorScheme.primary,
@@ -282,7 +283,7 @@ class _RunTraceInspectorState extends State<RunTraceInspector> {
             const SizedBox(width: 8),
             Expanded(
               child: _MetricTile(
-                label: '首字延迟',
+                label: context.l10n.runFirstTokenTime,
                 value: ttftLabel,
                 icon: Icons.flash_on_rounded,
                 color: Colors.amber.shade700,
@@ -295,7 +296,7 @@ class _RunTraceInspectorState extends State<RunTraceInspector> {
           children: [
             Expanded(
               child: _MetricTile(
-                label: '模型 / 工具',
+                label: context.l10n.runModelTools,
                 value: '${summary.modelCalls} / ${summary.toolCalls}',
                 icon: Icons.hub_outlined,
                 color: Colors.teal,
@@ -304,7 +305,7 @@ class _RunTraceInspectorState extends State<RunTraceInspector> {
             const SizedBox(width: 8),
             Expanded(
               child: _MetricTile(
-                label: '事件流',
+                label: context.l10n.runEventStream,
                 value: '${summary.eventCount}',
                 icon: Icons.waves_rounded,
                 color: theme.colorScheme.mutedForeground,
@@ -365,7 +366,7 @@ class _ContextBudgetCard extends StatelessWidget {
               const SizedBox(width: 4),
               Expanded(
                 child: Text(
-                  'Context ${_fmtK(tokens)} / ${_fmtK(window)}',
+                  context.l10n.runTraceContext(_fmtK(tokens), _fmtK(window)),
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w600,
@@ -402,12 +403,12 @@ class _ContextBudgetCard extends StatelessWidget {
               children: [
                 if (summary.injectedMemoryCount > 0)
                   ZoraBadge(
-                    '记忆命中 ${summary.injectedMemoryCount}',
+                    context.l10n.runMemories(summary.injectedMemoryCount),
                     tone: ZoraTone.info,
                   ),
                 if (summary.compactionCount > 0)
                   ZoraBadge(
-                    '压缩 ${summary.compactionCount} 次',
+                    context.l10n.runCompactions(summary.compactionCount),
                     tone: ZoraTone.warning,
                   ),
               ],
@@ -542,7 +543,9 @@ class _SpanRow extends StatelessWidget {
     final indent = (span.depth.clamp(0, 2) * 10).toDouble();
     final durText = span.durationMs != null
         ? formatAgUiDuration(span.durationMs)
-        : (span.status == TraceSpanStatus.running ? '运行中' : '--');
+        : (span.status == TraceSpanStatus.running
+              ? context.l10n.runRunning
+              : '--');
 
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
@@ -702,7 +705,7 @@ class _SpanRow extends StatelessWidget {
                         icon: Icons.copy_rounded,
                         size: 22,
                         iconSize: 12,
-                        tooltip: '复制节点详情',
+                        tooltip: context.l10n.runCopySpan,
                         onPressed: onCopyPayload,
                       ),
                     ],

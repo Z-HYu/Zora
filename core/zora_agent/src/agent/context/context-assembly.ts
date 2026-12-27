@@ -53,7 +53,8 @@ export async function assembleContextWithTelemetry(
     initialCompaction.strategy === "rolling_summary" &&
     initialCompaction.summary &&
     context.compactionArchivedBatch?.length &&
-    state.counters.modelCalls < state.budgets.maxModelCalls &&
+    // Reserve the final call for the assistant after routing and optional compaction.
+    state.counters.modelCalls + 1 < state.budgets.maxModelCalls &&
     runStore.get(state.id)?.status === "running" &&
     backend.type !== "mock" &&
     modelRouter.validatePrivacyPolicy(backend, state.privacyMode)

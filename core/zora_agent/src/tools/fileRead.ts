@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import { throwIfAborted, type Tool } from "./types";
 import fs from "fs";
 import { resolveWorkspacePath } from "../host";
@@ -19,40 +20,36 @@ export interface FileReadResult {
 
 export class FileReadTool implements Tool {
   name = "file.read";
-  description =
-    "Read the contents of a local file within the workspace or an offloaded artifact URI (artifact://...). Supports line pagination (offset/limit) and character pagination (charOffset/charLimit).";
+  get description() { return t("tool.file.read"); }
   risk = "low" as const;
-  inputSchema = {
-    type: "object",
-    properties: {
-      path: {
-        type: "string",
-        description:
-          "The relative path from the workspace root, or an artifact://... URI for offloaded tool output."
+  get inputSchema() {
+    return {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          description: t("argument.readPath")
+        },
+        offset: {
+          type: "number",
+          description: t("argument.offset")
+        },
+        limit: {
+          type: "number",
+          description: t("argument.lineLimit")
+        },
+        charOffset: {
+          type: "number",
+          description: t("argument.charOffset")
+        },
+        charLimit: {
+          type: "number",
+          description: t("argument.charLimit")
+        }
       },
-      offset: {
-        type: "number",
-        description:
-          "Optional 1-based starting line number (default 1). Recommended for multiline files or artifacts."
-      },
-      limit: {
-        type: "number",
-        description:
-          "Optional maximum number of lines to return (clamped to 1..500)."
-      },
-      charOffset: {
-        type: "number",
-        description:
-          "Optional 0-based character offset (use instead of offset/limit for minified or ultra-long single-line files)."
-      },
-      charLimit: {
-        type: "number",
-        description:
-          "Optional maximum characters to return when paging by character (clamped to 1..8000, default 3000)."
-      }
-    },
-    required: ["path"]
-  };
+      required: ["path"]
+    };
+  }
 
   async execute(
     input: {
@@ -70,7 +67,7 @@ export class FileReadTool implements Tool {
       : resolveWorkspacePath(input.path);
 
     if (!fs.existsSync(targetPath)) {
-      throw new Error(`File not found: ${input.path}`);
+      throw new Error(t("tool.fileMissing", input.path));
     }
 
     const file = Bun.file(targetPath);

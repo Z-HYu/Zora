@@ -57,7 +57,7 @@ final class SkillsRepositoryProvider
   }
 }
 
-String _$skillsRepositoryHash() => r'1fddaa2e5d4d832f193d003b8913a57fea48db6a';
+String _$skillsRepositoryHash() => r'a8fccfe95f76604939fd8f0c1271d1f5fa67bdd4';
 
 /// One list request per Runtime at a time. Invalidations during a read request
 /// one more pass, while concurrent UI readers join the same result.
@@ -98,7 +98,7 @@ final class SkillCatalogProvider
   }
 }
 
-String _$skillCatalogHash() => r'7abe9a779afe75c4830b5783c0e0099a69cfd320';
+String _$skillCatalogHash() => r'd08c77d84257641ce414f2d2c636a6af55a623cb';
 
 /// One list request per Runtime at a time. Invalidations during a read request
 /// one more pass, while concurrent UI readers join the same result.
@@ -184,7 +184,7 @@ final class SkillDetailProvider
   }
 }
 
-String _$skillDetailHash() => r'002d81496a4d3852cbc9c3b1307a866210d6b07e';
+String _$skillDetailHash() => r'c192cd7a50007e1fc93ca5d2cb8f3b19b8df2991';
 
 /// A new scope, revision or digest creates a separate read. Closing a dialog
 /// releases its result, and a late older reply cannot replace the new details.

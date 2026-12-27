@@ -361,7 +361,7 @@ describe("P4 security", () => {
       signal: getKillAbortSignal()
     });
     expect(dispatched.ok).toBe(false);
-    expect(dispatched.error).toContain("aborted");
+    expect(dispatched.error).toContain("已中止");
 
     resumeKillSwitch();
     expect(isKillSwitchEngaged()).toBe(false);
@@ -431,7 +431,7 @@ describe("P4 security", () => {
     ac.abort();
     const result = await pending;
     expect(result.ok).toBe(false);
-    expect(result.error).toContain("aborted");
+    expect(result.error).toContain("已中止");
     await Bun.sleep(2200);
     expect(fs.existsSync(abs)).toBe(false);
   });

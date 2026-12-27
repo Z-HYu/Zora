@@ -1,6 +1,7 @@
 /// Thread navigation shared by compact and desktop shells.
 library;
 
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zora_flutter/ui/components/components.dart';
@@ -119,11 +120,17 @@ class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
                         ? ZoraButtonVariant.outline
                         : ZoraButtonVariant.ghost,
                     onPressed: widget.onNewChatTap,
-                    child: const Row(
+                    child: Row(
                       children: [
-                        Icon(Icons.add, size: 16),
-                        SizedBox(width: 8),
-                        Text('新对话'),
+                        const Icon(Icons.add, size: 16),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            context.l10n.runNewChat,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -131,21 +138,21 @@ class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
                 const SizedBox(height: 8),
                 ZoraField(
                   kind: ZoraFieldKind.search,
-                  hint: '搜索会话…',
+                  hint: context.l10n.runSearchChats,
                   onChanged: (value) => setState(() => _searchQuery = value),
                 ),
                 if (widget.showChromeLinks) ...[
                   const SizedBox(height: 12),
                   _buildSidebarToolLink(
                     Icons.explore_outlined,
-                    '插件',
+                    context.l10n.runPlugins,
                     activeTextColor,
                     onTap: () {},
                   ),
                   const SizedBox(height: 2),
                   _buildSidebarToolLink(
                     Icons.extension_outlined,
-                    '技能管理',
+                    context.l10n.runManageSkills,
                     widget.isSkillsOpen
                         ? theme.colorScheme.primary
                         : activeTextColor,
@@ -155,7 +162,7 @@ class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
                   const SizedBox(height: 2),
                   _buildSidebarToolLink(
                     Icons.bolt_outlined,
-                    '自动化',
+                    context.l10n.runAutomations,
                     activeTextColor,
                     onTap: () {},
                   ),
@@ -184,15 +191,18 @@ class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        '会话历史',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                          color: headingColor,
-                          letterSpacing: 1.0,
+                      Flexible(
+                        child: Text(
+                          context.l10n.runChatHistory,
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            color: headingColor,
+                            letterSpacing: 0.3,
+                          ),
                         ),
                       ),
+                      const SizedBox(width: 4),
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 4,
@@ -203,7 +213,7 @@ class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
-                          'Local',
+                          context.l10n.runLocal,
                           style: TextStyle(
                             fontSize: 8,
                             fontWeight: FontWeight.bold,
@@ -219,7 +229,7 @@ class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
                 // Folder 1: Zora Core Threads
                 _buildFolderSection(
                   'zora',
-                  'Zora 核心会话',
+                  context.l10n.runCoreChats,
                   coreThreads,
                   selectedId,
                 ),
@@ -228,7 +238,7 @@ class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
                 // Folder 2: Cleanup Tasks
                 _buildFolderSection(
                   'test',
-                  '测试与清理任务',
+                  context.l10n.runCleanupTasks,
                   cleanupThreads,
                   selectedId,
                 ),
@@ -237,7 +247,7 @@ class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
                 // Folder 3: Security Approvals
                 _buildFolderSection(
                   'security',
-                  '安全隔离审批 (待授权)',
+                  context.l10n.runSecurityApprovals,
                   securityThreads,
                   selectedId,
                 ),
@@ -250,59 +260,58 @@ class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
               padding: const EdgeInsets.fromLTRB(10, 6, 10, 12),
               child: Column(
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  OverflowBar(
+                    alignment: MainAxisAlignment.spaceBetween,
+                    spacing: 4,
+                    overflowSpacing: 4,
                     children: [
-                      Flexible(
-                        child: Material(
-                          color: theme.colorScheme.card.withValues(alpha: 0),
-                          child: InkWell(
-                            onTap: widget.onSettingsTap,
-                            mouseCursor: SystemMouseCursors.click,
-                            borderRadius: BorderRadius.circular(999),
-                            hoverColor: theme.colorScheme.accent.withValues(
-                              alpha: 0.65,
+                      Material(
+                        color: theme.colorScheme.card.withValues(alpha: 0),
+                        child: InkWell(
+                          onTap: widget.onSettingsTap,
+                          mouseCursor: SystemMouseCursors.click,
+                          borderRadius: BorderRadius.circular(999),
+                          hoverColor: theme.colorScheme.accent.withValues(
+                            alpha: 0.65,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 6,
                             ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 6,
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.settings_outlined,
-                                    size: 14,
-                                    color: inactiveTextColor,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Flexible(
-                                    child: Text(
-                                      '系统设置',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.bold,
-                                        color: inactiveTextColor,
-                                      ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.settings_outlined,
+                                  size: 14,
+                                  color: inactiveTextColor,
+                                ),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    context.l10n.runSystemSettings,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.bold,
+                                      color: inactiveTextColor,
                                     ),
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 4),
                       Material(
                         color: theme.colorScheme.primary.withValues(alpha: 0),
                         child: InkWell(
                           onTap: () {
                             AppToast.loading(
                               context,
-                              '正在启动订阅通道…',
+                              context.l10n.runOpeningSubscription,
                               title: 'Zora Plus',
                             );
                           },
@@ -328,7 +337,7 @@ class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
                               ),
                             ),
                             child: Text(
-                              '💎 升级 Plus',
+                              context.l10n.runUpgradePlus,
                               style: TextStyle(
                                 fontSize: 10,
                                 color: theme.colorScheme.primary,
@@ -381,12 +390,18 @@ class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
             children: [
               Icon(icon, size: 15, color: activeColor),
               const SizedBox(width: 8),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
-                  color: selected ? theme.colorScheme.foreground : activeColor,
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+                    color: selected
+                        ? theme.colorScheme.foreground
+                        : activeColor,
+                  ),
                 ),
               ),
             ],
@@ -487,7 +502,7 @@ class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
     final result = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('重命名会话'),
+        title: Text(context.l10n.runRenameChat),
         content: TextFormField(
           autofocus: true,
           initialValue: title,
@@ -498,11 +513,11 @@ class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
           ZoraButton(
             variant: ZoraButtonVariant.ghost,
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('取消'),
+            child: Text(context.l10n.runCancel),
           ),
           ZoraButton(
             onPressed: () => Navigator.of(ctx).pop(title),
-            child: const Text('保存'),
+            child: Text(context.l10n.runSave),
           ),
         ],
       ),
@@ -518,7 +533,7 @@ class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
     final scope = ref.read(runProjectionProvider).scope;
     final id = thread['id']?.toString();
     if (id == null || widget.onThreadDeleted == null) return;
-    final title = thread['title']?.toString() ?? '未命名会话';
+    final title = thread['title']?.toString() ?? context.l10n.runUnnamedChat;
     final theme = ShadTheme.of(context);
     final ok = await showDialog<bool>(
       context: context,
@@ -528,12 +543,12 @@ class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
           ),
-          title: const Text(
-            '确认删除会话？',
+          title: Text(
+            context.l10n.runConfirmDelete,
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
           ),
           content: Text(
-            '将永久删除「$title」及其全部消息与事件记录。\n此操作不可恢复。',
+            context.l10n.runDeleteWarning(title),
             style: TextStyle(
               fontSize: 13,
               height: 1.45,
@@ -545,12 +560,12 @@ class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
             ZoraButton(
               variant: ZoraButtonVariant.ghost,
               onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('取消'),
+              child: Text(context.l10n.runCancel),
             ),
             ZoraButton(
               variant: ZoraButtonVariant.danger,
               onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('确认删除'),
+              child: Text(context.l10n.runDeleteConfirm),
             ),
           ],
         );
@@ -622,7 +637,8 @@ class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        thread['title']?.toString() ?? '未命名会话',
+                        thread['title']?.toString() ??
+                            context.l10n.runUnnamedChat,
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: isSelected
@@ -652,7 +668,7 @@ class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
                     ),
                   );
                   return PopupMenuButton<String>(
-                    tooltip: '会话操作',
+                    tooltip: context.l10n.runChatActions,
                     onSelected: (action) {
                       if (action == 'rename') _renameThread(thread);
                       if (action == 'delete') _confirmDeleteThread(thread);
@@ -661,13 +677,13 @@ class _ThreadListSidebarState extends ConsumerState<ThreadListSidebar> {
                       PopupMenuItem(
                         enabled: !renaming && !deleting && !creating,
                         value: 'rename',
-                        child: const Text('重命名会话'),
+                        child: Text(context.l10n.runRenameChat),
                       ),
                       if (widget.onThreadDeleted != null)
                         PopupMenuItem(
                           enabled: !deleting && !creating,
                           value: 'delete',
-                          child: const Text('删除会话'),
+                          child: Text(context.l10n.runDeleteChat),
                         ),
                     ],
                     child: const Padding(

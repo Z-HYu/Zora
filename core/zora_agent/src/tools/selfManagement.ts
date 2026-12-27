@@ -1,3 +1,4 @@
+import { currentLocale, normalizeLocale, t, withLocale } from "../i18n/locale";
 import { sqlite } from "../database/db";
 import {
   approvalRepository,
@@ -42,13 +43,14 @@ export function expireHistoryApprovals() {
       tool_call_id: string;
       skill_activation_id: string;
       status: string;
+      locale: string;
     }, [string, string]>(`
-      SELECT a.id, a.run_id, a.tool_call_id, t.skill_activation_id, r.status
+      SELECT a.id, a.run_id, a.tool_call_id, t.skill_activation_id, r.status, r.locale
       FROM approvals a JOIN tool_calls t ON t.id=a.tool_call_id AND t.run_id=a.run_id
       JOIN runs r ON r.id=a.run_id
       WHERE a.status='pending' AND t.skill_id=? AND t.tool_name=?`).all(SELF_MANAGEMENT, DELETE);
     for (const row of pending) {
-      const reason = "Agent 已重启，请重新预览并确认清理范围。";
+      const reason = withLocale(normalizeLocale(row.locale), () => t("history.expired"));
       const details = { approval_id: row.id, tool_call_id: row.tool_call_id, reason };
       const { seq, threadId, runSeq } = eventRepository.getNextPosition(row.run_id);
       const options = { runId: row.run_id, threadId, runSeq, source: "system" } as const;
@@ -67,10 +69,11 @@ export function expireHistoryApprovals() {
   }).immediate();
 }
 
-export function managementTool(name: string, description: string, risk: "low" | "high"): Tool {
+/** Register a local-only tool whose description follows the caller's locale across runs. */
+export function managementTool(name: string, description: () => string, risk: "low" | "high"): Tool {
   return {
     name,
-    description,
+    get description() { return description(); },
     risk,
     inputSchema: {
       type: "object",
@@ -86,14 +89,14 @@ export function managementTool(name: string, description: string, risk: "low" | 
         context.runId !== operation.runId || context.toolCallId !== operation.callId ||
         name !== operation.name
       ) {
-        throw new Error("需要本机自管理技能发起的有效请求");
+        throw new Error(t("history.requiresLocal"));
       }
       operations.delete(input);
       if (
         name === DELETE &&
         !sqlite.query("SELECT 1 FROM approvals WHERE run_id=? AND tool_call_id=? AND status='approved'")
           .get(context.runId, context.toolCallId)
-      ) throw new Error("未批准清理");
+      ) throw new Error(t("history.unapproved"));
       return operation.execute();
     },
   };
@@ -114,9 +117,7 @@ function removeReviewed(threadId: string, cutoff: number, targets: HistoryTarget
   if (deleted.length) notify?.(deleted);
   const skipped = targets.length - deleted.length;
   return {
-    message: `已永久删除 ${deleted.length} 条历史对话。${
-      skipped ? "另有 " + skipped + " 条已变化或不存在，已跳过。" : ""
-    }${retained}长期记忆、审计记录和用户文件已保留。`,
+    message: t("history.deleted", deleted.length, skipped, retained),
     count: deleted.length,
     skipped,
   };
@@ -128,8 +129,7 @@ function status(): Result {
       (SELECT COUNT(*) FROM skills WHERE enabled=1 AND issue IS NULL) enabled, (SELECT COUNT(*) FROM skills) skills`)
     .get()!;
   return {
-    message:
-      `Zora 正在本机运行。共有 ${row.total} 条对话（含当前对话），${row.pending} 项待审批操作，已启用 ${row.enabled}/${row.skills} 个技能。`,
+    message: t("history.status", row.total, row.pending, row.enabled, row.skills),
   };
 }
 
@@ -162,12 +162,12 @@ export class ManagementTurn {
   }
   next(): Step {
     const { state, last, request, cutoff } = this;
-    if (state.remote || state.browser) return { message: "请在运行 Zora 的本机桌面端管理历史对话。" };
+    if (state.remote || state.browser) return { message: t("history.desktop") };
     if (last) {
       const obs = state.observations.find((o) => o.toolCallId === last.id);
-      if (obs?.kind === "user_denied") return { message: "已取消清理，没有删除任何对话。" };
+      if (obs?.kind === "user_denied") return { message: t("history.cancelled") };
       if (obs?.kind !== "tool_result") {
-        return { message: "自管理操作未完成，请检查权限与技能状态。", failed: true };
+        return { message: t("history.failed"), failed: true };
       }
       if (last.toolName !== PREVIEW || request.action !== "delete" || !this.targets.length) {
         return { message: (obs.data as Result).message };
@@ -177,25 +177,25 @@ export class ManagementTurn {
     if (!cutoff) {
       return {
         message:
-          "请明确要保留的时间范围，例如“统计 30 天前的历史对话”或“清理 1 个月前的历史对话”。清理前会先请求确认。",
+          t("history.range"),
       };
     }
     const before = cutoff.getTime();
-    const date = cutoff.toLocaleString("zh-CN", { hour12: false, timeZoneName: "short" });
-    const scope = "最后更新早于 " + date + " 的历史对话";
+    const date = cutoff.toLocaleString(currentLocale() === "en" ? "en-US" : "zh-CN", { hour12: false, timeZoneName: "short" });
+    const scope = t("history.before", date);
     if (!last) {
       return this.prepare(PREVIEW, { scope, cutoff: cutoff.toISOString() }, () => {
         const { targets, interruptedCount, retained } = inspectHistory(state.threadId, before);
         this.targets = targets;
         const count = this.targets.length;
         this.breakdown = interruptedCount
-          ? `（已结束 ${count - interruptedCount} 条，重启前中断 ${interruptedCount} 条）` : "";
+          ? t("history.breakdown", count - interruptedCount, interruptedCount) : "";
         return {
           count,
           interruptedCount,
           message: count
-            ? `${scope}可清理 ${count} 条${this.breakdown}。${retained}此步仅预览，未删除任何对话。`
-            : `${scope}中没有可清理的记录，无需清理。${retained}`,
+            ? t("history.preview", scope, count, this.breakdown, retained)
+            : t("history.none", scope, retained),
         };
       });
     }
@@ -203,7 +203,7 @@ export class ManagementTurn {
     return this.prepare(DELETE, {
       count,
       cutoff: cutoff.toISOString(),
-      scope: `永久删除 ${count} 条${scope}${this.breakdown}？不含当前对话、进行中和待审批任务，删除后无法撤销。`,
+      scope: t("history.confirm", count, scope, this.breakdown),
     }, () => removeReviewed(state.threadId, before, this.targets, this.notify));
   }
 }

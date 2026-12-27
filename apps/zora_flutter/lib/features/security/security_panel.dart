@@ -2,8 +2,9 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 
 class SecurityPanel extends StatelessWidget {
   const SecurityPanel({
@@ -27,6 +28,7 @@ class SecurityPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final separator = context.l10n.localeName == 'zh' ? '、' : ', ';
     final theme = ShadTheme.of(context);
     final header = theme.colorScheme.foreground;
     final muted = theme.colorScheme.mutedForeground;
@@ -34,7 +36,7 @@ class SecurityPanel extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '安全',
+          context.l10n.securityPanelTitle,
           style: TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.bold,
@@ -43,7 +45,7 @@ class SecurityPanel extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         Text(
-          '暂停全部自动化、导出审计日志。远程命令使用签名密文信封，中继看不到正文。',
+          context.l10n.securityIntro,
           style: TextStyle(fontSize: 12, color: muted),
         ),
         const SizedBox(height: 32),
@@ -55,7 +57,7 @@ class SecurityPanel extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '全局 Kill Switch',
+                    context.l10n.securityKillSwitch,
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.bold,
@@ -65,15 +67,15 @@ class SecurityPanel extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     killEngaged
-                        ? '已暂停全部工具与桌面自动化。对话仍可进行。'
-                        : '开启后立即中止进行中的工具调用，并拒绝新的自动化。',
+                        ? context.l10n.securityPaused
+                        : context.l10n.securityPauseHint,
                     style: TextStyle(fontSize: 11, color: muted),
                   ),
                 ],
               ),
             ),
             ZoraSwitch(
-              label: '紧急停止',
+              label: context.l10n.securityEmergencyStop,
               value: killEngaged,
               onChanged: loading ? null : onToggleKill,
             ),
@@ -81,7 +83,7 @@ class SecurityPanel extends StatelessWidget {
         ),
         const SizedBox(height: 28),
         Text(
-          '工具策略',
+          context.l10n.securityToolPolicy,
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.bold,
@@ -91,18 +93,24 @@ class SecurityPanel extends StatelessWidget {
         const SizedBox(height: 4),
         Text(
           allowlist == null
-              ? '允许列表未启用，除拒绝列表外均可按风险等级执行。'
-              : '允许列表：${allowlist!.isEmpty ? '（空）' : allowlist!.join('、')}',
+              ? context.l10n.securityNoAllowlist
+              : context.l10n.securityAllowlist(
+                  allowlist!.isEmpty
+                      ? context.l10n.securityEmpty
+                      : allowlist!.join(separator),
+                ),
           style: TextStyle(fontSize: 11, color: muted),
         ),
         const SizedBox(height: 4),
         Text(
-          denylist.isEmpty ? '拒绝列表为空。' : '拒绝列表：${denylist.join('、')}',
+          denylist.isEmpty
+              ? context.l10n.securityNoDenylist
+              : context.l10n.securityDenylist(denylist.join(separator)),
           style: TextStyle(fontSize: 11, color: muted),
         ),
         const SizedBox(height: 28),
         Text(
-          '审计导出',
+          context.l10n.securityAuditExport,
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.bold,
@@ -111,7 +119,7 @@ class SecurityPanel extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         Text(
-          '导出前会脱敏 token、API key 与私钥。仅本机管理员可导出。',
+          context.l10n.securityAuditHint,
           style: TextStyle(fontSize: 11, color: muted),
         ),
         const SizedBox(height: 12),
@@ -119,7 +127,11 @@ class SecurityPanel extends StatelessWidget {
           small: true,
           loading: exporting,
           onPressed: onExport,
-          child: Text(exporting ? '导出中…' : '导出审计 JSON'),
+          child: Text(
+            exporting
+                ? context.l10n.securityExporting
+                : context.l10n.securityExportJson,
+          ),
         ),
       ],
     );

@@ -126,7 +126,7 @@ void main() {
     await tester.pumpWidget(shell(container, timeline: state));
     expect(find.byType(RunTraceInspector), findsOneWidget);
     expect(find.byTooltip('复制完整 Trace JSON'), findsOneWidget);
-    await tester.tap(find.text('Run Turn'));
+    await tester.tap(find.text('执行轮次'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('复制节点详情'), findsOneWidget);
     await tester.tap(find.text('链路追踪'));

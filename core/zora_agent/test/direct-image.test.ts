@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AgentRunner } from "../src/agent/runner";
 import { EventBus } from "../src/events/bus";
-import { runStore } from "../src/agent/run/store";
+import { runStore, threadStore } from "../src/agent/run/store";
 import { contextBuilder } from "../src/agent/context/context-builder";
 import { isDirectImageRequest } from "../src/agent/handlers/direct-image";
 import { ContentPartSchema, type ContentPart, type ZoraEvent } from "../src/events/protocol";
@@ -64,6 +64,35 @@ async function send(input: ContentPart[], options: Partial<Parameters<AgentRunne
   return state;
 }
 
+function expectRenderAndPrivateHistory(
+  state: ReturnType<AgentRunner["createRun"]>, prompt: string, source: "explicit" | "model"
+) {
+  expect(env.requests).toHaveLength(1);
+  expect(env.requests[0]?.url).toEndWith(":generateContent");
+  expect(env.requests[0]?.body.contents[0].parts).toEqual([
+    {inlineData:{mimeType:"image/png",data:png}},
+    {inlineData:{mimeType:"image/png",data:other}},
+    {text:prompt}
+  ]);
+  expect(JSON.stringify(env.events)).not.toContain(other);
+  expect(env.events.find(e=>e.type === "tool.completed")?.payload).toMatchObject({result:{referenceCount:2, prompt}});
+  expect(env.events.at(-1)?.type).toBe("run.completed");
+  env.chat.mockRestore();
+  runStore.delete(state.id);
+  const userRow = threadStore.messages(state.threadId).messages.find(row => row.role === "user")!;
+  const metadata = JSON.parse(userRow.contentJson)[0].metadata;
+  expect(metadata.direct_image).toBe(source === "explicit" ? true : undefined);
+  expect(metadata.model_image).toBe(source === "model" ? true : undefined);
+  const next = env.runner.createRun({ threadId: state.threadId, input: [{ type: "text", text: "你好" }] });
+  const restored = next.messages.find(message => message.runId === state.id && message.role === "user");
+  expect(restored?.directImage).toBe(true);
+  expect(restored?.attachments).toHaveLength(2);
+  const history = JSON.stringify(contextBuilder.build(next).messages);
+  for (const line of prompt.trim().split("\n")) expect(history).not.toContain(line);
+  expect(history).not.toContain(other);
+  expect(history).not.toContain("private-one");
+}
+
 test("direct mode sends one unmodified prompt and ordered reference bytes, without chat before or after", async () => {
   const prompt = "  图二的色彩 + 图一的构图\nkeep this exact prompt  ";
   const part = ContentPartSchema.parse({ type: "text", intent: "image.generate", text: prompt });
@@ -72,30 +101,48 @@ test("direct mode sends one unmodified prompt and ordered reference bytes, witho
   expect(env.events.find(e => e.type === "message.started")?.payload).toMatchObject({
     role: "user", direct_image: true, privacy_mode: "allow_cloud"
   });
-  expect(env.requests).toHaveLength(1);
-  expect(env.requests[0]?.url).toEndWith(":generateContent");
-  expect(env.requests[0]?.body.contents[0].parts).toEqual([
-    {inlineData:{mimeType:"image/png",data:png}},
-    {inlineData:{mimeType:"image/png",data:other}},
-    {text:prompt}
-  ]);
   expect(env.events.some(e => e.type.startsWith("model."))).toBe(false);
-  expect(JSON.stringify(env.events)).not.toContain(other);
-  expect(env.events.find(e=>e.type === "tool.completed")?.payload).toMatchObject({result:{referenceCount:2, prompt}});
-  expect(env.events.at(-1)?.type).toBe("run.completed");
-  env.chat.mockRestore();
-  runStore.delete(state.id);
-  const next = env.runner.createRun({threadId:state.threadId,input:[{type:"text",text:"你好"}]});
-  const messages = JSON.stringify(contextBuilder.build(next).messages);
-  expect(messages).not.toContain("keep this exact prompt");
-  expect(messages).not.toContain(other);
-  expect(messages).not.toContain("private-one");
+  expect(env.events.find(e => e.type === "step.finished")?.payload).toMatchObject({
+    source: "explicit", route_model_calls: 0, tool_names: ["image.generate"]
+  });
+  expectRenderAndPrivateHistory(state, prompt, "explicit");
 });
 
-test("natural language routes locally, uses only this turn's attachments and preserves ratio", async () => {
-  const initial = await send([{type:"text",text:"参考这两张图生成一张海报"}, ...attachments]);
+test("a model-selected image turn routes once without sending reference bytes to chat", async () => {
+  const prompt = "你好，参考这两张图生成一张海报";
+  const requests: string[] = [];
+  env.chat.mockReturnValue({
+    id: "scripted", name: "image-route", type: "openai-compatible",
+    async *generateStream(request) {
+      requests.push(JSON.stringify(request.messages));
+      yield { text: JSON.stringify({ intent: "execution", complexity: "simple", tool: "image.generate" }), done: true };
+    }
+  });
+  const state = env.runner.createRun({
+    input: [{ type: "text", text: prompt }, ...attachments],
+    privacyMode: "allow_cloud",
+    budgets: { maxModelCalls: 1 }
+  });
+  threads.add(state.threadId);
+  await env.runner.startRun(state.id);
+  expect(state.status).toBe("completed");
+  expect(state.counters.modelCalls).toBe(1);
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toContain(prompt);
+  expect(requests[0]).not.toContain(other);
+  expect(requests[0]).not.toContain("private-one");
+  const routes = env.events.filter(e => e.type === "step.finished" && e.payload.step_name === "task_route");
+  expect(routes).toHaveLength(1);
+  expect(routes[0]?.payload).toMatchObject({
+    source: "model", route_model_calls: 1, tool_names: ["image.generate"]
+  });
+  expectRenderAndPrivateHistory(state, prompt, "model");
+});
+
+test("explicit image commands use only this turn's attachments and preserve ratio", async () => {
+  const initial = await send([{type:"text",text:"image.generate: 参考这两张图生成一张海报"}, ...attachments]);
   expect(initial.status).toBe("completed");
-  const prompt = "生成一张竖版山水图片";
+  const prompt = "生图：生成一张竖版山水图片";
   const next = await send([{type:"text",text:prompt}], {threadId:initial.threadId});
   expect(next.status).toBe("completed");
   expect(env.requests).toHaveLength(2);
@@ -120,10 +167,14 @@ test("missing files, too many references, remote paths, unsupported endpoints an
   expect(env.requests).toHaveLength(0);
 });
 
-test("questions, image analysis and prompt writing do not start a render", () => {
-  for (const content of ["帮我分析这张图", "帮我生成一份海报提示词", "如何生成图片？", "你能生成图片吗",
+test("free-form image requests, edits and questions all require model routing", () => {
+  for (const content of ["画一只猫", "帮我生成一张海报", "draw a cyberpunk poster", "重绘这张图", "参考这两张图生成一张海报",
+    "帮我分析这张图", "帮我生成一份海报提示词", "如何生成图片？", "你能生成图片吗",
     "参考这两张图，比较区别", "生成图片任务怎么配置", "生成一张销售报表", "修改文案", "生成流程图的 Mermaid 代码"]) {
-    expect(isDirectImageRequest({role:"user",content,id:"u",createdAt:0,attachments:[{kind:"image",name:"x.png"}]},[])).toBe(false);
+    const message = { role: "user", content, id: "u", createdAt: 0 } as const;
+    const text = { type: "text", text: content } as const;
+    expect(isDirectImageRequest(message, [text])).toBe(false);
+    expect(isDirectImageRequest({ ...message, attachments: [{ kind: "image", name: "x.png" }] }, [text, ...attachments])).toBe(false);
   }
 });
 
@@ -157,7 +208,7 @@ test("DashScope encodes ordered Qwen edit inputs and downloads the output", asyn
 test("pausing before image dispatch resumes once with the same attachments", async () => {
   const events = new EventBus();
   const runner = new AgentRunner({events});
-  const state = runner.createRun({input:[{type:"text",text:"重绘这张图"}, ...attachments],privacyMode:"allow_cloud"});
+  const state = runner.createRun({input:[{type:"text",intent:"image.generate",text:"重绘这张图"}, ...attachments],privacyMode:"allow_cloud"});
   threads.add(state.threadId);
   events.subscribe(e => {
     if (e.type === "tool.requested") runner.pauseRun(state.id);
@@ -178,7 +229,7 @@ test("a rejected reference request cannot retry with text only or chat", async (
     calls++;
     return new Response("unsupported input", {status: 400});
   }) as unknown as typeof fetch;
-  const state = await send([{type:"text", text:"融合这两张图"}, ...attachments]);
+  const state = await send([{type:"text", intent:"image.generate", text:"融合这两张图"}, ...attachments]);
   expect(state.status).toBe("failed");
   expect(calls).toBe(1);
   expect(env.events.at(-1)?.type).toBe("run.failed");

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
 
 import 'palette.dart';
 
@@ -61,7 +62,7 @@ class ZoraRemovableChip extends StatelessWidget {
       labelStyle: TextStyle(fontSize: 12, color: p.colors.foreground),
       label: Text(label, overflow: TextOverflow.ellipsis, maxLines: 1),
       deleteIcon: Icon(Icons.close, size: 14, color: p.colors.mutedForeground),
-      deleteButtonTooltipMessage: '移除',
+      deleteButtonTooltipMessage: context.l10n.appRemove,
       onDeleted: onDeleted,
     );
   }

@@ -36,45 +36,46 @@
   @media (max-width:680px) { section { grid-template-columns:1fr } textarea { min-height:120px }
     main { gap:12px } article { padding:14px 16px } }
 </style>
-<main lang="zh-CN">
+<main lang="{{locale}}">
   <section>
     <article>
-      <header><label for="source">原文</label><small>自动识别语言</small></header>
-      <textarea id="source" maxlength="12000" placeholder="输入或粘贴要翻译的文字" spellcheck="false"></textarea>
-      <footer><small id="count">0 / 12000</small><button id="clear" disabled>清空</button></footer>
+      <header><label for="source">{{source}}</label><small>{{detect}}</small></header>
+      <textarea id="source" maxlength="12000" placeholder="{{inputHint}}" spellcheck="false"></textarea>
+      <footer><small id="count">0 / 12000</small><button id="clear" disabled>{{clear}}</button></footer>
     </article>
     <article id="result">
       <header>
-        <label for="target">译文</label>
-        <select id="target" aria-label="目标语言">
-          <option>中文</option><option>英语</option><option>日语</option><option>韩语</option>
-          <option>法语</option><option>德语</option><option>西班牙语</option>
+        <label for="target">{{result}}</label>
+        <select id="target" aria-label="{{language}}">
+          <option value="中文">{{chinese}}</option><option value="英语">{{english}}</option><option value="日语">{{japanese}}</option><option value="韩语">{{korean}}</option>
+          <option value="法语">{{french}}</option><option value="德语">{{german}}</option><option value="西班牙语">{{spanish}}</option>
         </select>
       </header>
-      <textarea id="output" readonly aria-label="译文" placeholder="译文会显示在这里"></textarea>
-      <footer><small id="model">Zora · 当前聊天模型</small><button id="copy" disabled>复制译文</button></footer>
+      <textarea id="output" readonly aria-label="{{result}}" placeholder="{{outputHint}}"></textarea>
+      <footer><small id="model">{{model}}</small><button id="copy" disabled>{{copy}}</button></footer>
     </article>
   </section>
   <footer>
-    <output id="status" aria-live="polite">正在连接插件…</output>
-    <button id="translate" disabled>翻译</button>
+    <output id="status" aria-live="polite">{{connecting}}</output>
+    <button id="translate" disabled>{{title}}</button>
   </footer>
 </main>
 <script>
 (() => {
+  const labels = {{scriptLabels}};
   const el = id => document.getElementById(id);
   const source = el("source"), target = el("target"), output = el("output"), button = el("translate");
   let ready = false, busy = false, taskId = null;
   const errors = {
-    MODEL_UNAVAILABLE: "请在系统设置中启用真实的聊天模型后重试。",
-    HOST_DISCONNECTED: "未连接本机 Zora，请检查连接后重试。",
-    CAPABILITY_DENIED: "无法验证本机插件权限，请重启或更新 Zora。",
-    PRIVACY_DENIED: "隐私设置不允许调用当前模型。",
-    SECURITY_STOPPED: "Zora 已暂停执行，请在安全面板恢复。",
-    INVALID_INPUT: "请检查原文长度和目标语言。",
-    QUOTA_EXCEEDED: "请求过于频繁，请稍后重试。",
-    STREAM_INTERRUPTED: "译文传输中断，请重试。",
-    TIMEOUT: "请求超时，请检查本机 Agent 版本与模型连接。"
+    MODEL_UNAVAILABLE: labels.noModel,
+    HOST_DISCONNECTED: labels.disconnected,
+    CAPABILITY_DENIED: labels.denied,
+    PRIVACY_DENIED: labels.privacy,
+    SECURITY_STOPPED: labels.paused,
+    INVALID_INPUT: labels.invalid,
+    QUOTA_EXCEEDED: labels.quota,
+    STREAM_INTERRUPTED: labels.interrupted,
+    TIMEOUT: labels.timeout
   };
   function status(value, error = false) {
     el("status").textContent = value;
@@ -86,7 +87,7 @@
     el("copy").disabled = !output.value;
     source.readOnly = busy;
     target.disabled = busy;
-    button.textContent = busy ? "停止" : "翻译";
+    button.textContent = busy ? labels.stop : labels.title;
     button.disabled = !ready || (busy ? !taskId : !source.value.trim());
   }
   function finish(message, error) {
@@ -96,12 +97,12 @@
     refresh();
   }
   function failed({code}) {
-    finish(errors[code] || "翻译失败，请检查模型配置后重试。", true);
+    finish(errors[code] || labels.error, true);
   }
   function edited() {
     if (busy) return;
     output.value = "";
-    if (ready) status("⌘ / Ctrl + Enter 翻译");
+    if (ready) status(labels.shortcut);
     refresh();
   }
   source.oninput = target.onchange = edited;
@@ -109,7 +110,7 @@
   el("copy").onclick = () => {
     output.focus();
     output.select();
-    status(document.execCommand("copy") ? "已复制译文" : "已选中译文，请使用系统复制快捷键。");
+    status(document.execCommand("copy") ? labels.copied : labels.selected);
   };
   source.onkeydown = e => {
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !busy && !e.isComposing) button.click();
@@ -119,12 +120,12 @@
       button.disabled = true;
       const id = taskId;
       try { await zora.agent.cancel(id); }
-      catch { if (taskId === id) { status("停止失败，请重试。", true); refresh(); } }
+      catch { if (taskId === id) { status(labels.stopError, true); refresh(); } }
       return;
     }
     busy = true;
     output.value = "";
-    status("正在翻译…");
+    status(labels.busy);
     refresh();
     try {
       const task = await zora.agent.startTask({
@@ -143,8 +144,8 @@
         output.scrollTop = output.scrollHeight;
         el("copy").disabled = false;
         break;
-      case "agent.completed": finish("翻译完成"); break;
-      case "agent.cancelled": finish("已停止，已保留收到的译文。"); break;
+      case "agent.completed": finish(labels.done); break;
+      case "agent.cancelled": finish(labels.stopped); break;
       case "agent.failed": failed(event); break;
     }
   });
@@ -156,6 +157,6 @@
       source.value = view.text; target.value = view.target; output.value = view.output; refresh();
     }
   };
-  zora.ready.then(() => { ready = true; status("⌘ / Ctrl + Enter 翻译"); refresh(); }).catch(failed);
+  zora.ready.then(() => { ready = true; status(labels.shortcut); refresh(); }).catch(failed);
 })();
 </script>

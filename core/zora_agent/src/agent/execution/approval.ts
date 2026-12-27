@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import {
   messageRepository,
   toolCallRepository,
@@ -16,17 +17,17 @@ export async function resolveApproval(
 ): Promise<void> {
   const state = runStore.findByApprovalId(approvalId);
   if (!state || state.status !== "waiting_for_approval") {
-    throw new InvalidRunCommand(`No active run found for approval_id: ${approvalId}`);
+    throw new InvalidRunCommand(t("host.approvalRun", approvalId));
   }
   const runId = state.id;
   const signal = runtime.signalFor(runId);
   const toolCall = state.pendingToolCall;
   if (!toolCall) {
-    throw new InvalidRunCommand(`No pending tool call for approval ${approvalId}`);
+    throw new InvalidRunCommand(t("host.approvalTool", approvalId));
   }
 
   if (decision === "denied") {
-    const denied = deniedOutcome("User denied execution permission.", true);
+    const denied = deniedOutcome(t("host.denied"), true);
     const deniedMsgId = crypto.randomUUID();
     const now = Date.now();
     await runtime.emit(

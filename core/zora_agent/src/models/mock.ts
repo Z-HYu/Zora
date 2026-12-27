@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import type { ModelBackend, ModelRequest, ModelStreamEvent } from "./types";
 
 function lastUserText(request: ModelRequest): string {
@@ -13,7 +14,8 @@ function lastUserText(request: ModelRequest): string {
   return "";
 }
 
-function parseHeuristicTool(prompt: string): { name: string; input: unknown } | null {
+/** Parse the mock backend's explicit demo commands. Free text only produces a simulated reply. */
+export function parseMockCommand(prompt: string): { name: string; input: unknown } | null {
   const lower = prompt.toLowerCase().trim();
   // Ignore tool_result injected messages
   if (prompt.includes("[tool_result") || prompt.startsWith("Recent observations:")) {
@@ -46,36 +48,18 @@ function parseHeuristicTool(prompt: string): { name: string; input: unknown } | 
     const command = prompt.substring(prompt.indexOf(" ") + 1).trim();
     return { name: "shell.run", input: { command } };
   }
-  if (
-    lower.startsWith("screenshot") ||
-    lower.startsWith("screen.capture") ||
-    lower.includes("截图")
-  ) {
+  if (lower === "screenshot" || lower === "screen.capture") {
     return { name: "screen.capture", input: {} };
   }
-  if (
-    lower.startsWith("image.generate ") ||
-    lower.includes("生成图片") ||
-    lower.includes("生成一张") ||
-    lower.includes("画一张") ||
-    lower.includes("画一只") ||
-    lower.includes("文生图")
-  ) {
-    return {
-      name: "image.generate",
-      input: {
-        prompt: prompt
-          .replace(/^image\.generate\s+/i, "")
-          .trim() || "abstract geometric poster"
-      }
-    };
+  if (lower.startsWith("image.generate ")) {
+    return { name: "image.generate", input: { prompt: prompt.trim().slice("image.generate ".length).trim() } };
   }
   return null;
 }
 
 export class MockBackend implements ModelBackend {
   id = "mock-backend";
-  name = "Mock Local Model";
+  get name() { return t("model.mock"); }
   type = "mock" as const;
   readonly supportsAssistantPrefill = true;
 
@@ -97,11 +81,11 @@ export class MockBackend implements ModelBackend {
 
     // After a tool result, produce a final answer
     if (prompt.startsWith("[tool_result") || prompt.startsWith("Recent observations:")) {
-      yield* emitReasoning("根据工具返回结果整理结论。");
+      yield* emitReasoning(t("mock.result"));
       const reply =
         prompt.includes("ERROR:") || prompt.includes("denied")
-          ? `[Mock] 工具执行未成功：${prompt.slice(0, 200)}`
-          : `[Mock] 已根据工具结果完成任务。\n${prompt.slice(0, 400)}`;
+          ? t("mock.failed", prompt.slice(0, 200))
+          : t("mock.completed", prompt.slice(0, 400));
       for (const chunk of remaining(reply).split(/(?=。|！|，|\n| )/)) {
         if (!chunk) continue;
         await new Promise((r) => setTimeout(r, 10));
@@ -111,10 +95,9 @@ export class MockBackend implements ModelBackend {
       return;
     }
 
-    // First turn: heuristic tool call from user intent
-    const tool = request.policy?.allowTools === false ? null : parseHeuristicTool(prompt);
+    const tool = request.policy?.allowTools === false ? null : parseMockCommand(prompt);
     if (tool) {
-      yield* emitReasoning(`识别到需要调用工具 ${tool.name}。`);
+      yield* emitReasoning(t("mock.tool", tool.name));
       yield {
         toolCall: {
           id: `mock_tool_${Date.now().toString(36)}`,
@@ -127,8 +110,8 @@ export class MockBackend implements ModelBackend {
       return;
     }
 
-    yield* emitReasoning("理解用户问题，准备用本地 mock 模型直接回复。");
-    const reply = `[Mock Response] 这是对您的指令“${prompt}”的模拟回复。Zora 本地 mock 模型正在流式输出。`;
+    yield* emitReasoning(t("mock.reply"));
+    const reply = t("mock.message", prompt);
     const chunks = remaining(reply).split(/(?=。|！|，| )/);
     for (const chunk of chunks) {
       await new Promise((r) => setTimeout(r, 10));

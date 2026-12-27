@@ -105,19 +105,24 @@ void main() {
     final firstEvents = <ZoraEvent>[];
     final listener = first.events.listen(firstEvents.add);
     addTearDown(listener.cancel);
+    first.setLocale('zh');
     first.connect(url: url);
     await waitUntil(() => requests.isNotEmpty);
     expect(requests.single['type'], 'device.hello');
+    expect(requests.single['locale'], 'zh');
     second.connect(url: url);
     await waitUntil(() => second.isConnected);
     expect(first.isConnected, isTrue);
     final scope = second.runScope;
     for (final id in ['before', 'after']) {
       if (id == 'after') first.dispose();
+      final locale = id == 'before' ? 'en' : 'zh';
+      second.setLocale(locale);
       final reply = second.events.first;
       second.fetchThreads(commandId: id);
       expect((await reply.timeout(const Duration(seconds: 3))).eventId, id);
       expect(requests.last['actor_id'], 'user_local');
+      expect(requests.last['locale'], locale);
       expect(second.runScope, scope);
       expect(firstEvents, isEmpty);
     }
@@ -474,6 +479,7 @@ void main() {
             .take(3)
             .toList()
             .timeout(const Duration(seconds: 5));
+        client.setLocale('en');
         for (final id in ['submit', 'unknown', null]) {
           expect(
             await client.createRun(
@@ -501,6 +507,8 @@ void main() {
         ]);
         for (final (index, command) in commands.indexed) {
           final payload = command['payload'] as Map;
+          expect(command['locale'], 'en');
+          expect(payload.containsKey('locale'), isFalse);
           expect(payload['version'] ?? 1, version);
           expect(payload['commandId'], command['command_id']);
           expect(replies[index].payload['command_id'], payload['commandId']);

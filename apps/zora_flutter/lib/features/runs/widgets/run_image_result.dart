@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -49,15 +50,18 @@ class ImageGenerationProgress extends StatelessWidget {
                   size: compact ? 19 : 30,
                 ),
                 SizedBox(height: compact ? 10 : 18),
-                ZoraProgress(value: progress, semanticsLabel: '正在生成图片'),
+                ZoraProgress(
+                  value: progress,
+                  semanticsLabel: context.l10n.runGeneratingImage,
+                ),
                 if (!compact || progress != null) const SizedBox(height: 8),
                 if (!compact)
                   Text(
                     message != null && message.isNotEmpty
                         ? message
                         : step.status == ProcessStepStatus.pending
-                        ? '等待生成图片'
-                        : '正在生成图片…',
+                        ? context.l10n.runWaitingForImage
+                        : context.l10n.runGeneratingImageProgress,
                     maxLines: 2,
                     textAlign: TextAlign.center,
                     overflow: TextOverflow.ellipsis,
@@ -133,7 +137,10 @@ class RunImageResult extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (step.isCapture) ...[
-                const Text('桌面截图已捕获', style: TextStyle(fontSize: 12)),
+                Text(
+                  context.l10n.runScreenCaptured,
+                  style: TextStyle(fontSize: 12),
+                ),
                 const SizedBox(height: 6),
               ],
               if (count > 1)

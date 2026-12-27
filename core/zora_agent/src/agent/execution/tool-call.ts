@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { toolCallRepository, approvalRepository, runRepository } from "../../database/repository";
 import { toolSurface } from "../../events/surfaces";
 import { imageLayoutForRequest, requestedImageSize } from "../../models/parameterResolver";
@@ -28,7 +29,7 @@ export async function handleToolCall(
   const trigger = state.messages.findLast(m =>
     m.runId === runId && (m.role === "assistant" || m.role === "user")
   );
-  if (!trigger) throw new Error("A tool call requires a triggering message");
+  if (!trigger) throw new Error(t("agent.toolTrigger"));
   const persistCall = () => toolCallRepository.addToolCall(
     toolCall.id,
     runId,
@@ -54,15 +55,15 @@ export async function handleToolCall(
   const blocked = isKillSwitchEngaged() ? deniedOutcome("kill_switch_engaged")
     : decision === "denied" ? deniedOutcome("tool_denied")
     : !advertised || !canDispatchSkill(state, toolCall) ? dispatchOutcome(toolCall, {
-        ok: false, error: "Tool unavailable under current configuration or privacy policy."
+        ok: false, error: t("tool.unavailable")
       }) : undefined;
   const imageLayout = toolCall.toolName === "image.generate"
     ? imageLayoutForRequest(modelRouter.getActiveImageEndpoint(), toolCall.input,
         requestedImageSize(state.messages.findLast(m => m.role === "user")?.content ?? ""))
     : undefined;
   const summary = toolCall.toolName === DELETE
-    ? "Zora 自管理 · " + (preview as {scope:string}).scope
-    : (state.skill ? state.skill.metadata.name + " · " : "") + "Agent 计划执行工具 " + toolCall.toolName;
+    ? t("history.name") + " · " + (preview as {scope:string}).scope
+    : (state.skill ? state.skill.metadata.name + " · " : "") + t("tool.request", toolCall.toolName);
   const requestPayload = {
     message_id: trigger.id,
     tool_call_id: toolCall.id,

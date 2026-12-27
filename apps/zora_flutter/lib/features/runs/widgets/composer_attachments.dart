@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:zora_flutter/ui/components/components.dart';
@@ -127,7 +128,9 @@ class _AttachmentTile extends StatelessWidget {
     final label = mediaSize(file.size);
 
     return Tooltip(
-      message: failed ? '${file.name} 读取失败，点击重试' : '${file.name} · $label',
+      message: failed
+          ? context.l10n.runReadRetry(file.name)
+          : '${file.name} · $label',
       child: Material(
         color: failed ? errorBackground : colors.card,
         shape: RoundedRectangleBorder(
@@ -180,7 +183,7 @@ class _AttachmentTile extends StatelessWidget {
                               ),
                             ),
                             Text(
-                              '$label · ${loading ? '读取中' : '已就绪'}',
+                              '$label · ${loading ? context.l10n.runReading : context.l10n.runReady}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -203,7 +206,7 @@ class _AttachmentTile extends StatelessWidget {
                       iconSize: 12,
                       size: 20,
                       onPressed: onRemove,
-                      tooltip: '移除附件',
+                      tooltip: context.l10n.runRemoveAttachment,
                     ),
                   ],
                 ),
@@ -226,26 +229,26 @@ class _AttachmentTile extends StatelessWidget {
                       // Only local preparation is observable, never invent a percentage.
                       ColoredBox(
                         color: Colors.black.withValues(alpha: .7),
-                        child: const Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 6),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               Text(
-                                '读取中',
-                                style: TextStyle(
+                                context.l10n.runReading,
+                                style: const TextStyle(
                                   fontSize: 10,
                                   color: Colors.white,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
-                              SizedBox(height: 4),
+                              const SizedBox(height: 4),
                               ZoraProgress(
                                 color: Colors.white,
                                 backgroundColor: Colors.white30,
                                 minHeight: 4,
 
-                                semanticsLabel: '读取图片中',
+                                semanticsLabel: context.l10n.runReadingImage,
                               ),
                             ],
                           ),
@@ -264,7 +267,7 @@ class _AttachmentTile extends StatelessWidget {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '重试上传',
+                              context.l10n.runRetryUpload,
                               style: TextStyle(
                                 fontSize: 9.5,
                                 fontWeight: FontWeight.w500,
@@ -287,7 +290,7 @@ class _AttachmentTile extends StatelessWidget {
                           ).preview(context),
                           child: Semantics(
                             button: true,
-                            label: '预览 ${file.name}',
+                            label: context.l10n.runPreview(file.name),
                           ),
                         ),
                       ),
@@ -295,7 +298,9 @@ class _AttachmentTile extends StatelessWidget {
                       top: 0,
                       right: 0,
                       child: Tooltip(
-                        message: loading ? '取消上传' : '移除',
+                        message: loading
+                            ? context.l10n.runCancelUpload
+                            : context.l10n.runRemove,
                         child: InkWell(
                           onTap: onRemove,
                           child: Padding(

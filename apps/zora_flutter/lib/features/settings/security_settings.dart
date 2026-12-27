@@ -56,7 +56,7 @@ class SecuritySettings extends _$SecuritySettings {
                   loading: false,
                   exporting: false,
                   error: (state.loading || state.exporting)
-                      ? '连接已断开，请检查操作结果。'
+                      ? ref.read(appStringsProvider).securityDisconnect
                       : null,
                 );
         }
@@ -80,7 +80,13 @@ class SecuritySettings extends _$SecuritySettings {
     if (type == 'error') {
       final command = payload['command_type'];
       if (command == 'audit.export' && state.exporting) {
-        _endExport(null, _errorMessage(payload, '审计导出失败'));
+        _endExport(
+          null,
+          _errorMessage(
+            payload,
+            ref.read(appStringsProvider).securityExportError,
+          ),
+        );
       } else if (state.loading &&
           const {
             'security.status',
@@ -90,7 +96,10 @@ class SecuritySettings extends _$SecuritySettings {
         _statusTimeout?.cancel();
         state = state._pending(
           loading: false,
-          error: _errorMessage(payload, '安全操作失败'),
+          error: _errorMessage(
+            payload,
+            ref.read(appStringsProvider).securityOperationError,
+          ),
         );
       }
       return;
@@ -107,7 +116,10 @@ class SecuritySettings extends _$SecuritySettings {
       state = state._pending(
         loading: false,
         exporting: false,
-        error: _errorMessage(payload, '安全操作失败'),
+        error: _errorMessage(
+          payload,
+          ref.read(appStringsProvider).securityOperationError,
+        ),
       );
       return;
     }
@@ -149,11 +161,16 @@ class SecuritySettings extends _$SecuritySettings {
     if (state.loading) return;
     final repository = ref.read(settingsRepositoryProvider);
     if (!repository.isConnected) {
-      state = state._pending(error: '请先连接到桌面 Node。');
+      state = state._pending(
+        error: ref.read(appStringsProvider).settingsConnectNode,
+      );
       return;
     }
     _statusTimeout = Timer(const Duration(seconds: 30), () {
-      state = state._pending(loading: false, error: '未收到安全状态，请重新检查。');
+      state = state._pending(
+        loading: false,
+        error: ref.read(appStringsProvider).securityStatusMissing,
+      );
     });
     state = state._pending(loading: true);
     if (engaged == null) {
@@ -169,13 +186,16 @@ class SecuritySettings extends _$SecuritySettings {
     if (_audit != null) return null;
     final repository = ref.read(settingsRepositoryProvider);
     if (!repository.isConnected) {
-      state = state._pending(error: '请先连接到桌面 Node。');
+      state = state._pending(
+        error: ref.read(appStringsProvider).settingsConnectNode,
+      );
       return null;
     }
     final result = _audit = Completer<Map<String, dynamic>?>();
     _exportTimeout = Timer(
       const Duration(seconds: 30),
-      () => _endExport(null, '审计导出超时。'),
+      () =>
+          _endExport(null, ref.read(appStringsProvider).securityExportTimeout),
     );
     state = state._pending(exporting: true);
     repository.exportAudit();

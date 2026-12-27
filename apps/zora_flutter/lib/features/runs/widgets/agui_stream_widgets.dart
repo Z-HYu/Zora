@@ -8,6 +8,7 @@ library;
 
 import 'dart:io';
 
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:zora_flutter/ui/components/components.dart';
@@ -116,9 +117,11 @@ class AgUiUserBubble extends StatelessWidget {
   Future<void> _copyMessage(BuildContext context) async {
     try {
       await Clipboard.setData(ClipboardData(text: text));
-      if (context.mounted) AppToast.success(context, '消息已复制');
+      if (context.mounted) {
+        AppToast.success(context, context.l10n.runMessageCopied);
+      }
     } on PlatformException {
-      if (context.mounted) AppToast.error(context, '复制失败，请重试');
+      if (context.mounted) AppToast.error(context, context.l10n.runCopyFailed);
     }
   }
 
@@ -137,8 +140,8 @@ class AgUiUserBubble extends StatelessWidget {
           if (isRemote)
             Padding(
               padding: const EdgeInsets.only(bottom: 5),
-              child: const ZoraBadge(
-                '远程加密指令 · scope: remote',
+              child: ZoraBadge(
+                context.l10n.runRemoteCommand,
                 tone: ZoraTone.info,
                 leading: Icon(Icons.smartphone_rounded, size: 12),
               ),
@@ -205,7 +208,7 @@ class AgUiUserBubble extends StatelessWidget {
               if (hasText) ...[
                 ZoraIconButton(
                   icon: LucideIcons.copy,
-                  tooltip: '复制消息',
+                  tooltip: context.l10n.runCopyMessage,
                   size: 24,
                   iconSize: 12,
                   onPressed: () => _copyMessage(context),
@@ -455,7 +458,7 @@ class AgUiFlatAssistantStream extends StatelessWidget {
                 const AgUiStreamingCursor(),
                 const SizedBox(width: 6),
                 Text(
-                  '流式输出中',
+                  context.l10n.runStreaming,
                   style: _streamBody.copyWith(
                     fontSize: 10.5,
                     color: theme.colorScheme.mutedForeground,
@@ -504,8 +507,10 @@ class _AgUiReasoningStreamState extends State<AgUiReasoningStream> {
     final hasBody = widget.text.trim().isNotEmpty;
     final durLabel = formatAgUiDuration(widget.durationMs);
     final title = widget.streaming
-        ? '深度思考流'
-        : (durLabel.isNotEmpty ? '已深度思考 ($durLabel)' : '已深度思考');
+        ? context.l10n.runReasoningStream
+        : (durLabel.isNotEmpty
+              ? context.l10n.runReasonedTime(durLabel)
+              : context.l10n.runReasoned);
 
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 6),
@@ -590,7 +595,7 @@ class _AgUiReasoningStreamState extends State<AgUiReasoningStream> {
                             Icon(Icons.lock_outline, size: 10, color: muted),
                             const SizedBox(width: 3),
                             Text(
-                              'encrypted 已校验',
+                              context.l10n.runEncryptionVerified,
                               style: TextStyle(
                                 fontSize: 9.5,
                                 fontFamily: 'SF Mono',
@@ -662,7 +667,7 @@ class AgUiStepPill extends StatelessWidget {
       child: Align(
         alignment: Alignment.centerLeft,
         child: ZoraBadge(
-          stepName == 'task_route' ? '路由判定' : stepName,
+          stepName == 'task_route' ? context.l10n.runRouting : stepName,
           detail: summary,
           dot: true,
         ),
@@ -696,8 +701,8 @@ class _AgUiToolCallCardState extends State<AgUiToolCallCard> {
     final primary = theme.colorScheme.primary;
     final muted = theme.colorScheme.mutedForeground;
     final cleanName = step.isImageGeneration
-        ? '图片生成'
-        : step.title.replaceFirst('工具 · ', '');
+        ? context.l10n.runGenerateImageTitle
+        : step.title.replaceFirst('${context.l10n.runTool} · ', '');
 
     // 局部失败（柔和橙色）vs 策略/急停拦截（中性灰）
     if (step.status == ProcessStepStatus.failed ||
@@ -732,7 +737,7 @@ class _AgUiToolCallCardState extends State<AgUiToolCallCard> {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    '$cleanName · ${isDenied ? '已被策略拦截' : '执行失败'}',
+                    '$cleanName · ${isDenied ? context.l10n.runBlocked : context.l10n.runExecutionFailed}',
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w600,
@@ -775,8 +780,10 @@ class _AgUiToolCallCardState extends State<AgUiToolCallCard> {
     }
     final durStr = formatAgUiDuration(step.durationMs);
     final statusBadgeText = isRunning
-        ? '执行中'
-        : (durStr.isNotEmpty ? '✓ 执行成功 ($durStr)' : '✓ 执行成功');
+        ? context.l10n.runExecuting
+        : (durStr.isNotEmpty
+              ? context.l10n.runExecutionTime(durStr)
+              : context.l10n.runExecutionSuccess);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Column(
@@ -874,7 +881,8 @@ class _AgUiToolCallCardState extends State<AgUiToolCallCard> {
                           children: [
                             Expanded(
                               child: Text(
-                                step.progressMessage ?? '执行中…',
+                                step.progressMessage ??
+                                    context.l10n.runExecutingProgress,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -936,7 +944,7 @@ class _AgUiToolCallCardState extends State<AgUiToolCallCard> {
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text(
-                              '工具返回结果预览 (TOOL_CALL_RESULT)',
+                              context.l10n.runToolResultPreview,
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w500,
@@ -1032,7 +1040,7 @@ class AgUiStateDeltaCard extends StatelessWidget {
           Row(
             children: [
               Text(
-                '状态增量更新',
+                context.l10n.runStateDelta,
                 style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w600,
@@ -1154,11 +1162,16 @@ class AgUiErrorBanner extends StatelessWidget {
       child: ZoraAlert(
         item.error,
         tone: ZoraTone.danger,
-        title: item.recoverable ? '可恢复异常 (RUN_ERROR)' : '运行失败 · $timeLabel',
+        title: item.recoverable
+            ? context.l10n.runRecoverableError
+            : context.l10n.runFailedTime(timeLabel),
         tag: item.code,
         trailing: onRetry == null
             ? null
-            : ZoraIconButton.retry(onPressed: onRetry),
+            : ZoraIconButton.retry(
+                tooltip: context.l10n.appRetry,
+                onPressed: onRetry,
+              ),
       ),
     );
   }
@@ -1179,7 +1192,10 @@ class AgUiModelChangedDivider extends StatelessWidget {
         spacing: 10,
         children: [
           Expanded(child: Divider(height: 1, color: theme.colorScheme.border)),
-          Flexible(flex: 5, child: ZoraBadge('✦ 此会话已切换模型至 $modelLabel')),
+          Flexible(
+            flex: 5,
+            child: ZoraBadge(context.l10n.runModelChanged(modelLabel)),
+          ),
           Expanded(child: Divider(height: 1, color: theme.colorScheme.border)),
         ],
       ),
@@ -1198,7 +1214,7 @@ class AgUiPausedBanner extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: ZoraAlert(
-        '流式生成已暂停 · 已保留当前上下文',
+        context.l10n.runPausedContext,
         tone: ZoraTone.warning,
         icon: Icons.pause_circle_outline_rounded,
         trailing: onResume == null
@@ -1206,7 +1222,7 @@ class AgUiPausedBanner extends StatelessWidget {
             : ZoraButton(
                 small: true,
                 onPressed: onResume,
-                child: const Text('继续生成'),
+                child: Text(context.l10n.runContinueGenerating),
               ),
       ),
     );
@@ -1254,10 +1270,10 @@ class AgUiCompletedFooter extends StatelessWidget {
           Expanded(
             child: Text(
               [
-                '已完成',
+                context.l10n.runCompleted,
                 timeLabel,
                 if (dur.isNotEmpty) dur,
-                if (toolCount > 0) '$toolCount 步工具',
+                if (toolCount > 0) context.l10n.runToolSteps(toolCount),
               ].join(' · '),
               style: TextStyle(
                 fontSize: 11,
@@ -1266,7 +1282,11 @@ class AgUiCompletedFooter extends StatelessWidget {
               ),
             ),
           ),
-          if (onRetry != null) ZoraIconButton.retry(onPressed: onRetry),
+          if (onRetry != null)
+            ZoraIconButton.retry(
+              tooltip: context.l10n.appRetry,
+              onPressed: onRetry,
+            ),
           if (copyText != null && copyText!.trim().isNotEmpty)
             MouseRegion(
               cursor: SystemMouseCursors.click,
@@ -1284,7 +1304,10 @@ class AgUiCompletedFooter extends StatelessWidget {
                     children: [
                       Icon(Icons.copy_rounded, size: 12, color: muted),
                       const SizedBox(width: 4),
-                      Text('复制', style: TextStyle(fontSize: 11, color: muted)),
+                      Text(
+                        context.l10n.runCopy,
+                        style: TextStyle(fontSize: 11, color: muted),
+                      ),
                     ],
                   ),
                 ),
@@ -1326,7 +1349,10 @@ class AgUiGenUiCard extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'A2UI 校验降级：已拒绝未注册组件 "${card.component}" (${card.errorMessage ?? 'UI_COMPONENT_NOT_ALLOWED'})',
+                context.l10n.runA2uiRejected(
+                  card.component,
+                  card.errorMessage ?? 'UI_COMPONENT_NOT_ALLOWED',
+                ),
                 style: TextStyle(fontSize: 11, color: muted),
               ),
             ),
@@ -1359,7 +1385,7 @@ class AgUiGenUiCard extends StatelessWidget {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'A2UI 受控组件 · ${card.component}',
+                    context.l10n.runA2uiComponent(card.component),
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -1394,7 +1420,7 @@ class AgUiGenUiCard extends StatelessWidget {
             padding: const EdgeInsets.all(12),
             child: Text(
               card.props.isEmpty
-                  ? '已通过白名单校验，等待交互输入'
+                  ? context.l10n.runAwaitInput
                   : card.props.entries
                         .map((e) => '${e.key}: ${e.value}')
                         .join('\n'),

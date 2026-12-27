@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
@@ -64,7 +65,10 @@ class _RunImageHoverState extends State<RunImageHover> {
                   mouseCursor: SystemMouseCursors.zoomIn,
                   hoverColor: Colors.transparent,
                   onTap: widget.onPreview,
-                  child: Semantics(button: true, label: '放大 ${widget.name}'),
+                  child: Semantics(
+                    button: true,
+                    label: context.l10n.runZoomImage(widget.name),
+                  ),
                 ),
               ),
               IgnorePointer(
@@ -103,12 +107,16 @@ class _RunImageHoverState extends State<RunImageHover> {
 
   Widget _overlay(double offset) {
     final actions = [
-      _button(LucideIcons.zoomIn, '放大预览', widget.onPreview),
-      _button(LucideIcons.download, '保存原图', widget.onSave),
+      _button(LucideIcons.zoomIn, context.l10n.runZoom, widget.onPreview),
+      _button(
+        LucideIcons.download,
+        context.l10n.runSaveOriginal,
+        widget.onSave,
+      ),
       if (widget.onCopy case final copy?)
-        _button(LucideIcons.copy, '复制图片', copy),
+        _button(LucideIcons.copy, context.l10n.runCopyImage, copy),
       if (widget.onReveal case final reveal?)
-        _button(LucideIcons.folderOpen, '打开所在目录', reveal),
+        _button(LucideIcons.folderOpen, context.l10n.runRevealFolder, reveal),
     ];
     return LayoutBuilder(
       builder: (context, box) {

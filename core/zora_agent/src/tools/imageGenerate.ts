@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import { readReferences } from "./imageReferences";
 import { saveBinaryArtifact } from "../artifacts";
 import { createImageProvider } from "../models/image";
@@ -7,7 +8,7 @@ import { throwIfAborted, type Tool, type ToolExecutionContext } from "./types";
 
 export class ImageGenerateTool implements Tool {
   name = "image.generate";
-  description = "Generate image(s) from a text prompt using the configured image generation model.";
+  get description() { return t("tool.image.generate"); }
   risk: "low" = "low";
   timeoutMs = 180_000;
   get inputSchema() {
@@ -22,13 +23,13 @@ export class ImageGenerateTool implements Tool {
     throwIfAborted(signal);
     const prompt = typeof input?.["prompt"] === "string" ? input["prompt"] : "";
     if (!prompt.trim()) {
-      throw new Error("image.generate requires a non-empty prompt.");
+      throw new Error(t("image.noPrompt"));
     }
 
     const endpoint = modelRouter.getActiveImageEndpoint();
     if (!endpoint) {
       throw new Error(
-        "未配置图片生成模型，请在「设置 -> 模型 -> 图片生成」中先添加并启用图片模型。"
+        t("image.missing")
       );
     }
 
@@ -37,7 +38,7 @@ export class ImageGenerateTool implements Tool {
     if (!privacy.allowed) {
       throw new Error(
         privacy.reason ||
-          `隐私模式 (${privacyMode}) 禁止访问图片生成端点 (${endpoint.endpoint})。`
+          t("image.privacy", privacyMode, endpoint.endpoint)
       );
     }
 
@@ -51,7 +52,7 @@ export class ImageGenerateTool implements Tool {
     throwIfAborted(signal);
 
     if (!generated.length) {
-      throw new Error("Image provider returned no images.");
+      throw new Error(t("image.empty"));
     }
 
     const runId = context?.runId ?? "run_adhoc";

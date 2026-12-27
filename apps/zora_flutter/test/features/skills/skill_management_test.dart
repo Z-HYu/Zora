@@ -10,6 +10,7 @@ import 'package:zora_flutter/features/skills/skill_picker.dart';
 import 'package:zora_flutter/features/skills/skills_page.dart';
 import 'package:zora_flutter/features/skills/skills_repository.dart';
 import 'package:zora_flutter/features/skills/skill_catalog.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:zora_flutter/theme.dart';
 
 class _Repository implements SkillsRepository {
@@ -102,6 +103,44 @@ void main() {
     expect(container.read(skillCatalogProvider).skills, isEmpty);
   });
 
+  testWidgets(
+    'English skill labels keep imported names and filter on stable IDs',
+    (tester) async {
+      repo.publish([
+        {
+          ...row('zora-self-management'),
+          'source': 'builtin',
+          'name': 'Zora 自管理',
+          'permission_profile': 'delete_approval',
+        },
+        {...row('user-skill'), 'name': '我的笔记', 'enabled': false},
+      ]);
+      await mount(
+        tester,
+        ShadApp(
+          locale: const Locale('en'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          theme: ZoraTheme.lightTheme,
+          home: const SkillsPage(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Zora self-management'), findsOneWidget);
+      expect(find.text('Deletion needs approval'), findsOneWidget);
+      expect(find.text('我的笔记'), findsOneWidget);
+      await tester.tap(find.byTooltip('Filters and more'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(CheckedPopupMenuItem<String>, 'Disabled'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Zora self-management'), findsNothing);
+      expect(find.text('我的笔记'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('desktop page and narrow read-only control', (tester) async {
     await tester.runAsync(() async {
       repo.publish([row('notes')]);
@@ -129,6 +168,14 @@ void main() {
       ),
       findsOneWidget,
     );
+    final switches = find.descendant(
+      of: find.byType(Dialog),
+      matching: find.byType(ShadSwitch),
+    );
+    expect(switches, findsNWidgets(2));
+    await tester.tap(switches.last);
+    await tester.pumpAndSettle();
+    expect(repo.configured, {'id': 'notes', 'revision': 1, 'auto': true});
     await tester.tap(find.byTooltip('关闭详情'));
     await tester.pumpAndSettle();
     repo.desktop = false;
@@ -210,7 +257,7 @@ void main() {
             .width,
         600,
       );
-      expect(find.text('内置技能 · 支持自动意图匹配'), findsOneWidget);
+      expect(find.text('内置技能 · 已开启自动匹配'), findsOneWidget);
       expect(find.text('整理文件'), findsOneWidget);
       expect(find.text('organize files'), findsOneWidget);
       expect(find.text('# File Organizer'), findsOneWidget);
@@ -283,7 +330,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('详情'));
       await tester.pumpAndSettle();
-      expect(find.text('仅手动选择'), findsOneWidget);
+      expect(find.text('自动匹配'), findsOneWidget);
       final use = find.widgetWithText(FilledButton, '在对话中使用');
       expect(tester.widget<FilledButton>(use).onPressed, isNull);
       final button = tester.getRect(use);
@@ -358,7 +405,7 @@ void main() {
       await tester.tap(find.byTooltip('筛选与更多操作'));
       await tester.pumpAndSettle();
       expect(find.text('刷新技能'), findsOneWidget);
-      expect(find.text('测试匹配'), findsOneWidget);
+      expect(find.text('预览触发词'), findsOneWidget);
       await tester.tap(find.widgetWithText(CheckedPopupMenuItem<String>, '停用'));
       await tester.pumpAndSettle();
       expect(first, findsNothing);

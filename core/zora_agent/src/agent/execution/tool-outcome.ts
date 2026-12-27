@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import type { DispatchResult } from "../../tools/dispatcher";
 import {
   isArtifactPath,
@@ -32,7 +33,7 @@ export function dispatchOutcome(
   dispatch: DispatchResult
 ): ToolOutcome {
   if (!dispatch.ok) {
-    const error = dispatch.error ?? "Tool failed";
+    const error = dispatch.error ?? t("tool.failure");
     return {
       status: "failed",
       result: { error, timedOut: dispatch.timedOut },

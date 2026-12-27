@@ -1,3 +1,4 @@
+import { withLocale } from "../../i18n/locale";
 import { eventRepository, skillRepository, runRepository } from "../../database/repository";
 import { cancelRun } from "./lifecycle";
 import type { RunnerContext } from "./runner-context";
@@ -19,7 +20,7 @@ export function recoverInterruptedRuns(runtime: RunnerContext): void {
       continue;
     }
     if (skill) skillRepository.completeSkillActivation(skill.id, "cancelled");
-    cancelRun(runtime, row.id, "interrupted");
+    void withLocale(state.locale, () => cancelRun(runtime, row.id, "interrupted"));
     runStore.delete(row.id);
   }
 }

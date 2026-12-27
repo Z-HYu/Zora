@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import { abortedError, throwIfAborted, type Tool } from "./types";
 import { planShellCommand } from "../host";
 
@@ -15,18 +16,20 @@ function killProcess(proc: { kill: (signal?: number | "SIGKILL" | "SIGTERM") => 
 
 export class ShellRunTool implements Tool {
   name = "shell.run";
-  description = "Execute a local shell command on the host operating system.";
+  get description() { return t("tool.shell.run"); }
   risk = "high" as const;
-  inputSchema = {
-    type: "object",
-    properties: {
-      command: {
-        type: "string",
-        description: "The exact shell command line string to run."
-      }
-    },
-    required: ["command"]
-  };
+  get inputSchema() {
+    return {
+      type: "object",
+      properties: {
+        command: {
+          type: "string",
+          description: t("argument.shell")
+        }
+      },
+      required: ["command"]
+    };
+  }
 
   async execute(
     input: { command: string },

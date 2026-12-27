@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import type { PrivacyMode } from "../events/protocol";
 
 export interface ToolExecutionContext {
@@ -25,7 +26,7 @@ export interface Tool {
 }
 
 export function abortedError(): Error {
-  return Object.assign(new Error("Tool aborted"), { aborted: true });
+  return Object.assign(new Error(t("tool.aborted")), { aborted: true });
 }
 
 export function throwIfAborted(signal?: AbortSignal): void {

@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { detectImageMime, probeImageDimensions } from "../../artifacts";
 import { validateEndpointPrivacy } from "../networkPrivacy";
 import type { GeneratedImage } from "./types";
@@ -6,7 +7,7 @@ export const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 
 export function assertNotAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
-    throw Object.assign(new Error("Image generation aborted"), { aborted: true });
+    throw Object.assign(new Error(t("image.aborted")), { aborted: true });
   }
 }
 
@@ -51,10 +52,10 @@ export function decodeBase64Image(
   const cleaned = b64.replace(/^data:[^;]+;base64,/i, "").trim();
   const bytes = Uint8Array.from(Buffer.from(cleaned, "base64"));
   if (bytes.byteLength === 0) {
-    throw new Error("Image API returned empty base64 image payload.");
+    throw new Error(t("image.emptyBase64"));
   }
   if (bytes.byteLength > MAX_IMAGE_BYTES) {
-    throw new Error(`Generated image exceeds ${MAX_IMAGE_BYTES} byte limit.`);
+    throw new Error(t("image.generatedLimit", MAX_IMAGE_BYTES));
   }
   const mime = detectImageMime(bytes, opts?.fallbackMime || "image/png");
   const dims = probeImageDimensions(bytes, mime);
@@ -74,25 +75,25 @@ export async function downloadImageUrl(
   assertNotAborted(opts.signal);
   const dlPrivacy = validateEndpointPrivacy(url, opts.privacyMode);
   if (!dlPrivacy.allowed) {
-    throw new Error(dlPrivacy.reason || "Privacy policy blocked image download URL");
+    throw new Error(dlPrivacy.reason || t("image.downloadBlocked"));
   }
 
   const imgResp = await fetch(url, { signal: opts.signal });
   if (!imgResp.ok) {
-    throw new Error(`Failed to download generated image (${imgResp.status})`);
+    throw new Error(t("image.downloadFailed", imgResp.status));
   }
   const lenHeader = Number(imgResp.headers.get("content-length") ?? 0);
   if (Number.isFinite(lenHeader) && lenHeader > MAX_IMAGE_BYTES) {
-    throw new Error(`Downloaded image exceeds ${MAX_IMAGE_BYTES} byte limit.`);
+    throw new Error(t("image.downloadLimit", MAX_IMAGE_BYTES));
   }
   const buf = new Uint8Array(await imgResp.arrayBuffer());
   if (buf.byteLength === 0 || buf.byteLength > MAX_IMAGE_BYTES) {
-    throw new Error("Downloaded image size out of allowed range.");
+    throw new Error(t("image.downloadRange"));
   }
   const contentType = imgResp.headers.get("content-type")?.split(";")[0]?.trim();
   const mime = detectImageMime(buf, contentType || "");
   if (!mime.startsWith("image/")) {
-    throw new Error(`Downloaded resource is not a supported image (${mime || "unknown"})`);
+    throw new Error(t("image.unsupported", mime || t("image.unknownFormat")));
   }
   const dims = probeImageDimensions(buf, mime);
   return {
@@ -107,9 +108,11 @@ export async function downloadImageUrl(
 export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   assertNotAborted(signal);
   return new Promise<void>((resolve, reject) => {
+    // Abort listeners run in the caller's context, which may belong to another client.
+    const abortMessage = t("image.aborted");
     const onAbort = () => {
       clearTimeout(timer);
-      reject(Object.assign(new Error("Image generation aborted"), { aborted: true }));
+      reject(Object.assign(new Error(abortMessage), { aborted: true }));
     };
     const timer = setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);

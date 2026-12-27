@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import fs from "fs";
 import path from "path";
 import { autoRecall, formatMemoryContextBlock } from "../../memory/inject";
@@ -110,7 +111,7 @@ function formatUserModelContent(
   }
 
   return [
-    { type: "text", text: combinedText || "请查看我上传的图片。" },
+    { type: "text", text: combinedText || t("agent.uploadedImage") },
     ...imageParts
   ];
 }
@@ -163,7 +164,7 @@ export class ContextBudgetExceededError extends Error {
     public readonly contextWindow: number
   ) {
     super(
-      `Context budget exceeded: required ${estimatedTokens} tokens exceeds available input budget ${availableInputBudget} (window=${contextWindow}).`
+      t("agent.context", estimatedTokens, availableInputBudget, contextWindow)
     );
     this.name = "ContextBudgetExceededError";
   }
@@ -386,7 +387,7 @@ export class ContextBuilder {
     // The thread snapshot includes the current run. Keep direct image inputs private,
     // and render tool-only assistant turns for the model without changing stored text.
     const historyMessages = state.messages.map(message => {
-      if (message.directImage) return { ...message, content: "[图片生成请求]", attachments: undefined };
+      if (message.directImage) return { ...message, content: t("agent.imageRequest"), attachments: undefined };
       if (message.role === "assistant" && message.toolName && !message.content.trim()) {
         return { ...message, content: `Calling tool ${message.toolName}…` };
       }

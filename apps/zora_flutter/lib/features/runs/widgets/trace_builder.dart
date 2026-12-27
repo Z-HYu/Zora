@@ -3,6 +3,8 @@
 /// 纯 Dart 实现（不依赖 Flutter UI），便于单元测试和跨组件复用。
 library;
 
+import 'package:zora_flutter/l10n/l10n.dart';
+
 import '../../../agent_client/event_reducer.dart';
 import '../../../agent_client/models.dart';
 import '../thread_timeline.dart';
@@ -165,18 +167,22 @@ Map<String, dynamic> _asMap(dynamic v) =>
 
 /// One-shot projection for reports and tests. Mounted inspectors keep their
 /// own [RunTraceProjector] so a new token never scans the journal again.
-RunTraceSummary buildRunTrace(RunTimelineState state) =>
-    RunTraceProjector().project(state);
+RunTraceSummary buildRunTrace(
+  RunTimelineState state, {
+  AppLocalizations? strings,
+}) => RunTraceProjector().project(state, strings: strings);
 
 /// Retains indexes only for the displayed run. A history replacement, run
 /// change or unrelated journal invalidates the accumulator as a unit.
 final class RunTraceProjector {
-  _TraceIndex _index = _TraceIndex();
+  _TraceIndex _index = _TraceIndex(defaultStrings);
   List<ZoraEvent>? _previous;
   String? _runId;
   RunTraceSummary? _summary;
 
-  RunTraceSummary project(RunTimelineState state) {
+  RunTraceSummary project(RunTimelineState state, {AppLocalizations? strings}) {
+    final l10n = strings ?? defaultStrings;
+    if (_index.l10n.localeName != l10n.localeName) _previous = null;
     final id = state.displayRunId;
     final journal = state.events;
     final events = journal is ThreadEvents
@@ -190,7 +196,7 @@ final class RunTraceProjector {
     final range = id == _runId && previous != null
         ? turnUpdateRange(events, previous)
         : null;
-    if (range == null) _index = _TraceIndex();
+    if (range == null) _index = _TraceIndex(l10n);
     _runId = id;
     _previous = events;
     final end = range?.end ?? events.length;
@@ -205,6 +211,9 @@ final class RunTraceProjector {
 }
 
 final class _TraceIndex {
+  _TraceIndex(this.l10n);
+
+  final AppLocalizations l10n;
   int count = 0;
   int firstAt = 0;
   int lastAt = 0;
@@ -241,7 +250,7 @@ final class _TraceIndex {
           parentId: e.parentEventId,
           traceId: e.traceId,
           kind: TraceSpanKind.run,
-          name: 'Run Turn',
+          name: l10n.runExecutionTurn,
           detail: e.traceId,
           status: TraceSpanStatus.running,
           startAt: e.createdAt,
@@ -310,7 +319,7 @@ final class _TraceIndex {
         break;
 
       case 'skill.activated':
-        final name = p['skill_name']?.toString() ?? 'Skill';
+        final name = p['skill_name']?.toString() ?? l10n.runSkill;
         final score = p['match_score'];
         final acc =
             _SpanAcc(
@@ -318,8 +327,10 @@ final class _TraceIndex {
                 parentId: e.parentEventId ?? activeRunSpan?.id,
                 traceId: e.traceId,
                 kind: TraceSpanKind.skill,
-                name: 'Skill · $name',
-                detail: score != null ? '匹配 $score%' : p['reason']?.toString(),
+                name: '${l10n.runSkill} · $name',
+                detail: score != null
+                    ? l10n.runMatch(score)
+                    : p['reason']?.toString(),
                 status: TraceSpanStatus.ok,
                 startAt: e.createdAt,
                 depth: 1,
@@ -339,7 +350,9 @@ final class _TraceIndex {
           parentId: e.parentEventId ?? activeRunSpan?.id,
           traceId: e.traceId,
           kind: TraceSpanKind.step,
-          name: stepName == 'task_route' ? 'Route · 任务路由' : 'Step · $stepName',
+          name: stepName == 'task_route'
+              ? l10n.runTraceRoute
+              : l10n.runTraceStep(stepName),
           status: TraceSpanStatus.running,
           startAt: e.createdAt,
           depth: 1,
@@ -357,9 +370,9 @@ final class _TraceIndex {
         final thinking = p['thinking']?.toString();
         final detailParts = <String>[
           if (p['execution_mode'] == 'local')
-            '本地执行'
+            l10n.runTraceLocal
           else if (p['execution_mode'] == 'hybrid')
-            '模型路由 · 本地执行'
+            l10n.runTraceHybrid
           else
             ?complexity,
           if (thinking != null) 'thinking:$thinking',
@@ -378,8 +391,8 @@ final class _TraceIndex {
                   traceId: e.traceId,
                   kind: TraceSpanKind.step,
                   name: stepName == 'task_route'
-                      ? 'Route · 任务路由'
-                      : 'Step · $stepName',
+                      ? l10n.runTraceRoute
+                      : l10n.runTraceStep(stepName),
                   detail: detailParts.isNotEmpty
                       ? detailParts.join(' · ')
                       : null,
@@ -404,9 +417,9 @@ final class _TraceIndex {
           traceId: e.traceId,
           kind: TraceSpanKind.model,
           name: p['purpose'] == 'routing'
-              ? '路由模型 · $modelLabel'
-              : 'Model · $modelLabel',
-          detail: step != null ? 'Step $step' : null,
+              ? l10n.runRoutingModel(modelLabel)
+              : l10n.runTraceModel(modelLabel),
+          detail: step != null ? l10n.runStepNumber(step) : null,
           status: TraceSpanStatus.running,
           startAt: e.createdAt,
           depth: 1,
@@ -448,8 +461,8 @@ final class _TraceIndex {
             traceId: e.traceId,
             kind: TraceSpanKind.reasoning,
             name: e.type == 'reasoning.encrypted'
-                ? 'Reasoning (Encrypted)'
-                : 'Reasoning Stream',
+                ? l10n.runReasoningEncrypted
+                : l10n.runReasoningStream,
             status: e.type == 'reasoning.encrypted'
                 ? TraceSpanStatus.ok
                 : TraceSpanStatus.running,
@@ -487,7 +500,7 @@ final class _TraceIndex {
             parentId: e.parentEventId ?? activeRunSpan?.id,
             traceId: e.traceId,
             kind: TraceSpanKind.tool,
-            name: 'Tool · ${toolName ?? tcId}',
+            name: '${l10n.runTool} · ${toolName ?? tcId}',
             detail: p['risk']?.toString(),
             status: e.type == 'tool.requested' && p['requires_approval'] == true
                 ? TraceSpanStatus.waiting
@@ -498,7 +511,7 @@ final class _TraceIndex {
           register(key, acc, e.eventId);
         } else {
           if (toolName != null && toolName.isNotEmpty) {
-            existing.name = 'Tool · $toolName';
+            existing.name = '${l10n.runTool} · $toolName';
           }
           if (e.type == 'tool.started') {
             existing.status = TraceSpanStatus.running;
@@ -525,7 +538,7 @@ final class _TraceIndex {
           existing.endAt = e.createdAt;
           existing.durationMs = _asInt(p['duration_ms']) ?? existing.durationMs;
           if (p['tool_name'] != null) {
-            existing.name = 'Tool · ${p['tool_name']}';
+            existing.name = '${l10n.runTool} · ${p['tool_name']}';
           }
           existing.mergePayload(p);
         } else {
@@ -536,7 +549,7 @@ final class _TraceIndex {
                   parentId: e.parentEventId ?? activeRunSpan?.id,
                   traceId: e.traceId,
                   kind: TraceSpanKind.tool,
-                  name: 'Tool · $toolName',
+                  name: '${l10n.runTool} · $toolName',
                   status: nextStatus,
                   startAt: e.createdAt,
                   depth: 1,
@@ -555,7 +568,7 @@ final class _TraceIndex {
           parentId: e.parentEventId ?? activeRunSpan?.id,
           traceId: e.traceId,
           kind: TraceSpanKind.approval,
-          name: 'HITL · 人工审批',
+          name: l10n.runTraceApproval,
           detail: p['summary']?.toString(),
           status: TraceSpanStatus.waiting,
           startAt: e.createdAt,
@@ -591,7 +604,9 @@ final class _TraceIndex {
                 parentId: e.parentEventId ?? activeRunSpan?.id,
                 traceId: e.traceId,
                 kind: TraceSpanKind.security,
-                name: isViolation ? 'Policy Violation' : 'Injection Hint',
+                name: isViolation
+                    ? l10n.runPolicyViolation
+                    : l10n.runInjectionHint,
                 detail: (p['message'] ?? p['privacy_mode'] ?? 'security')
                     ?.toString(),
                 status: isViolation
@@ -626,7 +641,7 @@ final class _TraceIndex {
                 parentId: e.parentEventId ?? activeRunSpan?.id,
                 traceId: e.traceId,
                 kind: TraceSpanKind.context,
-                name: 'Context · $strat',
+                name: l10n.runTraceContextStrategy(strat),
                 detail: '$beforeTok → $afterTok tok',
                 status: TraceSpanStatus.ok,
                 startAt: e.createdAt,
@@ -657,7 +672,7 @@ final class _TraceIndex {
                 parentId: e.parentEventId ?? activeRunSpan?.id,
                 traceId: e.traceId,
                 kind: TraceSpanKind.memory,
-                name: 'Memory Recalled (${ids.length})',
+                name: l10n.runTraceMemory(ids.length),
                 detail: ids.take(3).join(', '),
                 status: TraceSpanStatus.ok,
                 startAt: e.createdAt,

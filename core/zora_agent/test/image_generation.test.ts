@@ -8,9 +8,9 @@ import {
   setArtifactsDir
 } from "../src/artifacts";
 import { contextBuilder } from "../src/agent/context/context-builder";
+import { withLocale } from "../src/i18n/locale";
 import { EventBus } from "../src/events/bus";
 import { AgentRunner } from "../src/agent/runner";
-import { classifyTaskHeuristic } from "../src/agent/routing/task-router";
 import { dispatchOutcome } from "../src/agent/execution/tool-outcome";
 import { sqlite } from "../src/database/db";
 import { eventRepository, threadRepository } from "../src/database/repository";
@@ -284,7 +284,7 @@ test("OpenAIImageProvider handles b64_json & url, avoids retry on errors, and ho
   await expect(gptImg.generate({ prompt: "aborted" }, ac.signal)).rejects.toThrow();
 });
 
-test("endpoint privacy classifier, task router, and ContextBuilder tool directory", () => {
+test("endpoint privacy classifier and ContextBuilder tool directory", () => {
   expect(classifyEndpointNetwork("local")).toBe("local");
   expect(classifyEndpointNetwork("http://127.0.0.1:8188")).toBe("local");
   expect(classifyEndpointNetwork("http://192.168.1.50:8188")).toBe("lan");
@@ -295,11 +295,6 @@ test("endpoint privacy classifier, task router, and ContextBuilder tool director
   expect(validateEndpointPrivacy("https://api.openai.com/v1", "allow_lan").allowed).toBe(false);
   expect(validateEndpointPrivacy("https://api.openai.com/v1", "allow_cloud").allowed).toBe(true);
 
-  expect(classifyTaskHeuristic("画一只猫").complexity).toBe("complex");
-  expect(classifyTaskHeuristic("帮我生成一张海报").complexity).toBe("complex");
-  expect(classifyTaskHeuristic("draw a cyberpunk poster").complexity).toBe("complex");
-  expect(classifyTaskHeuristic("你好").complexity).toBe("simple");
-
   const ctx = contextBuilder.build({
     id: crypto.randomUUID(),
     threadId: crypto.randomUUID(),
@@ -307,6 +302,7 @@ test("endpoint privacy classifier, task router, and ContextBuilder tool director
     userId: "user_local",
     deviceId: "device_local",
     remote: false,
+    locale: "zh",
     status: "running",
     input: [],
     messages: [{ id: "u1", role: "user", content: "生成海报", createdAt: 1 }],
@@ -355,7 +351,7 @@ test("image.generate E2E runs without approval, persists binary artifact, blocks
   });
   const runner = new AgentRunner({ events, eventDelayMs: 0 });
   const state = runner.createRun({
-    input: [{ type: "text", text: "帮我生成一张赛博朋克城市夜景海报" }],
+    input: [{ type: "text", intent: "image.generate", text: "帮我生成一张赛博朋克城市夜景海报" }],
     privacyMode: "local_only"
   });
   createdThreadIds.push(state.threadId);
@@ -749,7 +745,8 @@ test("Gemini, xAI, Together, DashScope async, and MiniMax image providers match 
   const abortCtrl = new AbortController();
   dashPollCount = -100;
   setTimeout(() => abortCtrl.abort(), 15);
-  await expect(dash.generate({ prompt: "cancel me" }, abortCtrl.signal)).rejects.toThrow(/aborted/i);
+  await expect(withLocale("en", () => dash.generate({ prompt: "cancel me" }, abortCtrl.signal))).rejects.toThrow(/aborted/i);
+  await expect(withLocale("zh", () => dash.generate({ prompt: "cancel me" }, abortCtrl.signal))).rejects.toThrow("图片生成已中止");
 
   // 5. MiniMax Image
   const mm = new MiniMaxImageProvider(
@@ -766,7 +763,9 @@ test("Gemini, xAI, Together, DashScope async, and MiniMax image providers match 
   const mmCall = calls.find((c) => c.url === "https://api.minimaxi.com/v1/image_generation");
   expect(mmCall?.body?.["aspect_ratio"]).toBe("16:9");
   expect(mmCall?.body?.["response_format"]).toBe("base64");
-  await expect(mm.generate({ prompt: "trigger error" })).rejects.toThrow(/MiniMax Image API error \(1004\)/);
+  const requestError = () => mm.generate({ prompt: "trigger error" });
+  await expect(withLocale("en", requestError)).rejects.toThrow("MiniMax Image API error (1004)");
+  await expect(withLocale("zh", requestError)).rejects.toThrow("MiniMax 图片生成服务错误（1004）");
 
   // 6. Probe URL/header routing for DashScope & Gemini native
   const probeUrls: Array<{ url: string; headers: Record<string, string> }> = [];

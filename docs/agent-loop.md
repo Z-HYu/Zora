@@ -88,7 +88,7 @@ core/zora_agent/src/
       prepare-turn.ts     # 初始化、恢复和路由
       budgets.ts          # 步数、工具调用次数和运行时间限制
     run/                  # 状态、存储、生命周期和重启恢复
-    routing/              # 规则分类、模型分类和技能激活
+    routing/              # 显式命令、模型意图识别、结果校验和技能激活
     context/              # 提示词、上下文构建和历史压缩
     inference/            # 流式推理、输出解析和消息提交
     execution/            # 工具请求、审批、执行和结果记录
@@ -101,6 +101,14 @@ core/zora_agent/src/
 ```
 
 [RunnerContext](../core/zora_agent/src/agent/run/runner-context.ts) 由每个 AgentRunner 独立持有，管理中断信号、审批凭据和本轮路由。[runStore](../core/zora_agent/src/agent/run/store.ts) 管理运行状态。审批决定提交后，[审批处理函数](../core/zora_agent/src/agent/execution/approval.ts) 通过 AgentRunner 继续执行同一个 run。
+
+### 3.1 意图识别与本轮权限
+
+1. 用户显式指定的生图模式、带分隔符的生图命令以及本机 `/status`、`/history` 命令不需要自然语言识别。模拟后端保留显式演示命令，其余输入仅模拟回答。
+2. [classifyTask](../core/zora_agent/src/agent/routing/classify-task.ts) 在隐私、紧急停止和预算允许时调用当前聊天模型一次。分类阶段禁用工具，只提供当前消息文本、附件类型、工具名和候选技能摘要。正式回复的模型调用另计入预算。分类失败、输出截断或请求范围不明确时停止并提示用户。
+3. [任务路由](../core/zora_agent/src/agent/routing/task-router.ts) 严格校验结构化结果。咨询、规划和普通回答没有工具权限。单步操作提供 `tool`，多步操作提供 `tools` 数组。Runtime 只保留声明范围与技能清单、当前策略的交集。模型返回的说明文字不能改变执行路径。
+4. 自动选择仅接受本轮候选目录内的有效技能。手动选择限定技能，关闭技能时不提供候选。触发词仅用于设置页预览。自管理使用[独立的参数校验](../core/zora_agent/src/agent/routing/management-route.ts)并在本机执行，详见[审批范围](skills-management.md)。
+5. 按 `runId` 保留本轮决策。审批、工具结果和可恢复的暂停沿用同一范围，下一轮重新分类。追踪事件用 `purpose=routing` 区分分类请求，用 `route_model_calls` 记录此次路由的调用次数。
 
 ## 4. 核心状态模型
 

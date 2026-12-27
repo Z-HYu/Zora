@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { messageRepository, toolCallRepository } from "../../database/repository";
 import { toolUpdate } from "../../events/surfaces";
 import { logger } from "../../host/logger";
@@ -70,6 +71,6 @@ export async function recordToolOutcome(
       toolCallId: call.id,
       error: msg
     });
-    await failRun(runtime, state.id, `Failed to persist tool outcome: ${msg}`);
+    await failRun(runtime, state.id, t("tool.persist", msg));
   }
 }

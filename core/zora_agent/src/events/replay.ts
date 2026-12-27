@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import { toAgUi } from "./agui";
 import { sqlite } from "../database/db";
 import {
@@ -143,7 +144,7 @@ export function handleEventsReplay(
     deps.send(ws, createReplayErrorEvent({
       ...request,
       code: "UNSUPPORTED_REPLAY_VERSION",
-      message: `Unsupported replay_version: ${String(version)}`
+      message: t("replay.version", String(version))
     }));
     return;
   }
@@ -155,7 +156,7 @@ export function handleEventsReplay(
     deps.send(ws, createReplayErrorEvent({
       ...request,
       code: "INVALID_INPUT",
-      message: `Invalid ${field}: ${issue.message}`,
+      message: t("host.fieldInvalid", String(field ?? "payload")),
       fromSeq: field === "limit" || field === "through_seq" ? Number(raw["from_seq"] ?? 1) : null
     }));
     return;
@@ -167,7 +168,7 @@ export function handleEventsReplay(
     deps.send(ws, createReplayErrorEvent({
       ...request,
       code: "INVALID_INPUT",
-      message: "through_seq must cover from_seq or describe an empty history",
+      message: t("replay.range"),
       fromSeq,
       throughSeq: requested
     }));
@@ -183,7 +184,7 @@ export function handleEventsReplay(
     if (!run) {
       return {
         events: [], highWatermark: null, throughSeq: requested,
-        error: { code: "RUN_NOT_FOUND", message: `Run not found: ${runId}` }
+        error: { code: "RUN_NOT_FOUND", message: t("replay.runMissing", runId) }
       };
     }
 
@@ -196,14 +197,14 @@ export function handleEventsReplay(
         ...page,
         error: {
           code: "INVALID_INPUT",
-          message: `Invalid through_seq (${throughSeq}) for high_watermark (${highWatermark})`
+          message: t("replay.invalidEnd", throughSeq, highWatermark)
         }
       };
     }
     if (fromSeq > highWatermark + 1) {
       return {
         ...page,
-        error: { code: "CURSOR_AHEAD", message: `from_seq (${fromSeq}) is ahead of high_watermark (${highWatermark})` }
+        error: { code: "CURSOR_AHEAD", message: t("replay.ahead", fromSeq, highWatermark) }
       };
     }
 
@@ -225,7 +226,7 @@ export function handleEventsReplay(
              FROM event_log WHERE run_id = ?
            ) WHERE expected != actual LIMIT 1`
         ).get(runId)!;
-        return gap(missing.expected, missing.actual, `History gap before seq ${fromSeq}`);
+        return gap(missing.expected, missing.actual, t("replay.gap", fromSeq));
       }
     }
 
@@ -239,7 +240,7 @@ export function handleEventsReplay(
     let expected = fromSeq;
     for (const row of rows) {
       if (row.seq !== expected) {
-        return gap(expected, row.seq, `Missing sequence ${expected} before ${row.seq}`);
+        return gap(expected, row.seq, t("replay.missing", expected, row.seq));
       }
       // Check the next sequence at the page boundary without decoding it.
       if (events.length === limit) break;
@@ -249,12 +250,12 @@ export function handleEventsReplay(
         toAgUi(event);
         events.push(event);
       } catch {
-        return gap(expected, row.seq, `Cannot decode event_log sequence ${row.seq}`);
+        return gap(expected, row.seq, t("replay.decode", row.seq));
       }
       expected++;
     }
     if (events.length < limit && expected <= throughSeq) {
-      return gap(expected, null, `Missing sequence ${expected} before through_seq ${throughSeq}`);
+      return gap(expected, null, t("replay.missing", expected, throughSeq));
     }
     return page;
   })();

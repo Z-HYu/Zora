@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { EventBus } from "../src/events/bus";
-import { AgentRunner } from "../src/agent/runner";
+import { AgentRunner, InvalidRunCommand } from "../src/agent/runner";
 import { runStore, threadStore } from "../src/agent/run/store";
 import { sqlite } from "../src/database/db";
 import {
@@ -35,7 +35,7 @@ for (const decision of ["denied", "approved"] as const) {
     events.subscribe(event => { delivered.push(event.type); });
 
     const first = runner.resolveApproval(approvalId, decision);
-    await expect(runner.resolveApproval(approvalId, "approved")).rejects.toThrow("No active run");
+    await expect(runner.resolveApproval(approvalId, "approved")).rejects.toThrow(InvalidRunCommand);
     await first;
     const status = decision === "denied" ? "denied" : "completed";
     expect(delivered.filter(t => t === "approval.resolved")).toHaveLength(1);
@@ -113,6 +113,7 @@ test("restart preserves approval identity and interrupts abandoned runs without 
   await fresh.resolveApproval(approvalId, "denied");
   const replay = eventRepository.getEventsForRun(state.id);
   expect(replay.filter(e => e.type === "run.started")).toHaveLength(1);
+  expect(replay.filter(e => e.type === "step.finished" && e.payload.step_name === "task_route")).toHaveLength(1);
   expect(replay.filter(e => e.type === "message.started" && e.payload.role === "user")).toHaveLength(1);
   expect(replay.find(e => e.type === "approval.resolved")?.payload).toMatchObject({
     approval_id: approvalId, tool_call_id: toolCallId, decision: "denied"
@@ -132,7 +133,7 @@ test("deleting a thread awaiting approval cancels its run and clears both stores
   expect(runner.getRun(state.id)).toBeUndefined();
   expect(runRepository.getRun(state.id)).toBeNull();
   expect(approvalRepository.getPendingApprovals().some(a => a.id === approvalId)).toBe(false);
-  await expect(runner.resolveApproval(approvalId, "approved")).rejects.toThrow("No active run");
+  await expect(runner.resolveApproval(approvalId, "approved")).rejects.toThrow(InvalidRunCommand);
 });
 
 test("pausing during input commits one user message before resuming", async () => {
@@ -150,6 +151,7 @@ test("pausing during input commits one user message before resuming", async () =
   const replay = eventRepository.getEventsForRun(state.id);
   expect(replay.filter(e => e.type === "run.paused")).toHaveLength(1);
   expect(replay.filter(e => e.type === "run.started")).toHaveLength(1);
+  expect(replay.filter(e => e.type === "step.finished" && e.payload.step_name === "task_route")).toHaveLength(1);
   expect(replay.filter(e => e.type === "message.completed" && e.payload.role === "user")).toHaveLength(1);
   expect(replay.filter(e => e.type === "tool.started")).toHaveLength(1);
 });

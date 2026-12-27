@@ -10,6 +10,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 /// 欢迎主页控制台（无选中 run 时展示）。
@@ -50,7 +51,7 @@ class WelcomeHomeConsole extends StatelessWidget {
             ),
             const SizedBox(height: 24),
             Text(
-              '要在 Zora Node 中构建或运行什么？',
+              context.l10n.appWelcomeTitle,
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 24,
@@ -63,7 +64,7 @@ class WelcomeHomeConsole extends StatelessWidget {
             Container(
               constraints: const BoxConstraints(maxWidth: 480),
               child: Text(
-                '向 Zora 本地智能体询问任何事。输入以执行清理、加载本地 LLM 容器、或者编排本地事件。',
+                context.l10n.appWelcomeHint,
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 13,
@@ -81,15 +82,15 @@ class WelcomeHomeConsole extends StatelessWidget {
                 children: [
                   _buildSuggestionCard(
                     context,
-                    title: '🧹 磁盘清理建议',
-                    prompt: '帮我检查本地 CPU 负载并做一次垃圾清理',
+                    title: context.l10n.appCleanupTitle,
+                    prompt: context.l10n.appCleanupPrompt,
                     color: Colors.amber,
                   ),
                   const SizedBox(height: 12),
                   _buildSuggestionCard(
                     context,
-                    title: '🤖 连接本地 AI 模型',
-                    prompt: '启动本地 Ollama 终端并挂载 Llama 模型',
+                    title: context.l10n.appModelTitle,
+                    prompt: context.l10n.appModelPrompt,
                     color: theme.colorScheme.primary,
                   ),
                 ],

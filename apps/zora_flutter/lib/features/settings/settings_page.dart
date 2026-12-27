@@ -9,11 +9,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 
 import '../../agent_client/agent_endpoint.dart';
 import '../../agent_client/agent_transport.dart';
 import '../../app/connection_provider.dart';
+import '../../app/language_selector.dart';
 import '../../app/theme_provider.dart';
 import '../../ui/shell_layout.dart';
 import '../../ui/widgets/app_toast.dart';
@@ -89,17 +91,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         utf8.encode(const JsonEncoder.withIndent('  ').convert(data)),
       );
       final path = await FilePicker.saveFile(
-        dialogTitle: '导出审计日志',
+        dialogTitle: context.l10n.settingsExportDialog,
         fileName: 'zora-audit.json',
         bytes: bytes,
       );
       if (!mounted) return;
       if (path != null || kIsWeb) {
-        AppToast.success(context, '已导出审计日志');
+        AppToast.success(context, context.l10n.settingsExportSuccess);
       }
     } catch (err) {
       if (!mounted) return;
-      AppToast.error(context, '导出失败：$err');
+      AppToast.error(context, context.l10n.settingsExportError(err.toString()));
     }
   }
 
@@ -113,7 +115,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         _agentUrlController.text = url;
       }
     } catch (_) {
-      if (mounted) AppToast.error(context, '无法应用连接地址，请重试');
+      if (mounted) AppToast.error(context, context.l10n.settingsUrlError);
     }
   }
 
@@ -159,7 +161,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '设置',
+                    context.l10n.settingsPageTitle,
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
@@ -173,7 +175,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       children: [
                         _buildSettingsTabButton(
                           'general',
-                          '常规',
+                          context.l10n.settingsGeneralTab,
                           icon: Icons.settings_outlined,
                           expand: false,
                           palette: palette,
@@ -181,7 +183,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         const SizedBox(width: 8),
                         _buildSettingsTabButton(
                           'devices',
-                          '设备',
+                          context.l10n.settingsDevicesTab,
                           icon: Icons.desktop_windows_outlined,
                           expand: false,
                           palette: palette,
@@ -189,7 +191,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         const SizedBox(width: 8),
                         _buildSettingsTabButton(
                           'models',
-                          '模型',
+                          context.l10n.settingsModelsTab,
                           icon: Icons.lightbulb_outline_rounded,
                           expand: false,
                           palette: palette,
@@ -197,7 +199,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         const SizedBox(width: 8),
                         _buildSettingsTabButton(
                           'security',
-                          '安全',
+                          context.l10n.securityPanelTitle,
                           icon: Icons.lock_outline_rounded,
                           expand: false,
                           palette: palette,
@@ -243,7 +245,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
                     child: Text(
-                      '设置目录',
+                      context.l10n.settingsNavigationLabel,
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w500,
@@ -254,25 +256,25 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ),
                   _buildSettingsTabButton(
                     'general',
-                    '常规设置',
+                    context.l10n.settingsGeneralNav,
                     icon: Icons.settings_outlined,
                     palette: palette,
                   ),
                   _buildSettingsTabButton(
                     'devices',
-                    '设备管理',
+                    context.l10n.settingsDevicesNav,
                     icon: Icons.desktop_windows_outlined,
                     palette: palette,
                   ),
                   _buildSettingsTabButton(
                     'models',
-                    '模型大脑',
+                    context.l10n.settingsModelsNav,
                     icon: Icons.lightbulb_outline_rounded,
                     palette: palette,
                   ),
                   _buildSettingsTabButton(
                     'security',
-                    '安全与隐私',
+                    context.l10n.settingsSecurityNav,
                     icon: Icons.lock_outline_rounded,
                     palette: palette,
                   ),
@@ -292,7 +294,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '隐私路由策略',
+                            context.l10n.settingsPrivacyTitle,
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w500,
@@ -302,7 +304,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '敏感上下文自动优先使用本地模型',
+                            context.l10n.settingsPrivacyHint,
                             style: TextStyle(
                               fontSize: 11,
                               height: 1.4,
@@ -366,14 +368,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 color: isSelected ? palette.primary : palette.mutedForeground,
               ),
               SizedBox(width: expand ? 10 : 6),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: expand ? 13 : 12,
-                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
-                  color: isSelected
-                      ? palette.foreground
-                      : palette.mutedForeground,
+              Flexible(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: expand ? 13 : 12,
+                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+                    color: isSelected
+                        ? palette.foreground
+                        : palette.mutedForeground,
+                  ),
                 ),
               ),
             ],
@@ -455,7 +459,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '通用常规设置',
+          context.l10n.settingsGeneralTitle,
           style: TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.bold,
@@ -464,12 +468,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ),
         const SizedBox(height: 4),
         Text(
-          '设定本地 Zora Node 的端口、工作沙盒及安全防护。',
+          context.l10n.settingsGeneralHint,
           style: TextStyle(fontSize: 12, color: mutedTextColor),
         ),
-        const SizedBox(height: 32),
+        const SizedBox(height: 24),
+        const LanguageSelector(),
+        const SizedBox(height: 24),
         Text(
-          'Agent Runtime 地址',
+          context.l10n.settingsAgentUrl,
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.bold,
@@ -478,7 +484,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ),
         const SizedBox(height: 4),
         Text(
-          '桌面默认 ws://127.0.0.1:8080；Android 模拟器 ws://10.0.2.2:8080。真机请填桌面 Node 的局域网地址。',
+          context.l10n.settingsAgentUrlHelp,
           style: TextStyle(fontSize: 11, color: mutedTextColor),
         ),
         const SizedBox(height: 8),
@@ -492,7 +498,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ZoraButton(
               small: true,
               onPressed: _applyAgentUrl,
-              child: const Text('应用并重连'),
+              child: Text(context.l10n.settingsReconnect),
             ),
             const SizedBox(width: 12),
             const Expanded(child: ConnectionStatusLabel()),
@@ -507,7 +513,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '启用 Material You 动态配色',
+                    context.l10n.settingsDynamicColors,
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.bold,
@@ -516,7 +522,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '开启后使用系统或本地图片的配色。关闭后，浅色模式使用默认的鼠尾草绿，深色模式使用默认深色配色。',
+                    context.l10n.settingsDynamicColorsHint,
                     style: TextStyle(fontSize: 11, color: mutedTextColor),
                   ),
                 ],
@@ -528,7 +534,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   themeSettingsProvider.select((theme) => theme.useMaterialYou),
                 );
                 return ZoraSwitch(
-                  label: 'Material You 动态主题取色',
+                  label: context.l10n.settingsDynamicTheme,
                   value: enabled,
                   onChanged: (value) => ref
                       .read(themeSettingsProvider.notifier)
@@ -540,7 +546,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ),
         const SizedBox(height: 24),
         Text(
-          'Material You 动态主题取色',
+          context.l10n.settingsDynamicTheme,
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.bold,
@@ -549,7 +555,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ),
         const SizedBox(height: 4),
         Text(
-          '上传本地图片，系统会自动分析并提取其中的颜色，调和生成专属于您的 Zora 主题强调色。',
+          context.l10n.settingsDynamicImageHint,
           style: TextStyle(fontSize: 11, color: mutedTextColor),
         ),
         const SizedBox(height: 12),
@@ -571,8 +577,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   Expanded(
                     child: Text(
                       hasImage
-                          ? '已选图片: ${imagePath.split('/').last}'
-                          : '尚未选择图片（使用系统或默认主题）',
+                          ? context.l10n.settingsSelectedImage(
+                              imagePath.split('/').last,
+                            )
+                          : context.l10n.settingsNoImage,
                       style: TextStyle(
                         fontSize: 12,
                         color: hasImage ? headerTextColor : mutedTextColor,
@@ -588,7 +596,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       onPressed: () {
                         ref.read(themeSettingsProvider.notifier).clearImage();
                       },
-                      child: const Text('清除'),
+                      child: Text(context.l10n.settingsClearImage),
                     ),
                     const SizedBox(width: 8),
                   ],
@@ -610,20 +618,31 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           return;
                         }
                         if (outcome == ThemeImageResult.applied) {
-                          AppToast.success(context, '已根据图片更新主题配色');
+                          AppToast.success(
+                            context,
+                            context.l10n.settingsThemeUpdated,
+                          );
                         } else {
-                          AppToast.error(context, '无法从该图片提取配色，请换一张试试');
+                          AppToast.error(
+                            context,
+                            context.l10n.settingsThemeError,
+                          );
                         }
                       } catch (e) {
                         if (kDebugMode) {
                           print('Error picking wallpaper: $e');
                         }
                         if (context.mounted) {
-                          AppToast.error(context, '选择图片失败: $e');
+                          AppToast.error(
+                            context,
+                            context.l10n.settingsImageSelectionFailed(
+                              e.toString(),
+                            ),
+                          );
                         }
                       }
                     },
-                    child: const Text('选择图片'),
+                    child: Text(context.l10n.settingsSelectImage),
                   ),
                 ],
               ),

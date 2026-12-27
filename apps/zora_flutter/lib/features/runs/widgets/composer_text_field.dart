@@ -1,3 +1,4 @@
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 import 'package:flutter/services.dart';
@@ -48,7 +49,7 @@ class ComposerTextField extends StatelessWidget {
     }
     items.add(
       ContextMenuButtonItem(
-        label: '生成图片',
+        label: context.l10n.runGenerateImage,
         onPressed: () {
           editor.hideToolbar();
           onGenerateImage();
@@ -118,7 +119,7 @@ class ComposerTextField extends StatelessWidget {
           textInputAction: TextInputAction.send,
           onSubmitted: (_) => onSubmit(),
           contextMenuBuilder: _contextMenu,
-          hint: '补充说明或继续提问，支持粘贴截图或换行输入多行指令…',
+          hint: context.l10n.runMessageHint,
         ),
       ),
     );

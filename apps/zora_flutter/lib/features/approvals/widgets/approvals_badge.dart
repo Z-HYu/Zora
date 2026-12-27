@@ -10,6 +10,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 
 /// Compact header chip showing pending approval count.
@@ -24,7 +25,7 @@ class ApprovalsBadge extends StatelessWidget {
     if (count <= 0) return const SizedBox.shrink();
 
     return ZoraBadge(
-      '$count 个审批挂起',
+      context.l10n.approvalPendingBadge(count),
       tone: ZoraTone.warning,
       dot: true,
       onTap: onTap,

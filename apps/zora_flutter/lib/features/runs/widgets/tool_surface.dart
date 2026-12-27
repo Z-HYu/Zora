@@ -1,3 +1,4 @@
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:a2ui_flutter/basic_catalog.dart';
@@ -103,7 +104,7 @@ class _ToolSurfaceState extends State<ToolSurface> {
   Widget build(BuildContext context) {
     final surface = _surface;
     return surface == null
-        ? const Text('无法显示工具状态')
+        ? Text(context.l10n.runToolStatusUnavailable)
         : A2uiSurface(surface: surface);
   }
 }

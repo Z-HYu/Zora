@@ -15,6 +15,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
@@ -198,13 +199,14 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
                 !next.containsKey(op.commandId) &&
                 _actions.wasThreadRemoved(op.threadId),
           )) {
-        AppToast.info(context, '发送期间会话已删除。若要继续，请在新会话中重新发送。');
+        AppToast.info(context, context.l10n.appDeletedDuringSend);
       }
       for (final op in next.values) {
-        final message = op.message;
+        final message = op.localizedMessage(context.l10n);
         if (message != null &&
             op.commandType != 'run.create' &&
-            previous?[op.commandId]?.message != message) {
+            previous?[op.commandId]?.localizedMessage(context.l10n) !=
+                message) {
           if (op.failed) {
             AppToast.error(context, message);
           } else {
@@ -338,7 +340,8 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
         },
         onSettingsTap: _showSettingsDialog,
         onSkillsTap: _goSkills,
-        onFormatTimeLabel: _actions.formatTimeLabel,
+        onFormatTimeLabel: (time) =>
+            _actions.formatTimeLabel(time, context.l10n),
       ),
     );
   }

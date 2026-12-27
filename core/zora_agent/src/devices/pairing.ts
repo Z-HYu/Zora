@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import fs from "fs";
 import path from "path";
 import { randomInt } from "crypto";
@@ -98,14 +99,14 @@ export function pairClient(
 ): { client: PairedClient; deviceId: string; nodeName: string; url: string } {
   const identity = loadOrCreateIdentity();
   if (!session) {
-    throw new Error("No active pairing session");
+    throw new Error(t("pairing.inactive"));
   }
   if (Date.now() > session.expiresAt) {
     session = null;
-    throw new Error("Pairing code expired");
+    throw new Error(t("pairing.expired"));
   }
   if (code.trim() !== session.code) {
-    throw new Error("Invalid pairing code");
+    throw new Error(t("pairing.invalid"));
   }
   loadClients();
   const pairedAt = Date.now();

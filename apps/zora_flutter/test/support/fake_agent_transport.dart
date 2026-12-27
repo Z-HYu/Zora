@@ -4,6 +4,11 @@ import 'package:zora_flutter/agent_client/agent_transport.dart';
 import 'package:zora_flutter/agent_client/models.dart';
 
 class FakeAgentTransport implements AgentTransport {
+  String? locale;
+
+  @override
+  void setLocale(String languageCode) => locale = languageCode;
+
   @override
   bool sendPluginCommand({
     required String commandId,

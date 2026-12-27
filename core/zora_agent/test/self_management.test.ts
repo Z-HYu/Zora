@@ -1,8 +1,8 @@
+import { withLocale } from "../src/i18n/locale";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { AgentRunner } from "../src/agent/runner";
 import { EventBus } from "../src/events/bus";
 import { runStore } from "../src/agent/run/store";
-import { classifyTaskHeuristic } from "../src/agent/routing/task-router";
 import type { RunStatus } from "../src/agent/run/state";
 import { sqlite } from "../src/database/db";
 import { assertTestDatabase } from "../src/database/testHome";
@@ -18,18 +18,17 @@ import { skillRegistry } from "../src/skills/registry";
 import {
   cutoffFor,
   DELETE,
-  managementRequest,
+  parseManagementCommand,
   PREVIEW,
   SELF_MANAGEMENT,
 } from "../src/skills/selfManagementIntent";
-import { skillMatcher } from "../src/skills/matcher";
 import { createZoraEvent, type ZoraEvent } from "../src/events/protocol";
 import { toolRegistry } from "../src/tools/registry";
 import { capabilityResolver } from "../src/agent/context/prompt/capability-resolver";
 import { getSecurityPolicy, setSecurityPolicy } from "../src/security/policy";
 
 const threadIds = new Set<string>();
-const examples = "清理1个月前的历史对话";
+const cleanupCommand = "/history delete 1 month";
 let runner: AgentRunner;
 let seen: ZoraEvent[];
 let bus: EventBus;
@@ -72,11 +71,15 @@ function requestApproval({ runId, messageId }: ReturnType<typeof history>) {
   approvalRepository.addApproval(crypto.randomUUID(), runId, callId, "review", {});
 }
 
-async function send(text = examples, options: { remote?: boolean; off?: boolean; threadId?: string } = {}) {
+async function send(
+  text = cleanupCommand,
+  options: { remote?: boolean; browser?: boolean; off?: boolean; threadId?: string } = {},
+) {
   const state = runner.createRun({
     input: [{ type: "text", text }],
     modelId: "mock-backend",
     remote: options.remote,
+    browser: options.browser,
     skillSelection: options.off ? { mode: "off" } : undefined,
     threadId: options.threadId,
   });
@@ -85,43 +88,65 @@ async function send(text = examples, options: { remote?: boolean; off?: boolean;
   return state;
 }
 
-test("screenshot command routes narrowly, including month-end, while questions and negations do not act", () => {
-  expect(classifyTaskHeuristic(examples)).toMatchObject({
-    intent: "execution",
-    reason: "self_management",
-    toolNames: [PREVIEW, DELETE],
-  });
-  expect(skillMatcher.match(examples)?.skillId).toBe(SELF_MANAGEMENT);
-  expect(managementRequest("请帮我清理一个月以前的历史会话。")).toEqual({
-    action: "delete",
-    amount: 1,
-    unit: "月",
-  });
-  expect(managementRequest("统计 30 天前的聊天记录")).toEqual({ action: "preview", amount: 30, unit: "天" });
-  expect(managementRequest("清理1 2个月前的历史对话")).toEqual({ action: "clarify" });
+test("local commands validate the entire range and clamp calendar month boundaries", () => {
+  expect(parseManagementCommand(cleanupCommand)).toEqual({ action: "delete", amount: 1, unit: "月" });
+  expect(parseManagementCommand("/history preview 30 day")).toEqual({ action: "preview", amount: 30, unit: "天" });
+  expect(parseManagementCommand("/history preview 2 week")).toEqual({ action: "preview", amount: 2, unit: "周" });
+  expect(parseManagementCommand("/history delete 1 year")).toEqual({ action: "delete", amount: 1, unit: "年" });
+  expect(parseManagementCommand("/status")).toEqual({ action: "status" });
+  expect(parseManagementCommand("/history help")).toEqual({ action: "help" });
+  for (const args of ["1 2 month", "0 day", "3651 day", "1.5 day", "1 hour", "1 month except starred"]) {
+    expect(parseManagementCommand(`/history delete ${args}`)).toEqual({ action: "clarify" });
+  }
   expect(cutoffFor(new Date(2024, 2, 31, 12), 1, "月")).toEqual(new Date(2024, 1, 29, 12));
   expect(cutoffFor(new Date(2024, 1, 29), 1, "年")).toEqual(new Date(2023, 1, 28));
-  for (
-    const text of [
-      "你能清理1个月前的历史对话吗",
-      "不要清理1个月前的历史对话",
-      "如何删除30天前的聊天记录",
-      "清理文件",
-      "删除记忆",
-      "清理1个月前的历史对话并删除文件",
-    ]
-  ) {
-    expect(skillMatcher.match(text)?.skillId).not.toBe(SELF_MANAGEMENT);
-  }
 });
 
-test("history questions explain the built-in skill without calling a tool or model", async () => {
-  for (const question of ["你能清理1个月前的历史对话吗？", "如何删除30天前的聊天记录", "删除历史会话？"]) {
-    const state = await send(question);
+test("mock conversations never infer management commands from natural language or quoted examples", async () => {
+  const old = history(90);
+  for (const text of [
+    "清理1个月前的历史对话",
+    "统计一个月前的对话",
+    "查看 Zora 状态",
+    "你能清理1个月前的历史对话吗？",
+    "不要清理1个月前的历史对话",
+    "如何删除30天前的聊天记录",
+    "清理1个月前的历史对话并删除文件",
+    "解释 /history delete 1 month",
+  ]) {
+    expect(parseManagementCommand(text)).toBeUndefined();
+    const state = await send(text);
+    expect(state.status).toBe("completed");
     expect(state.counters.toolCalls).toBe(0);
-    expect(state.counters.modelCalls).toBe(0);
-    expect(state.messages.at(-1)?.content).toContain("本机桌面确认");
+    expect(state.pendingApprovalId).toBeUndefined();
   }
+  expect(seen.some((event) => event.type === "skill.activated")).toBe(false);
+  expect(runRepository.getRun(old.runId)).not.toBeNull();
+});
+
+test("explicit history help explains local approval without a tool or model", async () => {
+  const state = await send("/history help");
+  expect(state.counters.toolCalls).toBe(0);
+  expect(state.counters.modelCalls).toBe(0);
+  expect(state.messages.at(-1)?.content).toContain("本机桌面确认");
+});
+
+test("a cleanup command cannot discard conditions supplied in another input part", async () => {
+  const old = history(90);
+  for (const extra of [
+    { type: "text", text: "只删项目 A" },
+    { type: "file", name: "exceptions.txt" },
+  ] as const) {
+    const state = runner.createRun({
+      input: [{ type: "text", text: cleanupCommand }, extra],
+      modelId: "mock-backend",
+    });
+    threadIds.add(state.threadId);
+    await runner.startRun(state.id);
+    expect(state.counters.toolCalls).toBe(0);
+    expect(state.pendingApprovalId).toBeUndefined();
+  }
+  expect(runRepository.getRun(old.runId)).not.toBeNull();
 });
 
 test("preview before approval, recheck recency, exclude active chats and keep independent data", async () => {
@@ -136,11 +161,13 @@ test("preview before approval, recheck recency, exclude active chats and keep in
   const recent = history(1);
   const current = history(90);
   expect(runStore.hydrateFromDb(old.runId)?.runSeq).toBe(2);
-  const state = await send(examples, { threadId: current.threadId });
+  const state = await send(cleanupCommand, { threadId: current.threadId });
   expect(state.id).not.toBe(current.runId);
   expect(state.runSeq).toBe(2);
   expect(state.status).toBe("waiting_for_approval");
   expect(state.counters.modelCalls).toBe(0);
+  expect(seen.find((event) => event.type === "step.finished" && event.payload.step_name === "task_route")?.payload)
+    .toMatchObject({ intent: "execution", tool_names: [PREVIEW, DELETE], route_model_calls: 0 });
   expect(state.pendingToolCall?.toolName).toBe(DELETE);
   expect(state.pendingToolCall?.input).toMatchObject({ count: 2 });
   const approval = seen.find((e) => e.type === "approval.requested")!;
@@ -172,20 +199,41 @@ test("preview before approval, recheck recency, exclude active chats and keep in
   await expect(runner.resolveApproval(approvalId, "approved")).rejects.toThrow();
 });
 
+test("English cleanup previews, approval and denial stay in the originating language", async () => {
+  const old = history(90);
+  const state = await withLocale("en", () => send());
+  expect(state.status).toBe("waiting_for_approval");
+  const request = seen.find(event => event.type === "approval.requested")!;
+  expect(request.payload.summary).toContain("Permanently delete 1 conversation last updated before");
+  expect(request.payload.summary).toContain("cannot be undone");
+  expect(request.payload.summary).not.toMatch(/\p{Script=Han}/u);
+  expect(state.messages.find(message => message.role === "tool")?.content).toContain("Preview only");
+  await withLocale("zh", () => runner.resolveApproval(state.pendingApprovalId!, "denied"));
+  expect(state.messages.at(-1)?.content).toContain("No conversations were deleted");
+  expect(runRepository.getRun(old.runId)).not.toBeNull();
+});
+
 test("denial, disabled skill, remote control, vague scope and read-only prompts cannot remove history", async () => {
   const old = history(62);
   const state = await send();
   await runner.resolveApproval(state.pendingApprovalId!, "denied");
   expect(state.messages.at(-1)?.content).toContain("取消");
   expect(state.status).toBe("completed");
-  for (const request of ["统计一个月前的对话", "清空聊天记录", "删除0天前的历史会话", "查看 Zora 状态"]) {
+  for (const [request, calls] of [
+    ["/history preview 1 month", 1],
+    ["/history delete", 0],
+    ["/history delete 0 day", 0],
+    ["/status", 1],
+  ] as const) {
     const result = await send(request);
     expect(result.status).toBe("completed");
     expect(result.counters.modelCalls).toBe(0);
+    expect(result.counters.toolCalls).toBe(calls);
     expect(result.pendingApprovalId).toBeUndefined();
   }
-  expect((await send(examples, { remote: true })).counters.toolCalls).toBe(0);
-  expect((await send(examples, { off: true })).counters.toolCalls).toBe(0);
+  expect((await send(cleanupCommand, { remote: true })).counters.toolCalls).toBe(0);
+  expect((await send(cleanupCommand, { browser: true })).counters.toolCalls).toBe(0);
+  expect((await send(cleanupCommand, { off: true })).counters.toolCalls).toBe(0);
   skillRegistry.toggleSkill(SELF_MANAGEMENT, false);
   expect((await send()).counters.toolCalls).toBe(0);
   expect(runRepository.getRun(old.runId)).not.toBeNull();
@@ -193,7 +241,7 @@ test("denial, disabled skill, remote control, vague scope and read-only prompts 
 });
 
 test("no candidates requires no approval, ordinary calls cannot forge an authorized plan", async () => {
-  const state = await send("删除100年前的对话");
+  const state = await send("/history delete 100 year");
   expect(state.status).toBe("completed");
   expect(state.messages.at(-1)?.content).toContain("无需清理");
   expect(state.counters.toolCalls).toBe(1);
@@ -270,15 +318,15 @@ test("restart cancels interrupted runs but retains pending approvals, paused and
   expect(runRepository.getRun(live.runId)?.status).toBe("running");
   expect(sqlite.query("SELECT status FROM tool_calls WHERE id=?").get(callId)).toEqual({ status: "cancelled" });
   const newInThisProcess = history(90, "running");
-  const preview = await send("统计2个月前的对话");
+  const preview = await send("/history preview 2 month");
   expect(preview.messages.at(-1)?.content).toContain("重启前中断 3 条");
   expect(preview.messages.at(-1)?.content).toContain("1 条待审批");
   expect(preview.pendingApprovalId).toBeUndefined();
-  const denied = await send("清理2个月前的对话");
+  const denied = await send("/history delete 2 month");
   await runner.resolveApproval(denied.pendingApprovalId!, "denied");
   expect(runRepository.getRun(stale.runId)?.status).toBe("cancelled");
   expect(removed).toEqual([]);
-  const state = await send("清理2个月前的对话");
+  const state = await send("/history delete 2 month");
   expect(state.pendingToolCall?.input).toMatchObject({ count: 3 });
   expect(state.pendingToolCall?.input).toHaveProperty("scope", expect.stringContaining("重启前中断 3 条"));
   await runner.resolveApproval(state.pendingApprovalId!, "approved");
@@ -287,7 +335,7 @@ test("restart cancels interrupted runs but retains pending approvals, paused and
   for (const { runId } of [live, waiting, paused, recent, newInThisProcess]) {
     expect(runRepository.getRun(runId)).not.toBeNull();
   }
-  const repeat = await send("清理2个月前的对话");
+  const repeat = await send("/history delete 2 month");
   expect(repeat.pendingApprovalId).toBeUndefined();
   expect(repeat.messages.at(-1)?.content).toContain("1 条待审批");
 });
@@ -298,7 +346,7 @@ test("reviewed threads are rechecked for new turns, pending approvals and title 
   const waiting = history(90, "running");
   const unchanged = history(90, "running");
   runner.recoverInterruptedRuns();
-  const state = await send("清理2个月前的对话");
+  const state = await send("/history delete 2 month");
   expect(state.pendingToolCall?.input).toMatchObject({ count: 4 });
   const newTurn = history(90, "completed", resumed.threadId);
   sqlite.run("UPDATE threads SET updated_at=(SELECT started_at FROM runs WHERE id=?) WHERE id=?",

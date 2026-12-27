@@ -192,7 +192,7 @@ extension RunCommands on RunProjection {
         if (!_failCommand(
           current,
           OperationPhase.dispatchFailed,
-          '未能发送，请检查连接。',
+          'run.dispatch_failed',
         )) {
           return;
         }
@@ -227,7 +227,7 @@ extension RunCommands on RunProjection {
     return op != null &&
         op.busy &&
         op.runId == run &&
-        _failCommand(op, OperationPhase.rejected, '运行未创建，请重新发送。');
+        _failCommand(op, OperationPhase.rejected, 'run.not_created');
   }
 
   bool _receipt(ZoraEvent event) {
@@ -253,7 +253,7 @@ extension RunCommands on RunProjection {
       return true;
     }
     final message = (payload['message'] ?? payload['error'])?.toString();
-    if (!_failCommand(op, OperationPhase.rejected, message ?? '请求已被拒绝。')) {
+    if (!_failCommand(op, OperationPhase.rejected, message ?? 'run.rejected')) {
       return false;
     }
     if (op.approvalId != null) _coordinator.fetchApprovals();
@@ -263,14 +263,16 @@ extension RunCommands on RunProjection {
 
   void _uncertain(RunOperation op) {
     if (!_coordinator.isCurrent || op.phase == OperationPhase.unknown) return;
-    _transition(op, OperationPhase.unknown, '尚未确认操作结果，正在同步。');
+    _transition(op, OperationPhase.unknown, 'run.sync_pending');
     _coordinator.reconcile(op);
     _publish();
   }
 
   void _disconnectCommands() {
     for (final op in _commands.all) {
-      if (op.busy) _transition(op, OperationPhase.unknown, '连接已断开，重连后将同步操作结果。');
+      if (op.busy) {
+        _transition(op, OperationPhase.unknown, 'run.disconnected_sync');
+      }
     }
   }
 

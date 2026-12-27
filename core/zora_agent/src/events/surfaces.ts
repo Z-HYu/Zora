@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import jsonPatch, { type Operation } from "fast-json-patch";
 import { z } from "zod";
 
@@ -30,14 +31,14 @@ export function toolSurface(toolCallId: string, name: string) {
           { id: "title", component: "Text", text: { "@path": "/tool/name" } },
           { id: "state", component: "Text", text: { "@path": "/tool/status" } }
         ],
-        dataModel: { tool: { name, status: "正在执行" } }
+        dataModel: { tool: { name, status: t("tool.running") } }
       }
     }] })
   };
 }
 
 export function toolUpdate(toolCallId: string, status: "completed" | "denied" | "failed" | "cancelled") {
-  const labels = { completed: "已完成", denied: "已拒绝", failed: "执行失败", cancelled: "已停止" };
+  const labels = { completed: t("tool.completed"), denied: t("tool.denied"), failed: t("tool.failed"), cancelled: t("tool.cancelled") };
   return {
     message_id: "a2ui-surface-" + toolCallId, tool_call_id: toolCallId, activity_type: "a2ui-surface",
     patch: [{ op: "replace", path: "/a2ui_operations/0/createSurface/dataModel/tool/status", value: labels[status] }]

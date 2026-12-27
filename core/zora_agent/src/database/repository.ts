@@ -1,3 +1,4 @@
+import type { Locale } from "../i18n/locale";
 import { primaryMessage, toAgUi } from "../events/agui";
 import { appendFrame, projectRow, restoreStaging } from "./messageFrames";
 import type { AgentMessage, RunStatus } from "../agent/run/state";
@@ -101,7 +102,8 @@ export const runRepository = {
     deviceId: string,
     input: unknown,
     modelId?: string,
-    privacyMode: PrivacyMode = "local_only"
+    privacyMode: PrivacyMode = "local_only",
+    locale: Locale = "zh"
   ): number {
     const now = Date.now();
     return sqlite.transaction(() => {
@@ -112,6 +114,7 @@ export const runRepository = {
         deviceId,
         status: "pending",
         inputJson: JSON.stringify(input),
+        locale,
         modelId: modelId ?? null,
         privacyMode,
         startedAt: now,
@@ -192,7 +195,8 @@ function decodeMessage(row: HistoryRow): StoredMessage[] {
     content: primary.content ?? "",
     ...(interrupted && { status: "interrupted" as const }),
     attachments: content.attachments,
-    directImage: content.direct_image,
+    // Both paths isolate render inputs. Only direct_image is a user-selected retry command.
+    directImage: content.direct_image ?? content.model_image,
     toolCallId: primary.toolCallId ?? call?.id ?? content.tool_call_id,
     toolName: call?.function.name ?? content.tool_name,
     toolStatus: content.tool_status,
@@ -231,6 +235,20 @@ export const messageRepository = {
       updatedAt: Date.now(),
       createdAt: Date.now()
     }).run();
+  },
+
+  /**
+   * Mark a model-selected render in the route event's transaction. Later chat turns
+   * must exclude its original prompt and references, even after a process restart.
+   * Reject a missing or differently owned user message before image dispatch.
+   */
+  markDirectImage(id: string, runId: string): void {
+    const row = db.update(messages).set({
+      contentJson: sql`json_set(${messages.contentJson}, '$[0].metadata.model_image', json('true'))`,
+      updatedAt: Date.now()
+    }).where(and(eq(messages.id, id), eq(messages.runId, runId), eq(messages.role, "user")))
+      .returning({ id: messages.id }).get();
+    if (!row) throw new Error("Invalid image request owner");
   },
 
   getMessagesForThread(threadId: string) {

@@ -2,11 +2,12 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:zora_flutter/ui/components/components.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 
 import '../../../agent_client/agent_transport.dart';
 import '../../../app/connection_provider.dart';
@@ -55,7 +56,7 @@ class _DevicesPanelState extends ConsumerState<DevicesPanel> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '本地 Node 与已配对 Control',
+          context.l10n.devicePanelTitle,
           style: TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.bold,
@@ -64,7 +65,7 @@ class _DevicesPanelState extends ConsumerState<DevicesPanel> {
         ),
         const SizedBox(height: 4),
         Text(
-          '手机扫描桌面二维码或输入 6 位配对码。配对后手机下令，桌面 Node 执行，审批会回到这台 Control。',
+          context.l10n.devicePanelIntro,
           style: TextStyle(fontSize: 12, color: muted),
         ),
         const SizedBox(height: 20),
@@ -87,7 +88,7 @@ class _DevicesPanelState extends ConsumerState<DevicesPanel> {
           _desktopPairing(session, theme, header, muted),
         const SizedBox(height: 20),
         Text(
-          '已配对设备',
+          context.l10n.devicePairedList,
           style: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.bold,
@@ -96,7 +97,10 @@ class _DevicesPanelState extends ConsumerState<DevicesPanel> {
         ),
         const SizedBox(height: 8),
         if (session.clients.isEmpty)
-          Text('还没有配对的 Control。', style: TextStyle(fontSize: 12, color: muted))
+          Text(
+            context.l10n.deviceEmptyList,
+            style: TextStyle(fontSize: 12, color: muted),
+          )
         else
           ...session.clients.map((c) => _clientTile(theme, header, muted, c)),
       ],
@@ -110,7 +114,7 @@ class _DevicesPanelState extends ConsumerState<DevicesPanel> {
     Color muted,
   ) {
     final node = session.node;
-    final name = node?['name']?.toString() ?? '本机 Node';
+    final name = node?['name']?.toString() ?? context.l10n.deviceLocalNode;
     final url = node?['url']?.toString() ?? '';
     final id = node?['deviceId']?.toString() ?? '';
     return Container(
@@ -171,7 +175,7 @@ class _DevicesPanelState extends ConsumerState<DevicesPanel> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '把手机配到这台 Node',
+            context.l10n.devicePairTitle,
             style: TextStyle(fontWeight: FontWeight.bold, color: header),
           ),
           const SizedBox(height: 8),
@@ -180,7 +184,11 @@ class _DevicesPanelState extends ConsumerState<DevicesPanel> {
             onPressed: session.isConnected
                 ? () => ref.read(pairingOfferProvider.notifier).generate()
                 : null,
-            child: Text(code == null ? '生成配对码' : '刷新配对码'),
+            child: Text(
+              code == null
+                  ? context.l10n.deviceGenerateCode
+                  : context.l10n.deviceRefreshCode,
+            ),
           ),
           if (code != null) ...[
             const SizedBox(height: 16),
@@ -209,16 +217,19 @@ class _DevicesPanelState extends ConsumerState<DevicesPanel> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        '5 分钟内有效。手机在设置 → 设备里输入这对数字。',
+                        context.l10n.deviceCodeExpiry,
                         style: TextStyle(fontSize: 11, color: muted),
                       ),
                       ZoraButton(
                         variant: ZoraButtonVariant.ghost,
                         onPressed: () {
                           Clipboard.setData(ClipboardData(text: code));
-                          AppToast.success(context, '已复制配对码');
+                          AppToast.success(
+                            context,
+                            context.l10n.deviceCodeCopied,
+                          );
                         },
-                        child: const Text('复制'),
+                        child: Text(context.l10n.deviceCopyCode),
                       ),
                     ],
                   ),
@@ -236,7 +247,9 @@ class _DevicesPanelState extends ConsumerState<DevicesPanel> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          session.isPaired ? '已配对到桌面 Node' : '输入桌面显示的 6 位配对码',
+          session.isPaired
+              ? context.l10n.devicePairedNode
+              : context.l10n.deviceEnterCode,
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.bold,
@@ -255,7 +268,7 @@ class _DevicesPanelState extends ConsumerState<DevicesPanel> {
               onPressed: session.isConnected
                   ? () => _actions.submitCode(_codeController.text)
                   : null,
-              child: const Text('配对'),
+              child: Text(context.l10n.devicePairAction),
             ),
           ],
         ),
@@ -263,7 +276,7 @@ class _DevicesPanelState extends ConsumerState<DevicesPanel> {
           ZoraButton(
             variant: ZoraButtonVariant.danger,
             onPressed: _actions.forgetPairing,
-            child: const Text('解除配对'),
+            child: Text(context.l10n.deviceUnpairAction),
           ),
       ],
     );
@@ -311,12 +324,14 @@ class _DevicesPanelState extends ConsumerState<DevicesPanel> {
             ),
           ),
           ZoraBadge(
-            online ? '在线' : '离线',
+            online
+                ? context.l10n.deviceOnlineLabel
+                : context.l10n.deviceOfflineLabel,
             tone: online ? ZoraTone.success : ZoraTone.neutral,
             dot: true,
           ),
           ZoraIconButton(
-            tooltip: '撤销配对',
+            tooltip: context.l10n.deviceRevoke,
             icon: Icons.link_off,
             onPressed: id.isEmpty ? null : () => _actions.revoke(id),
           ),

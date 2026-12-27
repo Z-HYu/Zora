@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import {
   getAutomationAdapter,
   UnsupportedAutomationError,
@@ -7,18 +8,19 @@ import { throwIfAborted, type Tool } from "./types";
 
 export class ScreenCaptureTool implements Tool {
   name = "screen.capture";
-  description =
-    "Capture the current desktop screen to a PNG. Requires approval when the run is remote or privacy is not local-only.";
+  get description() { return t("tool.screen.capture"); }
   risk = "medium" as const;
-  inputSchema = {
-    type: "object",
-    properties: {
-      displayId: {
-        type: "string",
-        description: "Optional display identifier. Default is the main screen."
+  get inputSchema() {
+    return {
+      type: "object",
+      properties: {
+        displayId: {
+          type: "string",
+          description: t("argument.screen")
+        }
       }
-    }
-  };
+    };
+  }
 
   constructor(private adapter: AutomationAdapter = getAutomationAdapter()) {}
 

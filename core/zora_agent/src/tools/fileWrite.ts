@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import { throwIfAborted, type Tool } from "./types";
 import fs from "fs";
 import path from "path";
@@ -5,23 +6,24 @@ import { resolveWorkspacePath } from "../host";
 
 export class FileWriteTool implements Tool {
   name = "file.write";
-  description =
-    "Create or overwrite a local file with specific text content inside the workspace.";
+  get description() { return t("tool.file.write"); }
   risk = "medium" as const;
-  inputSchema = {
-    type: "object",
-    properties: {
-      path: {
-        type: "string",
-        description: "The relative path to the file from the workspace root."
+  get inputSchema() {
+    return {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          description: t("argument.writePath")
+        },
+        content: {
+          type: "string",
+          description: t("argument.writeContent")
+        }
       },
-      content: {
-        type: "string",
-        description: "The text content to write into the file."
-      }
-    },
-    required: ["path", "content"]
-  };
+      required: ["path", "content"]
+    };
+  }
 
   async execute(
     input: {

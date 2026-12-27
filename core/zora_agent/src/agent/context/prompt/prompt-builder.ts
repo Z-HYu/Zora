@@ -47,6 +47,7 @@ export class PromptBuilder {
     const capabilities = snapshot.capabilities.map(({ name, status }) => `${name}=${status}`);
     const parts = [
       CORE,
+      `If the user's language is unclear, default to ${state.locale === "en" ? "English" : "Simplified Chinese"}.`,
       `Runtime: chat=${snapshot.chatModel}${snapshot.imageModel ? ", image=" + snapshot.imageModel : ""}, privacy=${state.privacyMode}, session=${state.remote ? "remote" : "local"}`,
       "Zora capabilities: " + capabilities.join(", "),
       "Intent: " + (policy?.intent ?? (direct ? "information" : "execution"))

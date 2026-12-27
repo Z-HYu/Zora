@@ -12,8 +12,9 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 
 import '../../runs/run_providers.dart';
 import '../../runs/state/workspace_models.dart';
@@ -87,7 +88,7 @@ class ApprovalsPanel extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  '待审批 (${approvals.length})',
+                  context.l10n.approvalPendingTitle(approvals.length),
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.bold,
@@ -100,7 +101,7 @@ class ApprovalsPanel extends StatelessWidget {
                   icon: Icons.close_rounded,
                   iconSize: 18,
                   size: 30,
-                  tooltip: '关闭',
+                  tooltip: context.l10n.approvalClosePanel,
                   onPressed: onClose,
                 ),
             ],
@@ -111,7 +112,7 @@ class ApprovalsPanel extends StatelessWidget {
           child: approvals.isEmpty
               ? Center(
                   child: Text(
-                    '当前没有待处理审批',
+                    context.l10n.approvalEmptyPanel,
                     style: TextStyle(
                       color: theme.colorScheme.mutedForeground,
                       fontSize: 13,
@@ -156,7 +157,7 @@ class _ApprovalCard extends StatelessWidget {
     final request = ApprovalSummary(approval);
     final id = request.id ?? '';
     final threadId = request.threadId ?? '';
-    final summary = request.summary ?? '需要审批的操作';
+    final summary = request.summary ?? context.l10n.approvalActionRequired;
     final details = request.details;
     String detailText = '';
     if (details is Map) {
@@ -211,7 +212,7 @@ class _ApprovalCard extends StatelessWidget {
                   ? () => onOpenThread!(threadId)
                   : null,
               child: Text(
-                '查看会话',
+                context.l10n.approvalViewChat,
                 style: TextStyle(
                   fontSize: 11,
                   fontFamily: 'monospace',
@@ -233,7 +234,7 @@ class _ApprovalCard extends StatelessWidget {
                 onPressed: id.isEmpty || resolving
                     ? null
                     : () => onResolve(id, 'denied'),
-                child: const Text('拒绝'),
+                child: Text(context.l10n.approvalRejectAction),
               ),
               const SizedBox(width: 10),
               ZoraButton(
@@ -241,7 +242,7 @@ class _ApprovalCard extends StatelessWidget {
                 onPressed: id.isEmpty || resolving
                     ? null
                     : () => onResolve(id, 'approved'),
-                child: const Text('批准'),
+                child: Text(context.l10n.approvalApproveAction),
               ),
             ],
           ),

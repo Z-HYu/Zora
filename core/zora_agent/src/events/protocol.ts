@@ -278,6 +278,8 @@ export const ZoraCommandTypeSchema = z.enum([
 export type ZoraCommandType = z.infer<typeof ZoraCommandTypeSchema>;
 
 export const ZoraCommandSchema = z.object({
+  // Presentation metadata only. Never use this for authorization or routing.
+  locale: z.string().max(64).optional(),
   command_id: z.string(),
   type: ZoraCommandTypeSchema,
   created_at: z.number().int(),

@@ -105,6 +105,10 @@ abstract interface class DeviceTransport {
 /// reports acceptance only. A missing ack or `COMMAND_OUTCOME_UNKNOWN` requires
 /// reconciliation with Runtime state before another side effect.
 abstract interface class AgentTransport implements DeviceTransport {
+  /// Sets the display language (`zh` or `en`) on subsequent commands.
+  /// This synchronous local update neither reconnects nor changes existing runs.
+  void setLocale(String languageCode);
+
   /// Dispatches one local plugin gateway request with a caller-owned reply ID.
   /// Only open, start and cancel are supported on an unpaired loopback socket.
   /// True reports local submission only. Only a matching `plugin.reply` can

@@ -47,7 +47,7 @@ final class ModelCatalogProvider
   }
 }
 
-String _$modelCatalogHash() => r'e0ab8a936c3bdc58bd35d91f7183b5bdfb65f6e0';
+String _$modelCatalogHash() => r'b980ec02ef9a6c719eb6adfed69c28c8961a0365';
 
 /// Reduces the Runtime's complete model lists. Install before connecting.
 /// The workspace coordinator alone requests a list on each connection.
@@ -109,7 +109,7 @@ final class ModelProbeProvider
   }
 }
 
-String _$modelProbeHash() => r'70aa0858507bdc87fabe359429a8d3ee339ec42c';
+String _$modelProbeHash() => r'6b4255411f18a31626eb75676e2fa6f59b831e25';
 
 /// A probe is valid only for the form revision and socket that requested it.
 /// Closing the form retires its IDs. The Runtime validates the probe on save.
@@ -171,7 +171,7 @@ final class SecuritySettingsProvider
   }
 }
 
-String _$securitySettingsHash() => r'74130ecdb5646407884b72dae1c2b5adb90ea7fc';
+String _$securitySettingsHash() => r'0046c7337413ac78fca8d39ff87b79931cf53f26';
 
 /// Tracks confirmed security state across routes. Writes and audit exports
 /// always require a user action and are never resent after disconnection.

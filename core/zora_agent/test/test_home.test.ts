@@ -54,6 +54,7 @@ test("an existing run_seq database remembers deleted IDs across restarts", () =>
   db.exec(`
     CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT);
     CREATE TABLE runs (id TEXT PRIMARY KEY, run_seq INTEGER);
+    INSERT INTO runs VALUES ('legacy', 1);
     INSERT INTO threads VALUES ('old', 'private title'), ('kept', 'other');
   `);
   db.close();
@@ -63,12 +64,14 @@ test("an existing run_seq database remembers deleted IDs across restarts", () =>
   expect(start(`sqlite.run("DELETE FROM threads WHERE id = 'old'")`).exitCode).toBe(0);
   const reopened = start(`
     console.log(JSON.stringify({
+      runs: sqlite.query("SELECT id, locale FROM runs").all(),
       deleted: sqlite.query("SELECT * FROM deleted_threads").all(),
       remaining: sqlite.query("SELECT id FROM threads").all()
     }));
     sqlite.run("INSERT INTO threads VALUES ('old', 'late')");
   `);
   expect(JSON.parse(reopened.stdout.toString())).toEqual({
+    runs: [{ id: "legacy", locale: "zh" }],
     deleted: [{ id: "old" }], remaining: [{ id: "kept" }]
   });
   expect(reopened.exitCode).not.toBe(0);

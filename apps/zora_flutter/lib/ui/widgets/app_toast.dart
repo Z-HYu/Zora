@@ -14,6 +14,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 enum ToastKind { info, success, error, loading }
@@ -53,15 +54,17 @@ class AppToast {
         break;
     }
 
-    final effectiveTitle = title ??
+    final effectiveTitle =
+        title ??
         switch (kind) {
-          ToastKind.success => '成功',
-          ToastKind.error => '错误',
-          ToastKind.loading => '进行中',
+          ToastKind.success => context.l10n.appSuccess,
+          ToastKind.error => context.l10n.appError,
+          ToastKind.loading => context.l10n.appLoading,
           ToastKind.info => null,
         };
 
-    final durationEffective = duration ??
+    final durationEffective =
+        duration ??
         (kind == ToastKind.loading
             ? const Duration(seconds: 2)
             : const Duration(seconds: 3));
@@ -129,21 +132,11 @@ class AppToast {
       show(context, message: message, title: title, kind: ToastKind.info);
 
   static void success(BuildContext context, String message, {String? title}) =>
-      show(
-        context,
-        message: message,
-        title: title,
-        kind: ToastKind.success,
-      );
+      show(context, message: message, title: title, kind: ToastKind.success);
 
   static void error(BuildContext context, String message, {String? title}) =>
       show(context, message: message, title: title, kind: ToastKind.error);
 
   static void loading(BuildContext context, String message, {String? title}) =>
-      show(
-        context,
-        message: message,
-        title: title,
-        kind: ToastKind.loading,
-      );
+      show(context, message: message, title: title, kind: ToastKind.loading);
 }

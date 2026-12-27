@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { validateEndpointPrivacy } from "../networkPrivacy";
 import type {
   GeneratedImage,
@@ -51,7 +52,7 @@ export class DashScopeImageProvider implements ImageProvider {
 
     const privacy = validateEndpointPrivacy(this.config.endpoint, this.privacyMode);
     if (!privacy.allowed) {
-      throw new Error(privacy.reason || "Privacy policy blocked DashScope endpoint");
+      throw new Error(privacy.reason || t("image.endpointBlocked"));
     }
 
     const origin = extractDashScopeOrigin(this.config.endpoint);
@@ -69,10 +70,10 @@ export class DashScopeImageProvider implements ImageProvider {
 
     if (request.referenceImages?.length) {
       if (!/^qwen-image-(?:edit|2\.0)/i.test(this.config.modelId)) {
-        throw new Error("当前通义文生图模型不支持参考图，请切换到 Qwen-Image-Edit 或 Qwen-Image-2.0。");
+        throw new Error(t("image.qwen"));
       }
       const limit = this.config.modelId === "qwen-image-edit" ? 1 : 3;
-      if (request.referenceImages.length > limit) throw new Error("当前通义模型最多支持 " + limit + " 张参考图。");
+      if (request.referenceImages.length > limit) throw new Error(t("image.qwenLimit", limit));
       delete headers["X-DashScope-Async"];
       const content = [
         ...request.referenceImages.map(ref => ({
@@ -88,7 +89,7 @@ export class DashScopeImageProvider implements ImageProvider {
           parameters: { n: count, prompt_extend: false, size: dims.width + "*" + dims.height }
         })
       });
-      if (!response.ok) throw new Error("通义图片编辑请求失败 HTTP " + response.status);
+      if (!response.ok) throw new Error(t("image.qwenFailed", response.status));
       const data = await response.json() as {
         output?: { choices?: { message?: { content?: { image?: string }[] } }[] }
       };
@@ -113,7 +114,7 @@ export class DashScopeImageProvider implements ImageProvider {
     if (!submitResp.ok) {
       const errorText = await submitResp.text().catch(() => "");
       throw new Error(
-        `DashScope Image API HTTP ${submitResp.status}: ${errorText.slice(0, 400) || submitResp.statusText}`
+        t("image.http", "DashScope " + t("image.api"), submitResp.status, errorText.slice(0, 400) || submitResp.statusText)
       );
     }
 
@@ -135,8 +136,8 @@ export class DashScopeImageProvider implements ImageProvider {
       return this.collectResults(immediateResults, signal);
     }
     if (!taskId) {
-      const errDetail = submitJson.message || submitJson.output?.message || "missing task_id";
-      throw new Error(`DashScope Image API failed to create task (${errDetail}).`);
+      const errDetail = submitJson.message || submitJson.output?.message || t("image.noTaskId");
+      throw new Error(t("image.taskCreate", errDetail));
     }
 
     const taskUrl = `${origin}/api/v1/tasks/${encodeURIComponent(taskId)}`;
@@ -156,7 +157,7 @@ export class DashScopeImageProvider implements ImageProvider {
       if (!pollResp.ok) {
         const errorText = await pollResp.text().catch(() => "");
         throw new Error(
-          `DashScope task poll HTTP ${pollResp.status}: ${errorText.slice(0, 400) || pollResp.statusText}`
+          t("image.http", t("image.taskPoll"), pollResp.status, errorText.slice(0, 400) || pollResp.statusText)
         );
       }
 
@@ -175,18 +176,18 @@ export class DashScopeImageProvider implements ImageProvider {
       if (status === "SUCCEEDED") {
         const items = pollJson.output?.results ?? [];
         if (items.length === 0) {
-          throw new Error("DashScope task succeeded without output image results.");
+          throw new Error(t("image.noResults"));
         }
         return this.collectResults(items, signal);
       }
       if (status === "FAILED" || status === "CANCELED" || status === "UNKNOWN") {
         const code = pollJson.output?.code || pollJson.code || status;
-        const msg = pollJson.output?.message || pollJson.message || "Task failed";
-        throw new Error(`DashScope image task ${status} (${code}): ${msg}`);
+        const msg = pollJson.output?.message || pollJson.message || t("image.taskFailed");
+        throw new Error(t("image.taskStatus", status, code, msg));
       }
     }
 
-    throw new Error("DashScope image generation timed out while polling task status.");
+    throw new Error(t("image.taskTimeout"));
   }
 
   private async collectResults(
@@ -206,7 +207,7 @@ export class DashScopeImageProvider implements ImageProvider {
       }
     }
     if (out.length === 0) {
-      throw new Error("DashScope image results contained no valid image URLs.");
+      throw new Error(t("image.invalidUrls"));
     }
     return out;
   }

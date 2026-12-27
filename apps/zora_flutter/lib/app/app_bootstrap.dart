@@ -8,6 +8,7 @@ import '../features/runs/run_providers.dart';
 import '../features/runs/state/run_scheduling.dart';
 import '../features/settings/settings_providers.dart';
 import 'app_providers.dart';
+import 'language_provider.dart';
 
 /// Application owner of one [ProviderContainer] and one [AgentTransport].
 ///
@@ -37,6 +38,7 @@ class AppBootstrap {
       retry: (_, _) => null,
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
+        languageSettingsProvider.overrideWith(() => LanguageSettings(prefs)),
         agentTransportProvider.overrideWithValue(transport),
         runFrameSchedulerProvider.overrideWithValue((flush) {
           WidgetsBinding.instance.scheduleFrameCallback((_) => flush());
@@ -46,6 +48,11 @@ class AppBootstrap {
     final bootstrap = AppBootstrap._(container, transport);
     try {
       // Install all application-owned consumers before the first handshake.
+      container.listen(
+        languageSettingsProvider.select((state) => state.locale.languageCode),
+        (_, code) => transport.setLocale(code),
+        fireImmediately: true,
+      );
       container.read(modelCatalogProvider);
       container.read(deviceSessionProvider);
       container.read(securitySettingsProvider);

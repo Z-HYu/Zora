@@ -10,6 +10,7 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 
 import '../../../ui/widgets/app_toast.dart';
@@ -58,12 +59,12 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
       endpoint: 'https://api.anthropic.com',
       modelId: 'claude-3-5-sonnet-20240620',
     ),
-    '智谱 GLM': (
+    'Zhipu GLM': (
       provider: 'zhipu',
       endpoint: 'https://open.bigmodel.cn/api/paas/v4',
       modelId: 'glm-4-flash',
     ),
-    '通义千问': (
+    'Qwen': (
       provider: 'qwen',
       endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
       modelId: 'qwen-plus',
@@ -101,17 +102,17 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
       endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai',
       modelId: 'gemini-2.5-flash-image',
     ),
-    '智谱 CogView': (
+    'Zhipu CogView': (
       provider: 'zhipu',
       endpoint: 'https://open.bigmodel.cn/api/paas/v4',
       modelId: 'cogview-4',
     ),
-    '火山引擎 · 豆包 Seedream': (
+    'Volcengine · Doubao Seedream': (
       provider: 'volcengine',
       endpoint: 'https://ark.cn-beijing.volces.com/api/v3',
       modelId: 'doubao-seedream-3-0-t2i-250415',
     ),
-    '硅基流动 SiliconFlow': (
+    'SiliconFlow': (
       provider: 'siliconflow',
       endpoint: 'https://api.siliconflow.cn/v1',
       modelId: 'black-forest-labs/FLUX.1-schnell',
@@ -126,7 +127,7 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
       endpoint: 'https://api.together.xyz/v1',
       modelId: 'black-forest-labs/FLUX.1-schnell',
     ),
-    '通义万相 (阿里云百炼)': (
+    'Wan (Alibaba Cloud)': (
       provider: 'qwen',
       endpoint: 'https://dashscope.aliyuncs.com/api/v1',
       modelId: 'wanx2.1-t2i-turbo',
@@ -182,8 +183,8 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
       'Gemini',
       'Anthropic',
       'Custom',
-      '智谱 GLM',
-      '通义千问',
+      'Zhipu GLM',
+      'Qwen',
       'Kimi',
       'MiniMax',
       'Ollama',
@@ -257,8 +258,16 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
         'openai_compatible';
   }
 
-  String _optionDisplayLabel(String key) =>
-      key == 'Custom' ? 'OpenAI 兼容 (自定义)' : key;
+  String _optionDisplayLabel(String key) => switch (key) {
+    'Custom' => context.l10n.settingsModelCustom,
+    'Zhipu GLM' => context.l10n.settingsModelGlm,
+    'Qwen' => context.l10n.settingsModelQwen,
+    'Zhipu CogView' => context.l10n.settingsModelCogView,
+    'Volcengine · Doubao Seedream' => context.l10n.settingsModelSeedream,
+    'SiliconFlow' => context.l10n.settingsModelSiliconFlow,
+    'Wan (Alibaba Cloud)' => context.l10n.settingsModelWan,
+    _ => key,
+  };
 
   String? _uiLabelForProvider({
     String? provider,
@@ -297,25 +306,29 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
     final isImage = model['purpose']?.toString() == 'image_generation';
     final rawProvider = model['provider']?.toString().trim() ?? '';
     final normalized = rawProvider.toLowerCase().replaceAll('-', '_');
-    if (isMock || normalized == 'mock') return '本地沙箱';
-    if (isImage && normalized == 'qwen') return '通义万相';
+    if (isMock || normalized == 'mock') {
+      return context.l10n.settingsModelSandbox;
+    }
+    if (isImage && normalized == 'qwen') {
+      return context.l10n.settingsModelWanLabel;
+    }
     if (normalized.isEmpty ||
         normalized == 'openai_compatible' ||
         normalized == 'custom') {
-      return 'OpenAI 兼容';
+      return context.l10n.settingsModelCompatible;
     }
-    const labels = {
+    final labels = {
       'openai': 'OpenAI',
       'deepseek': 'DeepSeek',
       'gemini': 'Gemini',
       'anthropic': 'Anthropic',
-      'zhipu': '智谱 GLM',
-      'qwen': '通义千问',
+      'zhipu': context.l10n.settingsModelGlm,
+      'qwen': context.l10n.settingsModelQwen,
       'moonshot': 'Kimi',
       'minimax': 'MiniMax',
       'ollama': 'Ollama',
-      'siliconflow': '硅基流动',
-      'volcengine': '火山引擎',
+      'siliconflow': context.l10n.settingsModelSiliconLabel,
+      'volcengine': context.l10n.settingsModelVolcengine,
       'xai': 'xAI',
       'together': 'Together AI',
     };
@@ -328,7 +341,7 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
         model['provider']?.toString().toLowerCase() == 'mock';
     final endpoint = model['endpoint']?.toString() ?? '—';
     if (isMock || endpoint.trim().toLowerCase() == 'local') {
-      return 'localhost (离线可用)';
+      return context.l10n.settingsModelLocal;
     }
     return endpoint;
   }
@@ -348,12 +361,12 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
       if (value != 'Custom') {
         final preset = presets[value];
         if (preset != null) {
+          if (_editingModelId == null || _nameController.text.trim().isEmpty) {
+            _nameController.text = _optionDisplayLabel(value);
+          }
           if (_editingModelId == null) {
-            _nameController.text = value;
             _endpointController.text = preset.endpoint;
             _modelIdController.text = preset.modelId;
-          } else if (_nameController.text.trim().isEmpty) {
-            _nameController.text = value;
           }
         }
       } else if (_editingModelId == null) {
@@ -425,7 +438,10 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
         _formPurpose = purpose;
         _selectedProvider = label;
         _generateSampleImage = false;
-        _nameController.text = name;
+        _nameController.text =
+            name.isEmpty && label != null && label != 'Custom'
+            ? _optionDisplayLabel(label)
+            : name;
         _endpointController.text = endpoint;
         _modelIdController.text =
             (model['modelId'] ?? model['model_id'])?.toString() ?? '';
@@ -473,9 +489,7 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
   }
 
   void _testModel() {
-    final name = _selectedProvider == 'Custom'
-        ? _nameController.text.trim()
-        : (_selectedProvider ?? 'Custom');
+    final name = _nameController.text.trim();
     final endpoint = _endpointController.text.trim();
     final apiKey = _apiKeyController.text.trim();
     final modelId = _modelIdController.text.trim();
@@ -488,14 +502,14 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
             modelId == 'mock-image');
 
     if (name.isEmpty || endpoint.isEmpty || modelId.isEmpty) {
-      AppToast.info(context, '请填写名称、接口地址与模型 ID。');
+      AppToast.info(context, context.l10n.settingsModelRequired);
       return;
     }
     if (provider != 'mock' &&
         !isMockImage &&
         apiKey.isEmpty &&
         editing == null) {
-      AppToast.info(context, '请填写 API Key。');
+      AppToast.info(context, context.l10n.settingsModelKeyRequired);
       return;
     }
 
@@ -513,9 +527,7 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
   }
 
   void _submitModel() {
-    final name = _selectedProvider == 'Custom'
-        ? _nameController.text.trim()
-        : (_selectedProvider ?? 'Custom');
+    final name = _nameController.text.trim();
     final endpoint = _endpointController.text.trim();
     final apiKey = _apiKeyController.text.trim();
     final modelId = _modelIdController.text.trim();
@@ -523,13 +535,15 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
     final editing = _editingModelId;
 
     if (name.isEmpty || endpoint.isEmpty || modelId.isEmpty) {
-      AppToast.info(context, '请填写所有必要字段。');
+      AppToast.info(context, context.l10n.settingsModelFieldsRequired);
       return;
     }
     if (!ref.read(modelProbeProvider).canSaveModel) {
       AppToast.info(
         context,
-        editing != null ? '请先点击「测试」并通过后再保存。' : '请先点击「测试」并通过后再添加。',
+        editing != null
+            ? context.l10n.settingsTestBeforeSave
+            : context.l10n.settingsTestBeforeAdd,
       );
       return;
     }
@@ -546,7 +560,9 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
     if (!sent) return;
     AppToast.loading(
       context,
-      editing == null ? '正在添加模型 "$name"...' : '正在保存模型 "$name"...',
+      editing == null
+          ? context.l10n.settingsAddingModel(name)
+          : context.l10n.settingsSavingModel(name),
     );
   }
 
@@ -693,14 +709,14 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
         }
         _scrollToForm();
       },
-      child: const Text('+ 接入新模型'),
+      child: Text(context.l10n.settingsModelAdd),
     );
 
     final titleBlock = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '智能体规划器模型',
+          context.l10n.settingsModelTitle,
           style: TextStyle(
             fontSize: 20,
             fontWeight: FontWeight.w600,
@@ -710,7 +726,7 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
         ),
         const SizedBox(height: 4),
         Text(
-          '选择当前默认启用的推理模型，或管理本地与云端服务接入。',
+          context.l10n.settingsModelIntro,
           style: TextStyle(fontSize: 12.5, color: palette.mutedForeground),
         ),
       ],
@@ -743,8 +759,8 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
     alignment: Alignment.centerLeft,
     child: ZoraSegments<String>(
       options: {
-        'chat': '对话模型 ($chatCount)',
-        'image_generation': '图片生成 ($imageCount)',
+        'chat': context.l10n.settingsModelChatCount(chatCount),
+        'image_generation': context.l10n.settingsModelImageCount(imageCount),
       },
       icons: const {
         'chat': Icons.chat_bubble_outline_rounded,
@@ -760,8 +776,8 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
     required Map<String, dynamic>? activeModel,
   }) {
     final hintText = _activePurposeFilter == 'image_generation'
-        ? '文生图任务将优先使用此模型'
-        : '所有新对话将优先使用此模型';
+        ? context.l10n.settingsImagePreferred
+        : context.l10n.settingsChatPreferred;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -770,7 +786,7 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(
-              '当前默认启用',
+              context.l10n.settingsActiveDefault,
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w600,
@@ -835,8 +851,8 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
                 Expanded(
                   child: Text(
                     _activePurposeFilter == 'image_generation'
-                        ? '暂未配置图片生成模型，可在下方添加 OpenAI Image 或兼容端点。'
-                        : '暂未启用默认对话模型，可在备选列表中启用或新增模型。',
+                        ? context.l10n.settingsNoImageModel
+                        : context.l10n.settingsNoChatModel,
                     style: TextStyle(
                       fontSize: 12.5,
                       color: palette.mutedForeground,
@@ -847,7 +863,7 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
                 ZoraButton(
                   variant: ZoraButtonVariant.outline,
                   onPressed: _scrollToForm,
-                  child: const Text('去配置'),
+                  child: Text(context.l10n.settingsConfigureModel),
                 ),
               ],
             ),
@@ -868,7 +884,7 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(
-              '备选接入模型 (${standbyModels.length})',
+              context.l10n.settingsOtherModels(standbyModels.length),
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w600,
@@ -878,7 +894,7 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
             if (standbyModels.isNotEmpty)
               Flexible(
                 child: Text(
-                  '点击「启用」即可切换为主力模型',
+                  context.l10n.settingsActivateHint,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -902,7 +918,9 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
               ),
             ),
             child: Text(
-              hasActive ? '暂无其他备选模型，可在下方继续接入新端点。' : '当前列表为空，请在下方注册新模型。',
+              hasActive
+                  ? context.l10n.settingsNoOtherModels
+                  : context.l10n.settingsEmptyModels,
               style: TextStyle(fontSize: 12, color: palette.mutedForeground),
             ),
           )
@@ -961,7 +979,9 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(
-              isEditing ? '编辑模型配置' : '注册新模型',
+              isEditing
+                  ? context.l10n.settingsEditModel
+                  : context.l10n.settingsRegisterModel,
               style: TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w600,
@@ -972,12 +992,12 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
               ZoraButton(
                 variant: ZoraButtonVariant.ghost,
                 onPressed: () => _cancelEdit(),
-                child: const Text('取消编辑'),
+                child: Text(context.l10n.settingsCancelEdit),
               )
             else
               Flexible(
                 child: Text(
-                  '密钥将加密存储于本机钥匙串',
+                  context.l10n.settingsKeychainHint,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -1002,7 +1022,7 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
             children: [
               // Purpose selector in form
               Text(
-                '模型用途',
+                context.l10n.settingsModelPurpose,
                 style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w500,
@@ -1015,13 +1035,13 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
                 runSpacing: 8,
                 children: [
                   ZoraFilterChip(
-                    label: '对话模型 (Chat)',
+                    label: context.l10n.settingsChatPurpose,
                     selected: _formPurpose == 'chat',
 
                     onTap: () => _selectFormPurpose('chat'),
                   ),
                   ZoraFilterChip(
-                    label: '图片生成 (Image)',
+                    label: context.l10n.settingsImagePurpose,
                     selected: _formPurpose == 'image_generation',
 
                     onTap: () => _selectFormPurpose('image_generation'),
@@ -1053,14 +1073,14 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
                     },
                   );
                   final baseUrlField = _FormFieldBlock(
-                    label: '接口地址 (Base URL)',
+                    label: context.l10n.settingsBaseUrl,
                     controller: _endpointController,
                     hintText: _activePresets.values.first.endpoint,
                     palette: palette,
                     mono: true,
                   );
                   final modelIdField = _FormFieldBlock(
-                    label: '模型标识 (Model ID)',
+                    label: context.l10n.settingsModelId,
                     controller: _modelIdController,
                     hintText: _formPurpose == 'image_generation'
                         ? 'gpt-image-1'
@@ -1069,9 +1089,11 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
                     mono: true,
                   );
                   final apiKeyField = _FormFieldBlock(
-                    label: '访问密钥 (API Key)',
+                    label: context.l10n.settingsApiKey,
                     controller: _apiKeyController,
-                    hintText: isEditing ? '留空保持原密钥' : 'sk-••••••••••••',
+                    hintText: isEditing
+                        ? context.l10n.settingsKeepKey
+                        : 'sk-••••••••••••',
                     palette: palette,
                     mono: true,
                     obscureText: true,
@@ -1117,9 +1139,9 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
               if (_selectedProvider == 'Custom') ...[
                 const SizedBox(height: 12),
                 _FormFieldBlock(
-                  label: '自定义服务商名称',
+                  label: context.l10n.settingsCustomProvider,
                   controller: _nameController,
-                  hintText: '例如: My Custom LLM',
+                  hintText: context.l10n.settingsCustomExample,
                   palette: palette,
                   mono: false,
                 ),
@@ -1136,7 +1158,7 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
                 const SizedBox(height: 12),
                 ZoraCheckbox(
                   value: _generateSampleImage,
-                  label: '测试时生成一张样例图验证（可能产生生图计费，默认仅检查鉴权）',
+                  label: context.l10n.settingsImageTest,
                   onChanged: (value) {
                     setState(() => _generateSampleImage = value);
                     _probe.invalidateProbe(keepParameters: true);
@@ -1159,8 +1181,10 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
                         )
                       : null;
 
-                  final actionButtons = Row(
-                    mainAxisSize: MainAxisSize.min,
+                  final actionButtons = Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: 8,
+                    runSpacing: 8,
                     children: [
                       ZoraButton(
                         variant: ZoraButtonVariant.ghost,
@@ -1168,13 +1192,20 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
                         onPressed: vm.isTesting || vm.saving
                             ? null
                             : _testModel,
-                        child: Text(vm.isTesting ? '测试中…' : '测试连通性'),
+                        child: Text(
+                          vm.isTesting
+                              ? context.l10n.settingsProbeRunning
+                              : context.l10n.settingsTestConnection,
+                        ),
                       ),
-                      const SizedBox(width: 8),
                       ZoraButton(
                         variant: ZoraButtonVariant.primary,
                         onPressed: vm.canSaveModel ? _submitModel : null,
-                        child: Text(isEditing ? '保存修改' : '保存并接入'),
+                        child: Text(
+                          isEditing
+                              ? context.l10n.settingsSaveChanges
+                              : context.l10n.settingsSaveAndAdd,
+                        ),
                       ),
                     ],
                   );
@@ -1238,7 +1269,7 @@ class _ActiveModelSpotlightCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final isMock = model['type'] == 'mock';
     final isImage = model['purpose']?.toString() == 'image_generation';
-    final name = model['name']?.toString() ?? '未命名';
+    final name = model['name']?.toString() ?? context.l10n.settingsUnnamedModel;
     final modelId = (model['modelId'] ?? model['model_id'])?.toString() ?? '—';
 
     return Container(
@@ -1289,7 +1320,11 @@ class _ActiveModelSpotlightCard extends StatelessWidget {
                         color: palette.foreground,
                       ),
                     ),
-                    const ZoraBadge('使用中', tone: ZoraTone.success, dot: true),
+                    ZoraBadge(
+                      context.l10n.settingsInUse,
+                      tone: ZoraTone.success,
+                      dot: true,
+                    ),
                     ZoraBadge(protocol),
                   ],
                 ),
@@ -1315,7 +1350,7 @@ class _ActiveModelSpotlightCard extends StatelessWidget {
               children: [
                 ZoraIconButton(
                   icon: Icons.edit_outlined,
-                  tooltip: '编辑配置',
+                  tooltip: context.l10n.settingsEditConfig,
                   size: 36,
                   iconSize: 16,
                   outlined: true,
@@ -1324,7 +1359,7 @@ class _ActiveModelSpotlightCard extends StatelessWidget {
                 const SizedBox(width: 6),
                 ZoraIconButton(
                   icon: Icons.delete_outline_rounded,
-                  tooltip: '删除',
+                  tooltip: context.l10n.settingsRemoveModel,
                   size: 36,
                   iconSize: 16,
                   hoverColor: palette.errorContainer,
@@ -1374,7 +1409,7 @@ class _StandbyModelRowState extends State<_StandbyModelRow> {
     final model = widget.model;
     final isMock = model['type'] == 'mock';
     final isImage = model['purpose']?.toString() == 'image_generation';
-    final name = model['name']?.toString() ?? '未命名';
+    final name = model['name']?.toString() ?? context.l10n.settingsUnnamedModel;
     final modelId = (model['modelId'] ?? model['model_id'])?.toString() ?? '—';
 
     final rowBg = widget.isEditing
@@ -1455,13 +1490,13 @@ class _StandbyModelRowState extends State<_StandbyModelRow> {
                   small: true,
                   variant: ZoraButtonVariant.outline,
                   onPressed: widget.onActivate,
-                  child: const Text('启用'),
+                  child: Text(context.l10n.settingsActivateModel),
                 ),
                 if (!isMock) ...[
                   const SizedBox(width: 6),
                   ZoraIconButton(
                     icon: Icons.edit_outlined,
-                    tooltip: '编辑',
+                    tooltip: context.l10n.settingsEditAction,
                     size: 32,
                     iconSize: 15,
                     onPressed: widget.onEdit,
@@ -1469,7 +1504,7 @@ class _StandbyModelRowState extends State<_StandbyModelRow> {
                   const SizedBox(width: 2),
                   ZoraIconButton(
                     icon: Icons.delete_outline_rounded,
-                    tooltip: '删除',
+                    tooltip: context.l10n.settingsRemoveModel,
                     size: 32,
                     iconSize: 15,
                     hoverColor: palette.errorContainer,
@@ -1509,7 +1544,7 @@ class _ProviderSelectBlock extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '模型服务商',
+          context.l10n.settingsProviderLabel,
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w500,
@@ -1526,7 +1561,7 @@ class _ProviderSelectBlock extends StatelessWidget {
               inputKey: ValueKey(selectKeySeed),
               options: optionKeys,
               value: selectedValue,
-              placeholder: '选择服务商',
+              placeholder: context.l10n.settingsSelectProvider,
               label: labelForKey,
               onChanged: onChanged,
             ),

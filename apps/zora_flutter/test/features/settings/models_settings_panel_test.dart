@@ -8,6 +8,7 @@ import 'package:zora_flutter/app/app_providers.dart';
 import 'package:zora_flutter/features/settings/settings_page.dart';
 import 'package:zora_flutter/features/settings/settings_providers.dart';
 import 'package:zora_flutter/features/settings/widgets/models_settings_panel.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:zora_flutter/theme.dart';
 
 import '../../support/fake_agent_transport.dart';
@@ -377,6 +378,7 @@ void main() {
       };
       await pumpWidgetWithApp(tester, child: const ModelsSettingsPanel());
       final model = _sampleModels()[1]
+        ..['name'] = '我的 Gemini'
         ..['parameter_schema'] = schema
         ..['parameters'] = {'thinking': 'off', 'reasoningEffort': 'max'};
       repo.emitModels([model]);
@@ -408,6 +410,8 @@ void main() {
       await tester.ensureVisible(find.text('保存修改'));
       await tester.tap(find.text('保存修改'));
       await tester.pumpAndSettle();
+      expect(repo.lastModelTest!['name'], '我的 Gemini');
+      expect(repo.lastModelUpdate!['name'], '我的 Gemini');
       expect(repo.lastModelUpdate!['capability'], {
         'parameters': {'thinking': 'on', 'reasoningEffort': 'max'},
       });
@@ -468,6 +472,69 @@ void main() {
         'aspectRatio': '9:16',
       });
       expect(find.text('生成质量'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'English settings fit phone and desktop widths and preserve model names',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: ShadApp(
+            locale: const Locale('en'),
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            theme: ZoraTheme.lightTheme,
+            home: const Scaffold(body: SettingsPage()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('General settings'), findsOneWidget);
+      expect(find.text('Apply and reconnect'), findsOneWidget);
+      await tester.tap(find.text('Devices'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Enter the six-digit code shown on your desktop'),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(find.text('Security'));
+      await tester.tap(find.text('Security'));
+      repo.emit(
+        ZoraEvent(
+          eventId: 'security',
+          type: 'security.status_response',
+          seq: 0,
+          createdAt: 1,
+          source: 'system',
+          scope: 'local',
+          payload: {'engaged': false},
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Global kill switch'), findsOneWidget);
+      await tester.ensureVisible(find.text('Models'));
+      await tester.tap(find.text('Models'));
+      repo.emitModels(_sampleModels());
+      await tester.pumpAndSettle();
+      expect(find.text('Agent models'), findsOneWidget);
+      expect(find.text('Chat (3)'), findsOneWidget);
+      expect(find.text('本地调试模型'), findsOneWidget);
+      expect(find.text('Local sandbox'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      tester.view.physicalSize = const Size(1100, 560);
+      await tester.pumpAndSettle();
+      expect(find.text('Security & privacy'), findsOneWidget);
+      await tester.tap(find.text('Devices'));
+      await tester.pumpAndSettle();
+      expect(find.text('Generate code'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

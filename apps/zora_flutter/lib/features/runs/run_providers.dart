@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../agent_client/event_reducer.dart';
+import '../../app/language_provider.dart';
 import '../settings/settings_providers.dart';
 import 'run_actions.dart';
 import 'state/run_drafts.dart';
@@ -27,6 +28,7 @@ RunActions runActions(Ref ref) {
     repository,
     drafts,
     () => ref.read(modelCatalogProvider),
+    strings: () => ref.read(appStringsProvider),
   );
 }
 

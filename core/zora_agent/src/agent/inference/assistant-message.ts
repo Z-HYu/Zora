@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { eventRepository } from "../../database/repository";
 import type { RunnerContext } from "../run/runner-context";
 import type { RunState, ToolCallRequest } from "../run/state";
@@ -12,7 +13,7 @@ export async function finishAssistant(
   call?: ToolCallRequest
 ): Promise<string> {
   const reply = eventRepository.getOpenAssistantReply(state.id);
-  if (reply?.id !== id) throw new Error("Missing open assistant message");
+  if (reply?.id !== id) throw new Error(t("agent.noMessage"));
   const fields = call ? { tool_call_id: call.id, tool_name: call.toolName } : {};
   await runtime.emit(state, "message.completed", {
     message_id: id, role: "assistant", ...fields

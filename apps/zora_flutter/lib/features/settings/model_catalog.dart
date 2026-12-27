@@ -41,13 +41,25 @@ final class ModelCatalogState {
 /// The workspace coordinator alone requests a list on each connection.
 @Riverpod(keepAlive: true)
 class ModelCatalog extends _$ModelCatalog {
+  bool _localeRefreshPending = false;
+
   @override
   ModelCatalogState build() {
     final transport = ref.watch(agentTransportProvider);
+    _localeRefreshPending = false;
+    ref.listen(appStringsProvider, (before, after) {
+      if (before?.localeName == after.localeName) return;
+      if (state.isLoading) {
+        _localeRefreshPending = true;
+      } else {
+        refresh();
+      }
+    });
     _listen(
       ref,
       onEvent: _receive,
       onConnection: (connected, scope) {
+        if (!connected || scope != state.scope) _localeRefreshPending = false;
         if (scope != state.scope || state.isLoading != connected) {
           state = ModelCatalogState(
             scope: scope,
@@ -64,11 +76,21 @@ class ModelCatalog extends _$ModelCatalog {
   }
 
   void _receive(ZoraEvent event, Map payload) {
+    // A list requested under the old locale can arrive after a switch. Reuse
+    // the loading state and ask once for the latest language before rendering.
+    if (_localeRefreshPending &&
+        (event.type == 'model.list_response' ||
+            (event.type == 'error' &&
+                payload['command_type'] == 'model.list'))) {
+      _localeRefreshPending = false;
+      ref.read(settingsRepositoryProvider).fetchModels();
+      return;
+    }
     if (event.type == 'model.list_response') {
       final rows = payload['models'];
       if (rows is! List ||
           rows.any((row) => row is! Map || row['id'] is! String)) {
-        _fail('模型目录格式错误。');
+        _fail(ref.read(appStringsProvider).settingsModelCatalogError);
         return;
       }
       state = ModelCatalogState(
@@ -89,7 +111,12 @@ class ModelCatalog extends _$ModelCatalog {
           'model.activate',
           'model.delete',
         }.contains(payload['command_type'])) {
-      _fail(_errorMessage(payload, '无法更新模型目录。'));
+      _fail(
+        _errorMessage(
+          payload,
+          ref.read(appStringsProvider).settingsModelUpdateError,
+        ),
+      );
     }
   }
 
@@ -124,7 +151,9 @@ class ModelCatalog extends _$ModelCatalog {
 
   void _mutate(String id, bool activate) {
     final repository = ref.read(settingsRepositoryProvider);
-    if (!repository.isConnected) return _fail('请先连接到桌面 Node。');
+    if (!repository.isConnected) {
+      return _fail(ref.read(appStringsProvider).settingsConnectNode);
+    }
     if (activate) {
       repository.activateModel(id);
     } else {

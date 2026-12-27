@@ -1,3 +1,4 @@
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -69,10 +70,10 @@ class _MediaDropZoneState extends State<MediaDropZone> {
                   const SizedBox(height: 8),
                   Text(
                     !widget.enabled
-                        ? '返回对话后可添加文件'
+                        ? context.l10n.runReturnToAttach
                         : _dragging
-                        ? '松开以添加到输入框'
-                        : '点击或拖拽文件到此上传',
+                        ? context.l10n.runDropFiles
+                        : context.l10n.runPickOrDrop,
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 12,
@@ -82,7 +83,7 @@ class _MediaDropZoneState extends State<MediaDropZone> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    '支持 PNG / JPG / WebP / MD / CSV',
+                    context.l10n.runSupportedFormats,
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 10.5,

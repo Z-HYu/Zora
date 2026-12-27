@@ -99,7 +99,7 @@ final class DeviceSessionProvider
   }
 }
 
-String _$deviceSessionHash() => r'e280ffbbbe6962e2010f9b4f7ebf46a7c030d837';
+String _$deviceSessionHash() => r'cd53d320dd1e8af87fb8e1bf77234d8c441bb391';
 
 /// Owns device replies through the entire application session. Closing the
 /// panel must not lose a pairing response or stop token revocation handling.

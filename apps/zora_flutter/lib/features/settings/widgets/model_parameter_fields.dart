@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 
 import '../model_parameters.dart';
@@ -16,19 +17,10 @@ class ModelParameterFields extends StatelessWidget {
   final void Function(String name, Object value) onChanged;
   final String? notice;
 
-  static const _labels = {
-    'auto': '自动',
-    'on': '开启',
-    'off': '关闭',
-    'low': '低',
-    'medium': '中',
-    'high': '高',
-    'max': '最高',
-  };
-
   @override
   Widget build(BuildContext context) {
     final palette = SettingsSurfacePalette.of(context);
+    final l10n = context.l10n;
     if (parameters.fields.isEmpty && notice == null) {
       return const SizedBox.shrink();
     }
@@ -48,7 +40,7 @@ class ModelParameterFields extends StatelessWidget {
               Icon(Icons.tune_rounded, size: 16, color: palette.primary),
               const SizedBox(width: 6),
               Text(
-                '模型参数',
+                l10n.settingsModelParameters,
                 style: TextStyle(
                   color: palette.foreground,
                   fontSize: 13,
@@ -74,7 +66,7 @@ class ModelParameterFields extends StatelessWidget {
                   for (final name in parameters.fields.keys)
                     SizedBox(
                       width: (constraints.maxWidth - (cols - 1) * 12) / cols,
-                      child: _control(name, palette),
+                      child: _control(name, palette, l10n),
                     ),
                 ],
               );
@@ -85,10 +77,33 @@ class ModelParameterFields extends StatelessWidget {
     );
   }
 
-  Widget _control(String name, SettingsSurfacePalette palette) {
+  Widget _control(
+    String name,
+    SettingsSurfacePalette palette,
+    AppLocalizations l10n,
+  ) {
+    final labels = {
+      'auto': l10n.settingsParamAuto,
+      'on': l10n.settingsParamOn,
+      'off': l10n.settingsParamOff,
+      'low': l10n.settingsParamLow,
+      'medium': l10n.settingsParamMedium,
+      'high': l10n.settingsParamHigh,
+      'max': l10n.settingsParamMax,
+    };
+
     final field = parameters.fields[name]!;
     final value = parameters.values[name];
-    final title = field['title']?.toString() ?? name;
+    final title = switch (name) {
+      'size' => l10n.settingsParamSize,
+      'count' => l10n.settingsParamCount,
+      'quality' => l10n.settingsParamQuality,
+      'aspectRatio' => l10n.settingsParamAspect,
+      'thinking' => l10n.settingsParamThinking,
+      'reasoningEffort' => l10n.settingsParamEffort,
+      _ => field['title']?.toString() ?? name,
+    };
+    final description = parameters.parameterDescription(name, l10n);
     final resolutions = field['resolutions'];
     final disabled =
         name == 'reasoningEffort' && parameters.values['thinking'] == 'off';
@@ -105,7 +120,7 @@ class ModelParameterFields extends StatelessWidget {
       if (resolution != null) {
         return '$option  ·  ${resolution.toString().replaceAll("x", "×")}';
       }
-      return _labels[option] ?? option.toString();
+      return labels[option] ?? option.toString();
     }
 
     return Padding(
@@ -128,7 +143,7 @@ class ModelParameterFields extends StatelessWidget {
               value: value,
               options: options,
               label: label,
-              error: parameters.errorFor(name),
+              error: parameters.errorFor(name, l10n),
               onChanged: disabled
                   ? null
                   : (choice) {
@@ -139,17 +154,17 @@ class ModelParameterFields extends StatelessWidget {
             ZoraField(
               key: ValueKey('model-param-$name'),
               initialValue: value?.toString() ?? '',
-              error: parameters.errorFor(name),
+              error: parameters.errorFor(name, l10n),
               onChanged: (text) => onChanged(
                 name,
                 field['type'] == 'integer' ? int.tryParse(text) ?? text : text,
               ),
             ),
-          if (field['description'] != null && parameters.errorFor(name) == null)
+          if (description != null && parameters.errorFor(name, l10n) == null)
             Padding(
               padding: const EdgeInsets.only(top: 5),
               child: Text(
-                field['description'].toString(),
+                description,
                 style: TextStyle(
                   fontSize: 11.5,
                   color: palette.mutedForeground,

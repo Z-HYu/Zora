@@ -3,12 +3,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
 import 'package:zora_flutter/agent_client/agent_transport.dart';
 import 'package:zora_flutter/app/app_providers.dart';
+import 'package:zora_flutter/app/language_provider.dart';
 import 'package:zora_flutter/features/runs/run_providers.dart';
 import 'package:zora_flutter/features/skills/skill_catalog.dart';
 
 import '../../support/fake_agent_transport.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late FakeAgentTransport transport;
   late ProviderContainer container;
 
@@ -135,6 +137,40 @@ void main() {
     expect(transport.commands, ['skill.list', 'skill.toggle', 'skill.list']);
     expect(container.read(skillCatalogProvider).skills.single.id, 'changed');
   });
+
+  test(
+    'locale updates preserve pending writes and translate offline state',
+    () async {
+      final listener = container.listen(skillCatalogProvider, (_, _) {});
+      final catalog = container.read(skillCatalogProvider.notifier);
+      final languages = container.read(languageSettingsProvider.notifier);
+      await respond('notes');
+      final command = catalog.toggleSkill('notes', false);
+      await languages.select(AppLanguage.en);
+      await container.pump();
+      expect(container.read(skillCatalogProvider).busy, isTrue);
+      expect(transport.commands, ['skill.list', 'skill.toggle']);
+      emit('skill.response', {
+        'command_id': transport.commandIds['skill.toggle'],
+      });
+      await command;
+      expect(transport.commands, ['skill.list', 'skill.toggle', 'skill.list']);
+      await respond('notes');
+      listener.close();
+      await container.pump();
+      await languages.select(AppLanguage.zh);
+      container.listen(skillCatalogProvider, (_, _) {});
+      await container.pump();
+      expect(transport.commands.where((c) => c == 'skill.list'), hasLength(3));
+      await respond('notes');
+      transport.transition(ConnectionPhase.disconnected);
+      expect(container.read(skillCatalogProvider).error, '连接已断开');
+      await languages.select(AppLanguage.en);
+      await container.pump();
+      expect(container.read(skillCatalogProvider).error, 'Disconnected');
+      expect(transport.commands.where((c) => c == 'skill.list'), hasLength(3));
+    },
+  );
 
   test(
     'a read-only catalogue keeps summaries immutable and rejects writes',

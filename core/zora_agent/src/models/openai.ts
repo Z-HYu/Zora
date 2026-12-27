@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import type {
   ContentPart,
   ModelBackend,
@@ -403,15 +404,15 @@ export class OpenAICompatibleBackend implements ModelBackend {
           VISION_UNSUPPORTED_RE.test(errorText)
         ) {
           throw new Error(
-            `当前模型 "${this.modelId}" 不支持图片多模态输入，请切换支持视觉的模型（如 Gemini、GPT-4o、Claude、Qwen-VL、GLM-4V、Kimi Vision 等）后重试。（HTTP ${response.status}: ${errorText.slice(0, 240)}）`
+            t("model.vision", this.modelId, response.status, errorText.slice(0, 240))
           );
         }
-        throw new Error(`Model HTTP Error: ${response.status} - ${errorText}`);
+        throw new Error(t("model.http", response.status, errorText));
       }
 
       const reader = response.body?.getReader();
       if (!reader) {
-        throw new Error("No response body stream found.");
+        throw new Error(t("model.noBody"));
       }
 
       const decoder = new TextDecoder();

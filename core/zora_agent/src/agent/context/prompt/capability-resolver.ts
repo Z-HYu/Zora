@@ -29,7 +29,7 @@ function modelLabel(value: unknown): string {
 export class CapabilityResolver {
   resolve(state: RunState, backend: ModelBackend = modelRouter.getBackend(state.modelId)): CapabilitySnapshot {
     const registered = toolRegistry.listTools().filter(tool =>
-      !managementTools.has(tool.name) || (!state.remote && state.activeSkillId === SELF_MANAGEMENT));
+      !managementTools.has(tool.name) || (!state.remote && !state.browser && state.activeSkillId === SELF_MANAGEMENT));
     const image = registered.some((t) => t.name === "image.generate")
       ? modelRouter.getActiveImageEndpoint() : null;
     const paused = isKillSwitchEngaged();

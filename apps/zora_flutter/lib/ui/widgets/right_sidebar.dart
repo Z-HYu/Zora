@@ -1,5 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -12,12 +13,12 @@ import '../right_sidebar_controller.dart';
 export '../right_sidebar_controller.dart';
 
 extension SidebarPanelLabel on SidebarPanel {
-  String get title => switch (this) {
-    SidebarPanel.trace => '链路追踪',
-    SidebarPanel.media => '媒体与附件面板',
-    SidebarPanel.assistant => 'AI 对话助手',
-    SidebarPanel.properties => '属性编辑',
-    SidebarPanel.plugin => '插件面板',
+  String title(BuildContext context) => switch (this) {
+    SidebarPanel.trace => context.l10n.appTrace,
+    SidebarPanel.media => context.l10n.appMedia,
+    SidebarPanel.assistant => context.l10n.appChatAssistant,
+    SidebarPanel.properties => context.l10n.appProperties,
+    SidebarPanel.plugin => context.l10n.appPluginPanel,
   };
 
   IconData get icon => switch (this) {
@@ -92,7 +93,7 @@ class RightSidebarHost extends ConsumerWidget {
                 Expanded(child: title),
                 ZoraIconButton(
                   icon: Icons.chevron_right_rounded,
-                  tooltip: '收起侧栏',
+                  tooltip: context.l10n.appCollapse,
                   size: 28,
                   onPressed: sidebar.close,
                 ),
@@ -126,7 +127,7 @@ class _PanelMenu extends StatelessWidget {
     return Align(
       alignment: Alignment.centerLeft,
       child: ZoraPopover<SidebarPanel>(
-        tooltip: '切换侧栏面板',
+        tooltip: context.l10n.appSwitchPanel,
         onSelected: sidebar.show,
         itemBuilder: (context) => [
           for (final panel in panels)
@@ -139,7 +140,7 @@ class _PanelMenu extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      panel.title,
+                      panel.title(context),
                       style: TextStyle(fontSize: 12, color: colors.foreground),
                     ),
                   ),
@@ -156,7 +157,7 @@ class _PanelMenu extends StatelessWidget {
             children: [
               Flexible(
                 child: Text(
-                  current.title,
+                  current.title(context),
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 13,

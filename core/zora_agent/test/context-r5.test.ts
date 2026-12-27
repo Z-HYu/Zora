@@ -186,6 +186,10 @@ test("R5 LLM incremental compaction uses structured SemanticSummary, respects co
     name: "Runner Local LLM",
     type: "openai-compatible",
     async *generateStream(req: ModelRequest): AsyncGenerator<ModelStreamEvent, void, unknown> {
+      if (String(req.messages[0]?.content).includes("Classify the user")) {
+        yield { text: JSON.stringify({ intent: "information", complexity: "complex" }), done: true };
+        return;
+      }
       if (String(req.messages[0]?.content ?? "").includes("context summarizer")) {
         yield {
           text: JSON.stringify({
@@ -470,6 +474,10 @@ test("R5-#9 local_only privacy mode blocks cloud compaction and local summarizer
     name: "Local Broken Sum",
     type: "openai-compatible",
     async *generateStream(req: ModelRequest): AsyncGenerator<ModelStreamEvent, void, unknown> {
+      if (String(req.messages[0]?.content).includes("Classify the user")) {
+        yield { text: JSON.stringify({ intent: "information", complexity: "complex" }), done: true };
+        return;
+      }
       if (String(req.messages[0]?.content ?? "").includes("context summarizer")) {
         yield { text: "not json", done: true };
         return;

@@ -80,7 +80,7 @@ class ModelProbe extends _$ModelProbe {
       _cancel();
       state = ModelProbeState(
         parameters: state.parameters,
-        testMessage: '未收到模型操作结果，请检查连接。',
+        testMessage: ref.read(appStringsProvider).settingsModelTimeout,
       );
     });
   }
@@ -104,12 +104,15 @@ class ModelProbe extends _$ModelProbe {
         }.contains(code)) {
           state = ModelProbeState(
             parameters: state.parameters,
-            testMessage: '上次测试结果已失效，请重新测试连通性。',
+            testMessage: ref.read(appStringsProvider).settingsProbeExpired,
           );
         } else {
           state = state._with(
             saving: false,
-            saveError: _errorMessage(payload, '保存失败'),
+            saveError: _errorMessage(
+              payload,
+              ref.read(appStringsProvider).settingsModelSaveFailed,
+            ),
           );
         }
       }
@@ -124,7 +127,10 @@ class ModelProbe extends _$ModelProbe {
     if (payload['ok'] != true || probe is! String || probe.isEmpty) {
       state = ModelProbeState(
         parameters: state.parameters,
-        testMessage: _errorMessage(payload, '测试失败'),
+        testMessage: _errorMessage(
+          payload,
+          ref.read(appStringsProvider).settingsProbeFailed,
+        ),
       );
       return;
     }
@@ -138,12 +144,15 @@ class ModelProbe extends _$ModelProbe {
     final disable = checks is Map ? checks['disable_thinking'] : null;
     final notice = disable is Map
         ? switch (disable['detail']) {
-            'reasoning_still_observed' => '关闭思考后模型仍返回推理，当前接口可能忽略了开关。',
-            'inconclusive_baseline' => '开启思考时未观察到推理，暂时无法验证开关。',
-            'verified' => '已验证此接口可以关闭思考。',
+            'reasoning_still_observed' =>
+              ref.read(appStringsProvider).settingsProbeThinkingIgnored,
+            'inconclusive_baseline' =>
+              ref.read(appStringsProvider).settingsProbeNoReasoning,
+            'verified' =>
+              ref.read(appStringsProvider).settingsProbeThinkingVerified,
             _ =>
               parameters.fields.containsKey('thinking')
-                  ? '当前接口未能验证思考开关。'
+                  ? ref.read(appStringsProvider).settingsProbeThinkingUnknown
                   : null,
           }
         : null;
@@ -153,7 +162,8 @@ class ModelProbe extends _$ModelProbe {
       capability: capability,
       parameters: parameters,
       parameterNotice: notice,
-      testMessage: '测试通过${ms != null ? ' · ${ms}ms' : ''}',
+      testMessage:
+          '${ref.read(appStringsProvider).settingsProbePassed}${ms != null ? ' · ${ms}ms' : ''}',
     );
   }
 
@@ -188,7 +198,7 @@ class ModelProbe extends _$ModelProbe {
     if (!repository.isConnected) {
       state = ModelProbeState(
         parameters: state.parameters,
-        testMessage: '请先连接到桌面 Node。',
+        testMessage: ref.read(appStringsProvider).settingsConnectNode,
       );
       return;
     }
@@ -197,7 +207,7 @@ class ModelProbe extends _$ModelProbe {
     state = ModelProbeState(
       isTesting: true,
       parameters: state.parameters,
-      testMessage: '测试中…',
+      testMessage: ref.read(appStringsProvider).settingsProbeRunning,
     );
     repository.testModel(
       commandId: _testId,
@@ -228,7 +238,7 @@ class ModelProbe extends _$ModelProbe {
     if (!repository.isConnected) {
       state = ModelProbeState(
         parameters: state.parameters,
-        testMessage: '请先连接到桌面 Node。',
+        testMessage: ref.read(appStringsProvider).settingsConnectNode,
       );
       return false;
     }

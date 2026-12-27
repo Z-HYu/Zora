@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -60,16 +61,16 @@ function verifyRelease() {
   const manifest = JSON.parse(fs.readFileSync(path.join(import.meta.dir, "skills.json"), "utf8"));
   const ids = new Set<string>();
   for (const [name, digest] of Object.entries(manifest)) {
-    check(/^[a-z0-9-]+\/SKILL\.md$/.test(name), "内置技能清单无效");
+    check(/^[a-z0-9-]+\/SKILL\.md$/.test(name), t("skill.manifest"));
     check(
       createHash("sha256").update(fs.readFileSync(path.join(builtins, name))).digest("hex") === digest,
-      "内置技能校验失败",
+      t("skill.integrity"),
     );
     ids.add(name.split("/")[0]!);
   }
-  check(ids.has("file-organizer") && ids.has("zora-self-management"), "缺少内置技能");
+  check(ids.has("file-organizer") && ids.has("zora-self-management"), t("skill.missing"));
   for (const id of ids) {
-    check(manifest[id + "/SKILL.md"], "内置技能清单不完整");
+    check(manifest[id + "/SKILL.md"], t("skill.incomplete"));
   }
   return ids;
 }
@@ -80,6 +81,32 @@ const versions = (id: string) =>
     "SELECT * FROM skill_versions WHERE skill_id=? ORDER BY installed_at DESC,rowid DESC",
   ).all(id);
 
+// Keep compatibility with issue values written before per-request localization.
+const issueKeys = {
+  "技能 ID 冲突": "skill.conflict",
+  "版本目录丢失": "skill.directoryMissing",
+  "技能已丢失或损坏": "skill.gone",
+  "请通过导入原目录确认迁移": "skill.migrate",
+  "文件已变化或损坏，请重新导入": "skill.reimport",
+} as const;
+
+function issueKey(value: string | null) {
+  return value && Object.hasOwn(issueKeys, value) ? issueKeys[value as keyof typeof issueKeys] : value;
+}
+
+// Localize only verified built-ins. User metadata and the bytes used for integrity checks stay intact.
+function displayMetadata(metadata: SkillMetadata, source: Source): SkillMetadata {
+  if (source === "builtin") {
+    if (metadata.id === "zora-self-management") {
+      return { ...metadata, name: t("history.name"), description: t("history.description") };
+    }
+    if (metadata.id === "file-organizer") {
+      return { ...metadata, name: t("organizer.name"), description: t("organizer.description") };
+    }
+  }
+  return metadata;
+}
+
 function item(row: Row) {
   let metadata: SkillMetadata;
   try {
@@ -87,13 +114,13 @@ function item(row: Row) {
     check(
       Array.isArray(metadata.tools) && Array.isArray(metadata.triggers) &&
         Array.isArray(metadata.platforms) && Array.isArray(metadata.permissions),
-      "元数据无效",
+      t("skill.metadata"),
     );
   } catch {
     metadata = {
       id: row.id,
       name: row.id,
-      description: "技能信息损坏",
+      description: t("skill.corrupt"),
       version: "—",
       triggers: [],
       tools: [],
@@ -103,15 +130,22 @@ function item(row: Row) {
       entry: "SKILL.md",
     };
   }
+  const issue = issueKey(row.issue);
+  const knownIssue = Object.values(issueKeys).find((key) => key === issue);
+  const blockers = compatibility(metadata, {
+    isBuiltin: row.source === "builtin",
+    usesResources: issue === "skill.resources" || !!issue?.includes("正文依赖包内资源，需要适配"),
+  });
+  const fallback = issue === "skill.dependencies" ? t("skill.dependencies") : issue;
   return {
-    metadata,
+    metadata: displayMetadata(metadata, row.source),
     source: row.source,
     path: row.path,
     revision: row.revision,
     digest: row.digest,
     enabled: !!row.enabled,
     auto: !!row.auto,
-    issue: row.issue || compatibility(metadata, { isBuiltin: row.source === "builtin" }).join("，"),
+    issue: knownIssue ? t(knownIssue) : blockers.join(t("list.separator")) || fallback || "",
   };
 }
 
@@ -125,7 +159,7 @@ export class SkillRegistry {
 
   scan() {
     fs.mkdirSync(root, { recursive: true });
-    check(fs.lstatSync(root).isDirectory(), "托管目录不可用");
+    check(fs.lstatSync(root).isDirectory(), t("skill.managedDirectory"));
     const allowed = packaged ? verifyRelease() : null;
     const previous = rows();
     const seen = new Set<string>();
@@ -150,31 +184,31 @@ export class SkillRegistry {
           seen.add(metadata.id);
           candidates.push({ source, dir: folder, metadata });
         } catch (e) {
-          errors.push(entry.name + " · " + (e instanceof SkillError ? e.message : "清单或入口无效"));
+          errors.push(entry.name + " · " + (e instanceof SkillError ? e.message : t("skill.invalid")));
         }
       }
     }
     sqlite.transaction(() => {
       for (const row of previous) {
         if (row.source === "managed") {
-          let issue = row.issue;
-          if (issue === "技能 ID 冲突" || issue === "版本目录丢失") issue = null;
+          let issue = issueKey(row.issue);
+          if (issue === "skill.conflict" || issue === "skill.directoryMissing") issue = null;
           try {
             checkEntry(row.path, item(row).metadata.entry);
           } catch {
-            issue = "版本目录丢失";
+            issue = "skill.directoryMissing";
           }
-          this.issue(row.id, seen.has(row.id) ? "技能 ID 冲突" : issue);
-        } else if (!seen.has(row.id)) this.issue(row.id, "技能已丢失或损坏");
+          this.issue(row.id, seen.has(row.id) ? "skill.conflict" : issue);
+        } else if (!seen.has(row.id)) this.issue(row.id, "skill.gone");
       }
       for (const { source, dir, metadata } of candidates) {
         const old = readRow(metadata.id);
         if (old?.source === "managed") continue;
         const json = JSON.stringify(metadata);
         const issue = conflicts.has(metadata.id)
-          ? "技能 ID 冲突"
+          ? "skill.conflict"
           : source === "legacy"
-          ? "请通过导入原目录确认迁移"
+          ? "skill.migrate"
           : null;
         if (old?.path === dir && old.metadata_json === json && old.source === source && old.issue === issue) {
           continue;
@@ -216,26 +250,26 @@ export class SkillRegistry {
   }
   require(id: string, revision?: number) {
     const row = readRow(id);
-    check(row, "技能不存在，请刷新", "NOT_FOUND");
-    check(revision === undefined || row.revision === revision, "技能已变化，请刷新", "STALE");
+    check(row, t("skill.notFound"), "NOT_FOUND");
+    check(revision === undefined || row.revision === revision, t("skill.refresh"), "STALE");
     return row;
   }
 
   detail(id: string, digest?: string) {
     const row = this.require(id);
-    check(!digest || digest === row.digest, "版本已变化，请刷新", "STALE");
+    check(!digest || digest === row.digest, t("skill.version"), "STALE");
     const skill = item(row);
     const history = sqlite.query(
       "SELECT version,selection,status,created_at FROM skill_activations WHERE skill_id=? ORDER BY created_at DESC LIMIT 8",
     ).all(id);
     let instructions = "";
     let issue = skill.issue;
-    if (row.source && !row.issue?.includes("冲突")) {
+    if (row.source && issueKey(row.issue) !== "skill.conflict") {
       try {
         instructions = this.load(id, false).instructions;
       } catch {
-        issue = "文件已变化或损坏，请重新导入";
-        if (row.source === "managed") this.issue(id, issue);
+        issue = t("skill.reimport");
+        if (row.source === "managed") this.issue(id, "skill.reimport");
       }
     }
     return {
@@ -254,16 +288,19 @@ export class SkillRegistry {
 
   load(id: string, active = true, checkDependencies = active): Activation {
     const row = this.require(id);
-    if (active) check(row.enabled && !item(row).issue, "技能不可用或已停用", "UNAVAILABLE");
+    if (active) check(row.enabled && !item(row).issue, t("skill.enable"), "UNAVAILABLE");
     const pack = snapshot(row.path, id, { isBuiltin: row.source === "builtin" });
     check(
       pack.metadata.id === id && (!row.digest || pack.digest === row.digest) &&
         JSON.stringify(pack.metadata) === row.metadata_json,
-      "技能内容已变化，请重新扫描",
+      t("skill.rescan"),
       "STALE",
     );
-    if (checkDependencies) check(!pack.blockers.length, pack.blockers.join("，"));
-    return { metadata: pack.metadata, digest: pack.digest, instructions: pack.instructions, path: row.path };
+    if (checkDependencies) {
+      const blockers = pack.blockers;
+      check(!blockers.length, blockers.join(t("list.separator")));
+    }
+    return { metadata: displayMetadata(pack.metadata, row.source), digest: pack.digest, instructions: pack.instructions, path: row.path };
   }
 
   pin(pack: Activation, cancel: () => void) {
@@ -292,13 +329,12 @@ export class SkillRegistry {
   toggleSkill(id: string, enabled: boolean, revision?: number) {
     const row = this.require(id, revision);
     if (enabled) this.load(id, false, true);
-    check(!enabled || !item(row).issue, "请先解决技能异常");
+    check(!enabled || !item(row).issue, t("skill.fix"));
     sqlite.run("UPDATE skills SET enabled=?,revision=revision+1 WHERE id=?", [Number(enabled), id]);
     if (!enabled) this.onRevoke(id);
   }
   configure(id: string, auto: boolean, revision: number) {
-    const row = this.require(id, revision);
-    check(!auto || item(row).metadata.triggers.length, "技能没有触发词");
+    this.require(id, revision);
     sqlite.run("UPDATE skills SET auto=?,revision=revision+1 WHERE id=?", [Number(auto), id]);
   }
 
@@ -306,20 +342,20 @@ export class SkillRegistry {
     for (const [key, val] of this.previews) {
       if (val.expires <= Date.now() || val.owner === owner) this.previews.delete(key);
     }
-    check(this.previews.size < 8, "预览过多，请稍后再试");
-    check(path.isAbsolute(origin), "请选择绝对路径");
+    check(this.previews.size < 8, t("skill.limit"));
+    check(path.isAbsolute(origin), t("skill.absolute"));
     origin = path.resolve(origin);
-    check(!path.resolve(origin).startsWith(root + path.sep), "请选择原始技能目录");
+    check(!path.resolve(origin).startsWith(root + path.sep), t("skill.original"));
     const pack = snapshot(origin, path.basename(origin), { isBuiltin: false });
     const { metadata, digest, blockers, instructions } = pack;
     const old = readRow(metadata.id);
     check(
       old?.source !== "builtin" && !fs.existsSync(path.join(builtins, metadata.id)),
-      "内置技能 ID 已保留",
+      t("skill.reserved"),
       "CONFLICT",
     );
-    check(!old || old.origin === origin || old.digest === digest, "同名技能来自其他目录", "CONFLICT");
-    check(!old?.issue?.includes("冲突"), "请先解决 ID 冲突", "CONFLICT");
+    check(!old || old.origin === origin || old.digest === digest, t("skill.origin"), "CONFLICT");
+    check(issueKey(old?.issue ?? null) !== "skill.conflict", t("skill.fixConflict"), "CONFLICT");
     const previous = old ? this.detail(old.id) : null;
     const current = readRow(metadata.id);
     const token = randomUUID();
@@ -349,17 +385,19 @@ export class SkillRegistry {
     const preview = this.previews.get(token);
     check(
       preview && preview.owner === owner && preview.expires > Date.now(),
-      "预览已过期，请重新选择",
+      t("skill.expired"),
       "EXPIRED",
     );
     const { pack, origin, revision } = preview;
     const { metadata: m, digest, blockers } = pack;
     const old = readRow(m.id);
-    check((old?.revision ?? -1) === revision, "技能已变化，请重新预览", "STALE");
+    check((old?.revision ?? -1) === revision, t("skill.stale"), "STALE");
     this.previews.delete(token);
     if (old?.digest === digest && !old.issue) return m.id;
-    check(!enabled || !blockers.length, blockers.join("，"));
-    check(fs.lstatSync(root).isDirectory(), "托管目录不可用");
+    check(!enabled || !blockers.length, blockers.join(t("list.separator")));
+    // Other compatibility issues can be derived from metadata without reopening SKILL.md.
+    const issue = pack.usesResources ? "skill.resources" : blockers.length ? "skill.dependencies" : null;
+    check(fs.lstatSync(root).isDirectory(), t("skill.managedDirectory"));
     const target = path.join(root, digest);
     if (fs.existsSync(target)) {
       let healthy = false;
@@ -381,7 +419,7 @@ export class SkillRegistry {
         fs.rmSync(stage, { recursive: true, force: true });
       }
     }
-    check(snapshot(target, m.id, { isBuiltin: false }).digest === digest, "托管副本校验失败");
+    check(snapshot(target, m.id, { isBuiltin: false }).digest === digest, t("skill.copy"));
     sqlite.transaction(() => {
       const json = JSON.stringify(m);
       skillRepository.upsertSkill(m.id, m.name, m.version, m.description, target, json);
@@ -403,7 +441,7 @@ export class SkillRegistry {
       sqlite.run("INSERT OR IGNORE INTO skill_imports VALUES (?)", [origin]);
       sqlite.run(
         `UPDATE skills SET source='managed',origin=?,digest=?,enabled=?,auto=?,issue=?,revision=revision+1 WHERE id=?`,
-        [origin, digest, Number(enabled), old?.auto ?? 0, blockers.join("，") || null, m.id],
+        [origin, digest, Number(enabled), old?.auto ?? 0, issue, m.id],
       );
     })();
     if (!enabled) this.onRevoke(m.id);
@@ -413,9 +451,9 @@ export class SkillRegistry {
   rollback(id: string, digest: string, revision: number) {
     const row = this.require(id, revision);
     const v = versions(id).find((v) => v.digest === digest);
-    check(row.source === "managed" && v && !row.issue?.includes("冲突"), "目标版本不可用");
+    check(row.source === "managed" && v && issueKey(row.issue) !== "skill.conflict", t("skill.rollback"));
     const pack = snapshot(v.path, id, { isBuiltin: false });
-    check(pack.digest === digest && !pack.blockers.length, "版本损坏或缺少依赖");
+    check(pack.digest === digest && !pack.blockers.length, t("skill.dependencies"));
     const m = pack.metadata;
     sqlite.run(
       "UPDATE skills SET digest=?,name=?,description=?,version=?,path=?,metadata_json=?,issue=NULL,revision=revision+1 WHERE id=?",
@@ -424,7 +462,7 @@ export class SkillRegistry {
   }
   uninstall(id: string, revision: number) {
     const row = this.require(id, revision);
-    check(row.source === "managed", "仅可卸载托管技能");
+    check(row.source === "managed", t("skill.uninstall"));
     sqlite.transaction(() => {
       sqlite.run("DELETE FROM skills WHERE id=?", [id]);
       sqlite.run("DELETE FROM skill_versions WHERE skill_id=?", [id]);

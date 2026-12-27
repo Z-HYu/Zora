@@ -4,6 +4,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../shell_layout.dart';
@@ -32,15 +33,15 @@ class CompactNavBar extends StatelessWidget {
       surfaceTintColor: Colors.transparent,
       onDestinationSelected: (i) => onChanged(CompactTab.values[i]),
       destinations: [
-        const NavigationDestination(
+        NavigationDestination(
           icon: Icon(Icons.chat_bubble_outline_rounded),
           selectedIcon: Icon(Icons.chat_bubble_rounded),
-          label: '助手',
+          label: context.l10n.appAssistant,
         ),
-        const NavigationDestination(
+        NavigationDestination(
           icon: Icon(Icons.forum_outlined),
           selectedIcon: Icon(Icons.forum_rounded),
-          label: '会话',
+          label: context.l10n.appThreads,
         ),
         NavigationDestination(
           icon: Badge(
@@ -61,17 +62,17 @@ class CompactNavBar extends StatelessWidget {
             ),
             child: const Icon(Icons.gavel_rounded),
           ),
-          label: '审批',
+          label: context.l10n.appApprovals,
         ),
-        const NavigationDestination(
+        NavigationDestination(
           icon: Icon(Icons.auto_awesome_outlined),
           selectedIcon: Icon(Icons.auto_awesome_rounded),
-          label: '技能',
+          label: context.l10n.appSkills,
         ),
-        const NavigationDestination(
+        NavigationDestination(
           icon: Icon(Icons.settings_outlined),
           selectedIcon: Icon(Icons.settings_rounded),
-          label: '设置',
+          label: context.l10n.appSettings,
         ),
       ],
     );

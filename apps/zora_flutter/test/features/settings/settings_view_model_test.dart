@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zora_flutter/agent_client/agent_transport.dart';
 import 'package:zora_flutter/agent_client/models.dart';
 import 'package:zora_flutter/app/app_providers.dart';
+import 'package:zora_flutter/app/language_provider.dart';
 import 'package:zora_flutter/features/settings/settings_providers.dart';
 
 import '../../support/fake_agent_transport.dart';
@@ -97,6 +98,35 @@ void main() {
       'added-elsewhere',
     );
   });
+
+  test(
+    'locale switches refresh model labels without replacing the catalog',
+    () async {
+      ModelCatalogState read() => container.read(modelCatalogProvider);
+      container.listen(modelCatalogProvider, (_, _) {});
+      final languages = container.read(languageSettingsProvider.notifier);
+      final scope = read().scope;
+      void snapshot(String name) => emit('model.list_response', {
+        'models': [
+          {'id': 'mock', 'name': name},
+        ],
+      });
+      snapshot('本地调试模型');
+      await languages.select(AppLanguage.en);
+      await container.pump();
+      expect(transport.commands, ['models']);
+      expect(read().rows.single['name'], '本地调试模型');
+      await languages.select(AppLanguage.zh);
+      await container.pump();
+      snapshot('Local debug model');
+      expect(transport.commands, ['models', 'models']);
+      expect(read().rows.single['name'], '本地调试模型');
+      snapshot('更新后的模型');
+      expect(read().rows.single['name'], '更新后的模型');
+      expect(read().scope, scope);
+      expect(read().isLoading, isFalse);
+    },
+  );
 
   test('an expired probe cannot be reused after the Runtime rejects it', () {
     container.listen(modelProbeProvider, (_, _) {});

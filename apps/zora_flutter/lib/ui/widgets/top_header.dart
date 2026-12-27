@@ -4,6 +4,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
@@ -51,7 +52,7 @@ class TopHeader extends StatelessWidget {
               ],
               if (onDebugTap != null) ...[
                 ZoraIconButton(
-                  tooltip: '会话调试',
+                  tooltip: context.l10n.appDebug,
                   icon: Icons.bug_report_outlined,
                   color: textColor,
                   size: 28,
@@ -66,7 +67,7 @@ class TopHeader extends StatelessWidget {
                     themeSettingsProvider.select((theme) => theme.mode),
                   );
                   return ZoraIconButton(
-                    tooltip: '切换主题',
+                    tooltip: context.l10n.appTheme,
                     icon: mode == ThemeMode.dark
                         ? Icons.wb_sunny_outlined
                         : Icons.nightlight_outlined,
@@ -81,7 +82,9 @@ class TopHeader extends StatelessWidget {
               ),
               const SizedBox(width: 2),
               ZoraIconButton(
-                tooltip: isRightSidebarOpen ? '收起侧栏' : '展开侧栏',
+                tooltip: isRightSidebarOpen
+                    ? context.l10n.appCollapse
+                    : context.l10n.appExpand,
                 icon: isRightSidebarOpen
                     ? Icons.view_sidebar_outlined
                     : Icons.view_sidebar,

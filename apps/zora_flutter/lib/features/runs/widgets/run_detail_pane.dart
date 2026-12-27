@@ -1,6 +1,7 @@
 /// Conversation header. Only execution controls address the active run.
 library;
 
+import 'package:zora_flutter/l10n/l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zora_flutter/ui/components/components.dart';
@@ -25,33 +26,33 @@ class RunDetailPane extends ConsumerWidget {
     _ => ZoraTone.neutral,
   };
 
-  String _statusLabel(String status) {
+  String _statusLabel(BuildContext context, String status) {
     switch (status) {
       case 'submitting':
       case 'awaiting_ack':
-        return '正在发送';
+        return context.l10n.runSending;
       case 'accepted':
-        return '已接收';
+        return context.l10n.runReceived;
       case 'unknown':
-        return '等待确认';
+        return context.l10n.runAwaitingConfirmation;
       case 'dispatch_failed':
-        return '发送失败';
+        return context.l10n.runSendFailed;
       case 'rejected':
-        return '请求被拒绝';
+        return context.l10n.runRequestRejected;
       case 'running':
-        return 'AG-UI 流式输出中';
+        return context.l10n.runAguiStreaming;
       case 'paused':
-        return '已暂停';
+        return context.l10n.runPaused;
       case 'waiting_for_approval':
-        return '等待确认';
+        return context.l10n.runAwaitingConfirmation;
       case 'completed':
-        return '已完成';
+        return context.l10n.runCompleted;
       case 'failed':
-        return '运行失败';
+        return context.l10n.runFailed;
       case 'cancelled':
-        return '已取消';
+        return context.l10n.runCancelled;
       default:
-        return '会话';
+        return context.l10n.runConversation;
     }
   }
 
@@ -122,7 +123,7 @@ class RunDetailPane extends ConsumerWidget {
           const SizedBox(width: 8),
           Flexible(
             child: Text(
-              title ?? '会话详情',
+              title ?? context.l10n.runDetails,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -133,7 +134,7 @@ class RunDetailPane extends ConsumerWidget {
             ),
           ),
           const SizedBox(width: 8),
-          ZoraBadge(_statusLabel(status), tone: _statusTone(status)),
+          ZoraBadge(_statusLabel(context, status), tone: _statusTone(status)),
           if (showThreadId) ...[
             const SizedBox(width: 8),
             ConstrainedBox(
@@ -162,7 +163,7 @@ class RunDetailPane extends ConsumerWidget {
               size: 15,
             ),
             const SizedBox(width: 4),
-            Text(isPaused ? '继续' : '暂停'),
+            Text(isPaused ? context.l10n.runResume : context.l10n.runPause),
           ],
         ),
       );
@@ -170,7 +171,7 @@ class RunDetailPane extends ConsumerWidget {
 
     Widget buildCloseButton() {
       return ZoraIconButton(
-        tooltip: '返回主控台',
+        tooltip: context.l10n.runBackToDashboard,
         icon: Icons.close_rounded,
         iconSize: 17,
         size: 28,

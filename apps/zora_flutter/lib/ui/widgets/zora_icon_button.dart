@@ -43,7 +43,7 @@ class ZoraIconButton extends StatefulWidget {
   const ZoraIconButton.retry({
     Key? key,
     required VoidCallback? onPressed,
-    String tooltip = '重试',
+    required String tooltip,
   }) : this(
          key: key,
          icon: LucideIcons.refreshCcw,

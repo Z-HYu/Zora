@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import type { Tool } from "./types";
 import { throwIfAborted } from "./types";
 import { auditRepository } from "../database/repository";
@@ -6,21 +7,22 @@ import type { MemoryKind, PrivacyClass } from "../memory/types";
 
 export class MemorySearchTool implements Tool {
   name = "memory.search";
-  description =
-    "Search Zora's local long-term memory (facts, preferences, episodes, notes). Use when you need prior context or user preferences.";
+  get description() { return t("tool.memory.search"); }
   risk: "low" = "low";
-  inputSchema = {
-    type: "object",
-    properties: {
-      text: { type: "string", description: "Search query text (supports Chinese and English)." },
-      kinds: {
-        type: "array",
-        items: { type: "string", enum: ["fact", "preference", "episode", "chunk", "note"] }
+  get inputSchema() {
+    return {
+      type: "object",
+      properties: {
+        text: { type: "string", description: t("argument.memoryQuery") },
+        kinds: {
+          type: "array",
+          items: { type: "string", enum: ["fact", "preference", "episode", "chunk", "note"] }
+        },
+        limit: { type: "number", description: t("argument.memoryLimit") }
       },
-      limit: { type: "number", description: "Max hits to return (default 5)." }
-    },
-    required: ["text"]
-  };
+      required: ["text"]
+    };
+  }
 
   async execute(input: any, signal?: AbortSignal): Promise<any> {
     throwIfAborted(signal);
@@ -51,21 +53,22 @@ export class MemorySearchTool implements Tool {
 
 export class MemoryWriteTool implements Tool {
   name = "memory.write";
-  description =
-    "Persist a concise, verified fact, note, or user preference into Zora's local long-term memory. Never store secrets or tokens.";
+  get description() { return t("tool.memory.write"); }
   risk: "medium" = "medium";
-  inputSchema = {
-    type: "object",
-    properties: {
-      kind: { type: "string", enum: ["fact", "preference", "note", "episode"] },
-      content: { type: "string", description: "Concise text to remember." },
-      summary: { type: "string", description: "Optional short summary for prompt injection." },
-      tags: { type: "array", items: { type: "string" } },
-      pinned: { type: "boolean" },
-      privacyClass: { type: "string", enum: ["public", "private", "secret"] }
-    },
-    required: ["content"]
-  };
+  get inputSchema() {
+    return {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["fact", "preference", "note", "episode"] },
+        content: { type: "string", description: t("argument.memoryContent") },
+        summary: { type: "string", description: t("argument.memorySummary") },
+        tags: { type: "array", items: { type: "string" } },
+        pinned: { type: "boolean" },
+        privacyClass: { type: "string", enum: ["public", "private", "secret"] }
+      },
+      required: ["content"]
+    };
+  }
 
   async execute(input: any, signal?: AbortSignal): Promise<any> {
     throwIfAborted(signal);
@@ -104,15 +107,17 @@ export class MemoryWriteTool implements Tool {
 
 export class MemoryDeleteTool implements Tool {
   name = "memory.delete";
-  description = "Soft-delete a specific memory item by id so it is forgotten.";
+  get description() { return t("tool.memory.delete"); }
   risk: "medium" = "medium";
-  inputSchema = {
-    type: "object",
-    properties: {
-      id: { type: "string", description: "Memory ID (e.g. mem_...)." }
-    },
-    required: ["id"]
-  };
+  get inputSchema() {
+    return {
+      type: "object",
+      properties: {
+        id: { type: "string", description: t("argument.memoryId") }
+      },
+      required: ["id"]
+    };
+  }
 
   async execute(input: any, signal?: AbortSignal): Promise<any> {
     throwIfAborted(signal);

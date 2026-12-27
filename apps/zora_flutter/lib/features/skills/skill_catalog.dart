@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+import 'package:zora_flutter/app/language_provider.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
 
 import '../../app/app_providers.dart';
 import '../../app/runtime_events.dart';
@@ -17,6 +19,7 @@ SkillsRepository skillsRepository(Ref ref) {
     ref.watch(agentTransportProvider),
     runtime.events,
     runtime.connectionStatus,
+    strings: () => ref.mounted ? ref.read(appStringsProvider) : defaultStrings,
   );
   ref.onDispose(repository.dispose);
   return repository;
@@ -46,11 +49,11 @@ final class SkillCatalogState {
   List<SkillSummary> visible(String filter) => skills
       .where(
         (s) => switch (filter) {
-          '启用' => s.available,
-          '停用' => !s.enabled,
-          '异常' => s.issue.isNotEmpty,
-          '内置' => s.source == 'builtin',
-          '导入' => s.source != 'builtin',
+          'enabled' => s.available,
+          'disabled' => !s.enabled,
+          'issue' => s.issue.isNotEmpty,
+          'builtin' => s.source == 'builtin',
+          'imported' => s.source != 'builtin',
           _ => true,
         },
       )
@@ -89,6 +92,17 @@ class SkillCatalog extends _$SkillCatalog {
   SkillCatalogState build() {
     _repository = ref.watch(skillsRepositoryProvider);
     final subscription = _repository.changes.listen((_) => _invalidate());
+    ref.listen(appStringsProvider, (before, after) {
+      if (before?.localeName == after.localeName) return;
+      if (!_repository.connected) {
+        state = _initial();
+      } else if (state.busy) {
+        // Keep the optimistic row until the pending command is acknowledged.
+        _dirty = true;
+      } else {
+        _scheduleRead();
+      }
+    });
     ref.onDispose(() {
       _generation++;
       _reading = null;
@@ -103,7 +117,9 @@ class SkillCatalog extends _$SkillCatalog {
     scope: _repository.scope,
     canManage: _repository.local && _repository.connected,
     isLoading: _repository.connected,
-    error: _repository.connected ? null : '连接已断开',
+    error: _repository.connected
+        ? null
+        : ref.read(appStringsProvider).skillDisconnected,
   );
 
   /// Rejects dialog actions that outlived their originating Runtime.
@@ -120,7 +136,10 @@ class SkillCatalog extends _$SkillCatalog {
       _readFailed = false;
       state = _initial();
     }
-    if (!_repository.connected) return;
+    if (_repository.connected) _scheduleRead();
+  }
+
+  void _scheduleRead() {
     if (_reading != null) {
       _dirty = true;
     } else {
@@ -160,7 +179,10 @@ class SkillCatalog extends _$SkillCatalog {
     } catch (error) {
       if (_current(generation)) {
         _readFailed = true;
-        state = state._update(error: skillError(error), isLoading: false);
+        state = state._update(
+          error: skillError(error, ref.read(appStringsProvider)),
+          isLoading: false,
+        );
       }
       return false;
     } finally {
@@ -204,12 +226,17 @@ class SkillCatalog extends _$SkillCatalog {
       return result;
     } catch (error) {
       if (_current(generation)) {
-        state = state._update(error: skillError(error));
+        state = state._update(
+          error: skillError(error, ref.read(appStringsProvider)),
+        );
         unawaited(refresh());
       }
       return null;
     } finally {
-      if (_current(generation)) state = state._update(busy: false);
+      if (_current(generation)) {
+        state = state._update(busy: false);
+        if (_dirty && _reading == null) unawaited(refresh());
+      }
     }
   }
 
@@ -239,8 +266,8 @@ class SkillCatalog extends _$SkillCatalog {
   }
 }
 
-String skillError(Object error) =>
-    error is StateError ? error.message : '技能操作失败，请重试';
+String skillError(Object error, AppLocalizations l10n) =>
+    error is StateError ? error.message : l10n.skillRetryOperation;
 
 typedef SkillDetailKey = ({
   Object scope,
@@ -257,7 +284,7 @@ Future<SkillDetail> skillDetail(Ref ref, SkillDetailKey key) async {
   if (!repository.local ||
       repository.scope != key.scope ||
       key.revision == null) {
-    throw StateError('无法读取该技能');
+    throw StateError(ref.read(appStringsProvider).skillReadFailed);
   }
   final data = await repository.request('skill.detail', {
     'id': key.id,

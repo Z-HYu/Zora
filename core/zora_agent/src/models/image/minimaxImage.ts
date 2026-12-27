@@ -1,3 +1,4 @@
+import { t } from "../../i18n/locale";
 import { validateEndpointPrivacy } from "../networkPrivacy";
 import type {
   GeneratedImage,
@@ -33,10 +34,10 @@ export class MiniMaxImageProvider implements ImageProvider {
 
     const privacy = validateEndpointPrivacy(this.config.endpoint, this.privacyMode);
     if (!privacy.allowed) {
-      throw new Error(privacy.reason || "Privacy policy blocked MiniMax image endpoint");
+      throw new Error(privacy.reason || t("image.endpointBlocked"));
     }
 
-    if (request.referenceImages?.length) throw new Error("当前 MiniMax 文生图接口不支持通用参考图。");
+    if (request.referenceImages?.length) throw new Error(t("image.minimax"));
     const count = Math.min(4, Math.max(1, request.count ?? 1));
     const url = buildMiniMaxImageUrl(this.config.endpoint);
     const headers: Record<string, string> = {
@@ -62,7 +63,7 @@ export class MiniMaxImageProvider implements ImageProvider {
     if (!response.ok) {
       const errorText = await response.text().catch(() => "");
       throw new Error(
-        `MiniMax Image API HTTP ${response.status}: ${errorText.slice(0, 400) || response.statusText}`
+        t("image.http", "MiniMax " + t("image.api"), response.status, errorText.slice(0, 400) || response.statusText)
       );
     }
 
@@ -77,7 +78,7 @@ export class MiniMaxImageProvider implements ImageProvider {
     const statusCode = payload.base_resp?.status_code;
     if (typeof statusCode === "number" && statusCode !== 0) {
       throw new Error(
-        `MiniMax Image API error (${statusCode}): ${payload.base_resp?.status_msg || "Unknown error"}`
+        t("image.apiError", "MiniMax " + t("image.api"), statusCode, payload.base_resp?.status_msg || t("error.unknown"))
       );
     }
 
@@ -105,7 +106,7 @@ export class MiniMaxImageProvider implements ImageProvider {
     }
 
     if (results.length === 0) {
-      throw new Error("MiniMax Image API returned no image data.");
+      throw new Error(t("image.noData", "MiniMax " + t("image.api")));
     }
     return results;
   }

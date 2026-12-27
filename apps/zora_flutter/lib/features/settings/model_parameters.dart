@@ -1,3 +1,5 @@
+import 'package:zora_flutter/l10n/l10n.dart';
+
 import '../runs/immutable_json.dart';
 
 /// Only the controls supplied by the current endpoint are editable.
@@ -43,25 +45,39 @@ class ModelParameters {
     return ModelParameters._(fields, Map.unmodifiable({...values, key: value}));
   }
 
-  String? errorFor(String key) {
+  String? errorFor(String key, [AppLocalizations? strings]) {
+    final l10n = strings ?? defaultStrings;
     final field = fields[key]!;
     final value = values[key];
     final choices = field['enum'];
-    if (choices is List && !choices.contains(value)) return '请从列表中选择';
+    if (choices is List && !choices.contains(value)) {
+      return l10n.settingsParameterChoice;
+    }
     if (field['type'] == 'integer') {
       final min = field['minimum'] as int?;
       final max = field['maximum'] as int?;
       if (value is! int ||
           (min != null && value < min) ||
           (max != null && value > max)) {
-        return '请输入范围内的整数';
+        return l10n.settingsParameterInteger;
       }
     }
     final pattern = field['pattern'];
     if (pattern is String && !RegExp(pattern).hasMatch(value.toString())) {
-      return field['description']?.toString() ?? '格式不正确';
+      return parameterDescription(key, l10n) ?? l10n.settingsParameterFormat;
     }
     return null;
+  }
+
+  /// Preserve provider-defined text for fields unknown to this client.
+  String? parameterDescription(String key, AppLocalizations l10n) {
+    final description = fields[key]?['description']?.toString();
+    if (description == null) return null;
+    return switch (key) {
+      'size' => l10n.settingsParamSizeHint,
+      'reasoningEffort' => l10n.settingsParamEffortHint,
+      _ => description,
+    };
   }
 
   bool get isValid => fields.keys.every((key) => errorFor(key) == null);

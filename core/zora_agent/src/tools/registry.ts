@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import { managementTool } from "./selfManagement";
 import { PREVIEW, DELETE, STATUS } from "../skills/selfManagementIntent";
 import type { Tool } from "./types";
@@ -21,9 +22,9 @@ export class ToolRegistry {
     this.register(new MemorySearchTool());
     this.register(new MemoryWriteTool());
     this.register(new MemoryDeleteTool());
-    this.register(managementTool(STATUS, "Local Zora status and counts", "low"));
-    this.register(managementTool(PREVIEW, "Count inactive conversations before a local cutoff", "low"));
-    this.register(managementTool(DELETE, "Permanently delete only reviewed inactive conversations", "high"));
+    this.register(managementTool(STATUS, () => t("tool.zora.status"), "low"));
+    this.register(managementTool(PREVIEW, () => t("tool.zora.history.preview"), "low"));
+    this.register(managementTool(DELETE, () => t("tool.zora.history.delete"), "high"));
   }
 
   static getInstance(): ToolRegistry {

@@ -32,7 +32,7 @@ export function effectiveRisk(state: RunState, call: ToolCallRequest): RiskLevel
 
 export function canDispatchSkill(state: RunState, call: ToolCallRequest) {
   if (
-    managementTools.has(call.toolName) && (state.remote || state.activeSkillId !== SELF_MANAGEMENT ||
+    managementTools.has(call.toolName) && (state.remote || state.browser || state.activeSkillId !== SELF_MANAGEMENT ||
       skillRegistry.getSkill(SELF_MANAGEMENT)?.source !== "builtin")
   ) return false;
   if (!state.skill) return !call.skillId;

@@ -1,9 +1,10 @@
+import { t } from "../i18n/locale";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { sqlite } from "../database/db";
 import { auditRepository } from "../database/repository";
 import { isLocalAdmin } from "../devices/access";
-import { skillMatcher } from "./matcher";
+import { previewSkillTriggers } from "./matcher";
 import { check, SkillError, skillId, type SkillMetadata } from "./pack";
 import { DELETE, SELF_MANAGEMENT } from "./selfManagementIntent";
 import { skillRegistry as registry } from "./registry";
@@ -56,7 +57,7 @@ function execute(ws: object, type: string, payload: unknown): Record<string, unk
     }
     case "skill.match.preview": {
       const p = z.object({ input: z.string().trim().min(1).max(4096) }).strict().parse(payload);
-      return skillMatcher.preview(p.input);
+      return previewSkillTriggers(p.input);
     }
     case "skill.import.preview": {
       const p = z.object({ path: z.string().min(1).max(4096) }).strict().parse(payload);
@@ -65,7 +66,7 @@ function execute(ws: object, type: string, payload: unknown): Record<string, unk
         ...preview,
         tools_available: preview.tools.map((name) => ({
           name,
-          risk: toolRegistry.getTool(name)?.risk ?? "不可用",
+          risk: toolRegistry.getTool(name)?.risk ?? t("skill.unavailable"),
         })),
       };
     }
@@ -104,7 +105,7 @@ function execute(ws: object, type: string, payload: unknown): Record<string, unk
       return { id: p.id, affected, retained: ["source", "history", "artifacts"] };
     }
     default:
-      throw new SkillError("UNKNOWN_COMMAND", "不支持的技能命令");
+      throw new SkillError("UNKNOWN_COMMAND", t("skill.unsupported"));
   }
 }
 
@@ -126,15 +127,15 @@ export function skillCommand(
     payload: { command_id: commandId, ...data },
   });
   try {
-    check(isLocalAdmin(ws) || type === "skill.list", "只能在本机管理技能", "FORBIDDEN");
-    check(commandId && commandId.length <= 256, "命令 ID 无效", "INVALID_COMMAND");
+    check(isLocalAdmin(ws) || type === "skill.list", t("skill.desktop"), "FORBIDDEN");
+    check(commandId && commandId.length <= 256, t("skill.invalidCommand"), "INVALID_COMMAND");
     const write = writes.has(type);
     const fingerprint = createHash("sha256").update(JSON.stringify([type, payload])).digest("hex");
     const prior = write && sqlite.query<{ fingerprint: string; result: string }, [string]>(
       "SELECT fingerprint,result FROM skill_commands WHERE command_id=?",
     ).get(commandId);
     if (prior) {
-      check(prior.fingerprint === fingerprint, "命令 ID 已使用", "CONFLICT");
+      check(prior.fingerprint === fingerprint, t("skill.duplicate"), "CONFLICT");
       return event("skill.response", JSON.parse(prior.result));
     }
     const result = execute(ws, type, payload);
@@ -155,7 +156,7 @@ export function skillCommand(
     return event(type === "skill.list" ? "skill.list_response" : "skill.response", result);
   } catch (error) {
     const code = error instanceof SkillError ? error.code : "INVALID_REQUEST";
-    const message = error instanceof SkillError ? error.message : "无法完成操作，请检查技能格式、目录和版本";
+    const message = error instanceof SkillError ? error.message : t("skill.error");
     auditRepository.addAuditEvent(undefined, "user_local", "skill.validation_failed", {
       command: type,
       code,

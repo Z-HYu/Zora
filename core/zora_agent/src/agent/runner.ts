@@ -1,3 +1,4 @@
+import { currentLocale, withLocale, t } from "../i18n/locale";
 import { modelRouter } from "../models/router";
 import { resolveApproval } from "./execution/approval";
 import { agentLoop } from "./loop/agent-loop";
@@ -34,7 +35,7 @@ export class AgentRunner {
 
   /** Stop synchronously and resolve after publishing cancellation. */
   cancelRun(runId: string, reason?: string): Promise<RunState> {
-    return cancelRun(this.runtime, runId, reason);
+    return withLocale(runStore.require(runId).locale, () => cancelRun(this.runtime, runId, reason));
   }
 
   /** Suspend model work after validating the run can be paused. */
@@ -46,7 +47,7 @@ export class AgentRunner {
   async resumeRun(runId: string, onResumed?: () => void): Promise<RunState> {
     const state = runStore.require(runId);
     if (state.status !== "paused") {
-      throw new InvalidRunCommand(`Cannot resume a run in state ${state.status}`);
+      throw new InvalidRunCommand(t("host.cannotResume", state.status));
     }
     if (!state.rootEventId) {
       // The original loop is still publishing the user message.
@@ -60,7 +61,7 @@ export class AgentRunner {
   /** Select an available backend for subsequent model calls. */
   setRunModel(runId: string, modelId: string): RunState {
     if (!modelRouter.hasBackend(modelId)) {
-      throw new InvalidRunCommand(`Model ${modelId} was not found`);
+      throw new InvalidRunCommand(t("host.modelMissing", modelId));
     }
     return runStore.setModelId(runId, modelId);
   }
@@ -86,16 +87,20 @@ export class AgentRunner {
   resolveApproval(
     approvalId: string, decision: "approved" | "denied", onResolved?: () => void
   ): Promise<void> {
-    return resolveApproval(this.runtime, runId => this.executeRun(runId), approvalId, decision, onResolved);
+    const state = runStore.findByApprovalId(approvalId);
+    return withLocale(state?.locale ?? currentLocale(), () =>
+      resolveApproval(this.runtime, runId => this.executeRun(runId), approvalId, decision, onResolved));
   }
 
   private async executeRun(runId: string, onResumed?: () => void): Promise<void> {
     const state = runStore.require(runId);
-    try {
-      await agentLoop(this.runtime, state, onResumed);
-    } catch (error) {
-      if (runStore.get(runId) !== state || state.status === "cancelled") return;
-      await failRun(this.runtime, runId, error instanceof Error ? error.message : String(error));
-    }
+    await withLocale(state.locale, async () => {
+      try {
+        await agentLoop(this.runtime, state, onResumed);
+      } catch (error) {
+        if (runStore.get(runId) !== state || state.status === "cancelled") return;
+        await failRun(this.runtime, runId, error instanceof Error ? error.message : String(error));
+      }
+    });
   }
 }

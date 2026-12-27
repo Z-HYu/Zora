@@ -1,3 +1,4 @@
+import { t } from "../i18n/locale";
 import type { ImageEndpointConfig } from "./image/types";
 import { geminiAspectRatio } from "./image/geminiRatios";
 import { modelProperties, validateParameters, type Parameters } from "./registry";
@@ -14,7 +15,7 @@ export function imageToolSchema(model: ImageEndpointConfig | null) {
   return {
     type: "object", additionalProperties: false,
     properties: {
-      prompt: { type: "string", minLength: 1, description: "Subject, style, composition and lighting." },
+      prompt: { type: "string", minLength: 1, description: t("argument.imagePrompt") },
       ...properties
     },
     required: ["prompt"]
@@ -38,22 +39,22 @@ export function resolveImageParameters(model: ImageEndpointConfig, input: Record
     if (exactSize) {
       const match = Object.entries(resolutions ?? {}).find(([, value]) => value === exactSize);
       if (!match) {
-        throw new Error("当前模型无法保证精确尺寸 " + exactSize + "。可选规格 " +
-          (resolutions ? Object.values(resolutions).join(", ") : properties["aspectRatio"].enum?.join(", ")));
+        throw new Error(t("image.exact", exactSize,
+          (resolutions ? Object.values(resolutions) : properties["aspectRatio"].enum ?? []).join(", ")));
       }
       options["aspectRatio"] = match[0];
       delete options["size"];
     }
     // Accept the legacy pixel argument for old clients. New tool schemas expose only ratios.
     if (options["size"] !== undefined) {
-      if (options["aspectRatio"] !== undefined) throw new Error("请只指定 size 或 aspectRatio");
-      if (typeof options["size"] !== "string") throw new Error("size 应为宽x高");
+      if (options["aspectRatio"] !== undefined) throw new Error(t("image.conflict"));
+      if (typeof options["size"] !== "string") throw new Error(t("image.dimensions"));
       options["aspectRatio"] = geminiAspectRatio(undefined, options["size"], properties["aspectRatio"].enum);
       delete options["size"];
       warnings.push("SIZE_MAPPED_TO_ASPECT_RATIO");
     }
     if (options["quality"] !== undefined) {
-      if (typeof options["quality"] !== "string") throw new Error("quality 应为字符串");
+      if (typeof options["quality"] !== "string") throw new Error(t("image.qualityType"));
       delete options["quality"];
       warnings.push("QUALITY_UNSUPPORTED");
     }

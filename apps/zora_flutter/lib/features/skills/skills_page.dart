@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:zora_flutter/ui/components/components.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
+import 'package:zora_flutter/l10n/l10n.dart';
+import 'package:zora_flutter/ui/components/components.dart';
 
 import 'skill_card.dart';
+import 'skill_catalog.dart';
 import 'skill_details.dart';
 import 'skill_dialogs.dart';
 import 'skill_models.dart';
-import 'skill_catalog.dart';
 
 class SkillsPage extends ConsumerStatefulWidget {
   const SkillsPage({super.key, this.onClose, this.onUseSkill});
@@ -18,7 +19,7 @@ class SkillsPage extends ConsumerStatefulWidget {
 }
 
 class _SkillsPageState extends ConsumerState<SkillsPage> {
-  String _filter = '全部';
+  String _filter = 'all';
 
   @override
   Widget build(BuildContext context) {
@@ -61,7 +62,7 @@ class _SkillsPageState extends ConsumerState<SkillsPage> {
                       catalog.error!,
                       tone: ZoraTone.danger,
                       trailing: ZoraIconButton(
-                        tooltip: '关闭提示',
+                        tooltip: context.l10n.skillDismiss,
                         onPressed: vm.clearError,
                         icon: Icons.close,
                         size: 24,
@@ -75,10 +76,10 @@ class _SkillsPageState extends ConsumerState<SkillsPage> {
                   child: Center(
                     child: Text(
                       catalog.isLoading
-                          ? '正在加载技能…'
+                          ? context.l10n.skillLoading
                           : catalog.skills.isEmpty
-                          ? '暂无已安装技能'
-                          : '没有符合条件的技能',
+                          ? context.l10n.skillNoneInstalled
+                          : context.l10n.skillNoResults,
                       style: TextStyle(
                         color: colors.mutedForeground,
                         fontSize: 13,
@@ -162,7 +163,7 @@ class _Header extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '本地智能体技能',
+          context.l10n.skillPageTitle,
           style: TextStyle(
             fontSize: 16,
             height: 1.5,
@@ -173,8 +174,8 @@ class _Header extends StatelessWidget {
         const SizedBox(height: 2),
         Text(
           catalog.canManage
-              ? '开启或停用已安装技能，控制对话中的自动调用能力'
-              : '请在运行 Agent 的桌面端管理技能。',
+              ? context.l10n.skillPageHint
+              : context.l10n.skillDesktopOnly,
           style: TextStyle(
             fontSize: 11.5,
             height: 1.5,
@@ -201,12 +202,15 @@ class _Header extends StatelessWidget {
               children: [
                 Icon(Icons.add, size: 14, color: colors.primary),
                 const SizedBox(width: 6),
-                const Text('导入技能'),
+                Text(context.l10n.skillImportAction),
               ],
             ),
           ),
         if (onClose != null)
-          ZoraButton(onPressed: onClose, child: const Text('返回主页')),
+          ZoraButton(
+            onPressed: onClose,
+            child: Text(context.l10n.skillBackHome),
+          ),
       ],
     );
     return Container(
@@ -255,17 +259,25 @@ class _SkillMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = ShadTheme.of(context).colorScheme;
+    final filters = {
+      'all': context.l10n.skillFilterAll,
+      'enabled': context.l10n.skillFilterEnabled,
+      'disabled': context.l10n.skillFilterDisabled,
+      'issue': context.l10n.skillFilterIssue,
+      'builtin': context.l10n.skillBuiltIn,
+      'imported': context.l10n.skillFilterImported,
+    };
     return ZoraPopover<String>(
-      tooltip: '筛选与更多操作',
+      tooltip: context.l10n.skillMenuTooltip,
       onSelected: (value) {
         if (!vm.owns(catalog.scope)) return;
-        if (value == '刷新技能') {
+        if (value == 'refresh') {
           if (catalog.canManage) {
             vm.command('skill.rescan');
           } else {
             vm.refresh();
           }
-        } else if (value == '测试匹配') {
+        } else if (value == 'preview') {
           showDialog<void>(
             context: context,
             builder: (_) => MatchPreview(vm, catalog.scope),
@@ -275,26 +287,26 @@ class _SkillMenu extends StatelessWidget {
         }
       },
       itemBuilder: (_) => [
-        for (final f in ['全部', '启用', '停用', '异常', '内置', '导入'])
+        for (final f in filters.keys)
           CheckedPopupMenuItem(
             value: f,
             height: 36,
             checked: filter == f,
-            child: Text(f),
+            child: Text(filters[f]!),
           ),
         const PopupMenuDivider(),
         PopupMenuItem(
-          value: '刷新技能',
+          value: 'refresh',
           height: 36,
           enabled: !catalog.busy,
-          child: const Text('刷新技能'),
+          child: Text(context.l10n.skillRefresh),
         ),
         if (catalog.canManage)
           PopupMenuItem(
-            value: '测试匹配',
+            value: 'preview',
             height: 36,
             enabled: !catalog.busy,
-            child: const Text('测试匹配'),
+            child: Text(context.l10n.skillPreviewTriggers),
           ),
       ],
       child: ConstrainedBox(
@@ -303,13 +315,13 @@ class _SkillMenu extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            if (filter != '全部')
+            if (filter != 'all')
               Text(
-                filter,
+                filters[filter]!,
                 style: TextStyle(color: colors.primary, fontSize: 12),
               ),
             Icon(
-              filter == '全部' ? Icons.more_horiz : Icons.filter_list,
+              filter == 'all' ? Icons.more_horiz : Icons.filter_list,
               size: 18,
               color: colors.mutedForeground,
             ),

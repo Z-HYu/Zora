@@ -24,6 +24,7 @@ export const runs = sqliteTable('runs', {
   deviceId: text('device_id').notNull(),
   status: text('status').notNull(),
   inputJson: text('input_json').notNull(),
+  locale: text('locale').notNull().default('zh'),
   modelId: text('model_id'),
   privacyMode: text('privacy_mode').notNull().default('local_only'),
   startedAt: integer('started_at').notNull(),
