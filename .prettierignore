@@ -1,0 +1,7 @@
+**/build/
+**/dist/
+**/target/
+**/.dart_tool/
+**/coverage/
+pnpm-lock.yaml
+eslint-suppressions.json

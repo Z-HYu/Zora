@@ -1,0 +1,96 @@
+{
+  "core/zora_agent/src/agent/context/context-builder.ts": {
+    "no-useless-assignment": {
+      "count": 1
+    }
+  },
+  "core/zora_agent/src/database/repository.ts": {
+    "@typescript-eslint/no-explicit-any": {
+      "count": 3
+    },
+    "no-useless-assignment": {
+      "count": 2
+    }
+  },
+  "core/zora_agent/src/events/protocol.ts": {
+    "@typescript-eslint/no-explicit-any": {
+      "count": 1
+    }
+  },
+  "core/zora_agent/src/index.ts": {
+    "@typescript-eslint/no-explicit-any": {
+      "count": 4
+    }
+  },
+  "core/zora_agent/src/memory/store.ts": {
+    "no-useless-assignment": {
+      "count": 1
+    }
+  },
+  "core/zora_agent/src/models/networkPrivacy.ts": {
+    "no-useless-assignment": {
+      "count": 1
+    }
+  },
+  "core/zora_agent/src/models/openai.ts": {
+    "@typescript-eslint/no-explicit-any": {
+      "count": 1
+    },
+    "prefer-const": {
+      "count": 1
+    }
+  },
+  "core/zora_agent/src/models/probe.ts": {
+    "no-useless-assignment": {
+      "count": 1
+    }
+  },
+  "core/zora_agent/src/models/router.ts": {
+    "@typescript-eslint/no-explicit-any": {
+      "count": 1
+    }
+  },
+  "core/zora_agent/src/skills/pack.ts": {
+    "no-control-regex": {
+      "count": 1
+    }
+  },
+  "core/zora_agent/src/tools/imageGenerate.ts": {
+    "@typescript-eslint/prefer-as-const": {
+      "count": 1
+    }
+  },
+  "core/zora_agent/src/tools/memoryTools.ts": {
+    "@typescript-eslint/no-explicit-any": {
+      "count": 6
+    },
+    "@typescript-eslint/prefer-as-const": {
+      "count": 3
+    }
+  },
+  "core/zora_agent/src/tools/types.ts": {
+    "@typescript-eslint/no-explicit-any": {
+      "count": 3
+    }
+  },
+  "core/zora_agent/test/direct-image.test.ts": {
+    "@typescript-eslint/no-explicit-any": {
+      "count": 1
+    }
+  },
+  "core/zora_agent/test/skill_management.test.ts": {
+    "@typescript-eslint/no-explicit-any": {
+      "count": 2
+    }
+  },
+  "packages/plugin-sdk/zora.test.ts": {
+    "@typescript-eslint/no-explicit-any": {
+      "count": 1
+    }
+  },
+  "zora_node_redesign_dashboard.tsx": {
+    "@typescript-eslint/no-unused-vars": {
+      "count": 14
+    }
+  }
+}

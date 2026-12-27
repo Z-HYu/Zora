@@ -14,7 +14,7 @@ FRB_CODEGEN = $(shell which flutter_rust_bridge_codegen || echo $(HOME)/.cargo/b
 export PATH := $(PATH):$(dir $(FLUTTER)):$(dir $(CARGO)):/opt/homebrew/bin:$(HOME)/.bun/bin
 
 
-.PHONY: all check-env check-agent-env check-flutter-env dev-agent dev test test-agent test-rust test-dart format format-agent format-rust format-dart clean run build-rust generate
+.PHONY: all check-env check-agent-env check-flutter-env dev-agent dev lint test test-agent test-rust test-dart format format-agent format-rust format-dart clean run build-rust generate
 
 all: test
 
@@ -56,6 +56,9 @@ generate: check-env
 		--rust-input crate::api \
 		--dart-output $(DART_ROOT)/lib/src/rust
 
+lint:
+	pnpm lint
+
 test: test-agent test-dart
 
 test-agent: check-agent-env
@@ -73,9 +76,9 @@ test-dart: check-flutter-env
 
 format: format-agent format-dart
 
-format-agent: check-agent-env
+format-agent:
 	@echo "Formatting Bun/TypeScript agent code..."
-	cd $(AGENT_ROOT) && $(BUN) run format
+	pnpm exec prettier --write "$(AGENT_ROOT)/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"
 
 format-rust: check-env
 	@echo "Formatting Rust code..."
