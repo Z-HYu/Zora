@@ -107,10 +107,14 @@ M0-M4 按依赖推进；首版不建设独立 IDE、默认文件树/终端、插
   make test-dart
   ```
 
-- **自动格式化所有代码**：
+- **格式化 Agent 和 Dart 代码**
   ```bash
   make format
   ```
+
+  Zed 保存 JavaScript 和 TypeScript 文件时会运行 ESLint。格式规则由 [ESLint Stylistic](eslint.config.mjs) 提供，保留联合类型和三元表达式的手动换行。
+
+  在仓库根目录运行 `pnpm format agent` 可单独格式化 Agent，也可以将 `agent` 换成具体文件路径。运行 `pnpm format:check agent` 可检查错误和格式警告，不修改文件。`pnpm lint` 只报告全仓的 ESLint 错误。
 
 - **清理所有编译缓存**：
   ```bash

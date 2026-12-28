@@ -4,9 +4,9 @@
   "private": true,
   "description": "Zora Monorepo workspace configuration",
   "scripts": {
-    "format": "prettier --write \"**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}\"",
-    "format:check": "prettier --check \"**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}\"",
-    "lint": "eslint .",
+    "format": "eslint --fix --fix-type layout",
+    "format:check": "eslint --max-warnings 0",
+    "lint": "eslint . --quiet",
     "lint:fix": "eslint . --fix --prune-suppressions",
     "link:core": "bun scripts/link_zora_core.ts",
     "dev:agent": "pnpm --filter ./agent run dev",
@@ -16,8 +16,8 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@stylistic/eslint-plugin": "^6.1.1",
     "eslint": "^10.17.0",
-    "prettier": "^3.10.3",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.77.0"
   }

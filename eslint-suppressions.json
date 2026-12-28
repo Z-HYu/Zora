@@ -35,9 +35,6 @@
   "agent/src/models/openai.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
-    },
-    "prefer-const": {
-      "count": 1
     }
   },
   "agent/src/models/probe.ts": {

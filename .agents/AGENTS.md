@@ -2,7 +2,7 @@
 
 This rule set defines the architectural boundaries and coding constraints for the Zora Flutter client, acting as a project-scoped guidance file loaded automatically by Antigravity agents.
 
-For implementation, refactoring, API documentation, and review, use [zora-code-style](skills/zora-code-style/SKILL.md). New or updated source documentation uses English.
+For implementation, refactoring, API documentation, and review, use [zora-code-style](skills/zora-code-style/SKILL.md). Write new or updated code comments and API documentation in Chinese.
 
 For bug fixes, regressions, and proposed fixes from review findings, use [zora-root-cause-fix](skills/zora-root-cause-fix/SKILL.md) to verify the real user path and evaluate the originating design before choosing where to change code.
 

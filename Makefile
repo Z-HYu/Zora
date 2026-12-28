@@ -86,8 +86,7 @@ test-dart: check-flutter-env
 format: format-agent format-dart
 
 format-agent:
-	@echo "Formatting Bun/TypeScript agent code..."
-	pnpm exec prettier --write "$(AGENT_ROOT)/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"
+	pnpm format $(AGENT_ROOT)
 
 format-rust: check-env
 	@echo "Formatting Rust code..."

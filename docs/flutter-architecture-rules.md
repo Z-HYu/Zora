@@ -329,7 +329,7 @@ ApprovalCard 直接监听 socket
 - 流式增量按帧发布，生命周期和审批等关键变化即时发布。淘汰完成会话时同时释放事件前缀及游标。重连采用最新消息页替换历史窗口。
 - `ref.watch/select` 读取渲染状态，`ref.read(...notifier)` 显式触发用户动作，禁止在 Widget build 中发起 agent command。
 - 应用生命周期负责唯一 transport 和事件订阅，不随页面切换或 family dispose 释放。
-- 提交生成的 `*.g.dart`，开启兼容版本 `riverpod_lint` 并执行 codegen、分析与测试。英文注释规范见项目 Skill。
+- 提交生成的 `*.g.dart`，开启兼容版本 `riverpod_lint` 并执行 codegen、分析与测试。中文注释规范见 [zora-code-style](../.agents/skills/zora-code-style/SKILL.md)。
 
 ## 8. UI 组件规则
 

@@ -1,6 +1,6 @@
 ---
 name: zora-code-style
-description: Apply Zora repository coding conventions and English API contract documentation when implementing, refactoring, documenting, or reviewing Zora source, especially Flutter/Dart, Riverpod state, transport, protocol, and feature boundaries.
+description: Apply Zora coding conventions, including Chinese code comments and API documentation, when implementing, refactoring, documenting, or reviewing Zora source, especially Flutter/Dart, Riverpod state, transport, protocol, and feature boundaries.
 ---
 
 # Zora Code Style and Architecture Contracts
@@ -9,7 +9,7 @@ This repository-scoped engineering Skill applies to source and tests. It is not 
 
 ## Code style
 
-- All new or updated source comments, API documentation, technical identifiers, and engineering Skill instructions use English. Preserve localized UI strings and unrelated existing comments.
+- Write new or updated code comments and API documentation in Chinese. Keep technical identifiers and engineering Skill instructions in English. Preserve localized UI strings and unrelated existing comments.
 - Use lowercase `kebab-case` for new or renamed TypeScript and JavaScript source and test files. Separate words with a single hyphen and preserve suffixes such as `.test.ts` and `.d.ts`. Use `agent-loop.ts`, `task-router.ts`, and `agent-loop.test.ts`. When renaming a file, update all imports, re-exports, and other path references.
 - Dart files use `snake_case.dart`; classes/enums/typedefs use `UpperCamelCase`; methods/fields/variables use `lowerCamelCase`. Prefer domain names over generic catch-all files.
 - Use feature-first layout: shared UI in `ui/`, feature-specific widgets/state under `features/<feature>/`, composition in `app/`, and transport under `agent_client/`. Avoid giant aggregation files.
@@ -17,7 +17,7 @@ This repository-scoped engineering Skill applies to source and tests. It is not 
 - Follow surrounding TypeScript and Rust conventions. Keep command/event schemas synchronized with consumers. Use JSDoc/TSDoc or rustdoc for exported contracts, including ownership, units, errors, and side effects.
 - Regenerate generated files; never manually edit `*.g.dart`, generated Rust bindings, or vendored sources solely to reformat them.
 
-## English API documentation
+## Chinese API documentation
 
 Documentation is part of the architecture contract. For each new or changed public abstract interface, provide a class-level `///` contract and document every public method and property, including stream getters. Use resolvable Dartdoc references such as `[ZoraEvent]`, `[connect]`, and `[runId]`, with backticks for wire literals.
 
@@ -35,11 +35,10 @@ Interfaces, repositories, protocol fields, and operations with side effects meri
 Example:
 
 ```dart
-/// Requests a pause of the run identified by [runId].
+/// 请求暂停 [runId] 指定的任务。
 ///
-/// The Runtime validates the transition; confirm the outcome from status
-/// events. The void return does not acknowledge execution. Do not blindly
-/// retry an uncertain command.
+/// Runtime 会校验当前状态是否允许暂停。方法返回时无法确认命令是否已执行，
+/// 应通过状态事件确认结果。结果未明时，请勿盲目重试。
 void pauseRun(String runId);
 ```
 

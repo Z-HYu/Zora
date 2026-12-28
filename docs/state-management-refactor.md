@@ -497,7 +497,7 @@ class RunTimelineHost extends ConsumerWidget {
 
 ### R0 验证记录（2026-12-24）
 
-- 根容器通过独立 transport、Repository、RunBinding 单写者接入；在 connect 前预启动 Runs 订阅，退出时先释放容器再关闭 transport。原 EventReducer、业务行为和 Runtime 协议未改变。英文接口契约、Provider 生命周期及项目 Skill 位于 `.agents/skills/zora-code-style/SKILL.md`。
+- 根容器通过独立 transport、Repository、RunBinding 单写者接入；在 connect 前预启动 Runs 订阅，退出时先释放容器再关闭 transport。原 EventReducer、业务行为和 Runtime 协议未改变。接口契约注释与 Provider 生命周期规范见 [zora-code-style](../.agents/skills/zora-code-style/SKILL.md)。
 - Flutter 3.50.4 / Dart 3.14.4：依赖解析和 Riverpod 代码生成通过，锁定 flutter_riverpod 3.5.0、riverpod_annotation 4.0.8、riverpod_generator 4.0.10、build_runner 2.17.2；启用 riverpod_lint 3.2.0。
 - 云端 Linux 全量 Flutter 单元与 Widget 测试：182 通过、1 平台相关用例跳过、0 失败。新增首事件、容器隔离、启动失败清理、根生命周期及命令参数转发测试。尚未验证 macOS/Windows/移动端 Native 集成和 profile 性能。
 

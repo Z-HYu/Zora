@@ -2,21 +2,15 @@
   "languages": {
     "TypeScript": {
       "format_on_save": "on",
-      "formatter": "auto",
-      "prettier": { "allowed": true },
-      "code_actions_on_format": { "source.fixAll.eslint": true }
+      "formatter": [{ "code_action": "source.fixAll.eslint" }]
     },
     "TSX": {
       "format_on_save": "on",
-      "formatter": "auto",
-      "prettier": { "allowed": true },
-      "code_actions_on_format": { "source.fixAll.eslint": true }
+      "formatter": [{ "code_action": "source.fixAll.eslint" }]
     },
     "JavaScript": {
       "format_on_save": "on",
-      "formatter": "auto",
-      "prettier": { "allowed": true },
-      "code_actions_on_format": { "source.fixAll.eslint": true }
+      "formatter": [{ "code_action": "source.fixAll.eslint" }]
     }
   }
 }
