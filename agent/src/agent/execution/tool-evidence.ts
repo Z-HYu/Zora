@@ -22,11 +22,11 @@ export function fileReadPage(value: unknown, path?: string) {
 // The actual tool output remains available in the tool log or its artifact.
 export function toolEvidence(name: string, value: unknown, path?: string): string {
   if (!record(value)) return typeof value === "string" ? value : JSON.stringify(value) ?? "";
-  if (name === "file.read" && typeof value["content"] === "string") {
+  if (name === "file_read" && typeof value["content"] === "string") {
     const header = fileReadPage(value, path)?.header;
     return header ? header + "\n" + value["content"] : value["content"];
   }
-  if (name === "shell.run" && typeof value["exitCode"] === "number") {
+  if (name === "shell_run" && typeof value["exitCode"] === "number") {
     const code = value["exitCode"];
     return [
       `${code === 0 ? "" : "ERROR: "}exitCode=${code}`,
@@ -34,10 +34,10 @@ export function toolEvidence(name: string, value: unknown, path?: string): strin
       value["stdout"] && `stdout: ${value["stdout"]}`
     ].filter(Boolean).join("\n");
   }
-  if (name === "file.write" && value["path"]) {
+  if (name === "file_write" && value["path"]) {
     return `path=${value["path"]} success=${value["success"]}`;
   }
-  if (name === "image.generate" && value["uri"]) {
+  if (name === "image_generate" && value["uri"]) {
     const count = Array.isArray(value["images"]) ? value["images"].length : 1;
     const dims =
       typeof value["width"] === "number" && typeof value["height"] === "number"
@@ -48,7 +48,7 @@ export function toolEvidence(name: string, value: unknown, path?: string): strin
     const note = warnings.length ? " warnings=" + warnings.join(",") : "";
     return `uri=${value["uri"]} path=${value["path"] ?? ""}${dims} bytes=${value["bytes"] ?? 0} model=${value["model"] ?? ""} count=${count}${note}`;
   }
-  if (name === "memory.search" && Array.isArray(value["hits"])) {
+  if (name === "memory_search" && Array.isArray(value["hits"])) {
     const hits = value["hits"].filter(record);
     return [`hits=${hits.length}`, ...hits.map(hit =>
       `[${hit["id"] ?? ""} ${hit["source"] ?? hit["kind"] ?? ""}] ${hit["snippet"] ?? hit["summary"] ?? ""}`

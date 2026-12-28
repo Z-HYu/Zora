@@ -7,8 +7,9 @@ enum ToolPresentation {
   screenCapture;
 
   static ToolPresentation forName(Object? name) => switch (name) {
-    'image.generate' => imageGeneration,
-    'screen.capture' => screenCapture,
+    // 回放旧记录时仍需识别带点的工具名。
+    'image_generate' || 'image.generate' => imageGeneration,
+    'screen_capture' || 'screen.capture' => screenCapture,
     _ => standard,
   };
 }

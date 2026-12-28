@@ -29,7 +29,7 @@ test("catalogs render labels per request without changing skill identity, revisi
 });
 
 test("model schemas, tool descriptions and surface states do not cache another client's language", () => {
-  const tool = toolRegistry.getTool("file.read")!;
+  const tool = toolRegistry.getTool("file_read")!;
   const read = () => ({
     schema: modelProperties({ endpoint: "https://example.invalid", modelId: "gpt-image-1", provider: "openai", purpose: "image_generation" }),
     mock: modelRouter.getBackendMetadataList().find(row => row.id === "mock-backend")?.name,
@@ -41,11 +41,11 @@ test("model schemas, tool descriptions and surface states do not cache another c
   const en = withLocale("en", read);
   const zh = withLocale("zh", read);
   expect(en).toMatchObject({
-    mock: "Mock Local Model", status: "Denied", activity: { name: "file.read", status: "Running" },
+    mock: "Mock Local Model", status: "Denied", activity: { name: "file_read", status: "Running" },
     schema: { count: { title: "Image count" }, size: { title: "Image size" } },
   });
   expect(zh).toMatchObject({
-    mock: "本地模拟模型", status: "已拒绝", activity: { name: "file.read", status: "正在执行" },
+    mock: "本地模拟模型", status: "已拒绝", activity: { name: "file_read", status: "正在执行" },
     schema: { count: { title: "生成数量" }, size: { title: "图片尺寸" } },
   });
   expect(en.tool).toContain("Read the contents");

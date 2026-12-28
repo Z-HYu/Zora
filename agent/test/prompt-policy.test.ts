@@ -40,17 +40,17 @@ describe("independent intent, thinking and tool scope", () => {
   });
 
   test("a single action stays narrow while an explicit multi-step plan can use multiple tools", () => {
-    for (const name of ["screen.capture", "file.read", "memory.write", "shell.run", "image.generate"]) {
+    for (const name of ["screen_capture", "file_read", "memory_write", "shell_run", "image_generate"]) {
       const policy = policyFor(name);
       expect(policy).toMatchObject({ complexity: "simple", toolMode: "selective", thinking: "off" });
       expect(permitsTool(policy, name)).toBe(true);
-      expect(permitsTool(policy, "file.write")).toBe(false);
+      expect(permitsTool(policy, "file_write")).toBe(false);
     }
-    const route = parseModelRoute({ intent: "execution", complexity: "complex", tools: ["file.read", "file.write"] })!;
+    const route = parseModelRoute({ intent: "execution", complexity: "complex", tools: ["file_read", "file_write"] })!;
     const policy = buildInferencePolicy(route, thinking);
     expect(policy).toMatchObject({ toolMode: "selective", thinking: "on" });
-    expect(policy.toolNames).toEqual(["file.read", "file.write"]);
-    expect(permitsTool(policy, "shell.run")).toBe(false);
+    expect(policy.toolNames).toEqual(["file_read", "file_write"]);
+    expect(permitsTool(policy, "shell_run")).toBe(false);
   });
 
   test("explicit thinking preference is bounded by the model's capabilities", () => {
@@ -58,11 +58,11 @@ describe("independent intent, thinking and tool scope", () => {
     expect(buildInferencePolicy(plan, thinking).thinking).toBe("on");
     expect(buildInferencePolicy(plan, mergeCapability({ supportsThinking: false })).thinking).toBe("off");
     const policy = buildInferencePolicy(
-      parseModelRoute({ intent: "execution", complexity: "simple", tool: "image.generate" })!,
+      parseModelRoute({ intent: "execution", complexity: "simple", tool: "image_generate" })!,
       mergeCapability({ supportsThinking: true, supportsDisableThinking: false })
     );
     expect(policy.promptSuppressThinking).toBe(true);
-    expect(permitsTool(policy, "image.generate")).toBe(true);
+    expect(permitsTool(policy, "image_generate")).toBe(true);
   });
 });
 
@@ -72,20 +72,22 @@ describe("runtime capability snapshot", () => {
     spies.push(image);
     const state = new RunStore().create({ input: [], modelId: "mock-backend" });
     const ask = () => contextBuilder.buildSimple(state, buildInferencePolicy(capabilityQuery, thinking));
-    expect(ask().systemPrompt).toContain("image.generate=not_configured");
+    expect(ask().systemPrompt).toContain("image_generate=not_configured");
     image.mockReturnValue(imageEndpoint);
-    expect(ask().systemPrompt).toContain("image.generate=blocked_by_privacy");
+    expect(ask().systemPrompt).toContain("image_generate=blocked_by_privacy");
     state.privacyMode = "allow_cloud";
     const direct = ask();
     expect(direct.tools).toHaveLength(0);
-    expect(direct.systemPrompt).toContain("image.generate=configured");
+    expect(direct.toolCalling).toEqual({ protocol: 'none', tools: [] });
+    expect(direct.systemPrompt).toContain("image_generate=configured");
     expect(direct.systemPrompt).toContain("gemini-3-pro-image");
     expect(direct.systemPrompt).not.toContain("<<<tool_call>>>");
     expect(direct.systemPrompt).not.toContain("Available tools:");
-    const exec = contextBuilder.build(state, policyFor("image.generate"));
-    expect(exec.tools.map((tool) => tool.name)).toEqual(["image.generate"]);
-    expect(exec.systemPrompt).toContain("image.generate(prompt,");
-    expect(exec.systemPrompt).not.toContain("shell.run(command");
+    const exec = contextBuilder.build(state, policyFor("image_generate"));
+    expect(exec.tools.map((tool) => tool.name)).toEqual(["image_generate"]);
+    expect(exec.toolCalling).toEqual({ protocol: 'prompt', tools: exec.tools });
+    expect(exec.systemPrompt).toContain("image_generate(prompt,");
+    expect(exec.systemPrompt).not.toContain("shell_run(command");
     expect(exec.systemPrompt.split("Runtime:")[0]).toEqual(direct.systemPrompt.split("Runtime:")[0]);
     for (const ctx of [exec, direct]) {
       expect(ctx.systemPrompt).toContain("You are Zora");
@@ -98,15 +100,15 @@ describe("runtime capability snapshot", () => {
   test("the tool directory follows remote approval rules and changes to local policy", () => {
     const prior = getSecurityPolicy();
     const state = new RunStore().create({ input: [], modelId: "mock-backend" });
-    const build = () => contextBuilder.build(state, policyFor("file.write"));
+    const build = () => contextBuilder.build(state, policyFor("file_write"));
     try {
       setSecurityPolicy({ allowlist: null, denylist: [] });
-      expect(build().systemPrompt).toContain("file.write=available");
+      expect(build().systemPrompt).toContain("file_write=available");
       state.remote = true;
-      expect(build().systemPrompt).toContain("file.write=requires_approval");
-      expect(build().tools.map((tool) => tool.name)).toEqual(["file.write"]);
-      setSecurityPolicy({ denylist: ["file.write"] });
-      expect(build().systemPrompt).toContain("file.write=blocked_by_policy");
+      expect(build().systemPrompt).toContain("file_write=requires_approval");
+      expect(build().tools.map((tool) => tool.name)).toEqual(["file_write"]);
+      setSecurityPolicy({ denylist: ["file_write"] });
+      expect(build().systemPrompt).toContain("file_write=blocked_by_policy");
       expect(build().tools).toHaveLength(0);
       expect(build().systemPrompt).not.toContain("<<<tool_call>>>");
     } finally {
@@ -118,8 +120,8 @@ describe("runtime capability snapshot", () => {
     const state = new RunStore().create({ input: [], modelId: "mock-backend" });
     try {
       engageKillSwitch("test");
-      const ctx = contextBuilder.build(state, policyFor("file.read"));
-      expect(ctx.systemPrompt).toContain("file.read=paused");
+      const ctx = contextBuilder.build(state, policyFor("file_read"));
+      expect(ctx.systemPrompt).toContain("file_read=paused");
       expect(ctx.systemPrompt).not.toContain("Available tools:");
       expect(ctx.tools).toHaveLength(0);
     } finally {
@@ -185,7 +187,7 @@ describe("runner enforces turn scope", () => {
       const prompt = system[0]!.content;
       expect(prompt).toContain("chat=deepseek-v4-flash");
       expect(prompt).toContain("image=gemini-3-pro-image");
-      expect(prompt).toContain("image.generate=configured");
+      expect(prompt).toContain("image_generate=configured");
       expect(prompt).toContain("Intent: capability_query");
       expect(prompt).not.toContain("<<<tool_call>>>");
       expect(prompt).not.toContain("test-chat-secret");
@@ -209,9 +211,9 @@ describe("runner enforces turn scope", () => {
   test("structured calls and text markers cannot override a question or a selected tool", async () => {
     const { send, seen } = scriptedRunner(
       { done: true, text: JSON.stringify(capabilityQuery) },
-      { done: true, toolCall: { name: "image.generate", arguments: { prompt: "cat" } } },
-      { done: true, text: JSON.stringify({ intent: "execution", complexity: "simple", tool: "file.read" }) },
-      { done: true, text: '<<<tool_call>>>{"name":"shell.run","input":{"command":"echo nope"}}<<<end>>>' }
+      { done: true, toolCall: { name: "image_generate", arguments: { prompt: "cat" } } },
+      { done: true, text: JSON.stringify({ intent: "execution", complexity: "simple", tool: "file_read" }) },
+      { done: true, text: '<<<tool_call>>>{"name":"shell_run","input":{"command":"echo nope"}}<<<end>>>' }
     );
     for (const text of ["你能生成图片吗", "读取 README.md"]) {
       const state = await send(text);
@@ -225,8 +227,8 @@ describe("runner enforces turn scope", () => {
 
   test("after a tool result the same turn stays narrow and a follow-up gets a fresh route", async () => {
     const { send, requests, seen } = scriptedRunner(
-      { done: true, text: JSON.stringify({ intent: "execution", complexity: "simple", tool: "file.read" }) },
-      { done: true, toolCall: { name: "file.read", arguments: { path: "not-present.txt" } } },
+      { done: true, text: JSON.stringify({ intent: "execution", complexity: "simple", tool: "file_read" }) },
+      { done: true, toolCall: { name: "file_read", arguments: { path: "not-present.txt" } } },
       { done: true, text: "文件不存在。" }, { done: true, text: JSON.stringify(capabilityQuery) },
       { done: true, text: "可以配置图片生成模型。" }
     );
@@ -234,7 +236,7 @@ describe("runner enforces turn scope", () => {
     expect(state.status).toBe("completed");
     expect(state.observations).toHaveLength(1);
     expect((await send("你能生成图片吗", state.threadId)).status).toBe("completed");
-    expect(requests.map((r) => r.policy?.toolNames)).toEqual([[], ["file.read"], ["file.read"], [], []]);
+    expect(requests.map((r) => r.policy?.toolNames)).toEqual([[], ["file_read"], ["file_read"], [], []]);
     expect(requests[4]?.policy?.intent).toBe("capability_query");
     expect(seen.filter((e) => e.type === "step.finished" &&
       (e.payload as { step_name?: string }).step_name === "task_route")).toHaveLength(2);
@@ -242,15 +244,15 @@ describe("runner enforces turn scope", () => {
 
   test("approval and resume cannot turn a single-tool request into full execution", async () => {
     const { runner, send, requests } = scriptedRunner(
-      { done: true, text: JSON.stringify({ intent: "execution", complexity: "complex", tool: "shell.run" }) },
-      { done: true, toolCall: { name: "shell.run", arguments: { command: "echo example" } } },
-      { done: true, toolCall: { name: "file.read", arguments: { path: "unrelated.txt" } } }
+      { done: true, text: JSON.stringify({ intent: "execution", complexity: "complex", tool: "shell_run" }) },
+      { done: true, toolCall: { name: "shell_run", arguments: { command: "echo example" } } },
+      { done: true, toolCall: { name: "file_read", arguments: { path: "unrelated.txt" } } }
     );
     const state = await send("run echo example");
     expect(state.status).toBe("waiting_for_approval");
     await runner.resolveApproval(state.pendingApprovalId!, "denied");
     expect(requests).toHaveLength(3);
-    expect(requests[2]?.policy?.toolNames).toEqual(["shell.run"]);
+    expect(requests[2]?.policy?.toolNames).toEqual(["shell_run"]);
     expect(state.counters.toolCalls).toBe(1);
     expect(state.error).toContain("工具调用超出本轮允许的范围");
   });

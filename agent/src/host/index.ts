@@ -3,7 +3,7 @@
  *
  * - paths: OS app-data / log / cache
  * - workspace: sandboxed file root
- * - shell: platform argv for shell.run
+ * - shell：为 shell_run 构造当前平台的命令参数
  * - listen: loopback-vs-LAN bind
  * - lock: agent.lock so Flutter can reuse a live process
  *

@@ -147,7 +147,7 @@ describe("thinking adapter R4", () => {
 
 describe("model route parse", () => {
   test("parses json complexity", () => {
-    const r = parseModelRoute({ intent: "execution", complexity: "complex", tool: "shell.run" });
+    const r = parseModelRoute({ intent: "execution", complexity: "complex", tool: "shell_run" });
     expect(r?.complexity).toBe("complex");
     expect(r?.source).toBe("model");
   });

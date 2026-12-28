@@ -1,5 +1,5 @@
-import { t } from "../i18n/locale";
-import { sqlite } from "../database/db";
+import { t } from '../i18n/locale';
+import { sqlite } from '../database/db';
 
 export interface HistoryTarget {
   id: string;
@@ -47,9 +47,9 @@ export function inspectHistory(threadId: string, cutoff: number) {
     }
   }
   const protectedGroups = [
-    pending ? t("history.pending", pending) : "",
-    active ? t("history.active", active) : "",
+    pending ? t('history.pending', pending) : '',
+    active ? t('history.active', active) : '',
   ].filter(Boolean);
-  const retained = protectedGroups.length ? t("history.retained", protectedGroups.join(t("list.separator"))) : "";
+  const retained = protectedGroups.length ? t('history.retained', protectedGroups.join(t('list.separator'))) : '';
   return { targets, interruptedCount, retained };
 }

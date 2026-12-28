@@ -36,10 +36,10 @@ test("bad owners, duplicate ends, invalid patches and wrong content types cannot
   expect(eventRepository.getNextPosition(ids.runId).seq).toBe(5);
   expect(() => sqlite.run("UPDATE messages SET content_json='{}' WHERE id=?", [message.message_id]))
     .toThrow("INVALID_MESSAGE_ARRAY");
-  toolCallRepository.addToolCall(callId, ids.runId, message.message_id, "file.read", {}, "low");
+  toolCallRepository.addToolCall(callId, ids.runId, message.message_id, "file_read", {}, "low");
   const delta = toolUpdate(callId, "completed");
   await expect(bus.publish("activity.delta", delta, ids)).rejects.toThrow("Missing activity");
-  await bus.publish("activity.snapshot", toolSurface(callId, "file.read"), ids);
+  await bus.publish("activity.snapshot", toolSurface(callId, "file_read"), ids);
   await expect(bus.publish("activity.delta", { ...delta, patch: [
     ...delta.patch, { op: "replace", path: "/a2ui_operations/0/createSurface/catalogId", value: "remote" }
   ] }, ids)).rejects.toThrow("Invalid surface update");
@@ -48,7 +48,7 @@ test("bad owners, duplicate ends, invalid patches and wrong content types cannot
   expect(page()[1].content.a2ui_operations[0].createSurface.dataModel.tool.status).toBe("正在执行");
   await bus.publish("activity.delta", delta, ids);
   const active = page();
-  expect(active[1].content.a2ui_operations[0].createSurface.dataModel.tool).toEqual({ name: "file.read", status: "已完成" });
+  expect(active[1].content.a2ui_operations[0].createSurface.dataModel.tool).toEqual({ name: "file_read", status: "已完成" });
   expect(JSON.stringify(active)).not.toContain('"patch"');
   sqlite.run("DELETE FROM message_frames WHERE run_id=? AND seq=3", [ids.runId]);
   await bus.publish("run.completed", { status: "completed" }, {

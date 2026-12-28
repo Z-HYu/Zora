@@ -1614,6 +1614,54 @@ class AppLocalizationsZh extends AppLocalizations {
   String get runChatActions => '会话操作';
 
   @override
+  String get runSearchHistory => '搜索历史任务…';
+
+  @override
+  String get runRecentChats => '近期会话';
+
+  @override
+  String get runArchivedChats => '已归档会话';
+
+  @override
+  String get runPinChat => '置顶对话';
+
+  @override
+  String get runPinned => '置顶';
+
+  @override
+  String get runUnpinChat => '取消置顶';
+
+  @override
+  String get runRename => '重命名';
+
+  @override
+  String get runExportMarkdown => '导出 Markdown';
+
+  @override
+  String get runExportUser => '用户';
+
+  @override
+  String get runExportEmpty => '会话暂无可导出的文字消息';
+
+  @override
+  String get runExportFailed => '未能导出会话，请检查连接和文件权限后重试。';
+
+  @override
+  String get runArchiveChat => '归档会话';
+
+  @override
+  String get runUnarchiveChat => '取消归档';
+
+  @override
+  String get runDeleteConversation => '删除对话';
+
+  @override
+  String get galleryIcons => '常用图标';
+
+  @override
+  String get galleryIconsHint => '24 × 24 网格，1.8 像素圆角描边';
+
+  @override
   String get runDeleteChat => '删除会话';
 
   @override
@@ -3207,7 +3255,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get runtimeToolAborted => '工具调用已中止';
 
   @override
-  String get runtimeImageNoPrompt => '请为 image.generate 提供非空提示词。';
+  String get runtimeImageNoPrompt => '请为 image_generate 提供非空提示词。';
 
   @override
   String get runtimeImageEmpty => '图片生成服务未返回图片。';

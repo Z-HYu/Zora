@@ -56,7 +56,7 @@ test("R3-8 one terminal event for success, errors, timeout and user denial", asy
 test("R3-8 a policy denial is distinct from user denial", async () => {
   const previous = getSecurityPolicy();
   try {
-    setSecurityPolicy({ denylist: ["shell.run"] });
+    setSecurityPolicy({ denylist: ["shell_run"] });
     await checkOutcome("run echo blocked", "denied", "tool_denied");
   } finally {
     setSecurityPolicy(previous);

@@ -51,14 +51,14 @@ void main() {
           },
         ],
       });
-      emit('tool.requested', {'tool_call_id': 'f', 'tool_name': 'file.read'});
+      emit('tool.requested', {'tool_call_id': 'f', 'tool_name': 'file_read'});
       emit('tool.completed', {
         'tool_call_id': 'f',
         'result': {'path': '/tmp/log'},
       });
       emit('tool.requested', {
         'tool_call_id': 'g',
-        'tool_name': 'image.generate',
+        'tool_name': 'image_generate',
       });
       emit('tool.completed', {
         'tool_call_id': 'g',
@@ -76,7 +76,7 @@ void main() {
       });
       emit('tool.requested', {
         'tool_call_id': 's',
-        'tool_name': 'screen.capture',
+        'tool_name': 'screen_capture',
       });
       emit('tool.completed', {
         'tool_call_id': 's',
@@ -102,7 +102,7 @@ void main() {
     emit('run.started', {});
     emit('tool.requested', {
       'tool_call_id': 'g',
-      'tool_name': 'image.generate',
+      'tool_name': 'image_generate',
     });
     emit('tool.progress', {'tool_call_id': 'g', 'progress': 0.45});
     expect(RunMedia.fromTimeline(state).generating?.progress, 0.45);

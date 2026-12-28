@@ -353,7 +353,7 @@ describe("P4 security", () => {
     const call: ToolCallRequest = {
       id: "tc_1",
       runId: "run_1",
-      toolName: "file.read",
+      toolName: "file_read",
       input: { path: "nope.txt" },
       createdAt: Date.now()
     };
@@ -400,7 +400,7 @@ describe("P4 security", () => {
     const call: ToolCallRequest = {
       id: "tc_timeout",
       runId: "run_t",
-      toolName: "shell.run",
+      toolName: "shell_run",
       input: {
         command:
           process.platform === "win32" ? "ping -n 4 127.0.0.1" : "sleep 2"
@@ -419,7 +419,7 @@ describe("P4 security", () => {
     const call: ToolCallRequest = {
       id: "tc_abort_shell",
       runId: "run_abort",
-      toolName: "shell.run",
+      toolName: "shell_run",
       input: {
         command:
           process.platform === "win32"
@@ -493,22 +493,32 @@ describe("P4 security", () => {
     ).toBe(true);
   });
 
+  test("persisted dotted tool names keep their original permissions", () => {
+    fs.writeFileSync(path.join(tmp, "security-policy.json"), JSON.stringify({
+      allowlist: ["file.read", "shell.run"],
+      denylist: ["shell.run"],
+    }));
+    expect(policyEngine.evaluate("file_read", "low", "local_only")).toBe("approved");
+    expect(policyEngine.evaluate("shell_run", "high", "local_only")).toBe("denied");
+    expect(policyEngine.evaluate("file_write", "medium", "local_only")).toBe("denied");
+  });
+
   test("allowlist and denylist deny tools", () => {
-    expect(policyEngine.evaluate("file.read", "low", "local_only")).toBe(
+    expect(policyEngine.evaluate("file_read", "low", "local_only")).toBe(
       "approved"
     );
-    setSecurityPolicy({ denylist: ["shell.run"] });
-    expect(policyEngine.evaluate("shell.run", "high", "local_only")).toBe(
+    setSecurityPolicy({ denylist: ["shell_run"] });
+    expect(policyEngine.evaluate("shell_run", "high", "local_only")).toBe(
       "denied"
     );
-    expect(policyEngine.evaluate("file.read", "low", "local_only")).toBe(
+    expect(policyEngine.evaluate("file_read", "low", "local_only")).toBe(
       "approved"
     );
-    setSecurityPolicy({ allowlist: ["file.read"], denylist: [] });
-    expect(policyEngine.evaluate("file.write", "medium", "local_only")).toBe(
+    setSecurityPolicy({ allowlist: ["file_read"], denylist: [] });
+    expect(policyEngine.evaluate("file_write", "medium", "local_only")).toBe(
       "denied"
     );
-    expect(policyEngine.evaluate("file.read", "low", "local_only")).toBe(
+    expect(policyEngine.evaluate("file_read", "low", "local_only")).toBe(
       "approved"
     );
   });

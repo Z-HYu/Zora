@@ -26,7 +26,7 @@ function permissionProfile(m: SkillMetadata) {
   const risks = [...m.permissions.map(p => p.risk), ...m.tools.map(name => toolRegistry.getTool(name)?.risk)];
   if (risks.some(r => r === "high" || r === "critical")) return "high";
   if (!risks.length) return "none";
-  if (m.tools.length && m.tools.every(t => t === "file.read" || t === "memory.search") &&
+  if (m.tools.length && m.tools.every(t => t === "file_read" || t === "memory_search") &&
       risks.every(r => r === "low")) return "read_only";
   return "declared";
 }

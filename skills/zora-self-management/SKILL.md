@@ -3,7 +3,7 @@ name: zora-self-management
 description: 查看 Zora 运行状态，按最后更新时间统计和清理本机历史对话。清理前须审批，不影响长期记忆和用户文件。
 license: MIT
 compatibility: macos, windows, linux
-allowed-tools: zora.status zora.history.preview zora.history.delete
+allowed-tools: zora_status zora_history_preview zora_history_delete
 metadata:
   display-name: Zora 自管理
   version: "1.0.0"

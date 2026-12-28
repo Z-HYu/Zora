@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { sqlite } from "../database/db";
 import { skillRepository } from "../database/repository";
 import { zoraPaths } from "../host";
+import { normalizeToolNames } from "../tools/tool-name";
 import {
   check,
   checkEntry,
@@ -94,8 +95,13 @@ function issueKey(value: string | null) {
   return value && Object.hasOwn(issueKeys, value) ? issueKeys[value as keyof typeof issueKeys] : value;
 }
 
-// Localize only verified built-ins. User metadata and the bytes used for integrity checks stay intact.
-function displayMetadata(metadata: SkillMetadata, source: Source): SkillMetadata {
+// 只在使用时转换旧工具名，保留原始元数据用于完整性校验。
+function displayMetadata(raw: SkillMetadata, source: Source): SkillMetadata {
+  const metadata = {
+    ...raw,
+    tools: normalizeToolNames(raw.tools),
+    capabilities: normalizeToolNames(raw.capabilities ?? []),
+  };
   if (source === "builtin") {
     if (metadata.id === "zora-self-management") {
       return { ...metadata, name: t("history.name"), description: t("history.description") };
@@ -278,7 +284,7 @@ export class SkillRegistry {
       instructions,
       history,
       versions: versions(id).map((v) => ({
-        ...JSON.parse(v.metadata_json),
+        ...displayMetadata(JSON.parse(v.metadata_json), skill.source),
         digest: v.digest,
         version: v.version,
         installed_at: v.installed_at,
@@ -368,7 +374,7 @@ export class SkillRegistry {
     });
     return {
       token,
-      ...metadata,
+      ...displayMetadata(metadata, "managed"),
       instructions,
       digest,
       blockers,

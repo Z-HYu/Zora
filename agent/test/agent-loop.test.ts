@@ -48,7 +48,7 @@ describe("output_parser", () => {
   test("parses structured toolCall stream events", async () => {
     async function* stream() {
       yield {
-        toolCall: { id: "provider_reuses_this_id", name: "file.read", arguments: { path: "README.md" } },
+        toolCall: { id: "provider_reuses_this_id", name: "file_read", arguments: { path: "README.md" } },
         done: false
       };
       yield { done: true };
@@ -59,7 +59,7 @@ describe("output_parser", () => {
       const again = await collectModelResult(stream(), { runId: "run_test" });
       expect(result.toolCall.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
       expect(again.type === "tool_call" && again.toolCall.id !== result.toolCall.id).toBe(true);
-      expect(result.toolCall.toolName).toBe("file.read");
+      expect(result.toolCall.toolName).toBe("file_read");
       expect((result.toolCall.input as { path: string }).path).toBe("README.md");
     }
   });
@@ -67,7 +67,7 @@ describe("output_parser", () => {
   test("parses tool_call text markers", async () => {
     async function* stream() {
       yield {
-        text: `<<<tool_call>>>\n{"name":"shell.run","input":{"command":"echo hi"}}\n<<<end>>>`,
+        text: `<<<tool_call>>>\n{"name":"shell_run","input":{"command":"echo hi"}}\n<<<end>>>`,
         done: false
       };
       yield { done: true };
@@ -75,7 +75,7 @@ describe("output_parser", () => {
     const result = await collectModelResult(stream(), { runId: "run_test" });
     expect(result.type).toBe("tool_call");
     if (result.type === "tool_call") {
-      expect(result.toolCall.toolName).toBe("shell.run");
+      expect(result.toolCall.toolName).toBe("shell_run");
     }
   });
 

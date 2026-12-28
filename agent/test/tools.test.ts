@@ -24,17 +24,25 @@ describe("Tool Registry & Execution Tests", () => {
 
   test("toolRegistry lists all registered tools", () => {
     const tools = toolRegistry.listTools();
-    expect(tools.length).toBeGreaterThanOrEqual(3);
-    expect(tools.map((t) => t.name)).toContain("file.read");
-    expect(tools.map((t) => t.name)).toContain("file.write");
-    expect(tools.map((t) => t.name)).toContain("shell.run");
-    expect(tools.map((t) => t.name)).toContain("screen.capture");
+    const names = tools.map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining([
+      "file_read", "file_write", "shell_run", "screen_capture", "image_generate",
+      "memory_search", "memory_write", "memory_delete",
+      "zora_status", "zora_history_preview", "zora_history_delete",
+    ]));
+    for (const name of names) expect(name).toMatch(/^[a-z][a-z0-9]*(_[a-z0-9]+)*$/);
   });
 
-  test("file.read and file.write within workspace constraints", async () => {
+  test("rejects dotted names at registration", () => {
+    const read = toolRegistry.getTool("file_read")!;
+    expect(() => toolRegistry.register({ ...read, name: "file.read" })).toThrow("snake_case");
+    expect(toolRegistry.getTool("file.read")).toBeUndefined();
+  });
+
+  test("file_read and file_write within workspace constraints", async () => {
     const testFile = "test_artifact_temp.txt";
-    const writeTool = toolRegistry.getTool("file.write");
-    const readTool = toolRegistry.getTool("file.read");
+    const writeTool = toolRegistry.getTool("file_write");
+    const readTool = toolRegistry.getTool("file_read");
 
     expect(writeTool).toBeDefined();
     expect(readTool).toBeDefined();
@@ -52,8 +60,8 @@ describe("Tool Registry & Execution Tests", () => {
     expect(fs.existsSync(absolutePath)).toBe(true);
   });
 
-  test("file.read security boundary traversal violation", async () => {
-    const readTool = toolRegistry.getTool("file.read");
+  test("file_read security boundary traversal violation", async () => {
+    const readTool = toolRegistry.getTool("file_read");
     expect(readTool).toBeDefined();
 
     await expect(withLocale("zh", () => readTool!.execute({ path: "../outside_file.txt" }))).rejects.toThrow(
@@ -65,8 +73,8 @@ describe("Tool Registry & Execution Tests", () => {
     );
   });
 
-  test("shell.run subprocess spawning", async () => {
-    const shellTool = toolRegistry.getTool("shell.run");
+  test("shell_run subprocess spawning", async () => {
+    const shellTool = toolRegistry.getTool("shell_run");
     expect(shellTool).toBeDefined();
 
     const res = await shellTool!.execute({ command: "echo 'Zora Shell Spawner'" });
@@ -75,24 +83,24 @@ describe("Tool Registry & Execution Tests", () => {
   });
 
   test("policyEngine risk classification evaluations", () => {
-    expect(policyEngine.evaluate("shell.run", "high", "local")).toBe(
+    expect(policyEngine.evaluate("shell_run", "high", "local")).toBe(
       "requires_approval"
     );
-    expect(policyEngine.evaluate("shell.run", "high", "cloud")).toBe(
-      "requires_approval"
-    );
-
-    expect(policyEngine.evaluate("file.write", "medium", "local_only")).toBe(
-      "approved"
-    );
-    expect(policyEngine.evaluate("file.write", "medium", "local")).toBe(
-      "approved"
-    );
-    expect(policyEngine.evaluate("file.write", "medium", "cloud")).toBe(
+    expect(policyEngine.evaluate("shell_run", "high", "cloud")).toBe(
       "requires_approval"
     );
 
-    expect(policyEngine.evaluate("file.read", "low", "local")).toBe("approved");
-    expect(policyEngine.evaluate("file.read", "low", "cloud")).toBe("approved");
+    expect(policyEngine.evaluate("file_write", "medium", "local_only")).toBe(
+      "approved"
+    );
+    expect(policyEngine.evaluate("file_write", "medium", "local")).toBe(
+      "approved"
+    );
+    expect(policyEngine.evaluate("file_write", "medium", "cloud")).toBe(
+      "requires_approval"
+    );
+
+    expect(policyEngine.evaluate("file_read", "low", "local")).toBe("approved");
+    expect(policyEngine.evaluate("file_read", "low", "cloud")).toBe("approved");
   });
 });

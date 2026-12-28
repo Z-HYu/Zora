@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { getIdentityDir } from "../devices/identity";
+import { normalizeToolNames } from "../tools/tool-name";
 
 export interface SecurityPolicy {
   /** `null` means every registered tool is eligible (still subject to denylist + risk). */
@@ -23,8 +24,8 @@ export function getSecurityPolicy(): SecurityPolicy {
     if (fs.existsSync(file)) {
       const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<SecurityPolicy>;
       return {
-        allowlist: Array.isArray(parsed.allowlist) ? parsed.allowlist.map(String) : null,
-        denylist: Array.isArray(parsed.denylist) ? parsed.denylist.map(String) : []
+        allowlist: Array.isArray(parsed.allowlist) ? normalizeToolNames(parsed.allowlist.map(String)) : null,
+        denylist: Array.isArray(parsed.denylist) ? normalizeToolNames(parsed.denylist.map(String)) : []
       };
     }
   } catch {
@@ -38,10 +39,10 @@ export function setSecurityPolicy(next: {
   denylist?: string[];
 }): SecurityPolicy {
   const current = getSecurityPolicy();
+  const { allowlist = current.allowlist, denylist = current.denylist } = next;
   const policy: SecurityPolicy = {
-    allowlist:
-      next.allowlist === undefined ? current.allowlist : next.allowlist,
-    denylist: next.denylist === undefined ? current.denylist : next.denylist
+    allowlist: allowlist === null ? null : normalizeToolNames(allowlist),
+    denylist: normalizeToolNames(denylist)
   };
   const file = policyPath();
   fs.mkdirSync(path.dirname(file), { recursive: true });

@@ -47,13 +47,13 @@ describe("automation adapters", () => {
     );
   });
 
-  test("screen.capture tool is registered as medium risk", () => {
-    const tool = toolRegistry.getTool("screen.capture");
+  test("screen_capture tool is registered as medium risk", () => {
+    const tool = toolRegistry.getTool("screen_capture");
     expect(tool).toBeDefined();
     expect(tool!.risk).toBe("medium");
   });
 
-  test("screen.capture tool returns adapter result", async () => {
+  test("screen_capture tool returns adapter result", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "zora-cap-"));
     const file = path.join(tmp, "shot.png");
     fs.writeFileSync(file, "png");
@@ -65,7 +65,7 @@ describe("automation adapters", () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
-  test("screen.capture tool reports unsupported instead of throwing", async () => {
+  test("screen_capture tool reports unsupported instead of throwing", async () => {
     const tool = new ScreenCaptureTool(new LinuxAutomationAdapter());
     const res = (await tool.execute({})) as {
       ok: false;
@@ -76,24 +76,24 @@ describe("automation adapters", () => {
     expect(res.unsupported).toBe(true);
     expect(res.platform).toBe("linux");
     await expect(withLocale("en", () => tool.execute({}))).resolves.toMatchObject({
-      error: "screen.capture is not supported on linux."
+      error: "screen_capture is not supported on linux."
     });
     await expect(withLocale("zh", () => tool.execute({}))).resolves.toMatchObject({
-      error: "screen.capture 暂不支持 linux。"
+      error: "screen_capture 暂不支持 linux。"
     });
   });
 
   test("policy: local medium capture is auto-approved; remote requires approval", () => {
     expect(
-      policyEngine.evaluate("screen.capture", "medium", "local_only")
+      policyEngine.evaluate("screen_capture", "medium", "local_only")
     ).toBe("approved");
     expect(
-      policyEngine.evaluate("screen.capture", "medium", "local_only", {
+      policyEngine.evaluate("screen_capture", "medium", "local_only", {
         remote: true
       })
     ).toBe("requires_approval");
     expect(
-      policyEngine.evaluate("screen.capture", "medium", "allow_cloud")
+      policyEngine.evaluate("screen_capture", "medium", "allow_cloud")
     ).toBe("requires_approval");
   });
 });

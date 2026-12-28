@@ -5,7 +5,7 @@ import { AgentRunner } from "../src/agent/runner";
 import { modelRouter } from "../src/models/router";
 import type { ModelBackend } from "../src/models/types";
 
-const envelope = '<<<tool_call>>>\n{"name":"file.read","input":{"path":"missing.txt"}}\n<<<end>>>';
+const envelope = '<<<tool_call>>>\n{"name":"file_read","input":{"path":"missing.txt"}}\n<<<end>>>';
 
 async function collect(chunks: string[]) {
   const deltas: string[] = [];
@@ -27,7 +27,7 @@ test("a tool marker split at any byte stays out of public text", async () => {
   }
   const { result, visible } = await collect([..."Checking…\n" + envelope]);
   expect(visible).toBe("Checking…\n");
-  expect(result).toMatchObject({ type: "tool_call", toolCall: { toolName: "file.read" } });
+  expect(result).toMatchObject({ type: "tool_call", toolCall: { toolName: "file_read" } });
 });
 
 test("code examples, comparisons and malformed markers stay literal", async () => {
@@ -74,7 +74,7 @@ test("the runner emits one tool event sequence without an extra Calling tool mes
     });
     await runner.startRun(state.id);
     expect(state.status).toBe("completed");
-    expect(requested).toEqual(["file.read"]);
+    expect(requested).toEqual(["file_read"]);
     expect(visible.join("")).toBe("文件不存在。");
     expect(state.messages.some((m) => m.role === "tool")).toBe(true);
   } finally {

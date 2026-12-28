@@ -1,13 +1,14 @@
-import { t } from "../i18n/locale";
-import { managementTool } from "./selfManagement";
-import { PREVIEW, DELETE, STATUS } from "../skills/selfManagementIntent";
-import type { Tool } from "./types";
-import { FileReadTool } from "./fileRead";
-import { FileWriteTool } from "./fileWrite";
-import { ImageGenerateTool } from "./imageGenerate";
-import { MemoryDeleteTool, MemorySearchTool, MemoryWriteTool } from "./memoryTools";
-import { ScreenCaptureTool } from "./screenCapture";
-import { ShellRunTool } from "./shellRun";
+import { t } from '../i18n/locale';
+import { managementTool } from './selfManagement';
+import { PREVIEW, DELETE, STATUS } from '../skills/selfManagementIntent';
+import type { Tool } from './types';
+import { FileReadTool } from './fileRead';
+import { FileWriteTool } from './fileWrite';
+import { ImageGenerateTool } from './imageGenerate';
+import { MemoryDeleteTool, MemorySearchTool, MemoryWriteTool } from './memoryTools';
+import { ScreenCaptureTool } from './screenCapture';
+import { ShellRunTool } from './shellRun';
+import { isToolName } from './tool-name';
 
 export class ToolRegistry {
   private static instance: ToolRegistry;
@@ -22,9 +23,9 @@ export class ToolRegistry {
     this.register(new MemorySearchTool());
     this.register(new MemoryWriteTool());
     this.register(new MemoryDeleteTool());
-    this.register(managementTool(STATUS, () => t("tool.zora.status"), "low"));
-    this.register(managementTool(PREVIEW, () => t("tool.zora.history.preview"), "low"));
-    this.register(managementTool(DELETE, () => t("tool.zora.history.delete"), "high"));
+    this.register(managementTool(STATUS, () => t('tool.zora.status'), 'low'));
+    this.register(managementTool(PREVIEW, () => t('tool.zora.history.preview'), 'low'));
+    this.register(managementTool(DELETE, () => t('tool.zora.history.delete'), 'high'));
   }
 
   static getInstance(): ToolRegistry {
@@ -35,6 +36,9 @@ export class ToolRegistry {
   }
 
   register(tool: Tool) {
+    if (!isToolName(tool.name)) {
+      throw new Error(`Invalid tool name: ${tool.name}. Use snake_case.`);
+    }
     this.toolsMap.set(tool.name, tool);
   }
 

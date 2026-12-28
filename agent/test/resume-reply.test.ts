@@ -46,7 +46,7 @@ test("resume reserves the exact ending without moving assistant text into system
 
 test("a continuation preserves code fences and a new sentence sharing the same start", async () => {
   const visible = 'Example:\n```text\n';
-  const extra = 'Example: here\n<<<tool_call>>>{"name":"file.read","input":{}}<<<end>>>\n```';
+  const extra = 'Example: here\n<<<tool_call>>>{"name":"file_read","input":{}}<<<end>>>\n```';
   async function* stream() {
     yield { text: "Example:", done: false };
     yield { text: extra.slice(8), done: true };
@@ -63,7 +63,7 @@ test("a partial prefix match before a structured tool call remains visible", asy
   const visible = "Step 1. ";
   async function* stream() {
     yield { text: "Step", done: false };
-    yield { toolCall: { name: "file.read", arguments: {} }, done: true };
+    yield { toolCall: { name: "file_read", arguments: {} }, done: true };
   }
   const output: string[] = [];
   const result = await collectModelResult(stream(), {
@@ -209,7 +209,7 @@ test("a tool call ends the resumed message and the tool result starts a fresh an
       requests.push(request.messages);
       if (requests.length === 1) yield { text: "Checking…", done: true };
       else if (requests.length === 2) {
-        yield { toolCall: { name: "file.read", arguments: { path: "missing.txt" } }, done: true };
+        yield { toolCall: { name: "file_read", arguments: { path: "missing.txt" } }, done: true };
       } else yield { text: "File unavailable.", done: true };
     }
   };
@@ -225,7 +225,7 @@ test("a tool call ends the resumed message and the tool result starts a fresh an
     await runner.resumeRun(state.id);
     expect(state.status).toBe("completed");
     expect(state.messages.map(message => message.role)).toEqual(["user", "assistant", "tool", "assistant"]);
-    expect(state.messages[1]).toMatchObject({ id: open?.id, content: "Checking…", toolName: "file.read" });
+    expect(state.messages[1]).toMatchObject({ id: open?.id, content: "Checking…", toolName: "file_read" });
     expect(state.messages[3]?.id).not.toBe(open?.id);
     expect(requests).toHaveLength(3);
     expect(requestText(requests[2]!)).not.toContain("Continue the unfinished");

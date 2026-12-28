@@ -1,16 +1,21 @@
 import type { ModelStreamEvent } from "../../models/types";
 import type { AgentModelResult, ToolCallRequest } from "../run/state";
 
+/** 将模型输出流还原为助手回复或工具请求时使用的标识、续写上下文和回调。 */
 export interface CollectOptions {
+  /** 解析出的工具请求所属的运行 ID。 */
   runId: string;
+  /** 文本增量和最终回复共用的消息 ID。续写时传入原消息 ID，省略时生成新 ID。 */
   messageId?: string;
+  /** 当前激活的技能 ID，随解析出的工具请求传递。 */
   skillId?: string;
-  /** Already displayed text, including any Markdown fence that is still open. */
+  /** 已显示的回复前缀，保留未闭合的 Markdown 代码围栏，续写时不重复推送。 */
   replyPrefix?: string;
-  /** Exact prefix shown to a non-prefill model. An empty string disables echo removal. */
+  /** 提示中提供给模型的续写片段。仅移除输出开头的完整匹配，空串或省略时不去重。 */
   echoPrefix?: string;
+  /** 按顺序接收新增的可见正文。解析器会等待回调完成再继续读取。 */
   onDelta?: (messageId: string, delta: string) => void | Promise<void>;
-  /** Called for model-provided reasoning summary chunks. */
+  /** 单独接收模型返回的推理摘要片段，回调完成后再处理同一分块中的正文。 */
   onReasoningDelta?: (delta: string) => void | Promise<void>;
 }
 
@@ -35,8 +40,8 @@ function visibleTextEnd(text: string, from: number): number {
 }
 
 /**
- * Collect a model stream into a single AgentModelResult.
- * Prefers structured toolCall events; falls back to text markers; else final text.
+ * 汇总模型输出，优先采用结构化工具调用，其次解析正文中的工具标记，否则返回最终文本。
+ * 模型流报错或增量回调失败时中止解析并向调用方抛出错误。
  */
 export async function collectModelResult(
   stream: AsyncIterable<ModelStreamEvent>,
@@ -48,6 +53,7 @@ export async function collectModelResult(
   const echo = options.echoPrefix ?? "";
   let matched = 0;
   let inToolBlock = false;
+  /** 保留流中最后一个结构化调用。运行时另行分配调用 ID，避免复用模型提供的标识。 */
   let structuredTool: { name: string; arguments: unknown; id?: string } | undefined;
 
   for await (const chunk of stream) {
@@ -104,6 +110,7 @@ export async function collectModelResult(
   const match = inToolBlock ? text.slice(sent).match(TOOL_BLOCK_RE) : null;
   if (match?.[1]) {
     try {
+      /** 文本协议兼容两种字段命名，同时提供时优先取 `name` 和 `input`。 */
       const parsed = JSON.parse(match[1].trim()) as {
         name?: string;
         tool?: string;

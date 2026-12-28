@@ -421,7 +421,7 @@ reasoning.started
   "seq": 18,
   "payload": {
     "tool_call_id": "d8268570-302f-4708-9bad-536f3d85d755",
-    "tool_name": "file.write",
+    "tool_name": "file_write",
     "risk": "medium",
     "requires_approval": true,
     "skill_id": "file-organizer",
@@ -724,7 +724,7 @@ CREATE UNIQUE INDEX uq_event_log_run_seq ON event_log(run_id, seq);
   "seq": 99,
   "payload": {
     "code": "POLICY_DENIED",
-    "message": "shell.run requires approval",
+    "message": "shell_run requires approval",
     "recoverable": true,
     "details": {}
   }

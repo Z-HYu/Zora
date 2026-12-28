@@ -60,7 +60,7 @@ test("settings probe, add, update and activation use the same validated schema a
   const added = modelRouter.addEndpoint({...google,probeId,parameters:{aspectRatio:"3:4"}});
   if (!added.ok) throw new Error(added.message);
   created.push(added.id);
-  const image = toolRegistry.getTool("image.generate")!;
+  const image = toolRegistry.getTool("image_generate")!;
   expect(image.inputSchema.properties.aspectRatio.default).toBe("3:4");
   const update = modelRouter.updateEndpoint({...google,id:added.id,probeId,parameters:{aspectRatio:"9:16"}});
   expect(update.ok).toBe(true);
@@ -86,7 +86,7 @@ test("multi-step generation keeps legacy tool arguments, model spans and actual 
   const history: ZoraEvent[] = [];
   events.subscribe(event => { history.push(event); });
   const legacy = { prompt: "mountain", size: "1024x1792", quality: "high", count: 1 };
-  const envelope = "<<<tool_call>>>\n" + JSON.stringify({ name: "image.generate", input: legacy }) + "\n<<<end>>>";
+  const envelope = "<<<tool_call>>>\n" + JSON.stringify({ name: "image_generate", input: legacy }) + "\n<<<end>>>";
   let probing = true;
   globalThis.fetch = (async (url, init) => {
     if (init?.method === "GET") return Response.json({ models: [] });
@@ -102,7 +102,7 @@ test("multi-step generation keeps legacy tool arguments, model spans and actual 
     }
     const delta = {
       content: probing ? "391" : requests.length === 1
-        ? JSON.stringify({ intent: "execution", complexity: "complex", tools: ["image.generate"] })
+        ? JSON.stringify({ intent: "execution", complexity: "complex", tools: ["image_generate"] })
         : requests.length === 2 ? envelope : "图片已生成",
       ...(body.thinking?.type === "enabled" ? { reasoning_content: "observed" } : {})
     };
@@ -130,7 +130,7 @@ test("multi-step generation keeps legacy tool arguments, model spans and actual 
   expect(requests[2]?.["generationConfig"]).toMatchObject({ imageConfig: { aspectRatio: "9:16" } });
   expect(history.filter(e => e.type.startsWith("reasoning."))).toHaveLength(0);
   const requested = history.find(e => e.type === "tool.requested")!;
-  expect(requested.payload).toMatchObject({ tool_name: "image.generate", preview: legacy,
+  expect(requested.payload).toMatchObject({ tool_name: "image_generate", preview: legacy,
     image_layout: { width: 768, height: 1344, aspect_ratio: "9:16", count: 1 } });
   expect(requested.seq).toBeLessThan(history.find(e => e.type === "tool.started")!.seq);
   const models = history.filter(e => e.type === "model.completed" && e.payload.purpose !== "routing");

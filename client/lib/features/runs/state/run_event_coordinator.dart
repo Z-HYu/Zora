@@ -10,6 +10,7 @@ import '../../../agent_client/run_operation.dart';
 import '../../../app/runtime_events.dart';
 import '../run_repository.dart';
 import '../thread_timeline.dart';
+import '../tool_presentation.dart';
 import 'run_scheduling.dart';
 import 'runs_snapshot.dart';
 import 'workspace_models.dart';
@@ -213,7 +214,8 @@ final class RunEventCoordinator {
           if (!accepted.isReplay) {
             if (accepted.type == 'tool.requested' &&
                 accepted.payload is Map &&
-                accepted.payload['tool_name'] == 'image.generate') {
+                ToolPresentation.forName(accepted.payload['tool_name']) ==
+                    ToolPresentation.imageGeneration) {
               thread.latestLiveTool = accepted;
             }
             if (accepted.type.startsWith('run.') && run.isTerminal) {

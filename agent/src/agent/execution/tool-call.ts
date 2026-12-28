@@ -57,7 +57,7 @@ export async function handleToolCall(
     : !advertised || !canDispatchSkill(state, toolCall) ? dispatchOutcome(toolCall, {
         ok: false, error: t("tool.unavailable")
       }) : undefined;
-  const imageLayout = toolCall.toolName === "image.generate"
+  const imageLayout = toolCall.toolName === "image_generate"
     ? imageLayoutForRequest(modelRouter.getActiveImageEndpoint(), toolCall.input,
         requestedImageSize(state.messages.findLast(m => m.role === "user")?.content ?? ""))
     : undefined;
@@ -172,7 +172,7 @@ export async function executeToolAndRecord(
   const dispatch = await dispatchTool(toolCall, {
     imageAttachments: direct ? user.attachments : undefined,
     allowLocalImages: !state.remote && !state.browser,
-    exactImageSize: toolCall.toolName === "image.generate" ? requestedImageSize(user?.content ?? "") : undefined,
+    exactImageSize: toolCall.toolName === "image_generate" ? requestedImageSize(user?.content ?? "") : undefined,
     timeoutMs: state.budgets.toolTimeoutMs,
     signal: AbortSignal.any([getKillAbortSignal(), runSig]),
     privacyMode: state.privacyMode

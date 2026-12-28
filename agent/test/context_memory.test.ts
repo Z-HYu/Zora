@@ -133,9 +133,9 @@ describe("context management & memory system", () => {
   });
 
   test("Memory tools execute through ToolRegistry", async () => {
-    const writeTool = toolRegistry.getTool("memory.write");
-    const searchTool = toolRegistry.getTool("memory.search");
-    const delTool = toolRegistry.getTool("memory.delete");
+    const writeTool = toolRegistry.getTool("memory_write");
+    const searchTool = toolRegistry.getTool("memory_search");
+    const delTool = toolRegistry.getTool("memory_delete");
     expect(writeTool).toBeDefined();
     expect(searchTool).toBeDefined();
     expect(delTool).toBeDefined();
@@ -182,7 +182,7 @@ describe("context management & memory system", () => {
     const bigText = Array.from({ length: 120 }, (_, i) => `line ${i}: ${"x".repeat(30)}`).join(
       "\n"
     );
-    const offload = offloadLargeToolOutput("run_art", "tc_big", "shell.run", bigText);
+    const offload = offloadLargeToolOutput("run_art", "tc_big", "shell_run", bigText);
     expect(offload.offloaded).toBe(true);
     expect(offload.artifactRelPath).toBe("artifact://run_art/tc_big.txt");
     expect(offload.artifactAbsPath).toBe(path.join(tmpArtifacts, "run_art", "tc_big.txt"));
@@ -192,7 +192,7 @@ describe("context management & memory system", () => {
     expect(fs.existsSync(path.join(getWorkspaceRoot(), ".zora_artifacts"))).toBe(false);
     expect(fs.existsSync(offload.artifactAbsPath!)).toBe(true);
 
-    const readTool = toolRegistry.getTool("file.read")!;
+    const readTool = toolRegistry.getTool("file_read")!;
     const readRes = await readTool.execute({ path: offload.artifactRelPath! });
     expect(readRes.content).toBe(bigText);
 
@@ -204,7 +204,7 @@ describe("context management & memory system", () => {
     await expect(
       withLocale("zh", () => readTool.execute({ path: "artifact://../../etc/passwd" }))
     ).rejects.toThrow("超出产物目录范围");
-    const writeTool = toolRegistry.getTool("file.write")!;
+    const writeTool = toolRegistry.getTool("file_write")!;
     await expect(
       withLocale("en", () => writeTool.execute({ path: offload.artifactAbsPath!, content: "tamper" }))
     ).rejects.toThrow("Security Violation");
@@ -216,7 +216,7 @@ describe("context management & memory system", () => {
       id: `m_${i}`,
       role: (i % 2 === 0 ? "user" : "tool") as "user" | "tool",
       content: i % 2 === 0 ? `请查看第 ${i} 份日志文件 src/file_${i}.ts` : longToolText,
-      toolName: i % 2 === 1 ? "file.read" : undefined,
+      toolName: i % 2 === 1 ? "file_read" : undefined,
       toolCallId: i % 2 === 1 ? `tc_${i}` : undefined,
       createdAt: 1000 + i
     }));
@@ -436,7 +436,7 @@ describe("context management & memory system", () => {
       {
         id: "m3",
         role: "tool" as const,
-        toolName: "shell.run",
+        toolName: "shell_run",
         toolCallId: "tc_deny",
         toolStatus: "denied" as const,
         content: "ERROR: User denied execution permission.",
@@ -509,7 +509,7 @@ describe("context management & memory system", () => {
       id: "obs_1",
       kind: "tool_result",
       toolCallId: "tc_covered",
-      toolName: "file.read",
+      toolName: "file_read",
       summary: "CONFIG_PAYLOAD_ALREADY_IN_MESSAGES",
       createdAt: Date.now()
     });
@@ -517,7 +517,7 @@ describe("context management & memory system", () => {
       id: "m_tool",
       role: "tool",
       toolCallId: "tc_covered",
-      toolName: "file.read",
+      toolName: "file_read",
       content: "CONFIG_PAYLOAD_ALREADY_IN_MESSAGES",
       createdAt: Date.now()
     });
@@ -535,14 +535,14 @@ describe("context management & memory system", () => {
     expect(hasRecentObs).toBe(false);
   });
 
-  test("P1-6 file.read supports paginated offset and limit over artifact:// URIs", async () => {
+  test("P1-6 file_read supports paginated offset and limit over artifact:// URIs", async () => {
     const lines = Array.from({ length: 120 }, (_, i) => `LINE_${i + 1}: ${"x".repeat(30)}`);
-    const offload = offloadLargeToolOutput("run_page", "tc_page", "shell.run", lines.join("\n"));
+    const offload = offloadLargeToolOutput("run_page", "tc_page", "shell_run", lines.join("\n"));
     expect(offload.offloaded).toBe(true);
     expect(offload.summary).toContain("offset");
     expect(offload.summary).toContain("limit");
 
-    const readTool = toolRegistry.getTool("file.read")!;
+    const readTool = toolRegistry.getTool("file_read")!;
     const page1 = (await readTool.execute({
       path: offload.artifactRelPath!,
       offset: 1,
@@ -573,11 +573,11 @@ describe("context management & memory system", () => {
     const pad = "步骤分析详情 ".repeat(20);
     const messages = [
       { id: "u1", role: "user" as const, content: `第一步 ${pad}`, createdAt: 1 },
-      { id: "a1", role: "assistant" as const, content: `Calling tool file.read ${pad}`, createdAt: 2 },
-      { id: "t1", role: "tool" as const, toolName: "file.read", toolCallId: "tc1", content: "ok1", createdAt: 3 },
+      { id: "a1", role: "assistant" as const, content: `Calling tool file_read ${pad}`, createdAt: 2 },
+      { id: "t1", role: "tool" as const, toolName: "file_read", toolCallId: "tc1", content: "ok1", createdAt: 3 },
       { id: "u2", role: "user" as const, content: `第二步 ${pad}`, createdAt: 4 },
-      { id: "a2", role: "assistant" as const, content: "Calling tool shell.run", createdAt: 5 },
-      { id: "t2", role: "tool" as const, toolName: "shell.run", toolCallId: "tc2", content: "ok2", createdAt: 6 },
+      { id: "a2", role: "assistant" as const, content: "Calling tool shell_run", createdAt: 5 },
+      { id: "t2", role: "tool" as const, toolName: "shell_run", toolCallId: "tc2", content: "ok2", createdAt: 6 },
       { id: "u3", role: "user" as const, content: "收尾", createdAt: 7 }
     ];
 
@@ -661,7 +661,7 @@ describe("context management & memory system", () => {
         },
         facts: {
           completedActions: Array.from({ length: 8 }, (_, i) => ({
-            toolName: "file.read",
+            toolName: "file_read",
             toolCallId: `tc_${i}`,
             status: "completed" as const,
             summary: "读取文件内容 ".repeat(8)
@@ -711,7 +711,7 @@ describe("context management & memory system", () => {
       {
         id: "m_fail",
         role: "tool" as const,
-        toolName: "file.read",
+        toolName: "file_read",
         toolCallId: "tc_fail",
         toolStatus: "failed" as const,
         content: "ERROR: File not found: missing.md " + "pad".repeat(90),
@@ -720,7 +720,7 @@ describe("context management & memory system", () => {
       {
         id: "m_ok_perm",
         role: "tool" as const,
-        toolName: "file.read",
+        toolName: "file_read",
         toolCallId: "tc_ok_perm",
         toolStatus: "completed" as const,
         content: "Role permission matrix: user permission check passed cleanly. " + "doc".repeat(90),
@@ -765,13 +765,13 @@ describe("context management & memory system", () => {
       messageRepository.addMessage("ms_1", runId, "tool", {
         text: "permission guide",
         tool_call_id: "tc_sql_1",
-        tool_name: "file.read",
+        tool_name: "file_read",
         tool_status: "completed"
       });
       messageRepository.addMessage("ms_2", runId, "tool", {
         text: "ERROR: User denied execution permission.",
         tool_call_id: "tc_sql_2",
-        tool_name: "shell.run",
+        tool_name: "shell_run",
         tool_status: "denied"
       });
       const hydrated = messageRepository.getMessagesForRun(runId);
@@ -837,17 +837,17 @@ describe("context management & memory system", () => {
     expect(archived).toContain("不要修改源码");
   });
 
-  test("CR-5 multiline file.read artifact preserves real newlines and character pagination recovers ultra-long single lines", async () => {
-    // 1. Multiline file.read tool object must NOT escape \n into single JSON line
+  test("CR-5 multiline file_read artifact preserves real newlines and character pagination recovers ultra-long single lines", async () => {
+    // 1. Multiline file_read tool object must NOT escape \n into single JSON line
     const multiLines = Array.from({ length: 250 }, (_, i) => `ROW_${i + 1}: ` + "data_".repeat(8));
-    const multiOffload = offloadLargeToolOutput("run_multi", "tc_multi", "file.read", {
+    const multiOffload = offloadLargeToolOutput("run_multi", "tc_multi", "file_read", {
       content: multiLines.join("\n"),
       totalLines: 250
     });
     expect(multiOffload.offloaded).toBe(true);
     expect(multiOffload.totalLines).toBe(250);
 
-    const readTool = toolRegistry.getTool("file.read")!;
+    const readTool = toolRegistry.getTool("file_read")!;
     const tailPage = (await readTool.execute({
       path: multiOffload.artifactRelPath!,
       offset: 241,
@@ -863,7 +863,7 @@ describe("context management & memory system", () => {
     const singleOffload = offloadLargeToolOutput(
       "run_single",
       "tc_single",
-      "file.read",
+      "file_read",
       { content: singleLine }
     );
     expect(singleOffload.offloaded).toBe(true);
@@ -921,7 +921,7 @@ describe("context management & memory system", () => {
       id: "obs_big",
       kind: "tool_failed",
       toolCallId: "tc_uncovered",
-      toolName: "shell.run",
+      toolName: "shell_run",
       summary: "长观察日志：".repeat(300),
       createdAt: Date.now()
     });
@@ -950,10 +950,10 @@ describe("context management & memory system", () => {
       { id: "u1", role: "user" as const, content: "整理上月财务表并导出汇总", createdAt: 1 },
       { id: "a1", role: "assistant" as const, content: `已完成财务表整理 ${pad}`, createdAt: 2 },
       { id: "u2", role: "user" as const, content: "分析客户流失原因", createdAt: 3 },
-      { id: "a2", role: "assistant" as const, content: `Calling tool file.read ${pad}`, createdAt: 4 },
-      { id: "t2", role: "tool" as const, toolName: "file.read", toolCallId: "tc2", toolStatus: "completed" as const, content: "data " + "x".repeat(300), createdAt: 5 },
-      { id: "a3", role: "assistant" as const, content: `Calling tool file.read ${pad}`, createdAt: 6 },
-      { id: "t3", role: "tool" as const, toolName: "file.read", toolCallId: "tc3", toolStatus: "completed" as const, content: "data " + "y".repeat(300), createdAt: 7 },
+      { id: "a2", role: "assistant" as const, content: `Calling tool file_read ${pad}`, createdAt: 4 },
+      { id: "t2", role: "tool" as const, toolName: "file_read", toolCallId: "tc2", toolStatus: "completed" as const, content: "data " + "x".repeat(300), createdAt: 5 },
+      { id: "a3", role: "assistant" as const, content: `Calling tool file_read ${pad}`, createdAt: 6 },
+      { id: "t3", role: "tool" as const, toolName: "file_read", toolCallId: "tc3", toolStatus: "completed" as const, content: "data " + "y".repeat(300), createdAt: 7 },
       { id: "u3", role: "user" as const, content: "继续", createdAt: 8 }
     ];
 
@@ -988,13 +988,13 @@ describe("context management & memory system", () => {
       {
         id: "a0",
         role: "assistant" as const,
-        content: "Calling tool file.read",
+        content: "Calling tool file_read",
         createdAt: 1
       },
       {
         id: "t0",
         role: "tool" as const,
-        toolName: "file.read",
+        toolName: "file_read",
         toolCallId: "tc0",
         toolStatus: "completed" as const,
         content: "RESULT_LINE\n".repeat(120),
@@ -1013,7 +1013,7 @@ describe("context management & memory system", () => {
     expect(res.messages[1]!.role).toBe("tool");
   });
 
-  test("R2-4 shell.run non-zero exit code is recorded as failed rather than completed", async () => {
+  test("R2-4 shell_run non-zero exit code is recorded as failed rather than completed", async () => {
     const events = new EventBus();
     const collected: ZoraEvent[] = [];
     events.subscribe((e) => {

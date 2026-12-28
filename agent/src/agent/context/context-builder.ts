@@ -1,371 +1,104 @@
-import { t } from "../../i18n/locale";
-import fs from "fs";
-import path from "path";
-import { autoRecall, formatMemoryContextBlock } from "../../memory/inject";
-import { promptBuilder } from "./prompt/prompt-builder";
-import { capabilityResolver } from "./prompt/capability-resolver";
-import type { InferencePolicy } from "../../models/policy";
-import type { ContentPart, ModelBackend, ModelMessage } from "../../models/types";
-import type { Tool } from "../../tools/types";
+import { t } from '../../i18n/locale';
+import { autoRecall, formatMemoryContextBlock } from '../../memory/inject';
+import { promptBuilder } from './prompt/prompt-builder';
+import { capabilityResolver } from './prompt/capability-resolver';
+import type { InferencePolicy } from '../../models/policy';
+import type { ModelMessage } from '../../models/types';
+import type { RunState } from '../run/state';
+import { dropUnprotectedMessages, fitProtectedMessagesToBudget } from '../utils/message-budget';
+import { formatUserModelContent } from '../utils/user-message-formatter';
 import {
   compactMessages,
   estimateMessagesTokens,
   estimateTokens,
   formatCompactionSummary,
   truncateTextToTokens,
-  type CompactionStrategy,
-  type CompactionSummary
-} from "./compactor";
-import type { AgentMessage, MessageAttachment, RunState } from "../run/state";
+} from './compactor';
+import type { ContextBuildOptions, ModelContext } from './types';
 
-const MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
-const MAX_IMAGES_PER_MESSAGE = 4;
 const MAX_RECENT_IMAGE_MESSAGES = 2;
 
-function resolveLocalAttachmentPath(att: MessageAttachment): string | undefined {
-  const raw = (att.path ?? att.uri)?.trim();
-  if (!raw) return undefined;
-  if (/^(?:https?:|data:)/i.test(raw)) return undefined;
-  if (raw.startsWith("file://")) {
-    try {
-      return decodeURIComponent(new URL(raw).pathname);
-    } catch {
-      return raw.slice("file://".length);
-    }
-  }
-  return raw;
-}
-
-function formatUserModelContent(
-  msg: AgentMessage,
-  includeImageBytes: boolean
-): string | ContentPart[] {
-  const attachments = msg.attachments;
-  if (!attachments || attachments.length === 0) {
-    return msg.content;
-  }
-
-  const notes: string[] = [];
-  const imageParts: Array<{ type: "image_url"; image_url: { url: string } }> = [];
-
-  for (const att of attachments) {
-    if (att.kind === "file") {
-      notes.push(`[Attached file: ${att.name}${att.path ? ` (${att.path})` : ""}]`);
-      continue;
-    }
-
-    if (!includeImageBytes || imageParts.length >= MAX_IMAGES_PER_MESSAGE) {
-      notes.push(`[Attached image: ${att.name}${att.path ? ` (${att.path})` : ""}]`);
-      continue;
-    }
-
-    const remoteOrDataUri = att.uri?.trim();
-    if (remoteOrDataUri && /^(?:https?:\/\/|data:image\/)/i.test(remoteOrDataUri)) {
-      imageParts.push({ type: "image_url", image_url: { url: remoteOrDataUri } });
-      continue;
-    }
-
-    const localPath = resolveLocalAttachmentPath(att);
-    if (!localPath) {
-      notes.push(`[Attached image: ${att.name} (missing path)]`);
-      continue;
-    }
-
-    try {
-      if (!fs.existsSync(localPath)) {
-        notes.push(`[Attached image: ${att.name} (file not found: ${localPath})]`);
-        continue;
-      }
-      const stat = fs.statSync(localPath);
-      if (!stat.isFile()) {
-        notes.push(`[Attached image: ${att.name} (not a file)]`);
-        continue;
-      }
-      if (stat.size > MAX_IMAGE_ATTACHMENT_BYTES) {
-        notes.push(`[Attached image: ${att.name} (exceeds 10MB limit)]`);
-        continue;
-      }
-      const ext = path.extname(localPath).toLowerCase();
-      const mime =
-        att.mime ||
-        (ext === ".jpg" || ext === ".jpeg"
-          ? "image/jpeg"
-          : ext === ".webp"
-            ? "image/webp"
-            : ext === ".gif"
-              ? "image/gif"
-              : "image/png");
-      const base64 = fs.readFileSync(localPath).toString("base64");
-      imageParts.push({
-        type: "image_url",
-        image_url: { url: `data:${mime};base64,${base64}` }
-      });
-    } catch {
-      notes.push(`[Attached image: ${att.name} (unreadable)]`);
-    }
-  }
-
-  const combinedText = [msg.content.trim(), ...notes].filter(Boolean).join("\n\n");
-  if (imageParts.length === 0) {
-    return combinedText || msg.content;
-  }
-
-  return [
-    { type: "text", text: combinedText || t("agent.uploadedImage") },
-    ...imageParts
-  ];
-}
-
-export interface ContextBuildOptions {
-  backend?: ModelBackend;
-  isCloudModel?: boolean;
-  contextWindow?: number;
-  enableMemoryRecall?: boolean;
-  /** Committed visible text of an open reply. Only included in the next model request. */
-  replyPrefix?: string;
-}
-
-export interface ContextBudgetSnapshot {
-  contextWindow: number;
-  estimatedTokens: number;
-  utilization: number;
-  breakdown: {
-    system: number;
-    summary: number;
-    conversation: number;
-    memory: number;
-  };
-  injectedMemoryIds: string[];
-  injectedMemoryKinds: string[];
-  compaction: {
-    compacted: boolean;
-    strategy: CompactionStrategy;
-    beforeTokens: number;
-    afterTokens: number;
-    droppedCount: number;
-    summary?: CompactionSummary;
-  };
-}
-
-export interface ModelContext {
-  messages: ModelMessage[];
-  /** Exact text a fallback continuation request asks the model not to repeat. */
-  echoPrefix?: string;
-  tools: Tool[];
-  systemPrompt: string;
-  budget: ContextBudgetSnapshot;
-  compactionArchivedBatch?: AgentMessage[];
-}
-
+/** 输入预算无法容纳必要内容时抛出，调用方可在发起模型请求前终止本轮。 */
 export class ContextBudgetExceededError extends Error {
+  /** 记录检查失败时的估算值和预算，生成本地化错误信息。 */
   constructor(
+    /** 触发预算检查失败的输入 token 估算值。 */
     public readonly estimatedTokens: number,
+    /** 从完整窗口扣除输出预留量后可用于输入的 token 数。 */
     public readonly availableInputBudget: number,
-    public readonly contextWindow: number
+    /** 本次请求采用的完整上下文窗口大小，单位为 token。 */
+    public readonly contextWindow: number,
   ) {
     super(
-      t("agent.context", estimatedTokens, availableInputBudget, contextWindow)
+      t('agent.context', estimatedTokens, availableInputBudget, contextWindow),
     );
-    this.name = "ContextBudgetExceededError";
+    this.name = 'ContextBudgetExceededError';
   }
 }
 
 const DEFAULT_CONTEXT_WINDOW = 32768;
 
-export { NO_THINK_PROMPT } from "./prompt/prompt-builder";
+export { NO_THINK_PROMPT } from './prompt/prompt-builder';
+export type { ContextBuildOptions, ContextBudgetSnapshot, ModelContext } from './types';
 
-/**
- * Truncates a formatted tool result while reserving dedicated budget for the actual
- * body evidence so headers, Artifact URIs, and pagination cursors cannot crowd it out.
- */
-function truncateToolResultPreservingBody(content: string, maxTokens: number): string {
-  if (4 + estimateTokens(content) <= maxTokens) return content;
-  const lines = content.split("\n");
-  const headerLines: string[] = [];
-  let bodyStart = 0;
-  while (
-    bodyStart < lines.length &&
-    bodyStart < 4 &&
-    /^(?:\[(?:tool_result|source|tool_output_offloaded)\b|(?:path|charOffset|startLine|exitCode|hits)=)/.test(
-      lines[bodyStart]!
-    )
-  ) {
-    headerLines.push(lines[bodyStart]!);
-    bodyStart += 1;
-  }
-
-  let bodyEnd = lines.length;
-  let footerLine = "";
-  if (
-    bodyEnd > bodyStart &&
-    /^(?:…\(truncated|\(Note:\s*reading\b)/.test(lines[bodyEnd - 1] ?? "")
-  ) {
-    footerLine = lines[bodyEnd - 1]!;
-    bodyEnd -= 1;
-  }
-
-  const body = lines.slice(bodyStart, bodyEnd).join("\n");
-  if (!body.trim()) {
-    return truncateTextToTokens(content, maxTokens);
-  }
-
-  const headerBudget = Math.max(16, Math.floor(maxTokens * 0.38));
-  let headerStr = headerLines.join("\n");
-  if (headerStr && estimateTokens(headerStr) > headerBudget) {
-    headerStr = truncateTextToTokens(headerStr, headerBudget);
-  }
-
-  const includeFooter = Boolean(footerLine && maxTokens >= 96);
-  const metaParts = [headerStr, includeFooter ? footerLine : ""].filter(Boolean);
-  const metaTokens = metaParts.length > 0 ? estimateTokens(metaParts.join("\n")) + 6 : 4;
-  const bodyBudget = Math.max(24, maxTokens - metaTokens);
-  let trimmedBody = truncateTextToTokens(body, bodyBudget);
-
-  let assembled = [headerStr, trimmedBody, includeFooter ? footerLine : ""]
-    .filter(Boolean)
-    .join("\n");
-  if (4 + estimateTokens(assembled) > maxTokens) {
-    trimmedBody = truncateTextToTokens(
-      body,
-      Math.max(12, maxTokens - metaTokens - (4 + estimateTokens(assembled) - maxTokens))
-    );
-    assembled = [headerStr, trimmedBody].filter(Boolean).join("\n");
-  }
-  return assembled;
-}
-
-function dropUnprotectedMessages(
-  conversationMessages: ModelMessage[],
-  budgetTokens: number,
-  protectedMsgs: Set<ModelMessage>,
-  toolPairs: Map<ModelMessage, ModelMessage>
-): void {
-  while (
-    conversationMessages.length > 1 &&
-    estimateMessagesTokens(conversationMessages) > budgetTokens
-  ) {
-    const dropIdx = conversationMessages.findIndex((m) => !protectedMsgs.has(m));
-    if (dropIdx < 0) break;
-    const [removed] = conversationMessages.splice(dropIdx, 1);
-    const result = toolPairs.get(removed!);
-    if (result) {
-      const resIdx = conversationMessages.indexOf(result);
-      if (resIdx >= 0) conversationMessages.splice(resIdx, 1);
-    }
-  }
-}
-
-function fitProtectedMessagesToBudget(
-  conversationMessages: ModelMessage[],
-  budgetTokens: number,
-  latestResult?: ModelMessage,
-  latestUserMsg?: ModelMessage | null,
-  summaryMsg?: ModelMessage | null
-): void {
-  let total = estimateMessagesTokens(conversationMessages);
-  if (total <= budgetTokens) return;
-
-  // Shed tokens in strict priority order: summary (0) < older/other (1) < latestResult (2) < latestUser (3)
-  const ranked = conversationMessages
-    .map((m, idx) => ({ idx, tokens: estimateMessagesTokens([m]) }))
-    .sort((a, b) => {
-      const priority = (idx: number) => {
-        const m = conversationMessages[idx];
-        if (m === latestUserMsg) return 3;
-        if (m === latestResult) return 2;
-        if (m === summaryMsg) return 0;
-        return 1;
-      };
-      return priority(a.idx) - priority(b.idx) || b.tokens - a.tokens;
-    });
-
-  for (const entry of ranked) {
-    if (total <= budgetTokens) break;
-    const msg = conversationMessages[entry.idx]!;
-    const overflow = total - budgetTokens;
-    const minimum = msg === latestResult ? 128 : 32;
-    if (typeof msg.content === "string") {
-      const targetMsgTokens = Math.max(minimum, entry.tokens - overflow);
-      msg.content =
-        msg === latestResult
-          ? truncateToolResultPreservingBody(msg.content, targetMsgTokens)
-          : truncateTextToTokens(msg.content, targetMsgTokens);
-    } else if (Array.isArray(msg.content)) {
-      const nonTextTokens = estimateMessagesTokens([
-        { role: msg.role, content: msg.content.filter((p) => p.type !== "text") }
-      ]);
-      const textBudget = Math.max(minimum, entry.tokens - overflow - nonTextTokens);
-      msg.content = msg.content.map((p) =>
-        p.type === "text" ? { ...p, text: truncateTextToTokens(p.text, textBudget) } : p
-      );
-    } else {
-      continue;
-    }
-    total = estimateMessagesTokens(conversationMessages);
-  }
-
-  // Final tight pass if latestResult soft floor (128 tokens) exceeded an ultra-small window.
-  if (total > budgetTokens && latestResult && typeof latestResult.content === "string") {
-    const overflow = total - budgetTokens;
-    const curTokens = estimateMessagesTokens([latestResult]);
-    const tightTarget = Math.max(48, curTokens - overflow);
-    if (tightTarget < curTokens) {
-      latestResult.content = truncateToolResultPreservingBody(
-        latestResult.content,
-        tightTarget
-      );
-    }
-  }
-}
-
+/** 从运行快照组装模型输入，按预算压缩历史并读取近期图片和可选的长期记忆。 */
 export class ContextBuilder {
+  /**
+   * 按当前策略和技能范围选择工具，组装本轮上下文。由调用方保存返回的摘要。
+   * @throws {@link ContextBudgetExceededError} 输入预算不足以保留必要内容时抛出。
+   */
   build(
     state: RunState,
     policy?: InferencePolicy,
-    extra?: ContextBuildOptions
+    extra?: ContextBuildOptions,
   ): ModelContext {
     return this.buildInternal(state, policy, extra, false);
   }
 
+  /**
+   * 为直接回答组装上下文，省略工具目录、独立的工具结果消息及观察记录。
+   * @throws {@link ContextBudgetExceededError} 输入预算不足以保留必要内容时抛出。
+   */
   buildSimple(
     state: RunState,
     policy?: InferencePolicy,
-    extra?: ContextBuildOptions
+    extra?: ContextBuildOptions,
   ): ModelContext {
     return this.buildInternal(state, policy, extra, true);
   }
 
+  /** 先预留输出与续写空间，再裁剪历史，最后按实际组装的消息重新校验预算。 */
   private buildInternal(
     state: RunState,
     policy: InferencePolicy | undefined,
     options: ContextBuildOptions = {},
-    direct: boolean
+    direct: boolean,
   ): ModelContext {
     const contextWindow =
       options.contextWindow ?? state.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
-    const { systemPrompt, tools } = promptBuilder.build({
+    const { systemPrompt, tools, toolCallingContext } = promptBuilder.build({
       state, policy, direct, contextWindow,
-      snapshot: capabilityResolver.resolve(state, options.backend)
+      snapshot: capabilityResolver.resolve(state, options.backend),
     });
     const includeToolHistory = !direct && policy?.allowTools !== false;
-    const systemMsg: ModelMessage = { role: "system", content: systemPrompt };
+    const systemMsg: ModelMessage = { role: 'system', content: systemPrompt };
     // Reserve the entire reference outside compressible history. Never promote imported text to system role.
     const prefix: ModelMessage[] = [systemMsg];
-    if (state.skill) prefix.push({ role: "user", content: "[Skill reference, lower priority] " +
+    if (state.skill) prefix.push({ role: 'user', content: '[Skill reference, lower priority] ' +
       JSON.stringify({ id: state.skill.metadata.id, instructions: state.skill.instructions }) });
     const systemTokens = estimateMessagesTokens(prefix);
 
     const outputReserve = Math.min(
       4096,
-      Math.max(512, Math.round(contextWindow * 0.12))
+      Math.max(512, Math.round(contextWindow * 0.12)),
     );
     const availableInputBudget = Math.max(0, contextWindow - outputReserve);
     // Keep continuation instructions and unfinished text out of rolling summaries.
     const continuation: ModelMessage[] = [];
     if (options.replyPrefix && !options.backend?.supportsAssistantPrefill) {
       continuation.push({
-        role: "user",
-        content: "Continue the unfinished assistant reply from its exact ending. Output only the continuation. Preserve formatting and do not repeat text or completed actions."
+        role: 'user',
+        content: 'Continue the unfinished assistant reply from its exact ending. Output only the continuation. Preserve formatting and do not repeat text or completed actions.',
       });
     }
     const fixedTokens = systemTokens + estimateMessagesTokens(continuation);
@@ -373,7 +106,7 @@ export class ContextBuilder {
       throw new ContextBudgetExceededError(
         fixedTokens,
         availableInputBudget,
-        contextWindow
+        contextWindow,
       );
     }
 
@@ -386,16 +119,16 @@ export class ContextBuilder {
 
     // The thread snapshot includes the current run. Keep direct image inputs private,
     // and render tool-only assistant turns for the model without changing stored text.
-    const historyMessages = state.messages.map(message => {
-      if (message.directImage) return { ...message, content: t("agent.imageRequest"), attachments: undefined };
-      if (message.role === "assistant" && message.toolName && !message.content.trim()) {
+    const historyMessages = state.messages.map((message) => {
+      if (message.directImage) return { ...message, content: t('agent.imageRequest'), attachments: undefined };
+      if (message.role === 'assistant' && message.toolName && !message.content.trim()) {
         return { ...message, content: `Calling tool ${message.toolName}…` };
       }
       return message;
     });
     const compaction = compactMessages(historyMessages, {
       messageBudgetTokens: remainingAfterSystem,
-      existingSummary: state.compactionSummary
+      existingSummary: state.compactionSummary,
     });
 
     const messages: ModelMessage[] = [...prefix];
@@ -406,8 +139,8 @@ export class ContextBuilder {
     let summaryMsg: ModelMessage | null = null;
     if (history && summaryCap >= 80) {
       summaryMsg = {
-        role: "user",
-        content: formatCompactionSummary(history, summaryCap)
+        role: 'user',
+        content: formatCompactionSummary(history, summaryCap),
       };
       conversationMessages.push(summaryMsg);
     }
@@ -428,37 +161,37 @@ export class ContextBuilder {
     const imageMsgIndices: number[] = [];
     for (let i = 0; i < compaction.messages.length; i++) {
       const m = compaction.messages[i]!;
-      if (m.role === "user" && m.attachments?.some((a) => a.kind === "image")) {
+      if (m.role === 'user' && m.attachments?.some((a) => a.kind === 'image')) {
         imageMsgIndices.push(i);
       }
     }
     const recentImageUserMsgIndices = new Set(
-      imageMsgIndices.slice(-MAX_RECENT_IMAGE_MESSAGES)
+      imageMsgIndices.slice(-MAX_RECENT_IMAGE_MESSAGES),
     );
 
     for (let i = 0; i < compaction.messages.length; i++) {
       const msg = compaction.messages[i]!;
-      if (msg.role === "system") continue;
+      if (msg.role === 'system') continue;
       if (msg.toolCallId) coveredToolCallIds.add(msg.toolCallId);
-      if (msg.role === "tool") {
+      if (msg.role === 'tool') {
         if (!includeToolHistory) continue;
         const call = conversationMessages.at(-1);
         latestResult = {
-          role: "user",
-          content: `[tool_result name=${msg.toolName ?? "unknown"} id=${msg.toolCallId ?? ""} status=${msg.toolStatus ?? "unknown"}]\n${msg.content}`
+          role: 'user',
+          content: `[tool_result name=${msg.toolName ?? 'unknown'} id=${msg.toolCallId ?? ''} status=${msg.toolStatus ?? 'unknown'}]\n${msg.content}`,
         };
-        if (call?.role === "assistant") toolPairs.set(call, latestResult);
+        if (call?.role === 'assistant') toolPairs.set(call, latestResult);
         conversationMessages.push(latestResult);
         continue;
       }
-      const role: "user" | "assistant" =
-        msg.role === "assistant" ? "assistant" : "user";
+      const role: 'user' | 'assistant' =
+        msg.role === 'assistant' ? 'assistant' : 'user';
       const content =
-        role === "user"
+        role === 'user'
           ? formatUserModelContent(msg, recentImageUserMsgIndices.has(i))
           : msg.content;
       const modelMsg: ModelMessage = { role, content };
-      if (role === "user") {
+      if (role === 'user') {
         latestUserMsg = modelMsg;
       }
       conversationMessages.push(modelMsg);
@@ -472,10 +205,10 @@ export class ContextBuilder {
         .filter((o) => !o.toolCallId || !coveredToolCallIds.has(o.toolCallId));
       if (uncoveredObs.length > 0) {
         obsMsg = {
-          role: "user",
+          role: 'user',
           content: `Recent observations:\n${uncoveredObs
             .map((o) => `- (${o.kind}) ${o.summary}`)
-            .join("\n")}`
+            .join('\n')}`,
         };
         conversationMessages.push(obsMsg);
       }
@@ -488,17 +221,17 @@ export class ContextBuilder {
 
     if (options.enableMemoryRecall !== false) {
       const lastUserText =
-        [...state.messages].reverse().find((m) => m.role === "user")?.content ?? "";
+        [...state.messages].reverse().find((m) => m.role === 'user')?.content ?? '';
       if (lastUserText.trim().length > 0) {
         const recall = autoRecall(lastUserText, {
-          isCloudModel: options.isCloudModel
+          isCloudModel: options.isCloudModel,
         });
         if (recall.block.hits.length > 0) {
           injectedMemoryIds = recall.block.hits.map((h) => h.id);
           injectedMemoryKinds = recall.block.hits.map((h) => h.kind);
           injectedMemoryMsg = {
-            role: "user",
-            content: formatMemoryContextBlock(recall.block.hits)
+            role: 'user',
+            content: formatMemoryContextBlock(recall.block.hits),
           };
 
           const lastUserIdx = latestUserMsg
@@ -548,7 +281,7 @@ export class ContextBuilder {
         conversationMessages,
         remainingAfterSystem,
         protectedSet,
-        toolPairs
+        toolPairs,
       );
 
       // 4. Structurally shrink or shed summary before truncating active request / tool body
@@ -572,7 +305,7 @@ export class ContextBuilder {
           remainingAfterSystem,
           latestResult,
           latestUserMsg,
-          summaryMsg
+          summaryMsg,
         );
       }
     }
@@ -588,7 +321,7 @@ export class ContextBuilder {
       }
       const content = truncateTextToTokens(options.replyPrefix, limit);
       if (!options.backend?.supportsAssistantPrefill) echoPrefix = content;
-      messages.push({ role: "assistant", content }, ...continuation);
+      messages.push({ role: 'assistant', content }, ...continuation);
     }
 
     const estimatedTokens = estimateMessagesTokens(messages);
@@ -596,7 +329,7 @@ export class ContextBuilder {
       throw new ContextBudgetExceededError(
         estimatedTokens,
         availableInputBudget,
-        contextWindow
+        contextWindow,
       );
     }
 
@@ -606,10 +339,10 @@ export class ContextBuilder {
       : 0;
     const conversationTokens = Math.max(
       0,
-      estimatedTokens - systemTokens - summaryTokens - memoryTokens
+      estimatedTokens - systemTokens - summaryTokens - memoryTokens,
     );
     const utilization = Number(
-      Math.min(1, estimatedTokens / Math.max(1, contextWindow)).toFixed(4)
+      Math.min(1, estimatedTokens / Math.max(1, contextWindow)).toFixed(4),
     );
 
     return {
@@ -625,7 +358,7 @@ export class ContextBuilder {
           system: systemTokens,
           summary: summaryTokens,
           conversation: conversationTokens,
-          memory: memoryTokens
+          memory: memoryTokens,
         },
         injectedMemoryIds,
         injectedMemoryKinds,
@@ -635,10 +368,11 @@ export class ContextBuilder {
           beforeTokens: compaction.beforeTokens,
           afterTokens: compaction.afterTokens,
           droppedCount: compaction.droppedCount,
-          summary: compaction.summary
-        }
+          summary: compaction.summary,
+        },
       },
-      compactionArchivedBatch: compaction.archivedBatch
+      compactionArchivedBatch: compaction.archivedBatch,
+      toolCalling: toolCallingContext,
     };
   }
 }

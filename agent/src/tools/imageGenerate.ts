@@ -1,15 +1,15 @@
-import { t } from "../i18n/locale";
-import { readReferences } from "./imageReferences";
-import { saveBinaryArtifact } from "../artifacts";
-import { createImageProvider } from "../models/image";
-import { modelRouter, validateEndpointPrivacy } from "../models/router";
-import { imageToolSchema, resolveImageParameters } from "../models/parameterResolver";
-import { throwIfAborted, type Tool, type ToolExecutionContext } from "./types";
+import { t } from '../i18n/locale';
+import { readReferences } from './imageReferences';
+import { saveBinaryArtifact } from '../artifacts';
+import { createImageProvider } from '../models/image';
+import { modelRouter, validateEndpointPrivacy } from '../models/router';
+import { imageToolSchema, resolveImageParameters } from '../models/parameterResolver';
+import { throwIfAborted, type Tool, type ToolExecutionContext } from './types';
 
 export class ImageGenerateTool implements Tool {
-  name = "image.generate";
-  get description() { return t("tool.image.generate"); }
-  risk: "low" = "low";
+  name = 'image_generate';
+  get description() { return t('tool.image.generate'); }
+  risk: 'low' = 'low';
   timeoutMs = 180_000;
   get inputSchema() {
     return imageToolSchema(modelRouter.getActiveImageEndpoint());
@@ -18,27 +18,27 @@ export class ImageGenerateTool implements Tool {
   async execute(
     input: Record<string, unknown>,
     signal?: AbortSignal,
-    context?: ToolExecutionContext
+    context?: ToolExecutionContext,
   ) {
     throwIfAborted(signal);
-    const prompt = typeof input?.["prompt"] === "string" ? input["prompt"] : "";
+    const prompt = typeof input?.['prompt'] === 'string' ? input['prompt'] : '';
     if (!prompt.trim()) {
-      throw new Error(t("image.noPrompt"));
+      throw new Error(t('image.noPrompt'));
     }
 
     const endpoint = modelRouter.getActiveImageEndpoint();
     if (!endpoint) {
       throw new Error(
-        t("image.missing")
+        t('image.missing'),
       );
     }
 
-    const privacyMode = context?.privacyMode ?? "local_only";
+    const privacyMode = context?.privacyMode ?? 'local_only';
     const privacy = validateEndpointPrivacy(endpoint.endpoint, privacyMode);
     if (!privacy.allowed) {
       throw new Error(
         privacy.reason ||
-          t("image.privacy", privacyMode, endpoint.endpoint)
+        t('image.privacy', privacyMode, endpoint.endpoint),
       );
     }
 
@@ -47,19 +47,19 @@ export class ImageGenerateTool implements Tool {
     const provider = createImageProvider(endpoint, privacyMode);
     const referenceImages = await readReferences(context, signal);
     const generated = await provider.generate({
-      prompt, ...plan.resolved, ...(referenceImages.length && { referenceImages })
+      prompt, ...plan.resolved, ...(referenceImages.length && { referenceImages }),
     }, signal);
     throwIfAborted(signal);
 
     if (!generated.length) {
-      throw new Error(t("image.empty"));
+      throw new Error(t('image.empty'));
     }
 
-    const runId = context?.runId ?? "run_adhoc";
+    const runId = context?.runId ?? 'run_adhoc';
     const toolCallId = context?.toolCallId ?? `tc_${Date.now().toString(36)}`;
     const saved = generated.map((img, index) => {
-      const suffix = generated.length > 1 ? `_${index + 1}` : "";
-      const artifactId = `img_${toolCallId.replace(/[^a-zA-Z0-9_-]/g, "_")}${suffix}`;
+      const suffix = generated.length > 1 ? `_${index + 1}` : '';
+      const artifactId = `img_${toolCallId.replace(/[^a-zA-Z0-9_-]/g, '_')}${suffix}`;
       const stored = saveBinaryArtifact({
         runId,
         toolCallId,
@@ -72,7 +72,7 @@ export class ImageGenerateTool implements Tool {
         modelId: endpoint.modelId,
         provider: endpoint.provider,
         prompt,
-        revisedPrompt: img.revisedPrompt
+        revisedPrompt: img.revisedPrompt,
       });
       return {
         artifactId: stored.artifactId,
@@ -82,7 +82,7 @@ export class ImageGenerateTool implements Tool {
         width: stored.width,
         height: stored.height,
         bytes: stored.bytes,
-        revisedPrompt: img.revisedPrompt
+        revisedPrompt: img.revisedPrompt,
       };
     });
 
@@ -102,7 +102,7 @@ export class ImageGenerateTool implements Tool {
       referenceCount: referenceImages.length,
       prompt,
       ...(primary.revisedPrompt ? { revisedPrompt: primary.revisedPrompt } : {}),
-      images: saved
+      images: saved,
     };
   }
 }

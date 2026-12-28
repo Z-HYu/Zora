@@ -323,10 +323,10 @@ class ProcessStep {
   final double? progress;
   final String? progressMessage;
 
-  /// Local PNG path from `screen.capture` or primary generated image.
+  /// `screen_capture` 的本地截图路径或首张生成图片的路径。
   final String? imagePath;
 
-  /// All images returned by `image.generate` or `screen.capture`.
+  /// `image_generate` 或 `screen_capture` 返回的全部图片。
   final List<ToolImageItem> images;
 
   const ProcessStep({
@@ -363,7 +363,7 @@ bool _looksLikeImagePath(String path, String mime) {
       lower.endsWith('.gif');
 }
 
-/// Pull all image items out of a `screen.capture` or `image.generate` result payload.
+/// 提取 `screen_capture` 或 `image_generate` 结果中的全部图片。
 List<ToolImageItem> imagesFromToolResult(dynamic result) {
   if (result is! Map) return const [];
   if (result['ok'] == false) return const [];

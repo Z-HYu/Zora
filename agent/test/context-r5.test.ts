@@ -71,7 +71,7 @@ test("R5 LLM incremental compaction uses structured SemanticSummary, respects co
     {
       id: "t-denied",
       role: "tool",
-      toolName: "shell.run",
+      toolName: "shell_run",
       toolCallId: "tc_denied_1",
       toolStatus: "denied",
       content: "ERROR: User denied execution permission.",
@@ -255,7 +255,7 @@ test("R5 LLM incremental compaction uses structured SemanticSummary, respects co
       {
         id: "denied-tool-hist",
         role: "tool",
-        toolName: "shell.run",
+        toolName: "shell_run",
         toolCallId: "tc_denied_hist",
         toolStatus: "denied",
         content: "ERROR: User denied execution permission.",
@@ -409,15 +409,15 @@ test("R5-#7 latest tool result retains body evidence when supplements compete in
 
   const readRes = await new FileReadTool().execute({ path: filePath, offset: 1, limit: 40 });
   const outcome = dispatchOutcome(
-    { id: "tc-latest", runId: state.id, toolName: "file.read", input: { path: filePath, offset: 1, limit: 40 }, createdAt: Date.now() },
+    { id: "tc-latest", runId: state.id, toolName: "file_read", input: { path: filePath, offset: 1, limit: 40 }, createdAt: Date.now() },
     { ok: true, result: readRes }
   );
   state.messages.push(
-    msg("Calling tool file.read", "assistant"),
+    msg("Calling tool file_read", "assistant"),
     {
       id: "m-tool-latest",
       role: "tool",
-      toolName: "file.read",
+      toolName: "file_read",
       toolCallId: "tc-latest",
       toolStatus: outcome.status,
       content: outcome.summary,
@@ -690,17 +690,17 @@ test("R5-#6 reading an offloaded artifact preserves original file source cursor"
 
   const page2 = await readTool.execute({ path: "notes.txt", charOffset: 3000, charLimit: 3000 });
   const firstOutcome = dispatchOutcome(
-    { id: "tc-orig", runId: "run-cursor", toolName: "file.read", input: { path: "notes.txt", charOffset: 3000, charLimit: 3000 }, createdAt: 1 },
+    { id: "tc-orig", runId: "run-cursor", toolName: "file_read", input: { path: "notes.txt", charOffset: 3000, charLimit: 3000 }, createdAt: 1 },
     { ok: true, result: page2 }
   );
   const uri = "artifact://run-cursor/tc-orig.txt";
   expect(firstOutcome.summary).toContain(uri);
   expect(firstOutcome.summary).toContain("charEnd=6000");
 
-  // Re-read the artifact via file.read -> must preserve notes.txt's original cursor & hasMore=true
+  // Re-read the artifact via file_read -> must preserve notes.txt's original cursor & hasMore=true
   const artPage = await readTool.execute({ path: uri, offset: 1, limit: 80 });
   const secondOutcome = dispatchOutcome(
-    { id: "tc-art", runId: "run-cursor", toolName: "file.read", input: { path: uri, offset: 1, limit: 80 }, createdAt: 2 },
+    { id: "tc-art", runId: "run-cursor", toolName: "file_read", input: { path: uri, offset: 1, limit: 80 }, createdAt: 2 },
     { ok: true, result: artPage }
   );
   expect(secondOutcome.summary).toContain("path=notes.txt");

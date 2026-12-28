@@ -67,7 +67,7 @@ function history(days: number, status: RunStatus = "completed", threadId?: strin
 
 function requestApproval({ runId, messageId }: ReturnType<typeof history>) {
   const callId = crypto.randomUUID();
-  toolCallRepository.addToolCall(callId, runId, messageId, "file.read", {}, "low");
+  toolCallRepository.addToolCall(callId, runId, messageId, "file_read", {}, "low");
   approvalRepository.addApproval(crypto.randomUUID(), runId, callId, "review", {});
 }
 
@@ -308,7 +308,7 @@ test("restart cancels interrupted runs but retains pending approvals, paused and
   const paused = history(90, "paused");
   const unfinished = history(90, "running");
   const callId = crypto.randomUUID();
-  toolCallRepository.addToolCall(callId, unfinished.runId, unfinished.messageId, "file.read", {}, "low");
+  toolCallRepository.addToolCall(callId, unfinished.runId, unfinished.messageId, "file_read", {}, "low");
   toolCallRepository.markToolCallRunning(callId);
   const before = threadRepository.getThread(stale.threadId)?.updatedAt;
   runner.recoverInterruptedRuns();

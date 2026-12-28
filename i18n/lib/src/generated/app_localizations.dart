@@ -3203,6 +3203,102 @@ abstract class AppLocalizations {
   /// **'Chat options'**
   String get runChatActions;
 
+  /// No description provided for @runSearchHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'Search task history…'**
+  String get runSearchHistory;
+
+  /// No description provided for @runRecentChats.
+  ///
+  /// In en, this message translates to:
+  /// **'Recent chats'**
+  String get runRecentChats;
+
+  /// No description provided for @runArchivedChats.
+  ///
+  /// In en, this message translates to:
+  /// **'Archived chats'**
+  String get runArchivedChats;
+
+  /// No description provided for @runPinChat.
+  ///
+  /// In en, this message translates to:
+  /// **'Pin chat'**
+  String get runPinChat;
+
+  /// No description provided for @runPinned.
+  ///
+  /// In en, this message translates to:
+  /// **'Pinned'**
+  String get runPinned;
+
+  /// No description provided for @runUnpinChat.
+  ///
+  /// In en, this message translates to:
+  /// **'Unpin chat'**
+  String get runUnpinChat;
+
+  /// No description provided for @runRename.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename'**
+  String get runRename;
+
+  /// No description provided for @runExportMarkdown.
+  ///
+  /// In en, this message translates to:
+  /// **'Export Markdown'**
+  String get runExportMarkdown;
+
+  /// No description provided for @runExportUser.
+  ///
+  /// In en, this message translates to:
+  /// **'User'**
+  String get runExportUser;
+
+  /// No description provided for @runExportEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No saved text messages to export.'**
+  String get runExportEmpty;
+
+  /// No description provided for @runExportFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t export this chat. Check your connection and file permissions, then try again.'**
+  String get runExportFailed;
+
+  /// No description provided for @runArchiveChat.
+  ///
+  /// In en, this message translates to:
+  /// **'Archive chat'**
+  String get runArchiveChat;
+
+  /// No description provided for @runUnarchiveChat.
+  ///
+  /// In en, this message translates to:
+  /// **'Unarchive chat'**
+  String get runUnarchiveChat;
+
+  /// No description provided for @runDeleteConversation.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete chat'**
+  String get runDeleteConversation;
+
+  /// No description provided for @galleryIcons.
+  ///
+  /// In en, this message translates to:
+  /// **'Icons'**
+  String get galleryIcons;
+
+  /// No description provided for @galleryIconsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'24 × 24 grid with rounded 1.8 px strokes'**
+  String get galleryIconsHint;
+
   /// No description provided for @runDeleteChat.
   ///
   /// In en, this message translates to:
@@ -5922,7 +6018,7 @@ abstract class AppLocalizations {
   /// No description provided for @runtimeImageNoPrompt.
   ///
   /// In en, this message translates to:
-  /// **'image.generate requires a non-empty prompt.'**
+  /// **'image_generate requires a non-empty prompt.'**
   String get runtimeImageNoPrompt;
 
   /// No description provided for @runtimeImageEmpty.

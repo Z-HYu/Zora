@@ -14,7 +14,7 @@ import { runStore } from "../run/store";
 export function isDirectImageRequest(message: AgentMessage, input: ContentPart[]): boolean {
   const textPart = input.find(part => part.type === "text");
   return textPart?.intent === "image.generate" ||
-    /^(?:生成(?:一张)?图片|生图|文生图|图生图|image\.generate)\s*[:：]/i.test(message.content.trimStart());
+    /^(?:生成(?:一张)?图片|生图|文生图|图生图|image[._]generate)\s*[:：]/i.test(message.content.trimStart());
 }
 
 // Resolve only explicit render controls. The original prompt is never rewritten.
@@ -53,7 +53,7 @@ export async function executeDirectImage(runtime: RunnerContext, state: RunState
       await runtime.emit(state, "step.finished", {
         step_name: "task_route", step_id: "route", complexity: "simple", intent: "execution",
         source: "explicit", reason: "image_direct", thinking: "off", tool_mode: "selective",
-        tool_names: ["image.generate"], execution_mode: "local", route_model_calls: 0, duration_ms: Date.now() - routeStart
+        tool_names: ["image_generate"], execution_mode: "local", route_model_calls: 0, duration_ms: Date.now() - routeStart
       }, "system", started.event_id);
     }
     if (signal.aborted || state.status !== "running" || runtime.imageCalls.has(user)) return;
@@ -62,7 +62,7 @@ export async function executeDirectImage(runtime: RunnerContext, state: RunState
     runtime.imageCalls.set(user, id);
     const input = directImageInput(user.content, modelRouter.getActiveImageEndpoint());
     if (!await handleToolCall(runtime, state.id, {
-      id, runId: state.id, toolName: "image.generate", input, createdAt: Date.now()
+      id, runId: state.id, toolName: "image_generate", input, createdAt: Date.now()
     }, true)) return;
   }
   if (signal.aborted || state.status !== "running") return;

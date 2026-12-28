@@ -705,6 +705,22 @@
   "runConfirmDelete": "Delete this chat?",
   "runDeleteConfirm": "Delete",
   "runChatActions": "Chat options",
+  "runSearchHistory": "Search task history…",
+  "runRecentChats": "Recent chats",
+  "runArchivedChats": "Archived chats",
+  "runPinChat": "Pin chat",
+  "runPinned": "Pinned",
+  "runUnpinChat": "Unpin chat",
+  "runRename": "Rename",
+  "runExportMarkdown": "Export Markdown",
+  "runExportUser": "User",
+  "runExportEmpty": "No saved text messages to export.",
+  "runExportFailed": "Couldn’t export this chat. Check your connection and file permissions, then try again.",
+  "runArchiveChat": "Archive chat",
+  "runUnarchiveChat": "Unarchive chat",
+  "runDeleteConversation": "Delete chat",
+  "galleryIcons": "Icons",
+  "galleryIconsHint": "24 × 24 grid with rounded 1.8 px strokes",
   "runDeleteChat": "Delete chat",
   "runToolStatusUnavailable": "Can’t display tool status",
   "runThinkingStillReceived": "Reasoning was disabled but the model still returned it",
@@ -2580,7 +2596,7 @@
   "@runtimeToolAborted": {
     "x-runtime": "tool.aborted"
   },
-  "runtimeImageNoPrompt": "image.generate requires a non-empty prompt.",
+  "runtimeImageNoPrompt": "image_generate requires a non-empty prompt.",
   "@runtimeImageNoPrompt": {
     "x-runtime": "image.noPrompt"
   },

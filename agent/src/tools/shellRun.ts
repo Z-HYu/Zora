@@ -1,10 +1,10 @@
-import { t } from "../i18n/locale";
-import { abortedError, throwIfAborted, type Tool } from "./types";
-import { planShellCommand } from "../host";
+import { t } from '../i18n/locale';
+import { abortedError, throwIfAborted, type Tool } from './types';
+import { planShellCommand } from '../host';
 
-function killProcess(proc: { kill: (signal?: number | "SIGKILL" | "SIGTERM") => void }): void {
+function killProcess(proc: { kill: (signal?: number | 'SIGKILL' | 'SIGTERM') => void }): void {
   try {
-    proc.kill("SIGKILL");
+    proc.kill('SIGKILL');
   } catch {
     try {
       proc.kill();
@@ -15,34 +15,34 @@ function killProcess(proc: { kill: (signal?: number | "SIGKILL" | "SIGTERM") => 
 }
 
 export class ShellRunTool implements Tool {
-  name = "shell.run";
-  get description() { return t("tool.shell.run"); }
-  risk = "high" as const;
+  name = 'shell_run';
+  get description() { return t('tool.shell.run'); }
+  risk = 'high' as const;
   get inputSchema() {
     return {
-      type: "object",
+      type: 'object',
       properties: {
         command: {
-          type: "string",
-          description: t("argument.shell")
-        }
+          type: 'string',
+          description: t('argument.shell'),
+        },
       },
-      required: ["command"]
+      required: ['command'],
     };
   }
 
   async execute(
     input: { command: string },
-    signal?: AbortSignal
+    signal?: AbortSignal,
   ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
     throwIfAborted(signal);
-    if (typeof input?.command !== "string" || !input.command.trim()) throw new Error(t("tool.invalidArgument", "command"));
+    if (typeof input?.command !== 'string' || !input.command.trim()) throw new Error(t('tool.invalidArgument', 'command'));
     const invocation = planShellCommand(input.command);
     const proc = Bun.spawn({
       cmd: invocation.argv,
       cwd: invocation.cwd,
-      stdout: "pipe",
-      stderr: "pipe"
+      stdout: 'pipe',
+      stderr: 'pipe',
     });
 
     const onAbort = () => killProcess(proc);
@@ -51,7 +51,7 @@ export class ShellRunTool implements Tool {
       await proc.exited.catch(() => undefined);
       throw abortedError();
     }
-    signal?.addEventListener("abort", onAbort, { once: true });
+    signal?.addEventListener('abort', onAbort, { once: true });
     if (signal?.aborted) {
       killProcess(proc);
       await proc.exited.catch(() => undefined);
@@ -59,14 +59,14 @@ export class ShellRunTool implements Tool {
     }
 
     try {
-      const stdoutText = new Response(proc.stdout).text().catch(() => "");
-      const stderrText = new Response(proc.stderr).text().catch(() => "");
+      const stdoutText = new Response(proc.stdout).text().catch(() => '');
+      const stderrText = new Response(proc.stderr).text().catch(() => '');
       const exitCode = await proc.exited;
       throwIfAborted(signal);
       return {
         exitCode,
         stdout: await stdoutText,
-        stderr: await stderrText
+        stderr: await stderrText,
       };
     } catch (err) {
       killProcess(proc);
@@ -74,7 +74,7 @@ export class ShellRunTool implements Tool {
       throwIfAborted(signal);
       throw err;
     } finally {
-      signal?.removeEventListener("abort", onAbort);
+      signal?.removeEventListener('abort', onAbort);
     }
   }
 }

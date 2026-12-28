@@ -3,6 +3,7 @@ import { primaryMessage, toAgUi } from "../events/agui";
 import { appendFrame, projectRow, restoreStaging } from "./messageFrames";
 import type { AgentMessage, RunStatus } from "../agent/run/state";
 import type { SkillSelection } from "../skills/matcher";
+import { normalizeLegacyToolName } from "../tools/tool-name";
 import db, { sqlite } from "./db";
 import { eq, and, gte, asc, desc, getTableColumns, inArray, sql } from "drizzle-orm";
 import {
@@ -186,6 +187,7 @@ function decodeMessage(row: HistoryRow): StoredMessage[] {
   if (!primary) return [];
   const content = primary.metadata ?? {};
   const call = primary.toolCalls?.[0];
+  const toolName = call?.function.name ?? content.tool_name;
   const interrupted = row.terminal && JSON.parse(row.terminal).interrupted_message_id === row.id;
   return [{
     id: row.id,
@@ -198,7 +200,7 @@ function decodeMessage(row: HistoryRow): StoredMessage[] {
     // Both paths isolate render inputs. Only direct_image is a user-selected retry command.
     directImage: content.direct_image ?? content.model_image,
     toolCallId: primary.toolCallId ?? call?.id ?? content.tool_call_id,
-    toolName: call?.function.name ?? content.tool_name,
+    toolName: toolName && normalizeLegacyToolName(toolName),
     toolStatus: content.tool_status,
     remote: content.remote,
     skillSelection: content.skill_selection,
@@ -553,7 +555,7 @@ export const toolCallRepository = {
       id: row.id,
       runId: row.runId,
       messageId: row.messageId,
-      toolName: row.toolName,
+      toolName: normalizeLegacyToolName(row.toolName),
       input: parsedInput,
       riskHint:
         row.risk === "low" || row.risk === "medium" || row.risk === "high"
@@ -591,7 +593,7 @@ export const toolCallRepository = {
         id: row.toolCall.id,
         runId: row.toolCall.runId,
         messageId: row.toolCall.messageId,
-        toolName: row.toolCall.toolName,
+        toolName: normalizeLegacyToolName(row.toolCall.toolName),
         input: parsedInput,
         riskHint:
           row.toolCall.risk === "low" ||

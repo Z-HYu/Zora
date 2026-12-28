@@ -57,7 +57,7 @@ test("provider connection failures preserve their diagnostics and protocol codes
 });
 
 test("localized tool summaries retain wire reasons and the mock backend reads the structured status", async () => {
-  const call = { id: "test", runId: "run", toolName: "file.read", input: {}, createdAt: Date.now() };
+  const call = { id: "test", runId: "run", toolName: "file_read", input: {}, createdAt: Date.now() };
   const dispatch = await withLocale("zh", () => dispatchTool(call, { timeoutMs: 500 }));
   const failure = withLocale("zh", () => dispatchOutcome(call, dispatch));
   expect(failure.summary).toContain("错误：请为 path");
@@ -66,7 +66,7 @@ test("localized tool summaries retain wire reasons and the mock backend reads th
   expect(blocked.summary).toContain("emergency stop");
   const reply = async (status: string, summary: string) => {
     const backend = new MockBackend();
-    const content = `[tool_result name=file.read id=test status=${status}]\n${summary}`;
+    const content = `[tool_result name=file_read id=test status=${status}]\n${summary}`;
     let text = "";
     for await (const chunk of backend.generateStream({ model: backend.id, messages: [{ role: "user", content }] })) {
       text += chunk.text ?? "";

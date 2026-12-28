@@ -1677,6 +1677,55 @@ class AppLocalizationsEn extends AppLocalizations {
   String get runChatActions => 'Chat options';
 
   @override
+  String get runSearchHistory => 'Search task history…';
+
+  @override
+  String get runRecentChats => 'Recent chats';
+
+  @override
+  String get runArchivedChats => 'Archived chats';
+
+  @override
+  String get runPinChat => 'Pin chat';
+
+  @override
+  String get runPinned => 'Pinned';
+
+  @override
+  String get runUnpinChat => 'Unpin chat';
+
+  @override
+  String get runRename => 'Rename';
+
+  @override
+  String get runExportMarkdown => 'Export Markdown';
+
+  @override
+  String get runExportUser => 'User';
+
+  @override
+  String get runExportEmpty => 'No saved text messages to export.';
+
+  @override
+  String get runExportFailed =>
+      'Couldn’t export this chat. Check your connection and file permissions, then try again.';
+
+  @override
+  String get runArchiveChat => 'Archive chat';
+
+  @override
+  String get runUnarchiveChat => 'Unarchive chat';
+
+  @override
+  String get runDeleteConversation => 'Delete chat';
+
+  @override
+  String get galleryIcons => 'Icons';
+
+  @override
+  String get galleryIconsHint => '24 × 24 grid with rounded 1.8 px strokes';
+
+  @override
   String get runDeleteChat => 'Delete chat';
 
   @override
@@ -3359,7 +3408,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get runtimeImageNoPrompt =>
-      'image.generate requires a non-empty prompt.';
+      'image_generate requires a non-empty prompt.';
 
   @override
   String get runtimeImageEmpty => 'Image provider returned no images.';

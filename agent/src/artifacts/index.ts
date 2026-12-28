@@ -193,7 +193,7 @@ export function offloadLargeToolOutput(
     const summary = [
       `[tool_output_offloaded tool=${toolName} chars=${fullText.length} lines=${totalLines} path=${artifactUri}]`,
       head,
-      `…(truncated; use file.read with {"path":"${artifactUri}","offset":1,"limit":80} for lines, or {"path":"${artifactUri}","charOffset":0,"charLimit":3000} for raw/single-line chunks)`
+      `…(truncated; use file_read with {"path":"${artifactUri}","offset":1,"limit":80} for lines, or {"path":"${artifactUri}","charOffset":0,"charLimit":3000} for raw/single-line chunks)`
     ].join("\n");
 
     return {

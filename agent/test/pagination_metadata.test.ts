@@ -26,7 +26,7 @@ afterEach(() => {
 
 async function checkPage(input: Parameters<FileReadTool["execute"]>[0], markers: string[]) {
   const state = new RunStore().create({ input: [{ type: "text", text: "读取下一页" }] });
-  const call = { id: "read-page", runId: state.id, toolName: "file.read", input, createdAt: 2 };
+  const call = { id: "read-page", runId: state.id, toolName: "file_read", input, createdAt: 2 };
   const result = await read.execute(input);
   const outcome = dispatchOutcome(call, { ok: true, result });
   const uri = `artifact://${state.id}/read-page.txt`;
@@ -36,7 +36,7 @@ async function checkPage(input: Parameters<FileReadTool["execute"]>[0], markers:
   });
   expect((await read.execute({ path: uri })).content).toBe(content);
   state.messages.push(
-    { id: "call", role: "assistant", content: "Calling tool file.read…", createdAt: 2 },
+    { id: "call", role: "assistant", content: "Calling tool file_read…", createdAt: 2 },
     { id: "result", role: "tool", toolName: call.toolName, toolCallId: call.id,
       content: outcome.summary, toolStatus: outcome.status, createdAt: 3 }
   );

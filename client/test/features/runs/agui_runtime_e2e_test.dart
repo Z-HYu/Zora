@@ -168,7 +168,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('file.read'), findsOneWidget);
+        expect(find.text('file_read'), findsOneWidget);
         expect(find.text(i == 0 ? '正在执行' : '已完成'), findsOneWidget);
       }
     },

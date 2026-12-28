@@ -117,18 +117,26 @@ function flattenMessages(
 }
 
 /**
- * Generates an optional incremental structured `SemanticSummary` for `archivedBatch`.
- * Returns `null` when disabled, on mock backends, privacy policy blocks, aborts,
- * timeouts, invalid JSON, or errors so deterministic fallback always succeeds.
+ * 调用模型将新归档的消息合并到语义摘要中。未启用、无新消息、使用模拟后端、
+ * 隐私策略阻止、检测到取消或超时、生成失败或响应无效时返回 `null`，
+ * 由调用方沿用运行时生成的摘要。
  */
 export async function summarizeBatchWithLlm(input: {
+  /** 本轮新归档的消息，按原对话顺序提供。 */
   archivedBatch: AgentMessage[];
+  /** 上次保存的会话摘要，仅将其中的语义部分交给模型。 */
   previousSummary?: CompactionSummary;
+  /** 负责生成摘要的推理后端，调用前会检查其是否符合隐私策略。 */
   backend: ModelBackend;
+  /** 本次运行允许的模型数据处理范围。 */
   privacyMode: PrivacyMode;
+  /** 查询模型能力时使用的标识，默认取后端 ID。 */
   modelId?: string;
+  /** 显式开关，省略时读取 `ZORA_LLM_COMPACTION`。 */
   enabled?: boolean;
+  /** 生成时限，单位为毫秒，默认 15000。收到流式分片时才检查是否超时。 */
   timeoutMs?: number;
+  /** 在生成前和收到分片时检查的取消信号。 */
   signal?: AbortSignal;
 }): Promise<SemanticSummary | null> {
   const { archivedBatch, previousSummary, backend, privacyMode } = input;

@@ -68,9 +68,17 @@ afterEach(() => {
   }
   for (const dir of folders.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
+test("legacy skill names resolve once and retain management restrictions", () => {
+  const preview = install(native("qa-legacy", ["file.read", "file_read"]));
+  expect(preview.tools).toEqual(["file_read"]);
+  expect(registry.load("qa-legacy").metadata.tools).toEqual(["file_read"]);
+  const restricted = registry.preview(native("qa-restricted", ["zora.history.delete"]), owner);
+  expect(restricted.blockers.length).toBeGreaterThan(0);
+});
+
 test("card permissions reflect host tools and never expose instructions", () => {
-  install(native("qa-reader", ["file.read"]));
-  install(native("qa-terminal", ["shell.run"]));
+  install(native("qa-reader", ["file_read"]));
+  install(native("qa-terminal", ["shell_run"]));
   const result = skillCommand(owner, "skill.list", {}, "card-list", () => {});
   const list = (result.payload as Record<string, unknown>)["skills"] as Array<Record<string, unknown>>;
   const profiles = Object.fromEntries(list.map(row => [row["id"], row["permission_profile"]]));
@@ -146,7 +154,7 @@ test("reject unsafe, invalid, conflicting, incompatible and remote imports", () 
   expect(() => registry.commit(preview.token, owner, true)).toThrow();
 
   const selfMgmtAttempt = folder("qa-self-spoof");
-  markdown(selfMgmtAttempt, "spoof", "allowed-tools: zora.history.delete\n");
+  markdown(selfMgmtAttempt, "spoof", "allowed-tools: zora_history_delete\n");
   const spoofPreview = registry.preview(selfMgmtAttempt, owner);
   expect(spoofPreview.blockers.some((b) => b.includes("仅内置自管理技能可使用"))).toBe(true);
   expect(() => registry.commit(spoofPreview.token, owner, true)).toThrow();
@@ -180,7 +188,7 @@ test("reject unsafe, invalid, conflicting, incompatible and remote imports", () 
 test("local trigger previews report ties and disabled skills without inferring intent", () => {
   expect(previewSkillTriggers("整理").match).toBeNull();
   for (const id of ["qa-first", "qa-second"]) {
-    install(native(id, ["shell.run"]));
+    install(native(id, ["shell_run"]));
     expect(registry.getSkill(id)?.auto).toBe(false);
     registry.configure(id, true, registry.require(id).revision);
   }
@@ -233,7 +241,7 @@ test("auto selection follows the model even with a literal trigger for a differe
   expect(previewSkillTriggers(ask).match?.skillId).toBe("file-organizer");
   const route = { intent: "execution", complexity: "simple" };
   await scripted([
-    { done: true, text: JSON.stringify({ ...route, tool: "file.read" }) },
+    { done: true, text: JSON.stringify({ ...route, tool: "file_read" }) },
     { done: true, text: "ok" },
     { done: true, text: JSON.stringify({ ...route, skillId: pack.id }) },
     { done: true, text: "ok" },
@@ -260,7 +268,7 @@ test("pure text instructions are lower priority, do not leak to next turn, rejec
   const pack = install(dir);
   await scripted([{ done: true, text: "ok" }, { done: true, text: "other" }, {
     done: true,
-    toolCall: { name: "shell.run", arguments: { command: "echo blocked" } },
+    toolCall: { name: "shell_run", arguments: { command: "echo blocked" } },
   }], async (runner, requests, seen) => {
     const create = (text: string, threadId?: string, off = false) =>
       runner.createRun({
@@ -299,12 +307,12 @@ test("pure text instructions are lower priority, do not leak to next turn, rejec
   });
 });
 test("an update pins the previous version during approval and disabling cancels it once", async () => {
-  const dir = native("qa-approval", ["shell.run"]);
+  const dir = native("qa-approval", ["shell_run"]);
   const pack = install(dir);
-  const spy = spyOn(toolRegistry.getTool("shell.run")!, "execute").mockResolvedValue({});
+  const spy = spyOn(toolRegistry.getTool("shell_run")!, "execute").mockResolvedValue({});
   try {
     await scripted(
-      [{ done: true, toolCall: { name: "shell.run", arguments: { command: "echo check" } } }],
+      [{ done: true, toolCall: { name: "shell_run", arguments: { command: "echo check" } } }],
       async (runner, _, seen) => {
         const state = runner.createRun({
           input: [{ type: "text", text: "run echo check" }],
@@ -314,7 +322,7 @@ test("an update pins the previous version during approval and disabling cancels 
         await runner.startRun(state.id);
         expect(state.status).toBe("waiting_for_approval");
         const approval = state.pendingApprovalId!;
-        markdown(dir, "updated", "allowed-tools: shell.run\n");
+        markdown(dir, "updated", "allowed-tools: shell_run\n");
         install(dir);
         expect(state.skill?.digest).toBe(pack.digest);
         expect(registry.valid(state.skill!)).toBe(true);
@@ -386,11 +394,11 @@ test("stale preview cannot overwrite a changed record and a failed version switc
 });
 
 test("approval denial removes all skill tools, including alternative calls", async () => {
-  const pack = install(native("qa-denied", ["shell.run", "file.read"]));
+  const pack = install(native("qa-denied", ["shell_run", "file_read"]));
   await scripted([
-    { done: true, text: JSON.stringify({ intent: "execution", complexity: "complex", tools: ["shell.run", "file.read"] }) },
-    { done: true, toolCall: { name: "shell.run", arguments: { command: "echo stop" } } },
-    { done: true, toolCall: { name: "file.read", arguments: { path: "other" } } },
+    { done: true, text: JSON.stringify({ intent: "execution", complexity: "complex", tools: ["shell_run", "file_read"] }) },
+    { done: true, toolCall: { name: "shell_run", arguments: { command: "echo stop" } } },
+    { done: true, toolCall: { name: "file_read", arguments: { path: "other" } } },
   ], async (runner, requests) => {
     const state = runner.createRun({
       input: [{ type: "text", text: "执行命令然后读取文件" }],
@@ -400,7 +408,7 @@ test("approval denial removes all skill tools, including alternative calls", asy
     await runner.startRun(state.id);
     expect(state.status).toBe("waiting_for_approval");
     await runner.resolveApproval(state.pendingApprovalId!, "denied");
-    expect(requests[1]?.policy?.toolNames).toEqual(["shell.run", "file.read"]);
+    expect(requests[1]?.policy?.toolNames).toEqual(["shell_run", "file_read"]);
     expect(requests[2]?.policy?.toolNames).toEqual([]);
     expect(state.counters.toolCalls).toBe(1);
     expect(state.status).toBe("failed");

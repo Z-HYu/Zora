@@ -1,24 +1,24 @@
-import { t } from "../i18n/locale";
+import { t } from '../i18n/locale';
 import {
   getAutomationAdapter,
   UnsupportedAutomationError,
-  type AutomationAdapter
-} from "../automation";
-import { throwIfAborted, type Tool } from "./types";
+  type AutomationAdapter,
+} from '../automation';
+import { throwIfAborted, type Tool } from './types';
 
 export class ScreenCaptureTool implements Tool {
-  name = "screen.capture";
-  get description() { return t("tool.screen.capture"); }
-  risk = "medium" as const;
+  name = 'screen_capture';
+  get description() { return t('tool.screen.capture'); }
+  risk = 'medium' as const;
   get inputSchema() {
     return {
-      type: "object",
+      type: 'object',
       properties: {
         displayId: {
-          type: "string",
-          description: t("argument.screen")
-        }
-      }
+          type: 'string',
+          description: t('argument.screen'),
+        },
+      },
     };
   }
 
@@ -26,7 +26,7 @@ export class ScreenCaptureTool implements Tool {
 
   async execute(
     input: { displayId?: string } = {},
-    signal?: AbortSignal
+    signal?: AbortSignal,
   ): Promise<unknown> {
     throwIfAborted(signal);
     try {
@@ -37,7 +37,7 @@ export class ScreenCaptureTool implements Tool {
           ok: false,
           unsupported: true,
           platform: err.platform,
-          error: err.message
+          error: err.message,
         };
       }
       throw err;

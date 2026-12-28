@@ -1,8 +1,8 @@
-import { t } from "../i18n/locale";
-import { throwIfAborted, type Tool } from "./types";
-import fs from "fs";
-import { resolveWorkspacePath } from "../host";
-import { isArtifactPath, resolveArtifactPath } from "../artifacts";
+import { t } from '../i18n/locale';
+import { throwIfAborted, type Tool } from './types';
+import fs from 'fs';
+import { resolveWorkspacePath } from '../host';
+import { isArtifactPath, resolveArtifactPath } from '../artifacts';
 
 const MAX_READ_LIMIT = 500;
 const MAX_CHAR_LIMIT = 8000;
@@ -19,35 +19,35 @@ export interface FileReadResult {
 }
 
 export class FileReadTool implements Tool {
-  name = "file.read";
-  get description() { return t("tool.file.read"); }
-  risk = "low" as const;
+  name = 'file_read';
+  get description() { return t('tool.file.read'); }
+  risk = 'low' as const;
   get inputSchema() {
     return {
-      type: "object",
+      type: 'object',
       properties: {
         path: {
-          type: "string",
-          description: t("argument.readPath")
+          type: 'string',
+          description: t('argument.readPath'),
         },
         offset: {
-          type: "number",
-          description: t("argument.offset")
+          type: 'number',
+          description: t('argument.offset'),
         },
         limit: {
-          type: "number",
-          description: t("argument.lineLimit")
+          type: 'number',
+          description: t('argument.lineLimit'),
         },
         charOffset: {
-          type: "number",
-          description: t("argument.charOffset")
+          type: 'number',
+          description: t('argument.charOffset'),
         },
         charLimit: {
-          type: "number",
-          description: t("argument.charLimit")
-        }
+          type: 'number',
+          description: t('argument.charLimit'),
+        },
       },
-      required: ["path"]
+      required: ['path'],
     };
   }
 
@@ -59,22 +59,22 @@ export class FileReadTool implements Tool {
       charOffset?: number;
       charLimit?: number;
     },
-    signal?: AbortSignal
+    signal?: AbortSignal,
   ): Promise<FileReadResult> {
     throwIfAborted(signal);
-    if (typeof input?.path !== "string" || !input.path.trim()) throw new Error(t("tool.invalidArgument", "path"));
+    if (typeof input?.path !== 'string' || !input.path.trim()) throw new Error(t('tool.invalidArgument', 'path'));
     const targetPath = isArtifactPath(input.path)
       ? resolveArtifactPath(input.path)
       : resolveWorkspacePath(input.path);
 
     if (!fs.existsSync(targetPath)) {
-      throw new Error(t("tool.fileMissing", input.path));
+      throw new Error(t('tool.fileMissing', input.path));
     }
 
     const file = Bun.file(targetPath);
     const fullText = await file.text();
     const totalChars = fullText.length;
-    const lines = totalChars === 0 ? [] : fullText.split("\n");
+    const lines = totalChars === 0 ? [] : fullText.split('\n');
     const totalLines = lines.length;
 
     if (input.charOffset !== undefined || input.charLimit !== undefined) {
@@ -98,14 +98,14 @@ export class FileReadTool implements Tool {
 
       if (totalChars === 0 || charOffset >= totalChars) {
         return {
-          content: "",
+          content: '',
           totalLines,
           totalChars,
           startLine: totalLines,
           endLine: totalLines,
           hasMore: false,
           charOffset,
-          charEnd: totalChars
+          charEnd: totalChars,
         };
       }
 
@@ -124,8 +124,8 @@ export class FileReadTool implements Tool {
       }
 
       const slice = fullText.slice(charOffset, charEnd);
-      const startLine = fullText.slice(0, charOffset).split("\n").length;
-      const endLine = startLine + slice.split("\n").length - 1;
+      const startLine = fullText.slice(0, charOffset).split('\n').length;
+      const endLine = startLine + slice.split('\n').length - 1;
 
       return {
         content: slice,
@@ -135,7 +135,7 @@ export class FileReadTool implements Tool {
         endLine,
         hasMore: charEnd < totalChars,
         charOffset,
-        charEnd
+        charEnd,
       };
     }
 
@@ -146,7 +146,7 @@ export class FileReadTool implements Tool {
         totalChars,
         startLine: totalLines === 0 ? 0 : 1,
         endLine: totalLines,
-        hasMore: false
+        hasMore: false,
       };
     }
 
@@ -158,12 +158,12 @@ export class FileReadTool implements Tool {
 
     if (totalLines === 0 || startLine > totalLines) {
       return {
-        content: "",
+        content: '',
         totalLines,
         totalChars,
         startLine: totalLines === 0 ? 0 : startLine,
         endLine: totalLines,
-        hasMore: false
+        hasMore: false,
       };
     }
 
@@ -172,12 +172,12 @@ export class FileReadTool implements Tool {
     const endLine = startIdx + slice.length;
 
     return {
-      content: slice.join("\n"),
+      content: slice.join('\n'),
       totalLines,
       totalChars,
       startLine,
       endLine,
-      hasMore: endLine < totalLines
+      hasMore: endLine < totalLines,
     };
   }
 }

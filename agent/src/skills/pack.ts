@@ -4,6 +4,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { toolRegistry } from "../tools/registry";
+import { normalizeToolNames } from "../tools/tool-name";
 import { managementTools } from "./selfManagementIntent";
 
 export class SkillError extends Error {
@@ -100,7 +101,7 @@ export function compatibility(
     reasons.push(t("skill.environment", m.compatibility));
   }
   if (options?.usesResources) reasons.push(t("skill.resources"));
-  for (const toolName of m.tools) {
+  for (const toolName of normalizeToolNames(m.tools)) {
     if (!toolRegistry.getTool(toolName)) {
       reasons.push(t("skill.missingTool", toolName));
     } else if (!options?.isBuiltin && managementTools.has(toolName)) {

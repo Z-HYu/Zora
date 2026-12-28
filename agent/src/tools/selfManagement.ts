@@ -1,5 +1,5 @@
-import { currentLocale, normalizeLocale, t, withLocale } from "../i18n/locale";
-import { sqlite } from "../database/db";
+import { currentLocale, normalizeLocale, t, withLocale } from '../i18n/locale';
+import { sqlite } from '../database/db';
 import {
   approvalRepository,
   auditRepository,
@@ -8,10 +8,10 @@ import {
   threadRepository,
   skillRepository,
   toolCallRepository,
-} from "../database/repository";
-import { createZoraEvent } from "../events/protocol";
-import { runStore } from "../agent/run/store";
-import type { RunState, ToolCallRequest } from "../agent/run/state";
+} from '../database/repository';
+import { createZoraEvent } from '../events/protocol';
+import { runStore } from '../agent/run/store';
+import type { RunState, ToolCallRequest } from '../agent/run/state';
 import {
   cutoffFor,
   DELETE,
@@ -19,9 +19,9 @@ import {
   PREVIEW,
   SELF_MANAGEMENT,
   STATUS,
-} from "../skills/selfManagementIntent";
-import { throwIfAborted, type Tool } from "./types";
-import { inspectHistory, unchanged, type HistoryTarget } from "./historyScope";
+} from '../skills/selfManagementIntent';
+import { throwIfAborted, type Tool } from './types';
+import { inspectHistory, unchanged, type HistoryTarget } from './historyScope';
 
 interface Result {
   message: string;
@@ -48,21 +48,21 @@ export function expireHistoryApprovals() {
       SELECT a.id, a.run_id, a.tool_call_id, t.skill_activation_id, r.status, r.locale
       FROM approvals a JOIN tool_calls t ON t.id=a.tool_call_id AND t.run_id=a.run_id
       JOIN runs r ON r.id=a.run_id
-      WHERE a.status='pending' AND t.skill_id=? AND t.tool_name=?`).all(SELF_MANAGEMENT, DELETE);
+      WHERE a.status='pending' AND t.skill_id=? AND t.tool_name IN (?, 'zora.history.delete')`).all(SELF_MANAGEMENT, DELETE);
     for (const row of pending) {
-      const reason = withLocale(normalizeLocale(row.locale), () => t("history.expired"));
+      const reason = withLocale(normalizeLocale(row.locale), () => t('history.expired'));
       const details = { approval_id: row.id, tool_call_id: row.tool_call_id, reason };
       const { seq, threadId, runSeq } = eventRepository.getNextPosition(row.run_id);
-      const options = { runId: row.run_id, threadId, runSeq, source: "system" } as const;
-      approvalRepository.resolveApproval(row.id, "cancelled");
-      toolCallRepository.completeToolCall(row.tool_call_id, { reason }, "cancelled");
-      skillRepository.completeSkillActivation(row.skill_activation_id, "cancelled");
-      eventRepository.append(createZoraEvent("approval.expired", seq, details, options));
-      auditRepository.addAuditEvent(row.run_id, "system", "approval.expired", details);
-      if (row.status === "waiting_for_approval") {
-        runRepository.updateRunStatus(row.run_id, "cancelled");
+      const options = { runId: row.run_id, threadId, runSeq, source: 'system' } as const;
+      approvalRepository.resolveApproval(row.id, 'cancelled');
+      toolCallRepository.completeToolCall(row.tool_call_id, { reason }, 'cancelled');
+      skillRepository.completeSkillActivation(row.skill_activation_id, 'cancelled');
+      eventRepository.append(createZoraEvent('approval.expired', seq, details, options));
+      auditRepository.addAuditEvent(row.run_id, 'system', 'approval.expired', details);
+      if (row.status === 'waiting_for_approval') {
+        runRepository.updateRunStatus(row.run_id, 'cancelled');
         eventRepository.append(
-          createZoraEvent("run.cancelled", seq + 1, { status: "cancelled", reason }, options),
+          createZoraEvent('run.cancelled', seq + 1, { status: 'cancelled', reason }, options),
         );
       }
     }
@@ -70,33 +70,33 @@ export function expireHistoryApprovals() {
 }
 
 /** Register a local-only tool whose description follows the caller's locale across runs. */
-export function managementTool(name: string, description: () => string, risk: "low" | "high"): Tool {
+export function managementTool(name: string, description: () => string, risk: 'low' | 'high'): Tool {
   return {
     name,
     get description() { return description(); },
     risk,
     inputSchema: {
-      type: "object",
-      properties: { scope: { type: "string" }, count: { type: "integer" }, cutoff: { type: "string" } },
+      type: 'object',
+      properties: { scope: { type: 'string' }, count: { type: 'integer' }, cutoff: { type: 'string' } },
     },
     async execute(input, signal, context) {
       throwIfAborted(signal);
       const operation = operations.get(input);
       const state = context && runStore.get(context.runId);
       if (
-        !operation || !context || !state || state.remote || state.browser || state.status !== "running" ||
+        !operation || !context || !state || state.remote || state.browser || state.status !== 'running' ||
         state.activeSkillId !== SELF_MANAGEMENT || state.traceId !== operation.traceId ||
         context.runId !== operation.runId || context.toolCallId !== operation.callId ||
         name !== operation.name
       ) {
-        throw new Error(t("history.requiresLocal"));
+        throw new Error(t('history.requiresLocal'));
       }
       operations.delete(input);
       if (
         name === DELETE &&
-        !sqlite.query("SELECT 1 FROM approvals WHERE run_id=? AND tool_call_id=? AND status='approved'")
+        !sqlite.query('SELECT 1 FROM approvals WHERE run_id=? AND tool_call_id=? AND status=\'approved\'')
           .get(context.runId, context.toolCallId)
-      ) throw new Error(t("history.unapproved"));
+      ) throw new Error(t('history.unapproved'));
       return operation.execute();
     },
   };
@@ -117,8 +117,8 @@ function removeReviewed(threadId: string, cutoff: number, targets: HistoryTarget
   if (deleted.length) notify?.(deleted);
   const skipped = targets.length - deleted.length;
   return {
-    message: t(deleted.length === 1 ? "history.deletedOne" : "history.deleted",
-      deleted.length, skipped ? t("history.skipped", skipped) : "", retained),
+    message: t(deleted.length === 1 ? 'history.deletedOne' : 'history.deleted',
+      deleted.length, skipped ? t('history.skipped', skipped) : '', retained),
     count: deleted.length,
     skipped,
   };
@@ -130,13 +130,13 @@ function status(): Result {
       (SELECT COUNT(*) FROM skills WHERE enabled=1 AND issue IS NULL) enabled, (SELECT COUNT(*) FROM skills) skills`)
     .get()!;
   return {
-    message: t("history.status", row.total, row.pending, row.enabled, row.skills),
+    message: t('history.status', row.total, row.pending, row.enabled, row.skills),
   };
 }
 
 export class ManagementTurn {
   private targets: HistoryTarget[] = [];
-  private breakdown = "";
+  private breakdown = '';
   private last?: ToolCallRequest;
   private readonly cutoff?: Date;
   private readonly traceId: string;
@@ -146,9 +146,10 @@ export class ManagementTurn {
     private notify?: (ids: string[]) => void,
   ) {
     this.traceId = state.traceId!;
-    if ("before" in request) this.cutoff = new Date(request.before);
-    else if ("amount" in request) this.cutoff = cutoffFor(new Date(), request.amount, request.unit);
+    if ('before' in request) this.cutoff = new Date(request.before);
+    else if ('amount' in request) this.cutoff = cutoffFor(new Date(), request.amount, request.unit);
   }
+
   private prepare(name: string, input: Record<string, unknown>, execute: () => Result): Step {
     const call = {
       id: crypto.randomUUID(),
@@ -161,42 +162,43 @@ export class ManagementTurn {
     this.last = call;
     return { call };
   }
+
   next(): Step {
     const { state, last, request, cutoff } = this;
-    if (state.remote || state.browser) return { message: t("history.desktop") };
+    if (state.remote || state.browser) return { message: t('history.desktop') };
     if (last) {
       const obs = state.observations.find((o) => o.toolCallId === last.id);
-      if (obs?.kind === "user_denied") return { message: t("history.cancelled") };
-      if (obs?.kind !== "tool_result") {
-        return { message: t("history.failed"), failed: true };
+      if (obs?.kind === 'user_denied') return { message: t('history.cancelled') };
+      if (obs?.kind !== 'tool_result') {
+        return { message: t('history.failed'), failed: true };
       }
-      if (last.toolName !== PREVIEW || request.action !== "delete" || !this.targets.length) {
+      if (last.toolName !== PREVIEW || request.action !== 'delete' || !this.targets.length) {
         return { message: (obs.data as Result).message };
       }
     }
-    if (request.action === "status") return this.prepare(STATUS, {}, status);
+    if (request.action === 'status') return this.prepare(STATUS, {}, status);
     if (!cutoff) {
       return {
         message:
-          t("history.range"),
+          t('history.range'),
       };
     }
     const before = cutoff.getTime();
-    const date = cutoff.toLocaleString(currentLocale() === "en" ? "en-US" : "zh-CN", { hour12: false, timeZoneName: "short" });
-    const scope = t("history.before", date);
+    const date = cutoff.toLocaleString(currentLocale() === 'en' ? 'en-US' : 'zh-CN', { hour12: false, timeZoneName: 'short' });
+    const scope = t('history.before', date);
     if (!last) {
       return this.prepare(PREVIEW, { scope, cutoff: cutoff.toISOString() }, () => {
         const { targets, interruptedCount, retained } = inspectHistory(state.threadId, before);
         this.targets = targets;
         const count = this.targets.length;
         this.breakdown = interruptedCount
-          ? t("history.breakdown", count - interruptedCount, interruptedCount) : "";
+          ? t('history.breakdown', count - interruptedCount, interruptedCount) : '';
         return {
           count,
           interruptedCount,
           message: count
-            ? t("history.preview", scope, count, this.breakdown, retained)
-            : t("history.none", scope, retained).trimEnd(),
+            ? t('history.preview', scope, count, this.breakdown, retained)
+            : t('history.none', scope, retained).trimEnd(),
         };
       });
     }
@@ -204,7 +206,7 @@ export class ManagementTurn {
     return this.prepare(DELETE, {
       count,
       cutoff: cutoff.toISOString(),
-      scope: t(count === 1 ? "history.confirmOne" : "history.confirm", count, scope, this.breakdown),
+      scope: t(count === 1 ? 'history.confirmOne' : 'history.confirm', count, scope, this.breakdown),
     }, () => removeReviewed(state.threadId, before, this.targets, this.notify));
   }
 }

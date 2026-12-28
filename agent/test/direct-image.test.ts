@@ -103,7 +103,7 @@ test("direct mode sends one unmodified prompt and ordered reference bytes, witho
   });
   expect(env.events.some(e => e.type.startsWith("model."))).toBe(false);
   expect(env.events.find(e => e.type === "step.finished")?.payload).toMatchObject({
-    source: "explicit", route_model_calls: 0, tool_names: ["image.generate"]
+    source: "explicit", route_model_calls: 0, tool_names: ["image_generate"]
   });
   expectRenderAndPrivateHistory(state, prompt, "explicit");
 });
@@ -115,7 +115,7 @@ test("a model-selected image turn routes once without sending reference bytes to
     id: "scripted", name: "image-route", type: "openai-compatible",
     async *generateStream(request) {
       requests.push(JSON.stringify(request.messages));
-      yield { text: JSON.stringify({ intent: "execution", complexity: "simple", tool: "image.generate" }), done: true };
+      yield { text: JSON.stringify({ intent: "execution", complexity: "simple", tool: "image_generate" }), done: true };
     }
   });
   const state = env.runner.createRun({
@@ -134,7 +134,7 @@ test("a model-selected image turn routes once without sending reference bytes to
   const routes = env.events.filter(e => e.type === "step.finished" && e.payload.step_name === "task_route");
   expect(routes).toHaveLength(1);
   expect(routes[0]?.payload).toMatchObject({
-    source: "model", route_model_calls: 1, tool_names: ["image.generate"]
+    source: "model", route_model_calls: 1, tool_names: ["image_generate"]
   });
   expectRenderAndPrivateHistory(state, prompt, "model");
 });

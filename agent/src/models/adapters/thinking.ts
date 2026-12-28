@@ -6,32 +6,32 @@
  * `enable_thinking` with HTTP 400).
  */
 
-import type { ModelCapability, ModelProvider } from "../capability";
-import type { ThinkingMode } from "../policy";
+import type { ModelCapability, ModelProvider } from '../capability';
+import type { ThinkingMode } from '../policy';
 
 export type RequestStyle =
-  | "openai_chat"
-  | "anthropic_messages"
-  | "gemini_native"
-  | "ollama_native";
+  | 'openai_chat'
+  | 'anthropic_messages'
+  | 'gemini_native'
+  | 'ollama_native';
 
 /** Infer provider from endpoint when metadata is wrong/missing. */
 export function inferProviderFromEndpoint(
   endpoint: string,
-  fallback: ModelProvider
+  fallback: ModelProvider,
 ): ModelProvider {
   const u = endpoint.toLowerCase();
-  if (u.includes("anthropic.com")) return "anthropic";
-  if (u.includes("googleapis.com") || u.includes("generativelanguage")) {
-    return "gemini";
+  if (u.includes('anthropic.com')) return 'anthropic';
+  if (u.includes('googleapis.com') || u.includes('generativelanguage')) {
+    return 'gemini';
   }
-  if (u.includes("deepseek.com")) return "deepseek";
-  if (u.includes("bigmodel.cn") || u.includes("zhipuai")) return "zhipu";
-  if (u.includes("dashscope") || u.includes("aliyuncs.com")) return "qwen";
-  if (u.includes("moonshot.cn")) return "moonshot";
-  if (u.includes("minimax")) return "minimax";
-  if (u.includes("openai.com")) return "openai";
-  if (u.includes("11434") || u.includes("ollama")) return "ollama";
+  if (u.includes('deepseek.com')) return 'deepseek';
+  if (u.includes('bigmodel.cn') || u.includes('zhipuai')) return 'zhipu';
+  if (u.includes('dashscope') || u.includes('aliyuncs.com')) return 'qwen';
+  if (u.includes('moonshot.cn')) return 'moonshot';
+  if (u.includes('minimax')) return 'minimax';
+  if (u.includes('openai.com')) return 'openai';
+  if (u.includes('11434') || u.includes('ollama')) return 'ollama';
   return fallback;
 }
 
@@ -54,103 +54,103 @@ export function applyThinkingToRequestBody(options: {
     provider = inferProviderFromEndpoint(options.endpoint, provider);
   }
 
-  const wantOn = thinking === "on";
-  const wantOff = thinking === "off";
+  const wantOn = thinking === 'on';
+  const wantOff = thinking === 'off';
 
-  if (style === "anthropic_messages" || provider === "anthropic") {
+  if (style === 'anthropic_messages' || provider === 'anthropic') {
     if (wantOn && capability.supportsThinking) {
-      body["thinking"] = {
-        type: "enabled",
-        budget_tokens: 8000
+      body['thinking'] = {
+        type: 'enabled',
+        budget_tokens: 8000,
       };
     }
-    if (wantOff && "thinking" in body) {
-      delete body["thinking"];
+    if (wantOff && 'thinking' in body) {
+      delete body['thinking'];
     }
     return;
   }
 
   // Gemini OpenAI-compat / native is strict protobuf JSON — no extra thinking keys.
-  if (style === "gemini_native" || provider === "gemini") {
+  if (style === 'gemini_native' || provider === 'gemini') {
     return;
   }
 
-  if (style === "ollama_native") {
-    body["think"] = wantOn;
+  if (style === 'ollama_native') {
+    body['think'] = wantOn;
     return;
   }
 
   switch (provider) {
-    case "openai": {
+    case 'openai': {
       if (wantOff && capability.supportsDisableThinking) {
-        const v = capability.thinkingOffValue || "none";
-        body["reasoning_effort"] = v;
+        const v = capability.thinkingOffValue || 'none';
+        body['reasoning_effort'] = v;
       } else if (wantOn) {
-        body["reasoning_effort"] = "medium";
+        body['reasoning_effort'] = 'medium';
       }
       break;
     }
-    case "ollama": {
-      body["think"] = wantOn;
+    case 'ollama': {
+      body['think'] = wantOn;
       break;
     }
-    case "deepseek": {
-      if (wantOff || wantOn) body["thinking"] = { type: wantOn ? "enabled" : "disabled" };
-      const effort = capability.parameters?.["reasoningEffort"];
-      if (wantOn && effort !== undefined) body["reasoning_effort"] = effort;
-      if (wantOn) delete body["temperature"];
+    case 'deepseek': {
+      if (wantOff || wantOn) body['thinking'] = { type: wantOn ? 'enabled' : 'disabled' };
+      const effort = capability.parameters?.['reasoningEffort'];
+      if (wantOn && effort !== undefined) body['reasoning_effort'] = effort;
+      if (wantOn) delete body['temperature'];
       break;
     }
-    case "qwen": {
+    case 'qwen': {
       if (wantOff) {
-        body["enable_thinking"] = false;
+        body['enable_thinking'] = false;
       } else if (wantOn) {
-        body["enable_thinking"] = true;
+        body['enable_thinking'] = true;
       }
       break;
     }
-    case "zhipu": {
+    case 'zhipu': {
       if (wantOff) {
-        body["thinking"] = { type: "disabled" };
+        body['thinking'] = { type: 'disabled' };
       } else if (wantOn) {
-        body["thinking"] = { type: "enabled" };
+        body['thinking'] = { type: 'enabled' };
       }
       break;
     }
-    case "moonshot": {
+    case 'moonshot': {
       // Kimi OpenAI-compat: do not send unknown fields unless explicitly configured.
       if (capability.thinkingOffValue) {
         if (wantOff) applyCustomOff(body, capability);
-        else if (wantOn) body["enable_thinking"] = true;
+        else if (wantOn) body['enable_thinking'] = true;
       }
       break;
     }
-    case "minimax": {
+    case 'minimax': {
       if (capability.thinkingOffValue || capability.supportsDisableThinking) {
         if (wantOff) {
-          body["enable_thinking"] = false;
+          body['enable_thinking'] = false;
         } else if (wantOn) {
-          body["enable_thinking"] = true;
+          body['enable_thinking'] = true;
         }
       }
       break;
     }
-    case "openai_compatible":
-    case "custom":
-    case "mock":
+    case 'openai_compatible':
+    case 'custom':
+    case 'mock':
     default: {
       // Strict: only apply when user/capability explicitly configured a control mode.
       // Never dump enable_thinking onto arbitrary OpenAI-compatible endpoints (breaks Gemini etc.).
-      if (capability.thinkingControl === "openai_effort") {
+      if (capability.thinkingControl === 'openai_effort') {
         if (wantOff) {
-          body["reasoning_effort"] = capability.thinkingOffValue || "none";
+          body['reasoning_effort'] = capability.thinkingOffValue || 'none';
         } else if (wantOn) {
-          body["reasoning_effort"] = "medium";
+          body['reasoning_effort'] = 'medium';
         }
-      } else if (capability.thinkingControl === "ollama_think") {
-        body["think"] = wantOn;
+      } else if (capability.thinkingControl === 'ollama_think') {
+        body['think'] = wantOn;
       } else if (
-        capability.thinkingControl === "custom" &&
+        capability.thinkingControl === 'custom' &&
         capability.thinkingOffValue
       ) {
         if (wantOff) applyCustomOff(body, capability);
@@ -161,110 +161,110 @@ export function applyThinkingToRequestBody(options: {
   }
 
   // Never leave empty bot_setting / junk
-  if (body["bot_setting"] === undefined) {
-    delete body["bot_setting"];
+  if (body['bot_setting'] === undefined) {
+    delete body['bot_setting'];
   }
 }
 
 function applyCustomOff(
   body: Record<string, unknown>,
-  capability: ModelCapability
+  capability: ModelCapability,
 ): void {
   const v = capability.thinkingOffValue;
   if (!v) return;
-  if (v.includes("=")) {
-    const [k, ...rest] = v.split("=");
-    const val = rest.join("=");
+  if (v.includes('=')) {
+    const [k, ...rest] = v.split('=');
+    const val = rest.join('=');
     body[k!.trim()] =
-      val === "true" ? true : val === "false" ? false : val;
-  } else if (v === "false" || v === "true") {
-    body["enable_thinking"] = v === "true";
+      val === 'true' ? true : val === 'false' ? false : val;
+  } else if (v === 'false' || v === 'true') {
+    body['enable_thinking'] = v === 'true';
   } else {
-    body["reasoning_effort"] = v;
+    body['reasoning_effort'] = v;
   }
 }
 
 /** Extract reasoning text from one SSE/NDJSON payload (vendor variants). */
 export function extractReasoningFromChunk(
   data: Record<string, unknown>,
-  style: RequestStyle
+  style: RequestStyle,
 ): string {
-  if (style === "anthropic_messages") {
-    if (data["type"] === "content_block_delta") {
-      const delta = data["delta"] as Record<string, unknown> | undefined;
+  if (style === 'anthropic_messages') {
+    if (data['type'] === 'content_block_delta') {
+      const delta = data['delta'] as Record<string, unknown> | undefined;
       if (
-        delta?.["type"] === "thinking_delta" ||
-        delta?.["type"] === "reasoning_delta"
+        delta?.['type'] === 'thinking_delta' ||
+        delta?.['type'] === 'reasoning_delta'
       ) {
-        return String(delta["thinking"] || delta["text"] || "");
+        return String(delta['thinking'] || delta['text'] || '');
       }
     }
-    return "";
+    return '';
   }
 
-  if (style === "gemini_native") {
-    const candidates = data["candidates"] as
+  if (style === 'gemini_native') {
+    const candidates = data['candidates'] as
       | Array<{ content?: { parts?: Array<Record<string, unknown>> } }>
       | undefined;
     const parts = candidates?.[0]?.content?.parts;
-    if (!Array.isArray(parts)) return "";
+    if (!Array.isArray(parts)) return '';
     return parts
-      .filter((p) => p["thought"] === true && typeof p["text"] === "string")
-      .map((p) => p["text"] as string)
-      .join("");
+      .filter((p) => p['thought'] === true && typeof p['text'] === 'string')
+      .map((p) => p['text'] as string)
+      .join('');
   }
 
-  if (style === "ollama_native") {
-    const msg = data["message"] as Record<string, unknown> | undefined;
-    return typeof msg?.["thinking"] === "string" ? msg["thinking"] : "";
+  if (style === 'ollama_native') {
+    const msg = data['message'] as Record<string, unknown> | undefined;
+    return typeof msg?.['thinking'] === 'string' ? msg['thinking'] : '';
   }
 
-  const choices = data["choices"] as
+  const choices = data['choices'] as
     | Array<{ delta?: Record<string, unknown> }>
     | undefined;
   const delta = choices?.[0]?.delta ?? {};
   return String(
-    delta["reasoning_content"] ||
-      delta["reasoning"] ||
-      delta["reasoning_text"] ||
-      delta["thought"] ||
-      ""
+    delta['reasoning_content'] ||
+    delta['reasoning'] ||
+    delta['reasoning_text'] ||
+    delta['thought'] ||
+    '',
   );
 }
 
 export function extractTextFromChunk(
   data: Record<string, unknown>,
-  style: RequestStyle
+  style: RequestStyle,
 ): string {
-  if (style === "anthropic_messages") {
-    if (data["type"] === "content_block_delta") {
-      const delta = data["delta"] as Record<string, unknown> | undefined;
-      if (delta?.["type"] === "text_delta") {
-        return String(delta["text"] || "");
+  if (style === 'anthropic_messages') {
+    if (data['type'] === 'content_block_delta') {
+      const delta = data['delta'] as Record<string, unknown> | undefined;
+      if (delta?.['type'] === 'text_delta') {
+        return String(delta['text'] || '');
       }
     }
-    return "";
+    return '';
   }
 
-  if (style === "gemini_native") {
-    const candidates = data["candidates"] as
+  if (style === 'gemini_native') {
+    const candidates = data['candidates'] as
       | Array<{ content?: { parts?: Array<Record<string, unknown>> } }>
       | undefined;
     const parts = candidates?.[0]?.content?.parts;
-    if (!Array.isArray(parts)) return "";
+    if (!Array.isArray(parts)) return '';
     return parts
-      .filter((p) => p["thought"] !== true && typeof p["text"] === "string")
-      .map((p) => p["text"] as string)
-      .join("");
+      .filter((p) => p['thought'] !== true && typeof p['text'] === 'string')
+      .map((p) => p['text'] as string)
+      .join('');
   }
 
-  if (style === "ollama_native") {
-    const msg = data["message"] as Record<string, unknown> | undefined;
-    return typeof msg?.["content"] === "string" ? msg["content"] : "";
+  if (style === 'ollama_native') {
+    const msg = data['message'] as Record<string, unknown> | undefined;
+    return typeof msg?.['content'] === 'string' ? msg['content'] : '';
   }
 
-  const choices = data["choices"] as
+  const choices = data['choices'] as
     | Array<{ delta?: Record<string, unknown> }>
     | undefined;
-  return String(choices?.[0]?.delta?.["content"] || "");
+  return String(choices?.[0]?.delta?.['content'] || '');
 }

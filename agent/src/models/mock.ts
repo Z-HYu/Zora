@@ -1,4 +1,5 @@
 import { t } from "../i18n/locale";
+import { normalizeLegacyToolName } from "../tools/tool-name";
 import type { ModelBackend, ModelRequest, ModelStreamEvent } from "./types";
 
 function lastUserText(request: ModelRequest): string {
@@ -16,17 +17,17 @@ function lastUserText(request: ModelRequest): string {
 
 /** Parse the mock backend's explicit demo commands. Free text only produces a simulated reply. */
 export function parseMockCommand(prompt: string): { name: string; input: unknown } | null {
-  const lower = prompt.toLowerCase().trim();
+  const lower = prompt.toLowerCase().trim().replace(/^\S+/, normalizeLegacyToolName);
   // Ignore tool_result injected messages
   if (prompt.includes("[tool_result") || prompt.startsWith("Recent observations:")) {
     return null;
   }
 
-  if (lower.startsWith("read ") || lower.startsWith("file.read ")) {
+  if (lower.startsWith("read ") || lower.startsWith("file_read ")) {
     const filePath = prompt.substring(prompt.indexOf(" ") + 1).trim();
-    return { name: "file.read", input: { path: filePath } };
+    return { name: "file_read", input: { path: filePath } };
   }
-  if (lower.startsWith("write ") || lower.startsWith("file.write ")) {
+  if (lower.startsWith("write ") || lower.startsWith("file_write ")) {
     const remaining = prompt.substring(prompt.indexOf(" ") + 1).trim();
     const firstSpace = remaining.indexOf(" ");
     let filePath = remaining;
@@ -38,21 +39,21 @@ export function parseMockCommand(prompt: string): { name: string; input: unknown
         content = content.slice(1, -1);
       }
     }
-    return { name: "file.write", input: { path: filePath, content } };
+    return { name: "file_write", input: { path: filePath, content } };
   }
   if (
     lower.startsWith("run ") ||
-    lower.startsWith("shell.run ") ||
+    lower.startsWith("shell_run ") ||
     lower.startsWith("exec ")
   ) {
     const command = prompt.substring(prompt.indexOf(" ") + 1).trim();
-    return { name: "shell.run", input: { command } };
+    return { name: "shell_run", input: { command } };
   }
-  if (lower === "screenshot" || lower === "screen.capture") {
-    return { name: "screen.capture", input: {} };
+  if (lower === "screenshot" || lower === "screen_capture") {
+    return { name: "screen_capture", input: {} };
   }
-  if (lower.startsWith("image.generate ")) {
-    return { name: "image.generate", input: { prompt: prompt.trim().slice("image.generate ".length).trim() } };
+  if (lower.startsWith("image_generate ")) {
+    return { name: "image_generate", input: { prompt: prompt.trim().slice("image_generate ".length).trim() } };
   }
   return null;
 }

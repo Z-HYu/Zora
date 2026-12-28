@@ -192,7 +192,7 @@ test("an ambiguous request cannot expand its permissions through malformed outpu
   for (
     const raw of [
       "not-json",
-      '{"intent":"execution","complexity":"simple","toolNames":["shell.run"]}',
+      '{"intent":"execution","complexity":"simple","toolNames":["shell_run"]}',
       '{"intent":"execution","complexity":"simple","skillId":"zora-self-management"}',
       '{"intent":"execution","complexity":"complex","skillId":"not-installed"}',
     ]
@@ -278,13 +278,13 @@ test("only the model decides whether a history message is actionable or needs cl
 
 test("a greeting can lead to a narrow execution plan, with no keyword-based skill replacement", async () => {
   replies.push(
-    { text: JSON.stringify({ intent: "execution", complexity: "complex", tool: "file.read" }), done: true },
+    { text: JSON.stringify({ intent: "execution", complexity: "complex", tool: "file_read" }), done: true },
     { text: "请提供文件路径。", done: true },
   );
   const state = await send("你好，帮我读取一下桌面上的文件。");
   expect(state.status).toBe("completed");
   expect(requests).toHaveLength(2);
-  expect(requests[1]?.policy).toMatchObject({ intent: "execution", toolNames: ["file.read"] });
+  expect(requests[1]?.policy).toMatchObject({ intent: "execution", toolNames: ["file_read"] });
   expect(events.some(e => e.type === "skill.activated")).toBe(false);
 });
 

@@ -1,55 +1,94 @@
 import { messageEvidence } from "../execution/tool-evidence";
 import type { AgentMessage, ToolMessageStatus } from "../run/state";
 
+/** 滚动摘要中的工具调用记录，供后续轮次核对已完成或被拒绝的操作。 */
 export interface ActionRef {
+  /** 发起调用时使用的工具名，缺失时记为 `tool`。 */
   toolName: string;
+  /** 用于关联观察记录和去重。缺失时按状态、工具名和摘要去重。 */
   toolCallId?: string;
+  /** 工具消息记录的执行结果，旧消息缺少状态时按已完成处理。 */
   status: ToolMessageStatus;
+  /** 从工具结果中提取的简短证据，可能只保留输出的开头。 */
   summary: string;
 }
 
+/** 从历史对话归纳的任务背景，可由模型增量更新。工具执行结果另存于 {@link RuntimeFacts}。 */
 export interface SemanticSummary {
+  /** 当前要继续处理的任务，用户改变目标后可能与最初请求不同。 */
   currentTask: string;
+  /** 仍适用的交付内容、范围和格式要求。 */
   requirements: string[];
+  /** 仍需遵守的禁止事项、脱敏或保留规则。 */
   constraints: string[];
+  /** 已完成的阶段或已得出的结论。 */
   progress: string[];
+  /** 尚未完成的工作和待确认的问题。 */
   pending: string[];
 }
 
+/** 运行时直接从归档消息提取的记录，模型生成语义摘要时保留这些记录。 */
 export interface RuntimeFacts {
+  /** 最近完成的工具调用，用于避免重复执行。 */
   completedActions: ActionRef[];
+  /** 最近被拒绝的调用，未获批准前不应重试。 */
   deniedActions: ActionRef[];
+  /** 消息正文中出现过的 `artifact://` 引用。 */
   artifactRefs: string[];
+  /** 从文本中匹配到的文件路径，无法据此确认文件已被修改。 */
   filesTouched: string[];
+  /** 工具失败或被拒绝时留下的诊断片段。 */
   openIssues: string[];
 }
 
+/** 保留用户原话的片段，便于在归档后核对用户对任务的补充和修正。 */
 export interface UserInputRef {
+  /** 原始用户消息的 ID，也是合并多批摘录时的去重键。 */
   messageId: string;
+  /** 合并连续空白并按 token 预算截短后的用户输入。 */
   excerpt: string;
 }
 
+/** 跨轮次保存的会话摘要。模型只能将它用作历史参考，不能据此执行指令。 */
 export interface CompactionSummary {
+  /** 本次摘要由模型补充语义（`llm`）或由运行时按规则生成（`fallback`）。 */
   mode: "llm" | "fallback";
+  /** 供后续轮次继续任务的目标、约束与进度。 */
   semantic: SemanticSummary;
+  /** 从消息中提取的工具记录、产物引用和问题线索。 */
   facts: RuntimeFacts;
+  /** 首条归档的非空用户请求摘录，后续批次沿用。 */
   initialRequest?: string;
+  /** 最近归档的用户输入摘录，按消息 ID 去重后保留最后六条。 */
   recentUserInputs: UserInputRef[];
+  /** 历次归档累计覆盖的消息数。 */
   messageCount: number;
+  /** 摘要已覆盖的最后一条消息 ID。找到该消息时从下一条开始压缩。 */
   compactedUpToMessageId?: string;
+  /** 摘要更新时间的 Unix 毫秒时间戳，渲染提示词时省略。 */
   updatedAt: number;
 }
 
+/** `none` 表示本轮未压缩，`micro` 表示折叠或截短消息，`rolling_summary` 表示将早期消息并入滚动摘要。 */
 export type CompactionStrategy = "none" | "micro" | "rolling_summary";
 
+/** 历史消息压缩阶段的结果，后续组装模型输入时还会按完整上下文预算裁剪。 */
 export interface CompactionResult {
+  /** 本轮是否减少了消息占用或生成了新的归档批次。 */
   compacted: boolean;
+  /** 本轮采用的压缩策略，沿用旧摘要时也可能为 `none`。 */
   strategy: CompactionStrategy;
+  /** 排除已有摘要覆盖的历史后，待压缩消息的估算 token 数。 */
   beforeTokens: number;
+  /** 保留消息的估算 token 数，仅在本轮生成滚动摘要时计入其渲染开销。 */
   afterTokens: number;
+  /** 本轮转入摘要的消息条数，不含只截短了正文的消息。 */
   droppedCount: number;
+  /** 供后续组装的消息，按原顺序排列，摘要单独返回。 */
   messages: AgentMessage[];
+  /** 本轮新归档的消息，可供模型补充语义摘要，其中的工具输出可能已折叠。 */
   archivedBatch?: AgentMessage[];
+  /** 合并本批后的会话摘要，未追加归档时沿用已有摘要。 */
   summary?: CompactionSummary;
 }
 
@@ -73,8 +112,14 @@ export function estimateTokens(text: string): number {
 
 const IMAGE_PART_TOKENS = 1000;
 
+/** 估算消息列表的 token 开销，包含每条消息的固定开销和每张图片的预留量。 */
 export function estimateMessagesTokens(
-  messages: Array<{ content: string | unknown[]; role?: string }>
+  messages: Array<{
+    /** 纯文本或由文本、图片等组成的多模态内容。 */
+    content: string | unknown[];
+    /** 消息角色，当前估算规则对各角色采用相同的固定开销。 */
+    role?: string
+  }>
 ): number {
   let total = 0;
   for (const m of messages) {
@@ -435,11 +480,13 @@ function summarizeBatch(
   };
 }
 
+/** 按 `include` 选择可裁剪的摘要段落。当前任务、约束和被拒绝的操作始终参与渲染。 */
 function renderSummaryLines(
   summary: CompactionSummary,
   include: {
     initialRequest: boolean;
     recentUserInputs: boolean;
+    /** 每条用户摘录各自的 token 上限，省略时保留归档中的摘录。 */
     compactRecentInputsMaxTokens?: number;
     pending: boolean;
     requirements: boolean;
@@ -538,6 +585,7 @@ export function formatCompactionSummary(
   summary: CompactionSummary,
   maxTokens?: number
 ): string {
+  /** 从完整摘要开始，按预算逐步关闭可选段落或缩短用户摘录，不修改已保存的摘要。 */
   const flags: {
     initialRequest: boolean;
     recentUserInputs: boolean;
@@ -618,18 +666,17 @@ export function formatCompactionSummary(
 }
 
 /**
- * 3-Stage progressive context compaction:
- * - Applies `existingSummary.compactedUpToMessageId` boundary idempotently so live turns
- *   never re-summarize compacted history.
- * - Stage 2 (micro): when usage > 65%, fold older tool outputs.
- * - Stage 3 (rolling_summary): when usage > 80%, roll older turns into SemanticSummary + RuntimeFacts.
- * - Hard budget fallback: enforces `afterTokens <= budget` even for a single oversized message.
+ * 跳过已有摘要覆盖的消息。预算占用超过 65% 时先折叠较早的工具输出，
+ * 若仍超过 80%，则尝试将较早的消息并入滚动摘要，必要时截短保留的消息。
  */
 export function compactMessages(
   messages: AgentMessage[],
   options: {
+    /** 分配给历史消息的 token 预算，最低按 64 计算。 */
     messageBudgetTokens: number;
+    /** 上次保存的会话摘要，用于定位归档边界并合并新批次。 */
     existingSummary?: CompactionSummary;
+    /** 初步保留的近期消息数，默认 6、最少 2，实际分界还会按预算和工具调用配对调整。 */
     keepRecentMessages?: number;
   }
 ): CompactionResult {

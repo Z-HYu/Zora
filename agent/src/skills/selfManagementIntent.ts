@@ -1,7 +1,7 @@
 export const SELF_MANAGEMENT = "zora-self-management";
-export const STATUS = "zora.status";
-export const PREVIEW = "zora.history.preview";
-export const DELETE = "zora.history.delete";
+export const STATUS = "zora_status";
+export const PREVIEW = "zora_history_preview";
+export const DELETE = "zora_history_delete";
 export const managementTools = new Set([STATUS, PREVIEW, DELETE]);
 
 export type ManagementRequest =

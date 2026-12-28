@@ -198,7 +198,7 @@ test("saveBinaryArtifact writes binary PNG + meta.json and probes PNG/JPEG/WebP 
   const saved = saveBinaryArtifact({
     runId: "run_bin_1",
     toolCallId: "tc_bin_1",
-    toolName: "image.generate",
+    toolName: "image_generate",
     artifactId: "img_tc_bin_1",
     bytes: pngBytes,
     mime: "image/png",
@@ -314,10 +314,10 @@ test("endpoint privacy classifier and ContextBuilder tool directory", () => {
     updatedAt: 1
   }, undefined, { enableMemoryRecall: false });
   expect(ctx.systemPrompt).toContain("Available tools:");
-  expect(ctx.systemPrompt).toContain("image.generate");
+  expect(ctx.systemPrompt).toContain("image_generate");
 });
 
-test("image.generate E2E runs without approval, persists binary artifact, blocks cloud on local_only, and aborts on cancelRun", async () => {
+test("image_generate E2E runs without approval, persists binary artifact, blocks cloud on local_only, and aborts on cancelRun", async () => {
   // 1. Register local mock image model and run full AgentRunner E2E
   const mockProbe = await modelRouter.testEndpoint({
     name: "Mock Img",
@@ -340,7 +340,7 @@ test("image.generate E2E runs without approval, persists binary artifact, blocks
   if (!addedMock.ok) return;
   createdModelIds.push(addedMock.id);
 
-  const imgTool = toolRegistry.getTool("image.generate")!;
+  const imgTool = toolRegistry.getTool("image_generate")!;
   expect(imgTool.risk).toBe("low");
   expect(imgTool.timeoutMs).toBe(180_000);
 
@@ -373,7 +373,7 @@ test("image.generate E2E runs without approval, persists binary artifact, blocks
     {
       id: "tc-img",
       runId: state.id,
-      toolName: "image.generate",
+      toolName: "image_generate",
       input: { prompt: "poster" },
       createdAt: Date.now()
     },

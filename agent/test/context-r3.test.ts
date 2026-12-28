@@ -75,7 +75,7 @@ test("R3-5 artifact pages keep the source, cursor, content and call together at 
   const { offloadLargeToolOutput } = await import("../src/artifacts");
   const { FileReadTool } = await import("../src/tools/fileRead");
   const { dispatchOutcome } = await import("../src/agent/execution/tool-outcome");
-  const uri = offloadLargeToolOutput("page", "original", "file.read", {
+  const uri = offloadLargeToolOutput("page", "original", "file_read", {
     content: "甲".repeat(3000) + "正文起点" + "资".repeat(2992) + "结尾证据" + "未读取"
   }).artifactRelPath!;
   const page = await new FileReadTool().execute({ path: uri, charOffset: 3000, charLimit: 3000 });
@@ -83,14 +83,14 @@ test("R3-5 artifact pages keep the source, cursor, content and call together at 
   const outcome = dispatchOutcome({
     id: "page-read",
     runId: state.id,
-    toolName: "file.read",
+    toolName: "file_read",
     createdAt: Date.now(),
     input: { path: uri, charOffset: 3000, charLimit: 3000 }
   }, { ok: true, result: page });
-  state.messages.push(message("call", "assistant", "Calling tool file.read…"), {
+  state.messages.push(message("call", "assistant", "Calling tool file_read…"), {
     ...message("result", "tool", outcome.summary),
     toolCallId: "page-read",
-    toolName: "file.read",
+    toolName: "file_read",
     toolStatus: "completed"
   });
   for (let i = 0; i < 2; i++) {
@@ -106,10 +106,10 @@ test("R3-5 artifact pages keep the source, cursor, content and call together at 
 
 test("R3-6 structured tool results retain useful fields under pressure", () => {
   for (const [name, result, markers] of [
-    ["file.read", { content: "开头" + "值".repeat(1500) + "结尾", startLine: 8 }, ["开头", "结尾", "startLine=8"]],
-    ["shell.run", { exitCode: 2, stdout: "值".repeat(1500) + "last", stderr: "missing dependency" }, ["exitCode=2", "missing dependency", "last"]],
-    ["memory.search", { hits: [{ id: "source42", snippet: "匹配片段" + "值".repeat(1500) }] }, ["source42", "匹配片段"]],
-    ["file.write", { path: "out.md", success: true, details: "值".repeat(1500) }, ["out.md", "success=true"]],
+    ["file_read", { content: "开头" + "值".repeat(1500) + "结尾", startLine: 8 }, ["开头", "结尾", "startLine=8"]],
+    ["shell_run", { exitCode: 2, stdout: "值".repeat(1500) + "last", stderr: "missing dependency" }, ["exitCode=2", "missing dependency", "last"]],
+    ["memory_search", { hits: [{ id: "source42", snippet: "匹配片段" + "值".repeat(1500) }] }, ["source42", "匹配片段"]],
+    ["file_write", { path: "out.md", success: true, details: "值".repeat(1500) }, ["out.md", "success=true"]],
     ["other", { count: 5, data: "值".repeat(1500) }, ["count", "5"]]
   ] as const) {
     const compacted = compactMessages([

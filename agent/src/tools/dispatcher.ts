@@ -1,11 +1,11 @@
-import { t } from "../i18n/locale";
-import type { PrivacyMode } from "../events/protocol";
-import { toolRegistry } from "./registry";
-import type { ToolCallRequest } from "../agent/run/state";
+import { t } from '../i18n/locale';
+import type { PrivacyMode } from '../events/protocol';
+import { toolRegistry } from './registry';
+import type { ToolCallRequest } from '../agent/run/state';
 
 export interface DispatchOptions {
   exactImageSize?: string;
-  imageAttachments?: readonly import("../agent/run/state").MessageAttachment[];
+  imageAttachments?: readonly import('../agent/run/state').MessageAttachment[];
   allowLocalImages?: boolean;
   timeoutMs: number;
   signal?: AbortSignal;
@@ -26,22 +26,22 @@ export interface DispatchResult {
  */
 export async function dispatchTool(
   toolCall: ToolCallRequest,
-  options: DispatchOptions
+  options: DispatchOptions,
 ): Promise<DispatchResult> {
   const tool = toolRegistry.getTool(toolCall.toolName);
   if (!tool) {
-    return { ok: false, error: t("tool.missing", toolCall.toolName) };
+    return { ok: false, error: t('tool.missing', toolCall.toolName) };
   }
 
   if (options.signal?.aborted) {
-    return { ok: false, error: t("tool.aborted") };
+    return { ok: false, error: t('tool.aborted') };
   }
 
   const timeoutMs = tool.timeoutMs ?? options.timeoutMs;
   const combined = new AbortController();
   let timedOut = false;
   const onParentAbort = () => combined.abort();
-  options.signal?.addEventListener("abort", onParentAbort, { once: true });
+  options.signal?.addEventListener('abort', onParentAbort, { once: true });
   const timer = setTimeout(() => {
     timedOut = true;
     combined.abort();
@@ -54,35 +54,35 @@ export async function dispatchTool(
       allowLocalImages: options.allowLocalImages,
       runId: toolCall.runId,
       toolCallId: toolCall.id,
-      privacyMode: options.privacyMode ?? "local_only",
-      signal: combined.signal
+      privacyMode: options.privacyMode ?? 'local_only',
+      signal: combined.signal,
     });
     if (combined.signal.aborted) {
       return {
         ok: false,
         error: timedOut
-          ? t("tool.timeout", timeoutMs)
-          : t("tool.aborted"),
-        timedOut
+          ? t('tool.timeout', timeoutMs)
+          : t('tool.aborted'),
+        timedOut,
       };
     }
     return { ok: true, result };
   } catch (err: unknown) {
-    if (combined.signal.aborted || (err && typeof err === "object" && "aborted" in err && err.aborted)) {
+    if (combined.signal.aborted || (err && typeof err === 'object' && 'aborted' in err && err.aborted)) {
       return {
         ok: false,
         error: timedOut
-          ? t("tool.timeout", timeoutMs)
-          : t("tool.aborted"),
-        timedOut
+          ? t('tool.timeout', timeoutMs)
+          : t('tool.aborted'),
+        timedOut,
       };
     }
-    if (!(err instanceof Error) || !err.message) return { ok: false, error: t("tool.error") };
+    if (!(err instanceof Error) || !err.message) return { ok: false, error: t('tool.error') };
     // Native filesystem and argument errors carry useful diagnostics but no localized context.
-    const native = err instanceof TypeError || err instanceof SyntaxError || "syscall" in err;
-    return { ok: false, error: native ? t("tool.errorDetail", err.message) : err.message };
+    const native = err instanceof TypeError || err instanceof SyntaxError || 'syscall' in err;
+    return { ok: false, error: native ? t('tool.errorDetail', err.message) : err.message };
   } finally {
     clearTimeout(timer);
-    options.signal?.removeEventListener("abort", onParentAbort);
+    options.signal?.removeEventListener('abort', onParentAbort);
   }
 }

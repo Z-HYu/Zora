@@ -87,6 +87,8 @@ test("R4 an audit write failure rolls back the whole decision and permits a safe
 test("restart preserves approval identity and interrupts abandoned runs without reordering threads", async () => {
   const { runner, state, approvalId } = await pendingRun();
   const toolCallId = state.pendingToolCall!.id;
+  // 模拟升级前已写入数据库、仍在等待审批的工具调用。
+  sqlite.run("UPDATE tool_calls SET tool_name='shell.run' WHERE id=?", [toolCallId]);
   const foreign = runner.createRun({ input: [{ type: "text", text: "abandoned" }] });
   runStore.setStatus(foreign.id, "running");
   const lastActivity = threadStore.get(foreign.threadId)!.updatedAt;
@@ -109,6 +111,7 @@ test("restart preserves approval identity and interrupts abandoned runs without 
   expect(hydrated.threadId).toBe(state.threadId);
   expect(hydrated.pendingApprovalId).toBe(approvalId);
   expect(hydrated.pendingToolCall?.id).toBe(toolCallId);
+  expect(hydrated.pendingToolCall?.toolName).toBe("shell_run");
   expect(() => fresh.createRun({ threadId: state.threadId, input: state.input })).toThrow("THREAD_BUSY");
   await fresh.resolveApproval(approvalId, "denied");
   const replay = eventRepository.getEventsForRun(state.id);

@@ -1,27 +1,27 @@
-import { t } from "../i18n/locale";
-import { throwIfAborted, type Tool } from "./types";
-import fs from "fs";
-import path from "path";
-import { resolveWorkspacePath } from "../host";
+import { t } from '../i18n/locale';
+import { throwIfAborted, type Tool } from './types';
+import fs from 'fs';
+import path from 'path';
+import { resolveWorkspacePath } from '../host';
 
 export class FileWriteTool implements Tool {
-  name = "file.write";
-  get description() { return t("tool.file.write"); }
-  risk = "medium" as const;
+  name = 'file_write';
+  get description() { return t('tool.file.write'); }
+  risk = 'medium' as const;
   get inputSchema() {
     return {
-      type: "object",
+      type: 'object',
       properties: {
         path: {
-          type: "string",
-          description: t("argument.writePath")
+          type: 'string',
+          description: t('argument.writePath'),
         },
         content: {
-          type: "string",
-          description: t("argument.writeContent")
-        }
+          type: 'string',
+          description: t('argument.writeContent'),
+        },
       },
-      required: ["path", "content"]
+      required: ['path', 'content'],
     };
   }
 
@@ -30,11 +30,11 @@ export class FileWriteTool implements Tool {
       path: string;
       content: string;
     },
-    signal?: AbortSignal
+    signal?: AbortSignal,
   ): Promise<{ success: true; path: string }> {
     throwIfAborted(signal);
-    if (typeof input?.path !== "string" || !input.path.trim()) throw new Error(t("tool.invalidArgument", "path"));
-    if (typeof input.content !== "string") throw new Error(t("tool.invalidArgument", "content"));
+    if (typeof input?.path !== 'string' || !input.path.trim()) throw new Error(t('tool.invalidArgument', 'path'));
+    if (typeof input.content !== 'string') throw new Error(t('tool.invalidArgument', 'content'));
     const targetPath = resolveWorkspacePath(input.path);
 
     const parentDir = path.dirname(targetPath);
