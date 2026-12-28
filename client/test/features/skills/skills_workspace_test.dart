@@ -6,6 +6,7 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zora_flutter/agent_client/agent_client.dart';
 import 'package:zora_flutter/features/runs/run_page.dart';
+import 'package:zora_flutter/features/runs/widgets/thread_list_sidebar.dart';
 import 'package:zora_flutter/features/skills/skill_card.dart';
 import 'package:zora_flutter/features/skills/skills_page.dart';
 import 'package:zora_flutter/ui/widgets/right_sidebar.dart';
@@ -68,8 +69,10 @@ void main() {
       );
       expect(find.text('媒体与附件面板'), findsOneWidget);
       expect(find.text('返回对话后可添加文件'), findsOneWidget);
-      expect(tester.getTopLeft(find.byType(SkillCard).first).dx, 305);
-      expect(tester.getSize(find.byType(SkillCard).first).width, 331);
+      expect(tester.getSize(find.byType(ThreadListSidebar)).width, 224);
+      final card = tester.getRect(find.byType(SkillCard).first);
+      expect(card.left, home.left + 24);
+      expect(card.width, (home.width - 2 * 24 - 16) / 2);
       expect(
         tester.getTopLeft(find.text('Zora 自管理')).dx,
         lessThan(tester.getTopLeft(find.text('文件整理')).dx),

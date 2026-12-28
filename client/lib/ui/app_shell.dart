@@ -318,7 +318,7 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
   Widget _buildLeftSidebarCard() {
     // Seamlessly blends into the outer canvas background like the Stitch design.
     return SizedBox(
-      width: 208,
+      width: 224,
       child: ThreadListSidebar(
         isSettingsOpen: _isSettingsOpen,
         isSkillsOpen: _isSkillsOpen,
@@ -339,9 +339,16 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
           _actions.selectThread(null);
         },
         onSettingsTap: _showSettingsDialog,
+        onPluginsTap: widget.sidebarPanels.containsKey(SidebarPanel.plugin)
+            ? () => _sidebar.show(SidebarPanel.plugin)
+            : null,
         onSkillsTap: _goSkills,
-        onFormatTimeLabel: (time) =>
-            _actions.formatTimeLabel(time, context.l10n),
+        onFormatTimeLabel: (time) {
+          if (time == null) return '';
+          final date = DateTime.fromMillisecondsSinceEpoch(time);
+          String digits(int value) => value.toString().padLeft(2, '0');
+          return '${digits(date.month)}-${digits(date.day)}';
+        },
       ),
     );
   }

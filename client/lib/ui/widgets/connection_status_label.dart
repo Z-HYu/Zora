@@ -6,6 +6,7 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 import '../../agent_client/agent_endpoint.dart';
 import '../../agent_client/agent_transport.dart';
 import '../../app/connection_provider.dart';
+import '../components/palette.dart';
 import 'zora_icon_button.dart';
 
 /// Shared connection status and explicit retry action for the shell and settings.
@@ -22,7 +23,7 @@ class ConnectionStatusLabel extends ConsumerWidget {
     final (label, color) = switch (connection.phase) {
       ConnectionPhase.connected => (
         context.l10n.appConnected,
-        const Color(0xFF10B981),
+        desktop ? scheme.primary : const Color(0xFF10B981),
       ),
       ConnectionPhase.connecting => (
         context.l10n.appConnecting,
@@ -33,28 +34,48 @@ class ConnectionStatusLabel extends ConsumerWidget {
         scheme.destructive,
       ),
     };
-    final size = desktop ? 7.0 : 8.0;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: size,
-          height: size,
+          width: 8,
+          height: 8,
           decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
         const SizedBox(width: 8),
         Flexible(
           child: Tooltip(
             message: connection.url,
-            child: Text(
-              desktop ? 'Zora Desktop · $label ($host)' : '$label · $host',
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: desktop ? 11.5 : 12,
-                color: scheme.mutedForeground,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
+            child: desktop
+                ? Text.rich(
+                    TextSpan(
+                      text: 'Zora Desktop · $label',
+                      children: [
+                        TextSpan(
+                          text: ' ($host)',
+                          style: ZoraPalette.mono.copyWith(
+                            fontSize: 11,
+                            color: scheme.mutedForeground,
+                          ),
+                        ),
+                      ],
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: ZoraPalette.label.copyWith(
+                      fontSize: 12.5,
+                      color: scheme.foreground,
+                    ),
+                  )
+                : Text(
+                    '$label · $host',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: scheme.mutedForeground,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
           ),
         ),
         if (connection.phase == ConnectionPhase.disconnected) ...[

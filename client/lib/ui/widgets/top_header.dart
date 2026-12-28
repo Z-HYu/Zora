@@ -35,8 +35,8 @@ class TopHeader extends StatelessWidget {
     final textColor = theme.colorScheme.mutedForeground;
 
     return Container(
-      height: 38,
-      padding: const EdgeInsets.fromLTRB(16, 4, 12, 0),
+      height: 40,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
       color: theme.colorScheme.muted,
       child: Row(
         children: [

@@ -10,8 +10,12 @@ library;
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
+import '../components/icons/zora_icon.dart';
+
 class ZoraIconButton extends StatefulWidget {
-  final IconData icon;
+  /// Supply either [icon] for a font icon or [glyph] for a Zora vector.
+  final IconData? icon;
+  final ZoraIcons? glyph;
   final IconData? activeIcon;
   final String? tooltip;
   final VoidCallback? onPressed;
@@ -26,7 +30,8 @@ class ZoraIconButton extends StatefulWidget {
 
   const ZoraIconButton({
     super.key,
-    required this.icon,
+    this.icon,
+    this.glyph,
     this.activeIcon,
     this.tooltip,
     this.onPressed,
@@ -38,7 +43,8 @@ class ZoraIconButton extends StatefulWidget {
     this.color,
     this.activeColor,
     this.hoverColor,
-  });
+  }) : assert((icon == null) != (glyph == null)),
+       assert(glyph == null || activeIcon == null);
 
   const ZoraIconButton.retry({
     Key? key,
@@ -108,6 +114,7 @@ class _ZoraIconButtonState extends State<ZoraIconButton> {
       fg = widget.color ?? theme.colorScheme.mutedForeground;
     }
 
+    final glyph = widget.glyph;
     final core = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: widget.onPressed,
@@ -127,11 +134,15 @@ class _ZoraIconButtonState extends State<ZoraIconButton> {
               : null,
           borderRadius: BorderRadius.circular(999),
         ),
-        child: Icon(
-          widget.isActive ? (widget.activeIcon ?? widget.icon) : widget.icon,
-          size: widget.iconSize,
-          color: fg,
-        ),
+        child: glyph != null
+            ? ZoraIcon(glyph, size: widget.iconSize, color: fg)
+            : Icon(
+                widget.isActive
+                    ? (widget.activeIcon ?? widget.icon)
+                    : widget.icon,
+                size: widget.iconSize,
+                color: fg,
+              ),
       ),
     );
 

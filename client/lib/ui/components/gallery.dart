@@ -85,6 +85,7 @@ class _SamplesState extends State<_Samples> {
       segment = 'overview',
       model = 'Claude 3.7 Sonnet';
   String? picked;
+  double iconSize = 20;
 
   Widget _row(List<Widget> items) => Wrap(
     spacing: 10,
@@ -474,6 +475,23 @@ class _SamplesState extends State<_Samples> {
             ),
           ]),
         ),
+        group(strings.galleryIcons, strings.galleryIconsHint, [
+          ZoraSegments<double>(
+            options: {16: '16 px', 20: '20 px', 24: '24 px'},
+            value: iconSize,
+            onChanged: (size) => setState(() => iconSize = size),
+          ),
+          _row([
+            for (final icon in ZoraIcons.values)
+              Tooltip(
+                message: 'ZoraIcons.${icon.name}',
+                child: SizedBox.square(
+                  dimension: 36,
+                  child: ZoraIcon(icon, size: iconSize, color: c.primary),
+                ),
+              ),
+          ]),
+        ]),
       ],
     );
   }

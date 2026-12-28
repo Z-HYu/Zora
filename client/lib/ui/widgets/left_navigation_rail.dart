@@ -12,8 +12,9 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:i18n/i18n.dart';
-import 'package:shadcn_ui/shadcn_ui.dart';
 
+import '../components/icons/zora_icon.dart';
+import '../components/palette.dart';
 import 'zora_icon_button.dart';
 
 class LeftNavigationRail extends StatelessWidget {
@@ -38,117 +39,100 @@ class LeftNavigationRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
+    final palette = ZoraPalette.of(context);
+    final colors = palette.colors;
+    final strings = context.l10n;
 
     return Container(
       width: 48,
-      decoration: BoxDecoration(color: theme.colorScheme.muted),
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      color: colors.muted,
       child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          const SizedBox(height: 10),
-          // Top circular Workspace icon
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: theme.colorScheme.primary.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                color: theme.colorScheme.primary.withValues(alpha: 0.22),
-              ),
-            ),
-            child: Icon(
-              Icons.grid_view_rounded,
-              color: theme.colorScheme.primary,
-              size: 16,
-            ),
-          ),
-          const SizedBox(height: 20),
-
-          // Mid navigation icons
-          _buildRailItem(
-            context: context,
-            icon: Icons.chat_bubble_outline_rounded,
-            activeIcon: Icons.chat_bubble_rounded,
-            isActive: isHomeActive,
-            tooltip: context.l10n.appHome,
-            onTap: onHomeTap,
-          ),
-          const SizedBox(height: 10),
-          _buildRailItem(
-            context: context,
-            icon: Icons.auto_awesome_outlined,
-            activeIcon: Icons.auto_awesome_rounded,
-            isActive: isSkillsActive,
-            tooltip: context.l10n.appManageSkills,
-            onTap: onSkillsTap,
-          ),
-
-          if (onTranslationTap case final open?) ...[
-            const SizedBox(height: 10),
-            _buildRailItem(
-              context: context,
-              icon: Icons.translate_rounded,
-              activeIcon: Icons.translate_rounded,
-              isActive: false,
-              tooltip: context.l10n.appTranslate,
-              onTap: open,
-            ),
-          ],
-          const Spacer(),
-
-          _buildRailItem(
-            context: context,
-            icon: Icons.settings_outlined,
-            activeIcon: Icons.settings_rounded,
-            isActive: isSettingsActive,
-            tooltip: context.l10n.appSystemSettings,
-            onTap: onSettingsTap,
-          ),
-          const SizedBox(height: 12),
-
-          // Bottom profile avatar
-          Container(
-            width: 26,
-            height: 26,
-            decoration: BoxDecoration(
-              color: theme.colorScheme.card,
-              shape: BoxShape.circle,
-              border: Border.all(color: theme.colorScheme.border),
-            ),
-            child: Center(
-              child: Text(
-                'Z',
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: theme.colorScheme.foreground,
-                  fontSize: 10.5,
+          Flexible(
+            child: SingleChildScrollView(
+              child: SizedBox(
+                width: 40,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 12,
+                  children: [
+                    Container(
+                      height: 32,
+                      alignment: Alignment.center,
+                      decoration: ShapeDecoration(
+                        color: isHomeActive ? palette.selectedFill : null,
+                        shape: const StadiumBorder(),
+                      ),
+                      child: ZoraIcon(
+                        isHomeActive
+                            ? ZoraIcons.workspaceFilled
+                            : ZoraIcons.workspace,
+                        size: 16,
+                        color: isHomeActive
+                            ? colors.primary
+                            : colors.mutedForeground,
+                      ),
+                    ),
+                    ZoraIconButton(
+                      glyph: ZoraIcons.chat,
+                      tooltip: strings.appHome,
+                      hoverColor: palette.container,
+                      onPressed: onHomeTap,
+                    ),
+                    ZoraIconButton(
+                      glyph: ZoraIcons.agent,
+                      tooltip: strings.appManageSkills,
+                      isActive: isSkillsActive && !isSettingsActive,
+                      hoverColor: palette.selectedFill,
+                      onPressed: onSkillsTap,
+                    ),
+                    if (onTranslationTap case final open?)
+                      ZoraIconButton(
+                        icon: Icons.translate_rounded,
+                        tooltip: strings.appTranslate,
+                        hoverColor: palette.container,
+                        onPressed: open,
+                      ),
+                  ],
                 ),
               ),
             ),
           ),
-          const SizedBox(height: 14),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 10,
+            children: [
+              ZoraIconButton(
+                glyph: ZoraIcons.settings,
+                tooltip: strings.appSystemSettings,
+                isActive: isSettingsActive,
+                hoverColor: palette.selectedFill,
+                onPressed: onSettingsTap,
+              ),
+              Container(
+                width: 28,
+                height: 28,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: colors.card,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: colors.border),
+                ),
+                child: Text(
+                  'Z',
+                  style: ZoraPalette.label.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: colors.foreground,
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
-    );
-  }
-
-  Widget _buildRailItem({
-    required BuildContext context,
-    required IconData icon,
-    required IconData activeIcon,
-    required bool isActive,
-    required String tooltip,
-    required VoidCallback onTap,
-  }) {
-    return ZoraIconButton(
-      icon: icon,
-      activeIcon: activeIcon,
-      isActive: isActive,
-      tooltip: tooltip,
-      size: 36,
-      iconSize: 17,
-      onPressed: onTap,
     );
   }
 }

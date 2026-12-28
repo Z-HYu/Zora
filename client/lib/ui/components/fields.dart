@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:shadcn_ui/shadcn_ui.dart';
 
+import 'icons/zora_icon.dart';
 import 'palette.dart';
 
 export 'select.dart';
@@ -43,8 +43,9 @@ class ZoraField extends StatelessWidget {
     final embedded = kind == ZoraFieldKind.embedded;
     final search = kind == ZoraFieldKind.search;
     final multiline = embedded || kind == ZoraFieldKind.multiline;
-    final style = TextStyle(
-      fontSize: search ? 12.5 : 13,
+    final style = (search ? ZoraPalette.label : const TextStyle()).copyWith(
+      fontSize: search ? 12 : 13,
+      fontWeight: search ? FontWeight.w400 : null,
       height: multiline ? 22 / 13 : 1.5,
       color: enabled ? c.foreground : c.mutedForeground,
       fontFamily: mono ? 'JetBrains Mono' : null,
@@ -123,6 +124,7 @@ InputDecoration zoraInputDecoration(
   final c = p.colors;
   final danger = p.tone(ZoraTone.danger);
   final search = kind == ZoraFieldKind.search;
+  final outline = search ? p.controlOutline : c.border;
   OutlineInputBorder border(Color color) => OutlineInputBorder(
     borderRadius: BorderRadius.circular(
       search
@@ -152,22 +154,33 @@ InputDecoration zoraInputDecoration(
           : p.low,
     ),
     prefixIcon: search
-        ? Icon(LucideIcons.search, size: 14, color: c.mutedForeground)
+        ? Padding(
+            padding: const EdgeInsetsDirectional.only(start: 12, end: 6),
+            child: ZoraIcon(
+              ZoraIcons.search,
+              size: 14,
+              strokeWidth: 1.9,
+              color: c.mutedForeground,
+            ),
+          )
         : null,
-    prefixIconConstraints: search ? const BoxConstraints(minWidth: 32) : null,
+    prefixIconConstraints: search
+        ? const BoxConstraints(minWidth: 32, minHeight: 38)
+        : null,
     contentPadding: EdgeInsets.symmetric(
       horizontal: 12,
       vertical: search ? 6 : 8,
     ),
-    hintStyle: TextStyle(
+    hintStyle: (search ? ZoraPalette.label : const TextStyle()).copyWith(
       color: c.mutedForeground,
-      fontSize: search ? 12.5 : 13,
+      fontSize: search ? 12 : 13,
+      fontWeight: search ? FontWeight.w400 : null,
     ),
     helperStyle: TextStyle(color: c.mutedForeground, fontSize: 11),
     errorStyle: TextStyle(color: danger.ink, fontSize: 11),
-    border: border(c.border),
-    enabledBorder: border(c.border),
-    disabledBorder: border(c.border.withValues(alpha: .7)),
+    border: border(outline),
+    enabledBorder: border(outline),
+    disabledBorder: border(outline.withValues(alpha: .7)),
     focusedBorder: border(c.primary),
     errorBorder: border(danger.ink.withValues(alpha: .6)),
     focusedErrorBorder: border(danger.ink),

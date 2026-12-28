@@ -12,6 +12,13 @@ class ZoraPalette {
   final bool dark;
   static const duration = Duration(milliseconds: 150);
   static const disabledOpacity = .45;
+  static const mono = TextStyle(
+    fontFamily: 'JetBrains Mono',
+    fontFamilyFallback: ['SF Mono', 'Menlo', 'monospace'],
+    fontSize: 10,
+    height: 1.5,
+    fontWeight: FontWeight.w400,
+  );
   static const label = TextStyle(
     fontFamily: 'PingFang SC',
     fontFamilyFallback: ['Microsoft YaHei', 'Inter'],
