@@ -116,6 +116,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get appSwitchPanel => 'Switch sidebar panel';
 
   @override
+  String get appResizeSidebarTooltip =>
+      'Drag to resize · Double-click to reset';
+
+  @override
+  String get appResizeLeftSidebar => 'Resize left sidebar';
+
+  @override
+  String get appResizeRightSidebar => 'Resize right sidebar';
+
+  @override
   String get appSend => 'Send';
 
   @override

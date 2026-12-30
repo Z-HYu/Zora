@@ -299,6 +299,24 @@ abstract class AppLocalizations {
   /// **'Switch sidebar panel'**
   String get appSwitchPanel;
 
+  /// No description provided for @appResizeSidebarTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Drag to resize · Double-click to reset'**
+  String get appResizeSidebarTooltip;
+
+  /// No description provided for @appResizeLeftSidebar.
+  ///
+  /// In en, this message translates to:
+  /// **'Resize left sidebar'**
+  String get appResizeLeftSidebar;
+
+  /// No description provided for @appResizeRightSidebar.
+  ///
+  /// In en, this message translates to:
+  /// **'Resize right sidebar'**
+  String get appResizeRightSidebar;
+
   /// No description provided for @appSend.
   ///
   /// In en, this message translates to:

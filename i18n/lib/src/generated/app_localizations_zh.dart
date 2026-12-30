@@ -113,6 +113,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get appSwitchPanel => '切换侧栏面板';
 
   @override
+  String get appResizeSidebarTooltip => '拖拽调整宽度 · 双击恢复默认';
+
+  @override
+  String get appResizeLeftSidebar => '调整左侧边栏宽度';
+
+  @override
+  String get appResizeRightSidebar => '调整右侧边栏宽度';
+
+  @override
   String get appSend => '发送';
 
   @override

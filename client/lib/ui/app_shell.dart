@@ -5,10 +5,12 @@
 /// - 窄屏：[CompactChrome] 底栏五个 Control tab
 /// - 中栏槽位：Skills / [RunPage]
 /// - 右侧 helper 栏（窄窗按 [ShellLayout] 自动收起）；审批弹层入口
+/// - 桌面端左右侧栏宽度拖拽手柄（[SidebarResizeHandle]）与宽度持久化（[SidebarWidthController]）
 /// - Dispatches workspace commands through the container-owned [RunActions].
 ///
 /// # 状态更新
 /// - 本地 UI 标志（settings/skills）用 [setState]，右栏由 [RightSidebarController] 管理
+/// - 左右侧栏偏好宽度由 [SidebarWidthController] 局部订阅并持久化
 /// - Leaf consumers watch their own slices. The shell listens for effects only.
 ///
 /// 总览见 `lib/README.md`。
@@ -34,9 +36,11 @@ import '../features/skills/skills_page.dart';
 import '../features/translation/translation_page.dart';
 import 'compact_chrome.dart';
 import 'shell_layout.dart';
+import 'sidebar_width_controller.dart';
 import 'widgets/app_toast.dart';
 import 'widgets/left_navigation_rail.dart';
 import 'widgets/right_sidebar.dart';
+import 'widgets/sidebar_resize_handle.dart';
 import 'widgets/top_header.dart';
 
 /// Application chrome: layout + navigation only.
@@ -274,37 +278,115 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
                   onSettingsTap: _showSettingsDialog,
                 ),
                 Expanded(
-                  child: Row(
-                    children: [
-                      if (showRunList) const SizedBox(width: 8),
-                      if (showRunList) _buildLeftSidebarCard(),
-                      Expanded(
-                        child: Stack(
-                          children: [
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Expanded(
-                                  child: Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      8,
-                                      2,
-                                      8,
-                                      8,
-                                    ),
-                                    child: _buildCentralCard(theme),
-                                  ),
+                  child: Consumer(
+                    builder: (context, ref, _) {
+                      final preferredWidths = ref.watch(
+                        sidebarWidthControllerProvider,
+                      );
+                      final widths = ShellLayout.resolveSidebarWidths(
+                        viewportWidth: width,
+                        preferredLeft: preferredWidths.left,
+                        preferredRight: preferredWidths.right,
+                        showRunList: showRunList,
+                        showInspector: showInspector,
+                      );
+                      final widthController = ref.read(
+                        sidebarWidthControllerProvider.notifier,
+                      );
+                      final strings = context.l10n;
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (showRunList) const SizedBox(width: 8),
+                          if (showRunList) _buildLeftSidebarCard(widths.left),
+                          if (showRunList)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(0, 2, 0, 8),
+                              child: SidebarResizeHandle(
+                                key: const ValueKey(
+                                  'left-sidebar-resize-handle',
                                 ),
-                                if (showInspector)
-                                  _buildRightSidebarCard(theme),
+                                side: SidebarResizeSide.left,
+                                width: widths.left,
+                                minWidth: ShellLayout.leftSidebarMinWidth,
+                                maxWidth: widths.leftMax,
+                                semanticLabel: strings.appResizeLeftSidebar,
+                                tooltip: strings.appResizeSidebarTooltip,
+                                onChanged: (next) => widthController
+                                    .setLeftWidth(next, persist: false),
+                                onChangeEnd: (next) => widthController
+                                    .setLeftWidth(next, persist: true),
+                                onReset: widthController.resetLeftWidth,
+                              ),
+                            ),
+                          Expanded(
+                            child: Stack(
+                              children: [
+                                Row(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Expanded(
+                                      child: Padding(
+                                        padding: EdgeInsets.fromLTRB(
+                                          showRunList ? 0 : 8,
+                                          2,
+                                          showInspector ? 0 : 8,
+                                          8,
+                                        ),
+                                        child: _buildCentralCard(theme),
+                                      ),
+                                    ),
+                                    if (showInspector)
+                                      Padding(
+                                        padding: const EdgeInsets.fromLTRB(
+                                          0,
+                                          2,
+                                          0,
+                                          8,
+                                        ),
+                                        child: SidebarResizeHandle(
+                                          key: const ValueKey(
+                                            'right-sidebar-resize-handle',
+                                          ),
+                                          side: SidebarResizeSide.right,
+                                          width: widths.right,
+                                          minWidth:
+                                              ShellLayout.rightSidebarMinWidth,
+                                          maxWidth: widths.rightMax,
+                                          semanticLabel:
+                                              strings.appResizeRightSidebar,
+                                          tooltip:
+                                              strings.appResizeSidebarTooltip,
+                                          onChanged: (next) =>
+                                              widthController.setRightWidth(
+                                                next,
+                                                persist: false,
+                                              ),
+                                          onChangeEnd: (next) =>
+                                              widthController.setRightWidth(
+                                                next,
+                                                persist: true,
+                                              ),
+                                          onReset:
+                                              widthController.resetRightWidth,
+                                        ),
+                                      ),
+                                    if (showInspector)
+                                      _buildRightSidebarCard(
+                                        theme,
+                                        widths.right,
+                                      ),
+                                  ],
+                                ),
+                                if (!showInspector)
+                                  _buildFloatingToggleHandle(theme),
                               ],
                             ),
-                            if (!showInspector)
-                              _buildFloatingToggleHandle(theme),
-                          ],
-                        ),
-                      ),
-                    ],
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 ),
               ],
@@ -315,10 +397,10 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
     );
   }
 
-  Widget _buildLeftSidebarCard() {
+  Widget _buildLeftSidebarCard(double width) {
     // Seamlessly blends into the outer canvas background like the Stitch design.
     return SizedBox(
-      width: 224,
+      width: width,
       child: ThreadListSidebar(
         isSettingsOpen: _isSettingsOpen,
         isSkillsOpen: _isSkillsOpen,
@@ -372,11 +454,11 @@ class _ZoraAppShellState extends ConsumerState<ZoraAppShell> {
         : RunPage(composerKey: _composerKey, showComposer: !_isSettingsOpen),
   );
 
-  Widget _buildRightSidebarCard(ShadThemeData theme) {
+  Widget _buildRightSidebarCard(ShadThemeData theme, double width) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(0, 2, 8, 8),
       child: SizedBox(
-        width: 256,
+        width: width,
         child: _workspaceCard(
           theme,
           Consumer(
