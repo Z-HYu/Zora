@@ -1427,6 +1427,18 @@ abstract class AppLocalizations {
   /// **'Reasoning effort'**
   String get settingsParamEffort;
 
+  /// No description provided for @settingsParamToolCalling.
+  ///
+  /// In en, this message translates to:
+  /// **'Tool calling protocol'**
+  String get settingsParamToolCalling;
+
+  /// No description provided for @settingsParamToolCallingHint.
+  ///
+  /// In en, this message translates to:
+  /// **'The default (prompt) describes tools in the prompt. Select native only if the endpoint supports native tool calls.'**
+  String get settingsParamToolCallingHint;
+
   /// No description provided for @settingsParamQuality.
   ///
   /// In en, this message translates to:
@@ -6050,6 +6062,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No response body stream found.'**
   String get runtimeModelNoBody;
+
+  /// No description provided for @runtimeModelInvalidToolCall.
+  ///
+  /// In en, this message translates to:
+  /// **'The model returned an incomplete tool call or invalid arguments.'**
+  String get runtimeModelInvalidToolCall;
 
   /// No description provided for @runtimeModelMock.
   ///

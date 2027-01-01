@@ -104,11 +104,11 @@ export class MockBackend implements ModelBackend {
     if (tool) {
       yield* emitReasoning(t("mock.tool", tool.name));
       yield {
-        toolCall: {
+        toolCalls: [{
           id: `mock_tool_${Date.now().toString(36)}`,
           name: tool.name,
-          arguments: tool.input
-        },
+          arguments: tool.input,
+        }],
         done: false
       };
       yield { done: true };

@@ -19,6 +19,7 @@ export interface FileReadResult {
 }
 
 export class FileReadTool implements Tool {
+  readonly executionMode = 'parallel' as const;
   name = 'file_read';
   get description() { return t('tool.file.read'); }
   risk = 'low' as const;

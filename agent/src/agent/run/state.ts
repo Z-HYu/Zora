@@ -1,6 +1,8 @@
 import type { Locale } from '../../i18n/locale';
+import type { ModelToolCall } from '../../models/types';
 import type { ContentPart, PrivacyMode } from '../../events/protocol';
 import type { CompactionSummary } from '../context/compactor';
+import type { ToolCallBatch } from '../tool-calling/types';
 
 /** 单轮执行的生命周期状态，完成、失败和取消均为终态。 */
 export type RunStatus =
@@ -38,7 +40,17 @@ export interface MessageAttachment {
   size?: number;
 }
 
-/** 供上下文构建和历史恢复使用的消息，工具调用与结果通过 `toolCallId` 关联。 */
+/** 助手声明的一项工具调用。执行结果通过本地 ID 关联，保留模型原始声明顺序。 */
+export interface AssistantToolCall {
+  /** 本地工具调用 UUID。 */
+  id: string;
+  /** 注册表中的工具名称。 */
+  toolName: string;
+  /** 仅供同一端点续写的调用和签名。 */
+  nativeCall?: ModelToolCall;
+}
+
+/** 供上下文构建和历史恢复使用的消息，工具调用与结果通过本地调用 ID 关联。 */
 export interface AgentMessage {
   /** 消息标识，同一条助手回复的所有增量共用此 ID。 */
   id: string;
@@ -60,8 +72,12 @@ export interface AgentMessage {
   attachments?: MessageAttachment[];
   /** 此消息用于直接生图，后续模型上下文会隐藏原始提示词和附件。 */
   directImage?: boolean;
-  /** 助手发起调用与工具返回结果时共用的调用 ID。 */
+  /** 助手按声明顺序发起的所有调用，旧版单项记录可能只有 toolCallId。 */
+  toolCalls?: AssistantToolCall[];
+  /** 单次调用的助手记录和每条工具结果使用的调用 ID。 */
   toolCallId?: string;
+  /** 仅用于同一轮同一端点的原生工具回传，不写入公开消息事件。 */
+  nativeCall?: ModelToolCall;
   /** 该调用在工具注册表中的名称。 */
   toolName?: string;
   /** 工具结果消息的最终状态，压缩历史时据此区分完成、失败和拒绝。 */
@@ -111,7 +127,7 @@ export interface RunBudgets {
   toolTimeoutMs: number;
 }
 
-/** 本轮在内存中累计的预算用量，从数据库恢复执行时重新初始化。 */
+/** 本轮在内存中累计的预算用量。冷恢复时按数据库记录还原工具次数，其他计数重新初始化。 */
 export interface RunCounters {
   /** 已开始的执行步数，进入步骤时即计数。 */
   steps: number;
@@ -133,6 +149,12 @@ export interface ToolCallRequest {
   toolName: string;
   /** 待按工具参数约束校验的原始输入。 */
   input: unknown;
+  /** 保留提供方的调用标识与回传信息，审批和执行仍使用本地 UUID。 */
+  nativeCall?: ModelToolCall;
+  /** 请求事件已提交，暂停后无需重新发布。 */
+  requested?: boolean;
+  /** 参数帧的发布进度。恢复时只补发尚未提交的帧。 */
+  argumentsState?: 'sent' | 'completed';
   /** 请求所属的技能 ID，执行时须与当前激活的技能一致。 */
   skillId?: string;
   /** 参与风险评估的提示值，恢复请求时取自已保存的风险等级。 */
@@ -183,8 +205,10 @@ export interface RunState {
   pendingToolCall?: ToolCallRequest;
   /** 策略已放行或用户已批准的请求，若在执行前暂停，恢复时继续处理。 */
   approvedToolCall?: ToolCallRequest;
-  /** 正在执行的工具调用 ID，调用结束或取消前禁止暂停和进入下一步。 */
-  executingToolCallId?: string;
+  /** 本轮尚未交给审批或执行完毕的调用，始终保持声明顺序。 */
+  pendingBatch?: ToolCallBatch;
+  /** 正在执行的本地调用 ID。所有执行结束前禁止暂停。 */
+  executingToolCallIds?: Set<string>;
   /** 限制模型后端和工具访问范围的隐私模式，默认为 `local_only`。 */
   privacyMode: PrivacyMode;
   /** 本轮使用的模型 ID，可继承会话设置，未指定时跟随全局默认值。 */
@@ -226,8 +250,8 @@ export type AgentModelResult =
     type: 'tool_call';
     /** 工具请求前已展示的回复文本，不含工具协议内容。 */
     text: string;
-    /** 从结构化事件或文本标记中解析出的调用请求。 */
-    toolCall: ToolCallRequest;
+    /** 同一次模型回复的全部调用，已按模型声明顺序整理。 */
+    toolCalls: ToolCallRequest[];
   }
   | {
     /** 表示模型已完成文本回复。 */

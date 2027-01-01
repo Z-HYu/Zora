@@ -32,14 +32,19 @@ export function modelProperties(model: ModelIdentity, cap?: ModelCapability): Pr
   const id = model.modelId.trim().toLowerCase();
   if (model.purpose === "embedding") return {};
   if (model.purpose !== "image_generation") {
+    const toolCalling: Parameter = {
+      type: 'string', title: t('model.toolCalling'), enum: ['prompt', 'native'], default: 'prompt',
+      description: t('model.toolCallingHint'),
+    };
     const thinking = { ...deepseek.parameters.thinking, title: t("model.thinking") };
     if (provider === deepseek.provider && [deepseek.id, ...deepseek.aliases].includes(id)) {
       return {
         thinking,
         reasoningEffort: { ...deepseek.parameters.reasoningEffort, title: t("model.effort"), description: t("model.effortHint") },
+        toolCalling,
       };
     }
-    return cap?.supportsThinking && cap.thinkingControl !== "none" ? { thinking } : {};
+    return cap?.supportsThinking && cap.thinkingControl !== 'none' ? { thinking, toolCalling } : { toolCalling };
   }
   const count: Parameter = { type: "integer", title: t("model.count"), minimum: 1, maximum: 4, default: 1 };
   const size: Parameter = {

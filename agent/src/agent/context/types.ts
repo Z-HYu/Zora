@@ -25,13 +25,13 @@ export interface ContextBuildOptions {
 export interface ContextBudgetSnapshot {
   /** 模型的完整上下文窗口，包含为输出预留的 token。 */
   contextWindow: number;
-  /** 最终发送给模型的消息总 token 数，不含输出预留量。 */
+  /** 估算最终消息和原生工具声明的 token 总数，不含输出预留量。 */
   estimatedTokens: number;
   /** 输入占完整窗口的比例，范围为 0 到 1，保留四位小数。 */
   utilization: number;
   /** 最终输入各部分占用的 token 数。 */
   breakdown: {
-    /** 系统提示和固定的技能参考消息，后者仍使用用户角色。 */
+    /** 系统提示、原生工具声明和固定的技能参考消息，后者仍使用用户角色。 */
     system: number;
     /** 实际放入消息列表的滚动摘要，未放入时为 0。 */
     summary: number;

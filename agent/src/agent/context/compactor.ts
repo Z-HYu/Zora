@@ -1,3 +1,4 @@
+import type { ModelToolCall } from '../../models/types';
 import { messageEvidence } from "../execution/tool-evidence";
 import type { AgentMessage, ToolMessageStatus } from "../run/state";
 
@@ -118,11 +119,14 @@ export function estimateMessagesTokens(
     /** 纯文本或由文本、图片等组成的多模态内容。 */
     content: string | unknown[];
     /** 消息角色，当前估算规则对各角色采用相同的固定开销。 */
-    role?: string
+    role?: string;
+    /** 原生调用的参数、签名和推理块也占用上下文窗口。 */
+    toolCalls?: readonly ModelToolCall[] | AgentMessage['toolCalls'];
   }>
 ): number {
   let total = 0;
   for (const m of messages) {
+    if (m.toolCalls?.length) total += estimateTokens(JSON.stringify(m.toolCalls));
     if (typeof m.content === "string") {
       total += 4 + estimateTokens(m.content);
     } else if (Array.isArray(m.content)) {
@@ -278,14 +282,21 @@ export function truncateTextToTokens(text: string, maxTokens: number): string {
   return text.slice(0, headLen) + marker + (tailLen > 0 ? text.slice(-tailLen) : "");
 }
 
+/** 同一批结果可能乱序到达。保留最新批次每个结果的正文，避免仅保留最后完成的工具。 */
+function latestToolBatchStart(messages: AgentMessage[]): number {
+  let index = messages.findLastIndex((message) => message.role === 'tool');
+  while (index > 0 && messages[index - 1]?.role === 'tool') index -= 1;
+  return index;
+}
+
 function enforceMessageBudget(
   messages: AgentMessage[],
   budgetTokens: number
 ): AgentMessage[] {
-  const latestTool = messages.findLastIndex((m) => m.role === "tool");
+  const latestTool = latestToolBatchStart(messages);
   const result = messages.map((m, index) => {
     if (m.role !== "tool") return m;
-    if (index !== latestTool && m.content.length > 400) return foldToolMessage(m);
+    if (index < latestTool && m.content.length > 400) return foldToolMessage(m);
     return { ...m, content: messageEvidence(m) };
   });
   if (estimateMessagesTokens(result) <= budgetTokens) {
@@ -311,7 +322,7 @@ function enforceMessageBudget(
   return result;
 }
 
-function adjustSplitIndexForToolPairs(
+function adjustSplitIndexForToolBatches(
   messages: AgentMessage[],
   splitIdx: number
 ): number {
@@ -337,7 +348,7 @@ function adjustSplitIndexForToolPairs(
   if (fwd < messages.length) {
     return fwd;
   }
-  // Entire tail from `back` to end is a single [assistant(0), tool...] group: keep intact
+  // 整段历史只有一条助手消息和多个结果时，保留整批记录，交给预算裁剪处理。
   if (back === 0 && messages[0]?.role === "assistant") {
     return 0;
   }
@@ -701,9 +712,9 @@ export function compactMessages(
 
   // Stage 2: Micro-compaction (fold older tool payloads while preserving recent steps intact)
   const cutoffIdx = Math.max(0, workingMessages.length - keepRecent);
-  const latestTool = workingMessages.findLastIndex((m) => m.role === "tool");
+  const latestTool = latestToolBatchStart(workingMessages);
   const microMessages = workingMessages.map((msg, idx) =>
-    idx < cutoffIdx && idx !== latestTool && msg.role === "tool" && msg.content.length > 160
+    idx < cutoffIdx && idx < latestTool && msg.role === "tool" && msg.content.length > 160
       ? foldToolMessage(msg)
       : msg
   );
@@ -730,7 +741,7 @@ export function compactMessages(
   ) {
     splitIdx += 1;
   }
-  splitIdx = adjustSplitIndexForToolPairs(microMessages, splitIdx);
+  splitIdx = adjustSplitIndexForToolBatches(microMessages, splitIdx);
   // A summary loses the exact point at which generation stopped. Keep the
   // previous reply with the next request and let the budget trim its middle.
   if (microMessages.at(-2)?.status === "interrupted" && microMessages.at(-1)?.role === "user") {

@@ -7,9 +7,6 @@
   "agent/src/database/repository.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 3
-    },
-    "no-useless-assignment": {
-      "count": 2
     }
   },
   "agent/src/events/protocol.ts": {

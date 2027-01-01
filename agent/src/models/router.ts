@@ -37,7 +37,11 @@ function rowToCapability(r: typeof modelEndpoints.$inferSelect): ModelCapability
     cap.thinkingControl = "deepseek_thinking";
     cap.thinkingOffValue = "disabled";
   }
-  return { ...cap, parameters: storedParameters(r, cap) };
+  cap.parameters = storedParameters(r, cap);
+  // 协议只决定本轮如何向模型提供已授权的工具，旧配置沿用提示词协议。
+  const protocol = cap.parameters['toolCalling'];
+  if (protocol !== undefined) cap.supportToolCalling = protocol === 'native';
+  return cap;
 }
 
 function endpointParameters(model: ModelIdentity, cap: ModelCapability, raw: unknown) {

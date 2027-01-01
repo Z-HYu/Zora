@@ -179,7 +179,7 @@ export async function summarizeBatchWithLlm(input: {
         logger.warn("context", "LLM compaction timed out or aborted; falling back");
         return null;
       }
-      if (chunk.error) {
+      if (chunk.error || chunk.toolCall || chunk.toolCalls?.length) {
         logger.warn("context", "LLM compaction returned stream error; falling back", {
           error: chunk.error
         });

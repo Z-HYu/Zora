@@ -104,12 +104,18 @@ export function projectRow(row: Row) {
   if (staged.length !== row.frameCount || last !== row.lastSeq) throw new Error("Incomplete staged message");
   if (row.role === "assistant") {
     const content = text.join("");
-    const toolCalls = Array.from(calls, ([id, call]) => ({
+    const published = Array.from(calls, ([id, call]) => ({
       id, type: "function", function: { name: call.name, arguments: call.args.join("") }
     }));
-    if (!content.trim() && !toolCalls.length && !reasoning.size && !saved.length) return [];
+    if (!content.trim() && !published.length && !reasoning.size && !saved.length) {
+      // 正文为空的助手消息可能已持久化了整批调用，尚未发布第一条工具帧。
+      // 保留消息主键供恢复或取消时关联，但不能向公开历史补写未发布的参数。
+      const hasCalls = db.select({ id: toolCalls.id }).from(toolCalls)
+        .where(and(eq(toolCalls.runId, row.runId), eq(toolCalls.messageId, row.id))).limit(1).get();
+      if (!hasCalls) return [];
+    }
     if (!saved.length) saved.push(primaryMessage(row.id, row.role, { text: content }));
-    if (toolCalls.length) saved[0] = MessageSchema.parse({ ...saved[0], toolCalls });
+    if (published.length) saved[0] = MessageSchema.parse({ ...saved[0], toolCalls: published });
   }
   for (const [id, chunks] of reasoning) {
     if (chunks.length) saved.push(MessageSchema.parse({ id, role: "reasoning", content: chunks.join("") }));

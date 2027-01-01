@@ -6,7 +6,7 @@ import type { ModelBackend } from '../../models/types';
 import type { ModelContext } from '../context/context-builder';
 import { failRun } from '../run/lifecycle';
 import { type RunnerContext, RunPausedError } from '../run/runner-context';
-import type { ToolCallRequest } from '../run/state';
+import { checkToolBatchBudget } from '../loop/budgets';
 import { runStore } from '../run/store';
 import { finishAssistant } from './assistant-message';
 import { collectModelResult } from './output-parser';
@@ -36,8 +36,8 @@ export async function streamAssistant(
   | {
     /** 助手请求调用工具，下一步由执行循环处理。 */
     kind: 'tool_call';
-    /** 已通过模型工具范围检查的请求，执行前仍须检查权限和审批。 */
-    toolCall: ToolCallRequest;
+    /** 整批已随助手消息入队，执行前仍须逐项检查权限和审批。 */
+    assistantMessageId: string;
   }
   | {
     /** 推理出错，已进入运行失败处理流程。 */
@@ -124,7 +124,7 @@ export async function streamAssistant(
 
   try {
     if (interrupted()) return { kind: 'paused' };
-    const { protocol, tools } = context.toolCalling;
+    const { protocol, definitions } = context.toolCalling;
     const stream = backend.generateStream({
       model: backend.id,
       messages: context.messages,
@@ -132,18 +132,15 @@ export async function streamAssistant(
       signal,
       onParameters: (fields) => { resolved = fields; },
       policy,
-      tools: protocol === 'native'
-        ? tools.map(({ name, description, inputSchema }) => ({
-            name,
-            description,
-            inputSchema,
-          }))
-        : undefined,
+      tools: definitions,
     });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const result = await Promise.race([
       collectModelResult(stream, {
         runId,
+        protocol,
+        sourceModelId: backend.id,
+        sourceModelKey: protocol === 'native' ? backend.toolHistoryKey : undefined,
         messageId: assistantMsgId,
         replyPrefix: openReply?.text,
         echoPrefix: context.echoPrefix,
@@ -195,10 +192,11 @@ export async function streamAssistant(
     const ttftMs =
       firstTokenAt !== undefined ? Math.max(0, firstTokenAt - modelStart) : undefined;
 
-    const call = result.type === 'tool_call' ? result.toolCall : undefined;
-    if (call && !permitsTool(policy, call.toolName)) {
+    const calls = result.type === 'tool_call' ? result.toolCalls : [];
+    if (calls.some((call) => !permitsTool(policy, call.toolName))) {
       throw new Error(t('agent.denied'));
     }
+    if (calls.length) checkToolBatchBudget(state, calls.length);
     if (result.type !== 'tool_call' && !(result.type === 'message_delta' ? result.delta : result.text).trim()) {
       await runtime.emit(
         state,
@@ -209,7 +207,7 @@ export async function streamAssistant(
       );
     }
     if (interrupted()) return { kind: 'paused' };
-    const text = await finishAssistant(runtime, state, assistantMsgId, modelSpanId, call);
+    const text = await finishAssistant(runtime, state, assistantMsgId, modelSpanId, calls);
     if (interrupted()) return { kind: 'paused' };
     await runtime.emit(
       state,
@@ -225,7 +223,7 @@ export async function streamAssistant(
       'model',
       modelSpanId,
     );
-    return call ? { kind: 'tool_call', toolCall: call } : { kind: 'final', text };
+    return calls.length ? { kind: 'tool_call', assistantMessageId: assistantMsgId } : { kind: 'final', text };
   } catch (err: unknown) {
     if (err instanceof RunPausedError || interrupted()) {
       return { kind: 'paused' };

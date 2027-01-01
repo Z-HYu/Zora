@@ -738,6 +738,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsParamEffort => 'Reasoning effort';
 
   @override
+  String get settingsParamToolCalling => 'Tool calling protocol';
+
+  @override
+  String get settingsParamToolCallingHint =>
+      'The default (prompt) describes tools in the prompt. Select native only if the endpoint supports native tool calls.';
+
+  @override
   String get settingsParamQuality => 'Image quality';
 
   @override
@@ -3425,6 +3432,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get runtimeModelNoBody => 'No response body stream found.';
+
+  @override
+  String get runtimeModelInvalidToolCall =>
+      'The model returned an incomplete tool call or invalid arguments.';
 
   @override
   String get runtimeModelMock => 'Mock Local Model';

@@ -13,10 +13,11 @@ export function resolveToolCalling(
     return { protocol: 'none', tools: [] };
   }
 
+  if (!capability.supportToolCalling) return { protocol: 'prompt', tools };
+
   return {
-    protocol: capability.supportToolCalling
-      ? 'native'
-      : 'prompt',
+    protocol: 'native',
     tools,
+    definitions: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
   };
 }

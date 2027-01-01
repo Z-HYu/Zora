@@ -101,7 +101,7 @@ export async function classifyTask(
     let text = "";
     let complete = false;
     for await (const chunk of stream) {
-      if (complete || signal.aborted || chunk.error || chunk.toolCall)
+      if (complete || signal.aborted || chunk.error || chunk.toolCall || chunk.toolCalls?.length)
         throw new Error("invalid classification");
       complete = chunk.done;
       text += chunk.text ?? "";

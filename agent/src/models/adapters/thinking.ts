@@ -8,12 +8,9 @@
 
 import type { ModelCapability, ModelProvider } from '../capability';
 import type { ThinkingMode } from '../policy';
+import type { RequestStyle } from './request-style';
 
-export type RequestStyle =
-  | 'openai_chat'
-  | 'anthropic_messages'
-  | 'gemini_native'
-  | 'ollama_native';
+export type { RequestStyle } from './request-style';
 
 /** Infer provider from endpoint when metadata is wrong/missing. */
 export function inferProviderFromEndpoint(
@@ -57,12 +54,14 @@ export function applyThinkingToRequestBody(options: {
   const wantOn = thinking === 'on';
   const wantOff = thinking === 'off';
 
-  if (style === 'anthropic_messages' || provider === 'anthropic') {
+  if (style === 'anthropic_messages') {
     if (wantOn && capability.supportsThinking) {
-      body['thinking'] = {
-        type: 'enabled',
-        budget_tokens: 8000,
-      };
+      // 思考和工具调用共用输出上限，预留至少一半给正文和工具参数。
+      const limit = typeof body['max_tokens'] === 'number' ? body['max_tokens'] : 4096;
+      if (limit >= 2048) {
+        body['thinking'] = { type: 'enabled', budget_tokens: Math.min(8000, Math.floor(limit / 2)) };
+        delete body['temperature'];
+      }
     }
     if (wantOff && 'thinking' in body) {
       delete body['thinking'];
@@ -82,6 +81,8 @@ export function applyThinkingToRequestBody(options: {
 
   switch (provider) {
     case 'openai': {
+      // 模型设置中预填的 GPT-4o 不接受推理强度参数。
+      if (/^gpt-4o(?:-|$)/i.test(options.modelId ?? '')) break;
       if (wantOff && capability.supportsDisableThinking) {
         const v = capability.thinkingOffValue || 'none';
         body['reasoning_effort'] = v;

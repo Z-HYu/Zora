@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { fetchModel } from './transport';
 import { t } from '../i18n/locale';
 import type {
@@ -8,21 +9,27 @@ import type {
 } from './types';
 import type { ModelProvider } from './capability';
 import { requestControls } from './parameterTrace';
-import { applyToolsToRequestBody } from './adapters/tool-callings';
+import { applyToolsToRequestBody, toolCallingAdapters } from './adapters/tool-calling';
+import { resolveRequestStyle } from './adapters/request-style';
+import {
+  buildAnthropicMessagesUrl, buildGeminiNativeStreamUrl, buildOllamaNativeChatUrl, buildOpenAIChatUrl, normalizeEndpoint,
+} from './utils/request-url';
+import { streamPayloads } from './utils/stream-payloads';
 import {
   applyThinkingToRequestBody,
   extractReasoningFromChunk,
   extractTextFromChunk,
-  type RequestStyle,
+  inferProviderFromEndpoint,
 } from './adapters/thinking';
 
-function extractSystemText(content: string | ContentPart[]): string {
-  if (typeof content === 'string') return content.trim();
+export { resolveRequestStyle, buildAnthropicMessagesUrl, buildGeminiNativeStreamUrl, buildOllamaNativeChatUrl, buildOpenAIChatUrl };
+
+function extractText(content: string | ContentPart[]): string {
+  if (typeof content === 'string') return content;
   return content
     .map((p) => (p.type === 'text' ? p.text : ''))
     .filter(Boolean)
-    .join('\n')
-    .trim();
+    .join('\n');
 }
 
 type AnthropicBlock =
@@ -60,124 +67,60 @@ function toAnthropicContent(content: string | ContentPart[]): string | Anthropic
 }
 
 function mergeAnthropicContent(
-  a: string | AnthropicBlock[],
-  b: string | AnthropicBlock[],
-): string | AnthropicBlock[] {
+  a: string | Record<string, unknown>[],
+  b: string | Record<string, unknown>[],
+): string | Record<string, unknown>[] {
   if (typeof a === 'string' && typeof b === 'string') {
     return `${a}\n\n${b}`;
   }
-  const toBlocks = (c: string | AnthropicBlock[]): AnthropicBlock[] =>
+  const toBlocks = (c: string | Record<string, unknown>[]) =>
     typeof c === 'string' ? [{ type: 'text', text: c }] : c;
   return [...toBlocks(a), ...toBlocks(b)];
 }
 
-/**
- * Builds an Anthropic `/messages` payload that preserves ALL system segments
- * (e.g. static prompt + rolling compaction summary) and merges consecutive
- * same-role turns so multi-part user context never triggers role alternation errors.
- */
 const DATA_URL_RE = /^data:([^;]+);base64,(.+)$/;
-const ANTHROPIC_PATH_RE = /\/anthropic(?:\/v\d+)?(?:\/messages)?$/i;
-const OLLAMA_OPENAI_COMPAT_RE = /\/v\d+(?:\/chat\/completions)?$/i;
 const VISION_UNSUPPORTED_RE =
   /image_url|unknown variant|multimodal|vision|does not support image|image input|not supported.*image|invalid.*image/i;
 
-function trimTrailingSlashes(url: string): string {
-  return url.trim().replace(/\/+$/, '');
+/** 按 Chat Completions 协议编码消息，避免把本地运行标识传给端点。 */
+function buildOpenAIChatPayload(modelId: string, request: ModelRequest) {
+  const adapter = toolCallingAdapters.openai_chat;
+  return {
+    model: modelId,
+    messages: request.messages.map((message) => {
+      if (message.role === 'tool') return adapter.buildToolResult(message);
+      if (message.toolCalls?.length) return adapter.buildToolCalls(message.toolCalls, extractText(message.content));
+      return { role: message.role, content: message.content };
+    }),
+    stream: true,
+    temperature: request.temperature ?? 0.7,
+  };
 }
 
-export function resolveRequestStyle(
-  endpoint: string,
-  provider?: ModelProvider,
-  name?: string,
-): RequestStyle {
-  const base = trimTrailingSlashes(endpoint);
-  const lower = base.toLowerCase();
-  const lowerName = (name ?? '').toLowerCase();
-
-  if (
-    provider === 'anthropic' ||
-    lower.includes('anthropic.com') ||
-    ANTHROPIC_PATH_RE.test(base) ||
-    lower.endsWith('/messages') ||
-    lowerName.includes('anthropic')
-  ) {
-    return 'anthropic_messages';
-  }
-
-  const isGeminiEndpoint =
-    provider === 'gemini' ||
-    lower.includes('generativelanguage.googleapis.com');
-  if (isGeminiEndpoint && !lower.includes('/openai')) {
-    return 'gemini_native';
-  }
-
-  const isOllamaEndpoint =
-    provider === 'ollama' || /:11434\b|ollama/i.test(base);
-  if (isOllamaEndpoint && !OLLAMA_OPENAI_COMPAT_RE.test(base)) {
-    return 'ollama_native';
-  }
-
-  return 'openai_chat';
-}
-
-export function buildOpenAIChatUrl(endpoint: string): string {
-  const base = trimTrailingSlashes(endpoint);
-  if (base.toLowerCase().endsWith('/chat/completions')) return base;
-  return `${base}/chat/completions`;
-}
-
-export function buildAnthropicMessagesUrl(endpoint: string): string {
-  const base = trimTrailingSlashes(endpoint);
-  if (base.toLowerCase().endsWith('/messages')) return base;
-  if (/\/v\d+$/i.test(base)) return `${base}/messages`;
-  return `${base}/v1/messages`;
-}
-
-export function buildGeminiNativeStreamUrl(
-  endpoint: string,
-  modelId: string,
-): string {
-  const base = trimTrailingSlashes(endpoint).replace(
-    /:(?:streamGenerateContent|generateContent)$/i,
-    '',
-  );
-  if (/\/models\/[^/]+$/i.test(base)) {
-    return `${base}:streamGenerateContent?alt=sse`;
-  }
-  const encodedModel = encodeURIComponent(modelId);
-  if (/\/v\d+(?:beta|alpha)?$/i.test(base)) {
-    return `${base}/models/${encodedModel}:streamGenerateContent?alt=sse`;
-  }
-  return `${base}/v1beta/models/${encodedModel}:streamGenerateContent?alt=sse`;
-}
-
-export function buildOllamaNativeChatUrl(endpoint: string): string {
-  const base = trimTrailingSlashes(endpoint);
-  if (/\/api\/chat$/i.test(base)) return base;
-  if (/\/api$/i.test(base)) return `${base}/chat`;
-  return `${base}/api/chat`;
-}
-
+/** 合并相邻同角色消息，保留工具结果在用户内容块中的顺序。 */
 export function buildAnthropicPayload(
   modelId: string,
   request: ModelRequest,
 ): Record<string, unknown> {
   const systemParts = request.messages
     .filter((m) => m.role === 'system')
-    .map((m) => extractSystemText(m.content))
+    .map((m) => extractText(m.content).trim())
     .filter(Boolean);
 
+  const adapter = toolCallingAdapters.anthropic_messages;
   const mergedMessages: Array<{
     role: 'user' | 'assistant';
-    content: string | AnthropicBlock[];
+    content: string | Record<string, unknown>[];
   }> = [];
 
   for (const m of request.messages) {
     if (m.role === 'system') continue;
-    const role: 'user' | 'assistant' =
-      m.role === 'assistant' ? 'assistant' : 'user';
-    const converted = toAnthropicContent(m.content);
+    const encoded = m.role === 'tool'
+      ? adapter.buildToolResult(m)
+      : m.toolCalls?.length
+        ? adapter.buildToolCalls(m.toolCalls, extractText(m.content))
+        : { role: m.role, content: toAnthropicContent(m.content) };
+    const { role, content: converted } = encoded;
     const last = mergedMessages[mergedMessages.length - 1];
     if (last && last.role === role) {
       last.content = mergeAnthropicContent(last.content, converted);
@@ -231,15 +174,20 @@ export function buildGeminiNativePayload(
 ): Record<string, unknown> {
   const systemText = request.messages
     .filter((m) => m.role === 'system')
-    .map((m) => extractSystemText(m.content))
+    .map((m) => extractText(m.content).trim())
     .filter(Boolean)
     .join('\n\n');
 
-  const contents: Array<{ role: 'user' | 'model'; parts: GeminiPart[] }> = [];
+  const adapter = toolCallingAdapters.gemini_native;
+  const contents: Array<{ role: 'user' | 'model'; parts: Record<string, unknown>[] }> = [];
   for (const m of request.messages) {
     if (m.role === 'system') continue;
     const role: 'user' | 'model' = m.role === 'assistant' ? 'model' : 'user';
-    const parts = toGeminiParts(m.content);
+    const parts = m.role === 'tool'
+      ? adapter.buildToolResult(m).parts
+      : m.toolCalls?.length
+        ? adapter.buildToolCalls(m.toolCalls, extractText(m.content)).parts
+        : toGeminiParts(m.content);
     if (parts.length === 0) continue;
     const last = contents[contents.length - 1];
     if (last && last.role === role) {
@@ -262,7 +210,10 @@ export function buildOllamaNativePayload(
   modelId: string,
   request: ModelRequest,
 ): Record<string, unknown> {
+  const adapter = toolCallingAdapters.ollama_native;
   const messages = request.messages.map((m) => {
+    if (m.role === 'tool') return adapter.buildToolResult(m);
+    if (m.toolCalls?.length) return adapter.buildToolCalls(m.toolCalls, extractText(m.content));
     if (typeof m.content === 'string') {
       return { role: m.role, content: m.content };
     }
@@ -306,11 +257,18 @@ export class OpenAICompatibleBackend implements ModelBackend {
     public provider?: ModelProvider,
   ) {}
 
+  /** 配置 ID 可复用，按实际地址、模型与协议区分历史，避免将端点原文存入工具记录。 */
+  get toolHistoryKey(): string {
+    const endpoint = normalizeEndpoint(this.endpoint);
+    const style = resolveRequestStyle(endpoint, this.provider, this.name);
+    return createHash('sha256').update(JSON.stringify([endpoint, this.modelId, this.provider, style])).digest('hex');
+  }
+
   async* generateStream(
     request: ModelRequest,
   ): AsyncGenerator<ModelStreamEvent, void, unknown> {
     try {
-      const baseUrl = trimTrailingSlashes(this.endpoint);
+      const baseUrl = normalizeEndpoint(this.endpoint);
       const policy = request.policy;
       const style = resolveRequestStyle(baseUrl, this.provider ?? policy?.capability.provider, this.name);
       const provider: ModelProvider =
@@ -324,17 +282,9 @@ export class OpenAICompatibleBackend implements ModelBackend {
               ? 'ollama'
               : 'openai_compatible');
 
-      let url = buildOpenAIChatUrl(baseUrl);
-      let headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${this.apiKey}`,
-      };
-      let body: Record<string, unknown> = {
-        model: this.modelId,
-        messages: request.messages,
-        stream: true,
-        temperature: request.temperature ?? 0.7,
-      };
+      let url: string;
+      let headers: Record<string, string>;
+      let body: Record<string, unknown>;
 
       if (style === 'anthropic_messages') {
         url = buildAnthropicMessagesUrl(baseUrl);
@@ -363,11 +313,17 @@ export class OpenAICompatibleBackend implements ModelBackend {
           headers['Authorization'] = `Bearer ${trimmedKey}`;
         }
         body = buildOllamaNativePayload(this.modelId, request);
+      } else {
+        url = buildOpenAIChatUrl(baseUrl);
+        headers = {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.apiKey}`,
+        };
+        body = buildOpenAIChatPayload(this.modelId, request);
       }
 
-      if (request.tools?.length && policy?.allowTools !== false) {
-        applyToolsToRequestBody({ body, style, tools: request.tools });
-      }
+      const tools = policy?.allowTools === false ? undefined : request.tools;
+      applyToolsToRequestBody({ body, style, tools });
 
       if (policy) {
         applyThinkingToRequestBody({
@@ -421,62 +377,21 @@ export class OpenAICompatibleBackend implements ModelBackend {
         throw new Error(t('model.http', response.status, errorText));
       }
 
-      const reader = response.body?.getReader();
-      if (!reader) {
-        throw new Error(t('model.noBody'));
-      }
-
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          const cleaned = line.trim();
-          if (!cleaned) continue;
-
-          if (style === 'ollama_native') {
-            try {
-              const data = JSON.parse(cleaned) as Record<string, unknown>;
-              const reasoningText = extractReasoningFromChunk(data, style);
-              const chunkText = extractTextFromChunk(data, style);
-              if (reasoningText) {
-                yield { reasoning: reasoningText, done: false };
-              }
-              if (chunkText) {
-                yield { text: chunkText, done: false };
-              }
-            } catch {
-              // incomplete JSON line
-            }
-            continue;
-          }
-
-          if (cleaned === 'data: [DONE]') continue;
-
-          if (cleaned.startsWith('data: ')) {
-            try {
-              const data = JSON.parse(cleaned.slice(6)) as Record<string, unknown>;
-              const reasoningText = extractReasoningFromChunk(data, style);
-              const chunkText = extractTextFromChunk(data, style);
-              if (reasoningText) {
-                yield { reasoning: reasoningText, done: false };
-              }
-              if (chunkText) {
-                yield { text: chunkText, done: false };
-              }
-            } catch {
-              // incomplete JSON buffer
-            }
-          }
+      const calls = toolCallingAdapters[style].createParser(tools ?? [], inferProviderFromEndpoint(baseUrl, provider));
+      let receivedDone = false;
+      for await (const data of streamPayloads(response, style)) {
+        if (data === '[DONE]') {
+          receivedDone = true;
+          break;
         }
+        calls.accept(data);
+        const reasoning = extractReasoningFromChunk(data, style);
+        const text = extractTextFromChunk(data, style);
+        if (reasoning) yield { reasoning, done: false };
+        if (text) yield { text, done: false };
       }
+      const toolCalls = calls.finish(receivedDone);
+      if (toolCalls.length) yield { toolCalls, done: false };
       yield { done: true };
     } catch (err: any) {
       yield { done: true, error: err?.message || t('error.unknown') };

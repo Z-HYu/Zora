@@ -705,6 +705,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsParamEffort => '思考强度';
 
   @override
+  String get settingsParamToolCalling => '工具调用协议';
+
+  @override
+  String get settingsParamToolCallingHint =>
+      '默认通过提示词（prompt）描述工具。仅当端点支持原生工具调用时选择 native。';
+
+  @override
   String get settingsParamQuality => '生成质量';
 
   @override
@@ -3271,6 +3278,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get runtimeModelNoBody => '模型未返回响应流。';
+
+  @override
+  String get runtimeModelInvalidToolCall => '模型返回的工具调用不完整或参数格式无效。';
 
   @override
   String get runtimeModelMock => '本地模拟模型';

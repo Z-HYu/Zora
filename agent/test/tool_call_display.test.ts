@@ -27,7 +27,7 @@ test("a tool marker split at any byte stays out of public text", async () => {
   }
   const { result, visible } = await collect([..."Checking…\n" + envelope]);
   expect(visible).toBe("Checking…\n");
-  expect(result).toMatchObject({ type: "tool_call", toolCall: { toolName: "file_read" } });
+  expect(result).toMatchObject({ type: 'tool_call', toolCalls: [{ toolName: 'file_read' }] });
 });
 
 test("code examples, comparisons and malformed markers stay literal", async () => {

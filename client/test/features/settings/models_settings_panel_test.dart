@@ -356,6 +356,56 @@ void main() {
     },
   );
 
+  testWidgets('新增 Anthropic 模型时可从提示词协议切换到原生工具调用', (tester) async {
+    await pumpWidgetWithApp(tester, child: const ModelsSettingsPanel());
+    repo.emitModels([]);
+    await tester.pumpAndSettle();
+    await selectProviderOption(tester, 'Anthropic');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'sk-••••••••••••'),
+      'test-key',
+    );
+    await tester.tap(find.text('测试连通性'));
+    await tester.pump();
+    expect(repo.lastModelTest!['modelId'], 'claude-sonnet-4-6');
+    repo.emitTestResult(
+      ok: true,
+      capability: const {
+        'parameter_schema': {
+          'type': 'object',
+          'properties': {
+            'toolCalling': {
+              'type': 'string',
+              'title': '工具调用协议',
+              'enum': ['prompt', 'native'],
+              'default': 'prompt',
+            },
+          },
+        },
+      },
+    );
+    await tester.pumpAndSettle();
+    final protocol = find.byKey(const ValueKey('model-param-toolCalling'));
+    expect(
+      find.descendant(of: protocol, matching: find.text('prompt')),
+      findsOneWidget,
+    );
+    await tester.ensureVisible(protocol);
+    await tester.tap(protocol);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('native').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('保存并接入'));
+    await tester.tap(find.text('保存并接入'));
+    await tester.pump();
+    expect(repo.lastModelAdd!['capability'], {
+      'parameters': {'toolCalling': 'native'},
+    });
+    repo.emitModels(_sampleModels(), operation: 'model.add');
+    await tester.pumpAndSettle();
+    expect(container.read(modelProbeProvider).saved, isTrue);
+  });
+
   testWidgets(
     'editing restores defaults and saves only schema fields after retesting',
     (tester) async {

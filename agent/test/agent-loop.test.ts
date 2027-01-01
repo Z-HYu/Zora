@@ -57,10 +57,10 @@ describe("output_parser", () => {
     expect(result.type).toBe("tool_call");
     if (result.type === "tool_call") {
       const again = await collectModelResult(stream(), { runId: "run_test" });
-      expect(result.toolCall.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-      expect(again.type === "tool_call" && again.toolCall.id !== result.toolCall.id).toBe(true);
-      expect(result.toolCall.toolName).toBe("file_read");
-      expect((result.toolCall.input as { path: string }).path).toBe("README.md");
+      expect(result.toolCalls[0]!.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      expect(again.type === "tool_call" && again.toolCalls[0]!.id !== result.toolCalls[0]!.id).toBe(true);
+      expect(result.toolCalls[0]!.toolName).toBe("file_read");
+      expect((result.toolCalls[0]!.input as { path: string }).path).toBe("README.md");
     }
   });
 
@@ -75,7 +75,7 @@ describe("output_parser", () => {
     const result = await collectModelResult(stream(), { runId: "run_test" });
     expect(result.type).toBe("tool_call");
     if (result.type === "tool_call") {
-      expect(result.toolCall.toolName).toBe("shell_run");
+      expect(result.toolCalls[0]!.toolName).toBe("shell_run");
     }
   });
 

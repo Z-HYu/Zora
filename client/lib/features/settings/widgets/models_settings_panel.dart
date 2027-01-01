@@ -64,7 +64,7 @@ class _ModelsSettingsPanelState extends ConsumerState<ModelsSettingsPanel> {
     'Anthropic': (
       provider: 'anthropic',
       endpoint: 'https://api.anthropic.com',
-      modelId: 'claude-3-5-sonnet-20240620',
+      modelId: 'claude-sonnet-4-6',
     ),
     'Zhipu GLM': (
       provider: 'zhipu',

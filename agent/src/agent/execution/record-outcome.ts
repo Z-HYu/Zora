@@ -46,7 +46,8 @@ export async function recordToolOutcome(
           });
         },
         apply: () => {
-          state.executingToolCallId = undefined;
+          state.executingToolCallIds?.delete(call.id);
+          runStore.removePendingCall(state.id, call.id);
           runStore.addObservation(state.id, {
             ...metadata,
             id: crypto.randomUUID(),

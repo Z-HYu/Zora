@@ -20,8 +20,9 @@ export function cancelRun(runtime: RunnerContext, runId: string, reason?: string
   const state = runStore.require(runId);
   if (['completed', 'failed', 'cancelled'].includes(state.status)) return Promise.resolve(state);
   runtime.interrupt(runId);
-  const openSurface = eventRepository.openToolSurface(runId);
-  if (openSurface) void runtime.emit(state, 'activity.delta', toolUpdate(openSurface, 'cancelled'), 'system');
+  for (const id of eventRepository.openToolSurfaces(runId)) {
+    void runtime.emit(state, 'activity.delta', toolUpdate(id, 'cancelled'), 'system');
+  }
   const approvalId = state.pendingApprovalId;
   const toolCallId = state.pendingToolCall?.id;
   sqlite.transaction(() => {
@@ -30,7 +31,6 @@ export function cancelRun(runtime: RunnerContext, runId: string, reason?: string
   })();
   runStore.update(runId, {
     status: 'cancelled',
-    executingToolCallId: undefined,
     pendingApprovalId: undefined,
     pendingToolCall: undefined,
     approvedToolCall: undefined,
@@ -66,7 +66,7 @@ export function pauseRun(runtime: RunnerContext, runId: string): Promise<RunStat
   if (state.status !== 'running') {
     throw new InvalidRunCommand(t('host.cannotPause', state.status));
   }
-  if (state.executingToolCallId) throw new InvalidRunCommand(t('host.toolRunning'));
+  if (state.executingToolCallIds?.size) throw new InvalidRunCommand(t('host.toolRunning'));
   return runtime.emit(state, 'run.paused', { status: 'paused' }, 'system', state.rootEventId, {
     persist: () => runRepository.updateRunStatus(runId, 'paused'),
     apply: () => {
@@ -118,7 +118,7 @@ async function finishRun(runtime: RunnerContext, state: RunState, status: 'compl
     persist: () => runRepository.updateRunStatus(state.id, status),
     apply: () => {
       runtime.release(state.id);
-      runStore.update(state.id, { status, error, executingToolCallId: undefined });
+      runStore.update(state.id, { status, error });
     },
   });
 }

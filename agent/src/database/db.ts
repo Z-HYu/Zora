@@ -93,6 +93,7 @@ export function initDatabase() {
         status TEXT NOT NULL,
         input_json TEXT NOT NULL,
         model_id TEXT,
+        max_tool_calls INTEGER,
         privacy_mode TEXT NOT NULL DEFAULT 'local_only',
         started_at INTEGER NOT NULL,
         completed_at INTEGER,
@@ -135,9 +136,11 @@ export function initDatabase() {
         id TEXT PRIMARY KEY NOT NULL,
         run_id TEXT NOT NULL,
         message_id TEXT NOT NULL,
+        call_index INTEGER NOT NULL DEFAULT 0,
         tool_name TEXT NOT NULL,
         input_json TEXT NOT NULL,
         output_json TEXT,
+        native_call_json TEXT,
         risk TEXT NOT NULL,
         status TEXT NOT NULL,
         skill_id TEXT,
@@ -274,8 +277,19 @@ export function initDatabase() {
       );
     `);
 
-    if (!sqlite.query("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'locale'").get()) {
+    const runColumns = sqlite.query<{ name: string }, []>('PRAGMA table_info(runs)').all();
+    if (!runColumns.some((column) => column.name === 'locale')) {
       sqlite.exec("ALTER TABLE runs ADD COLUMN locale TEXT NOT NULL DEFAULT 'zh'");
+    }
+    if (!runColumns.some((column) => column.name === 'max_tool_calls')) {
+      sqlite.exec('ALTER TABLE runs ADD COLUMN max_tool_calls INTEGER');
+    }
+    const toolColumns = sqlite.query<{ name: string }, []>('PRAGMA table_info(tool_calls)').all();
+    if (toolColumns.length && !toolColumns.some((column) => column.name === 'native_call_json')) {
+      sqlite.exec('ALTER TABLE tool_calls ADD COLUMN native_call_json TEXT');
+    }
+    if (toolColumns.length && !toolColumns.some((column) => column.name === 'call_index')) {
+      sqlite.exec('ALTER TABLE tool_calls ADD COLUMN call_index INTEGER NOT NULL DEFAULT 0');
     }
     if (sqlite.query("SELECT 1 FROM pragma_table_info('messages')").get()) installMessageStorage();
 

@@ -321,6 +321,14 @@
   "@settingsParamEffort": {
     "x-runtime": "model.effort"
   },
+  "settingsParamToolCalling": "Tool calling protocol",
+  "@settingsParamToolCalling": {
+    "x-runtime": "model.toolCalling"
+  },
+  "settingsParamToolCallingHint": "The default (prompt) describes tools in the prompt. Select native only if the endpoint supports native tool calls.",
+  "@settingsParamToolCallingHint": {
+    "x-runtime": "model.toolCallingHint"
+  },
   "settingsParamQuality": "Image quality",
   "@settingsParamQuality": {
     "x-runtime": "model.quality"
@@ -2610,6 +2618,10 @@
   "runtimeModelNoBody": "No response body stream found.",
   "@runtimeModelNoBody": {
     "x-runtime": "model.noBody"
+  },
+  "runtimeModelInvalidToolCall": "The model returned an incomplete tool call or invalid arguments.",
+  "@runtimeModelInvalidToolCall": {
+    "x-runtime": "model.invalidToolCall"
   },
   "runtimeModelMock": "Mock Local Model",
   "@runtimeModelMock": {

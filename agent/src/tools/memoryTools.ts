@@ -6,6 +6,7 @@ import { memoryStore } from '../memory/store';
 import type { MemoryKind, PrivacyClass } from '../memory/types';
 
 export class MemorySearchTool implements Tool {
+  readonly executionMode = 'parallel' as const;
   name = 'memory_search';
   get description() { return t('tool.memory.search'); }
   risk: 'low' = 'low';

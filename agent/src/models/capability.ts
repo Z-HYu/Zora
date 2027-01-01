@@ -57,7 +57,7 @@ export interface ModelCapability {
   thinkingOffValue?: string | null;
   /** 任务选择 `auto` 且端点参数未明确指定开关时采用的思考偏好。 */
   defaultThinking: DefaultThinking;
-  /** 模型是否支持工具调用。省略表示未声明此能力，实际调用权限由运行时策略决定。 */
+  /** 是否对该端点启用原生工具调用。省略时使用提示词协议，工具权限仍由运行时策略决定。 */
   supportToolCalling?: boolean;
 }
 
@@ -193,8 +193,8 @@ export function parseProvider(raw: unknown): ModelProvider {
 }
 
 /**
- * 用显式配置覆盖提供方的思考能力预设。`thinkingOffValue` 省略时沿用预设，传入 `null` 时清空。
- * 返回值仅包含提供方和思考配置，不复制 `parameters` 和 `supportToolCalling`。
+ * 用显式配置覆盖提供方的能力预设。`thinkingOffValue` 省略时沿用预设，传入 `null` 时清空。
+ * 端点参数 `parameters` 由路由器按模型校验后加载。
  */
 export function mergeCapability(
   partial: Partial<ModelCapability> & {
@@ -206,6 +206,7 @@ export function mergeCapability(
   const base = capabilityPresetFor(provider);
   return {
     provider,
+    supportToolCalling: partial.supportToolCalling ?? base.supportToolCalling,
     supportsThinking: partial.supportsThinking ?? base.supportsThinking,
     supportsDisableThinking:
       partial.supportsDisableThinking ?? base.supportsDisableThinking,

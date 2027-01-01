@@ -240,6 +240,8 @@ Thread 保存会话标题、历史消息和上下文摘要。每次输入在同�
 
 SQLite stores `messages.content_json` as TEXT containing an array of final AG-UI Message objects. The history API returns that array as JSON. The first entry owns the row ID and role. Additional entries carry visible reasoning and activity snapshots. A tool call belongs to its triggering assistant message. Tool results have their own rows. Only the primary message supplies model context.
 
+同一条助手消息可包含多个 `toolCalls`。各项的 `TOOL_CALL_START.parentMessageId` 相同，`toolCallId` 各自独立。每项的开始、参数、结束帧依次发布。多个结果可能乱序到达，客户端按调用 ID 关联结果和审批，按助手声明顺序展示，同名调用也要分别保留。
+
 For each persisted event, one immediate transaction writes the journal and the validated AG-UI frame in `message_frames`, keyed by `(run_id, seq)`. For an associated message it advances `last_seq`, `frame_count` and `updated_at`. The assistant row starts with `[]`. History reads fold active frames on demand. Pauses and approvals keep staging intact. Completion, cancellation and failure fold the final arrays and clear staging in the same transaction. A missing stage is rebuilt from the contiguous journal. Invalid owners, missing journal entries and invalid activity patches fail the transaction. Publication follows commit.
 
 Pausing an assistant stream leaves its message open. Resume keeps the same `runId` and `messageId` and appends only new `TEXT_MESSAGE_CONTENT` deltas. The stream has one `TEXT_MESSAGE_START` and, on completion, one `TEXT_MESSAGE_END`. Continuation instructions are private to the model request and never enter conversation history.

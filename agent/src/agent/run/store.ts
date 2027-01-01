@@ -90,7 +90,9 @@ export class RunStore {
       const deviceId = input.deviceId ?? 'device_local';
       const modelId = input.modelId ?? thread?.modelId ?? undefined;
       const privacyMode = input.privacyMode ?? 'local_only';
-      const runSeq = runRepository.createRun(id, threadId, deviceId, input.input, modelId, privacyMode, locale);
+      const runSeq = runRepository.createRun(
+        id, threadId, deviceId, input.input, modelId, privacyMode, locale, input.budgets?.maxToolCalls,
+      );
       const history = threadStore.history(threadId);
       if (input.input.length) {
         history.messages.push({
@@ -164,7 +166,19 @@ export class RunStore {
       // User wait time does not consume the execution budget.
       state.counters.startedAt += now - Math.max(state.updatedAt, state.counters.startedAt);
     }
-    return Object.assign(state, patch, { updatedAt: now });
+    Object.assign(state, patch, { updatedAt: now });
+    if (patch.status === 'completed' || patch.status === 'failed' || patch.status === 'cancelled') {
+      // 终态不再向模型续写，同步清除内存中的原生回传数据。
+      for (const message of state.messages) {
+        if (message.nativeCall) delete message.nativeCall;
+        for (const call of message.toolCalls ?? []) delete call.nativeCall;
+      }
+      state.pendingBatch = undefined;
+      state.executingToolCallIds = undefined;
+      if (state.pendingToolCall) delete state.pendingToolCall.nativeCall;
+      if (state.approvedToolCall) delete state.approvedToolCall.nativeCall;
+    }
+    return state;
   }
 
   /** 先持久化任务状态，再更新内存。错误详情仅保留在内存中，此方法不发布事件。 */
@@ -218,12 +232,22 @@ export class RunStore {
     state.updatedAt = Date.now();
   }
 
+  /** 只移除已结束或已交给审批流程的调用，其他项仍按声明顺序等待调度。 */
+  removePendingCall(runId: string, callId: string): void {
+    const state = this.require(runId);
+    const batch = state.pendingBatch;
+    if (!batch) return;
+    batch.calls = batch.calls.filter((call) => call.id !== callId);
+    if (!batch.calls.length) state.pendingBatch = undefined;
+  }
+
   /** 在审批请求提交后，将内存状态切换为等待审批并保留对应的工具调用。 */
   setWaitingForApproval(
     runId: string,
     approvalId: string,
     toolCall: ToolCallRequest,
   ): RunState {
+    this.removePendingCall(runId, toolCall.id);
     return this.update(runId, {
       status: 'waiting_for_approval',
       pendingApprovalId: approvalId,
@@ -233,7 +257,7 @@ export class RunStore {
 
   /**
    * 从数据库重建本轮状态、会话上下文和待处理的审批信息，覆盖同标识的内存状态。
-   * 预算和计数器恢复为默认值。任务不存在时返回 `null`，不会创建新一轮任务。
+   * 工具调用次数包含已进入队列的请求。任务不存在时返回 `null`，不会创建新一轮任务。
    */
   hydrateFromDb(runId: string): RunState | null {
     const row = runRepository.getRun(runId);
@@ -248,6 +272,10 @@ export class RunStore {
     }
     const user = history.messages.findLast((m) => m.runId === runId && m.role === 'user');
     const status = row.status as RunStatus;
+    const resumable = status === 'waiting_for_approval' || status === 'paused' || status === 'running';
+    if (resumable) {
+      toolCallRepository.restoreNativeCalls(runId, row.modelId, history.messages);
+    }
     const approvedToolCall =
       status === 'paused' || status === 'running'
         ? (toolCallRepository.getApprovedPendingToolCallForRun(runId) ?? undefined)
@@ -274,11 +302,12 @@ export class RunStore {
       observations: [],
       pendingApprovalId: pendingApproval?.approvalId,
       pendingToolCall: pendingApproval?.toolCall,
+      pendingBatch: resumable ? toolCallRepository.getPendingBatch(runId) : undefined,
       approvedToolCall,
       privacyMode: row.privacyMode ?? 'local_only',
       modelId: row.modelId ?? undefined,
-      budgets: { ...DEFAULT_BUDGETS },
-      counters: createDefaultCounters(),
+      budgets: { ...DEFAULT_BUDGETS, maxToolCalls: row.maxToolCalls ?? DEFAULT_BUDGETS.maxToolCalls },
+      counters: { ...createDefaultCounters(), toolCalls: toolCallRepository.countForRun(runId) },
       createdAt: row.startedAt,
       updatedAt: row.updatedAt,
     };

@@ -91,7 +91,11 @@ agent/src/
     routing/              # 显式命令、模型意图识别、结果校验和技能激活
     context/              # 提示词、上下文构建和历史压缩
     inference/            # 流式推理、输出解析和消息提交
-    execution/            # 工具请求、审批、执行和结果记录
+    execution/
+      tool-batch.ts       # 批次队列与恢复
+      tool-scheduler.ts   # 连续读取分组与并发上限
+      tool-call.ts        # 单项请求、审批和执行
+      record-outcome.ts   # 独立保存结果与观察记录
     handlers/             # 直接生图、自管理和本地回复
   artifacts/              # 工具产物存储和读取
   events/bus.ts           # 事件持久化、审计和订阅分发
@@ -142,6 +146,8 @@ export interface RunState {
   observations: Observation[];
   activeSkillId?: string;
   pendingApprovalId?: string;
+  pendingBatch?: ToolCallBatch;
+  executingToolCallIds?: Set<string>;
   privacyMode: PrivacyMode;
   budgets: RunBudgets;
   counters: RunCounters;
@@ -178,7 +184,7 @@ Agent Loop 只接受三类归一化模型结果：
 ```ts
 export type AgentModelResult =
   | { type: "message_delta"; messageId: string; delta: string }
-  | { type: "tool_call"; toolCall: ToolCallRequest }
+  | { type: "tool_call"; text: string; toolCalls: ToolCallRequest[] }
   | { type: "final"; messageId: string; text: string };
 ```
 
@@ -196,132 +202,73 @@ export interface ToolCallRequest {
 }
 ```
 
-如果底层模型是 OpenAI-compatible tool calling，Model Router 负责把 provider-specific chunk 转成上述结构。
+在对话模型参数中选择「工具调用协议」。未设置时沿用 `prompt`，确认端点支持原生工具后可选择 `native`。当本轮没有可用工具时，运行时自动使用 `none`。
+
+| 协议 | 如何处理模型输出 |
+| --- | --- |
+| `prompt` | [提示词协议](../agent/src/agent/tool-calling/prompt/) 读取连续的 `<<<tool_call>>>…<<<end>>>` 调用块，也支持单块内的调用数组。Markdown 代码示例保留原文。 |
+| `native` | [协议适配器](../agent/src/models/adapters/tool-calling/registry.ts) 编码工具定义、合并流式参数，并在下一步回传原生调用和工具结果。正文中的协议标记只作为文本展示。 |
+| `none` | 不向模型提供工具，本轮不执行工具。 |
+
+[输出解析器](../agent/src/agent/inference/output-parser.ts) 收齐一条回复中的所有调用，为每项生成独立的本地 UUID。分片损坏、厂商 ID 重复、调用超出本轮授权范围或整批超过剩余额度时，不执行其中任何一项。通过校验后，运行时分别检查策略和审批。
+
+### 5.1 原生工具协议
+
+[端点解析器](../agent/src/models/adapters/request-style.ts) 优先识别明确的接口路径，再按厂商配置选择协议。声明工具、解析模型输出和回传执行结果共用同一适配器。
+
+| 接口 | 端点示例 | 模型输出及结果回传 |
+| --- | --- | --- |
+| Chat Completions | OpenAI、DeepSeek、智谱、千问、Kimi、MiniMax、LM Studio、Gemini 的 `/openai`、Ollama 的 `/v1` 及自定义兼容网关 | 合并 `delta.tool_calls`，回传助手的 `tool_calls` 与包含 `tool_call_id` 的 `tool` 消息。 |
+| Messages | Anthropic、DeepSeek 和 MiniMax 的 `/anthropic` 接口 | 按内容块索引还原 `tool_use`，下一条用户消息携带 `tool_result`。 |
+| Gemini 原生 | `:streamGenerateContent` | 读取完整的 `functionCall`，保留所在片段的签名，并用 `functionResponse` 回传结果。不启用 `partialArgs` 增量参数模式。 |
+| Ollama 原生 | `/api/chat` | 从 NDJSON 读取对象参数，通过 `tool_name` 关联结果。 |
+
+本地调用 ID 用于执行、审批和审计。厂商调用 ID 仅用于回传，厂商省略时使用本地 ID。调用参数、签名和工具声明计入输入预算。上下文裁剪时，调用与结果一起保留或一起移除。
+
+暂停和等待审批期间，SQLite 的 `tool_calls.native_call_json` 暂存厂商调用 ID、来源标识和必要的签名或推理字段。只有同一轮、同一端点且模型配置匹配时才会恢复原生消息对。其他历史只保留可见文本和工具结果摘要。任务结束后清空这些回传字段。
+
+### 5.2 同一回复的多个工具调用
+
+一次模型回复对应一条助手消息。所有调用的 `tool_calls.message_id` 都指向这条消息，`call_index` 从 0 开始记录声明顺序。每条结果有独立的消息 ID，通过本地 `tool_call_id` 关联。相同工具可以在一条回复中出现多次。
+
+[批次调度器](../agent/src/agent/execution/tool-scheduler.ts) 从队首选择连续的、显式声明 `executionMode: 'parallel'` 且通过低风险检查的工具。当前仅 `file_read` 和 `memory_search` 可并行，每组最多 4 项。其他工具按顺序执行，后续读取等待前面的写入或审批结束。依赖前一个工具返回值的操作应由模型在下一次回复中发起。
+
+例如模型先读两个文件，再运行一条命令，最后读取产物。
+
+```text
+assistant A
+  0  file_read(a)       ┐
+  1  file_read(b)       ┘ 同组执行，逐项提交结果
+  2  shell_run(command)   等待审批，批准后执行或记录拒绝
+  3  file_read(output)    前一项结束后执行
+assistant B               收到 A 的全部结果后生成
+```
+
+工具执行失败或用户拒绝时，该调用产生独立结果，后续请求仍须通过策略检查。拒绝技能发起的审批时，原有技能权限收回规则仍生效。可见事件按实际完成时间发布，模型按照调用声明顺序接收结果。上下文压缩会整体保留或移除该批次。
 
 ## 6. Agent Loop 伪代码
 
-```ts
-export async function executeRun(runId: string, deps: AgentDeps): Promise<void> {
-  let state = await deps.runStore.get(runId);
-  await deps.runStore.setStatus(runId, "running");
-  await deps.events.publish(runStarted(state));
-
-  while (true) {
-    state = await deps.runStore.get(runId);
-
-    const budgetResult = checkBudgets(state);
-    if (!budgetResult.ok) {
-      await failRun(runId, budgetResult.reason, deps);
-      return;
-    }
-
-    if (state.status === "cancelled") {
-      await deps.events.publish(runCancelled(runId));
-      return;
-    }
-
-    if (state.status === "paused" || state.status === "waiting_for_approval") {
-      return;
-    }
-
-    const context = await deps.contextBuilder.build(state);
-
-    await deps.runStore.incrementModelCalls(runId);
-    const stream = deps.modelRouter.infer({
-      runId,
-      messages: context.messages,
-      tools: context.tools,
-      privacyMode: state.privacyMode,
-      requiredCapabilities: context.requiredCapabilities,
-      stream: true
-    });
-
-    const result = await deps.outputParser.collect(stream, {
-      onDelta: async (delta) => deps.events.publish(messageDelta(runId, delta))
-    });
-
-    if (result.type === "final") {
-      await completeRun(runId, result.text, deps);
-      return;
-    }
-
-    if (result.type === "tool_call") {
-      const shouldContinue = await handleToolCall(runId, result.toolCall, deps);
-      if (!shouldContinue) return;
-      continue;
-    }
-  }
-}
-```
-
-Tool call 处理：
+[消息提交](../agent/src/agent/inference/assistant-message.ts) 将整批调用与助手回复在同一事务提交。调用进入 `queued` 后即占用工具额度，审批和恢复不会重复计数。额度恰好用尽时仍允许模型读取最后一批结果并回答，但不再声明工具。
 
 ```ts
-async function handleToolCall(
-  runId: string,
-  toolCall: ToolCallRequest,
-  deps: AgentDeps
-): Promise<boolean> {
-  await deps.runStore.incrementToolCalls(runId);
-  await deps.toolCallStore.create(toolCall);
-  await deps.events.publish(toolRequested(runId, toolCall));
-
-  const policy = await deps.policy.check(toolCall);
-
-  if (policy.status === "denied") {
-    await deps.observations.addDeniedTool(runId, toolCall, policy.reason);
-    await deps.events.publish(toolDenied(runId, toolCall, policy));
-    return true;
+while (running()) {
+  if (state.pendingBatch) {
+    await executeToolBatch(runtime, state, policy, signal);
+    continue;
   }
 
-  if (policy.status === "approval_required") {
-    const approval = await deps.approvals.create(runId, toolCall, policy);
-    await deps.runStore.setWaitingForApproval(runId, approval.id);
-    await deps.events.publish(approvalRequested(runId, approval));
-    return false;
-  }
-
-  await deps.events.publish(toolStarted(runId, toolCall));
-  const result = await deps.tools.execute(toolCall, {
-    timeoutMs: policy.timeoutMs
-  });
-  await deps.observations.addToolResult(runId, toolCall, result);
-  await deps.events.publish(toolCompleted(runId, toolCall, result));
-  return true;
-}
-```
-
-审批恢复：
-
-```ts
-export async function resolveApproval(
-  approvalId: string,
-  decision: ApprovalDecision,
-  deps: AgentDeps
-): Promise<void> {
-  const approval = await deps.approvals.resolve(approvalId, decision);
-  await deps.events.publish(approvalResolved(approval));
-
-  if (decision !== "approved") {
-    await deps.observations.addUserDeniedTool(
-      approval.runId,
-      approval.toolCallId
-    );
-    await deps.runStore.clearPendingApproval(approval.runId);
-    await executeRun(approval.runId, deps);
+  checkBudgets(state);
+  const context = await assembleContext(state, policy);
+  const result = await streamAssistant(runtime, state.id, context, policy, backend);
+  if (result.kind === 'final') {
+    await completeRun(runtime, state.id, result.text);
     return;
   }
-
-  const toolCall = await deps.toolCallStore.get(approval.toolCallId);
-  await deps.runStore.setStatus(approval.runId, "running");
-  await deps.events.publish(toolStarted(approval.runId, toolCall));
-
-  const result = await deps.tools.execute(toolCall);
-  await deps.observations.addToolResult(approval.runId, toolCall, result);
-  await deps.events.publish(toolCompleted(approval.runId, toolCall, result));
-  await executeRun(approval.runId, deps);
+  if (result.kind !== 'tool_call') return;
 }
 ```
+
+[批次执行器](../agent/src/agent/execution/tool-batch.ts) 先按声明顺序逐个发布工具名称和参数，再启动同组执行。需要用户决定时，仅当前一项转入审批，剩余调用保存在队列。审批通过后先执行该项，拒绝后记录结果，再从剩余队列继续。各项结果持久化完成前不会发起下一次推理。
 
 ## 7. Context Builder
 
@@ -437,8 +384,8 @@ skill_activations
 
 恢复策略：
 
-- `running` run 在进程重启后标记为 `paused` 或 `failed_recoverable`。
-- `waiting_for_approval` run 保持等待状态。
+- 正常暂停和等待审批的模型任务可恢复待执行队列和已提交的审批决定。启动时会取消仍在运行、直接生图或需要重建技能锁定的中断任务。
+- 通过 `call_index` 恢复顺序，跳过已完成或已开始执行的调用。副作用不明确时不自动重试。
 - `completed`、`failed`、`cancelled` 不自动恢复。
 - 恢复时先 replay event log 给前端，再等待用户明确 resume。
 
@@ -455,7 +402,7 @@ approval.resolve
 
 行为：
 
-- `run.pause`：设置状态为 `paused`，当前不可中断工具执行完后停止下一步。
+- 任一工具仍在执行时拒绝 `run.pause`。暂停成功后，恢复仅补发尚未提交的参数帧。
 - `run.resume`：从最新持久化 state 继续执行。
 - `run.cancel`：设置 cancellation flag，未开始的工具不再执行。
 - 正在执行的工具如果支持 AbortSignal，立即 abort；否则等待 timeout。

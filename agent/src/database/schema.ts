@@ -26,6 +26,8 @@ export const runs = sqliteTable('runs', {
   inputJson: text('input_json').notNull(),
   locale: text('locale').notNull().default('zh'),
   modelId: text('model_id'),
+  /** 本轮工具请求上限。未指定和升级前的记录沿用运行时默认值。 */
+  maxToolCalls: integer('max_tool_calls'),
   privacyMode: text('privacy_mode').notNull().default('local_only'),
   startedAt: integer('started_at').notNull(),
   completedAt: integer('completed_at'),
@@ -76,9 +78,13 @@ export const toolCalls = sqliteTable('tool_calls', {
   id: text('id').primaryKey(),
   runId: text('run_id').notNull(),
   messageId: text('message_id').notNull(),
+  /** 同一助手消息内的声明次序，从 0 开始。旧数据和单工具调用均为 0。 */
+  callIndex: integer('call_index').notNull().default(0),
   toolName: text('tool_name').notNull(),
   inputJson: text('input_json').notNull(),
   outputJson: text('output_json'),
+  /** 仅供同一轮的模型续接使用，任务结束后清空。 */
+  nativeCallJson: text('native_call_json'),
   risk: text('risk').notNull(),
   status: text('status').notNull(),
   skillActivationId: text('skill_activation_id'),

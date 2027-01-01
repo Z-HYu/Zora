@@ -58,12 +58,12 @@ function truncateToolResultPreservingBody(content: string, maxTokens: number): s
   return assembled;
 }
 
-/** 按历史顺序原地移除未受保护的消息，同时移除与工具调用配对的结果。 */
+/** 按历史顺序移除未受保护的消息，工具调用和紧随其后的全部结果一并移除。 */
 export function dropUnprotectedMessages(
   conversationMessages: ModelMessage[],
   budgetTokens: number,
   protectedMsgs: Set<ModelMessage>,
-  toolPairs: Map<ModelMessage, ModelMessage>,
+  toolBatches: Map<ModelMessage, ModelMessage[]>,
 ): void {
   while (
     conversationMessages.length > 1 &&
@@ -71,12 +71,8 @@ export function dropUnprotectedMessages(
   ) {
     const dropIdx = conversationMessages.findIndex((m) => !protectedMsgs.has(m));
     if (dropIdx < 0) break;
-    const [removed] = conversationMessages.splice(dropIdx, 1);
-    const result = toolPairs.get(removed!);
-    if (result) {
-      const resIdx = conversationMessages.indexOf(result);
-      if (resIdx >= 0) conversationMessages.splice(resIdx, 1);
-    }
+    const batch = toolBatches.get(conversationMessages[dropIdx]!);
+    conversationMessages.splice(dropIdx, 1 + (batch?.length ?? 0));
   }
 }
 
@@ -84,7 +80,7 @@ export function dropUnprotectedMessages(
 export function fitProtectedMessagesToBudget(
   conversationMessages: ModelMessage[],
   budgetTokens: number,
-  latestResult?: ModelMessage,
+  latestResults: readonly ModelMessage[],
   latestUserMsg?: ModelMessage | null,
   summaryMsg?: ModelMessage | null,
 ): void {
@@ -98,7 +94,7 @@ export function fitProtectedMessagesToBudget(
       const priority = (idx: number) => {
         const m = conversationMessages[idx];
         if (m === latestUserMsg) return 3;
-        if (m === latestResult) return 2;
+        if (m && latestResults.includes(m)) return 2;
         if (m === summaryMsg) return 0;
         return 1;
       };
@@ -109,11 +105,13 @@ export function fitProtectedMessagesToBudget(
     if (total <= budgetTokens) break;
     const msg = conversationMessages[entry.idx]!;
     const overflow = total - budgetTokens;
-    const minimum = msg === latestResult ? 128 : 32;
+    const isResult = latestResults.includes(msg);
+    const minimum = isResult ? 128 : 32;
     if (typeof msg.content === 'string') {
-      const targetMsgTokens = Math.max(minimum, entry.tokens - overflow);
+      // 调用参数和签名必须完整回传，只能从可见正文中扣减超出部分。
+      const targetMsgTokens = Math.max(minimum, 4 + estimateTokens(msg.content) - overflow);
       msg.content =
-        msg === latestResult
+        isResult
           ? truncateToolResultPreservingBody(msg.content, targetMsgTokens)
           : truncateTextToTokens(msg.content, targetMsgTokens);
     } else if (Array.isArray(msg.content)) {
@@ -130,16 +128,16 @@ export function fitProtectedMessagesToBudget(
     total = estimateMessagesTokens(conversationMessages);
   }
 
-  // 窗口过小时，允许最新工具结果低于首轮保留的 128 个 token。
-  if (total > budgetTokens && latestResult && typeof latestResult.content === 'string') {
+  // 窗口过小时，允许同一批次的每个结果低于首轮保留的 128 个 token。
+  for (const result of latestResults) {
+    if (total <= budgetTokens) break;
+    if (typeof result.content !== 'string') continue;
     const overflow = total - budgetTokens;
-    const curTokens = estimateMessagesTokens([latestResult]);
+    const curTokens = estimateMessagesTokens([result]);
     const tightTarget = Math.max(48, curTokens - overflow);
     if (tightTarget < curTokens) {
-      latestResult.content = truncateToolResultPreservingBody(
-        latestResult.content,
-        tightTarget,
-      );
+      result.content = truncateToolResultPreservingBody(result.content, tightTarget);
+      total = estimateMessagesTokens(conversationMessages);
     }
   }
 }

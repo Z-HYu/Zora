@@ -26,11 +26,10 @@ bool extendsTurn(List<ZoraEvent> current, List<ZoraEvent> earlier) {
       current.hasSameRows(earlier);
 }
 
-/// Returns the new events to index, or null when the projection must restart.
+/// 返回需要追加到投影的事件区间，必须重建投影时返回空值。
 ///
-/// A saved AG-UI snapshot can end with tool arguments, reasoning completions
-/// and activity surfaces. Keep them last in the public journal. Only text
-/// deltas independent of that suffix can reuse its existing presentation.
+/// 历史页中的推理结束事件和活动卡片位于回放末尾。
+/// 只有不影响这些附加内容的文本增量才能复用原来的投影。
 ({int start, int end})? turnUpdateRange(
   List<ZoraEvent> current,
   List<ZoraEvent> earlier,
@@ -216,6 +215,7 @@ final class _TurnWindow {
     final reasoning = <String, String>{};
     final toolArgs = <String, String>{};
     final events = <ZoraEvent>[];
+    final trailing = <ZoraEvent>[];
     for (final row in rows) {
       if (row.type == 'message.completed') {
         messages[row.payload['message_id'] as String] =
@@ -230,12 +230,15 @@ final class _TurnWindow {
       toolArgs.addAll(stream.toolArgs);
     }
     for (final row in rows) {
-      if (closed) events.add(row);
+      events.add(row);
       if (!closed && stream.events.length >= (row.payload['last_seq'] as int)) {
         continue;
       }
       final parts = _parts.putIfAbsent(row, () => _SavedParts(row));
-      events.addAll(parts.events);
+      // 同一条助手消息可以发起多个调用，结果可能乱序返回。
+      // 重连期间也要把调用声明放在结果之前，避免工具卡片随回放进度换位。
+      events.addAll(parts.toolCalls);
+      (closed ? events : trailing).addAll(parts.trailing);
       reasoning.addAll(parts.reasoning);
       toolArgs.addAll(parts.toolArgs);
     }
@@ -262,7 +265,7 @@ final class _TurnWindow {
     return RunTimelineState(
       events: closed
           ? UnmodifiableListView(events)
-          : _mergeMessages(rows, run!, stream.events, events),
+          : _mergeMessages(events, run!, stream.events, trailing),
       messages: UnmodifiableMapView(messages),
       reasoning: UnmodifiableMapView(reasoning),
       toolArgs: UnmodifiableMapView(toolArgs),
@@ -317,10 +320,10 @@ final class _TurnWindow {
   }
 }
 
-/// Derived only from an immutable saved row. Reuse both event identity and
-/// detached nested activity payloads while its live journal catches up.
+/// 从不可变历史消息拆出调用声明及其他附加内容，回放期间复用同一组展示事件。
 final class _SavedParts {
-  final events = <ZoraEvent>[];
+  final toolCalls = <ZoraEvent>[];
+  final trailing = <ZoraEvent>[];
   final reasoning = <String, String>{};
   final toolArgs = <String, String>{};
 
@@ -329,7 +332,7 @@ final class _SavedParts {
       for (final call in calls) {
         final id = call['id'] as String;
         toolArgs[id] = call['function']['arguments'] as String;
-        events.add(
+        toolCalls.add(
           _savedEvent(row, 'tool.args_delta', {
             'tool_call_id': id,
             'tool_name': call['function']['name'],
@@ -341,11 +344,11 @@ final class _SavedParts {
       final id = part['id'] as String;
       if (part['role'] == 'reasoning') {
         reasoning[id] = part['content'] as String;
-        events.add(
+        trailing.add(
           _savedEvent(row, 'reasoning.message.completed', {'message_id': id}),
         );
       } else if (part['role'] == 'activity') {
-        events.add(
+        trailing.add(
           _savedEvent(row, 'activity.snapshot', {
             'message_id': id,
             'activity_type': part['activityType'],

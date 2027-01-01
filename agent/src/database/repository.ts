@@ -1,11 +1,13 @@
 import type { Locale } from "../i18n/locale";
 import { primaryMessage, toAgUi } from "../events/agui";
 import { appendFrame, projectRow, restoreStaging } from "./messageFrames";
-import type { AgentMessage, RunStatus } from "../agent/run/state";
+import type { AgentMessage, AssistantToolCall, RunStatus, ToolCallRequest } from '../agent/run/state';
+import type { ToolCallBatch } from '../agent/tool-calling/types';
+import type { ModelToolCall } from '../models/types';
 import type { SkillSelection } from "../skills/matcher";
 import { normalizeLegacyToolName } from "../tools/tool-name";
 import db, { sqlite } from "./db";
-import { eq, and, gte, asc, desc, getTableColumns, inArray, sql } from "drizzle-orm";
+import { eq, and, gte, asc, count, desc, getTableColumns, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import {
   activeRunCondition,
   threads,
@@ -96,7 +98,7 @@ function threadForRun(runId: string) {
 
 /** One insert per turn. SQLite rejects reused IDs and concurrent turns in a thread. */
 export const runRepository = {
-  /** Allocates and returns the one-based thread position in the insert itself. */
+  /** 原子分配本任务在会话中的序号，从 1 开始。自定义工具预算会随任务持久化。 */
   createRun(
     id: string,
     threadId: string,
@@ -104,7 +106,8 @@ export const runRepository = {
     input: unknown,
     modelId?: string,
     privacyMode: PrivacyMode = "local_only",
-    locale: Locale = "zh"
+    locale: Locale = 'zh',
+    maxToolCalls?: number,
   ): number {
     const now = Date.now();
     return sqlite.transaction(() => {
@@ -117,6 +120,7 @@ export const runRepository = {
         inputJson: JSON.stringify(input),
         locale,
         modelId: modelId ?? null,
+        maxToolCalls,
         privacyMode,
         startedAt: now,
         updatedAt: now
@@ -126,7 +130,7 @@ export const runRepository = {
     }).immediate();
   },
 
-  /** Startup cancellation can preserve thread ordering by passing touchThread: false. */
+  /** 终态提交时一并清空原生调用元数据。启动时取消任务可用 `touchThread: false` 保持会话排序。 */
   updateRunStatus(id: string, status: RunStatus, options: { touchThread?: boolean } = {}) {
     const now = Date.now();
     const done = status === "completed" || status === "failed" || status === "cancelled";
@@ -135,6 +139,15 @@ export const runRepository = {
         .set({ status, completedAt: done ? now : null, updatedAt: now })
         .where(eq(runs.id, id))
         .run();
+      if (done) {
+        // 未派发的调用不能在任务结束后恢复；已经执行但落库失败的 running 状态需保留。
+        db.update(toolCalls).set({ status: 'cancelled', completedAt: now })
+          .where(and(eq(toolCalls.runId, id), inArray(toolCalls.status, ['queued', 'requested']))).run();
+        db.update(approvals).set({ status: 'cancelled', resolvedAt: now })
+          .where(and(eq(approvals.runId, id), eq(approvals.status, 'pending'))).run();
+        db.update(toolCalls).set({ nativeCallJson: null })
+          .where(and(eq(toolCalls.runId, id), isNotNull(toolCalls.nativeCallJson))).run();
+      }
       if (options.touchThread !== false) {
         db.update(threads).set({ updatedAt: now }).where(eq(threads.id, threadForRun(id))).run();
       }
@@ -186,8 +199,11 @@ function decodeMessage(row: HistoryRow): StoredMessage[] {
   const [primary] = JSON.parse(row.contentJson);
   if (!primary) return [];
   const content = primary.metadata ?? {};
-  const call = primary.toolCalls?.[0];
-  const toolName = call?.function.name ?? content.tool_name;
+  const calls: AssistantToolCall[] = primary.toolCalls?.map((item: { id: string; function: { name: string } }) => ({
+    id: item.id, toolName: normalizeLegacyToolName(item.function.name),
+  })) ?? [];
+  const single = calls.length === 1 ? calls[0] : undefined;
+  const toolName = single?.toolName ?? content.tool_name;
   const interrupted = row.terminal && JSON.parse(row.terminal).interrupted_message_id === row.id;
   return [{
     id: row.id,
@@ -199,8 +215,12 @@ function decodeMessage(row: HistoryRow): StoredMessage[] {
     attachments: content.attachments,
     // Both paths isolate render inputs. Only direct_image is a user-selected retry command.
     directImage: content.direct_image ?? content.model_image,
-    toolCallId: primary.toolCallId ?? call?.id ?? content.tool_call_id,
-    toolName: toolName && normalizeLegacyToolName(toolName),
+    ...(calls.length > 1
+      ? { toolCalls: calls }
+      : {
+          toolCallId: primary.toolCallId ?? single?.id ?? content.tool_call_id,
+          toolName: toolName && normalizeLegacyToolName(toolName),
+        }),
     toolStatus: content.tool_status,
     remote: content.remote,
     skillSelection: content.skill_selection,
@@ -328,12 +348,25 @@ export const eventRepository = {
     }).immediate();
   },
 
-  /** A tool may still be in progress when the process exits or the user stops a turn. */
-  openToolSurface(runId: string): string | undefined {
-    const row = db.select({ type: eventLog.type, payload: eventLog.payloadJson }).from(eventLog)
+  /** 并发工具按各自的调用 ID 跟踪活动，取消时关闭所有尚未收到终态更新的工具卡片。 */
+  openToolSurfaces(runId: string): string[] {
+    const rows = db.select({
+      type: eventLog.type,
+      id: sql<string>`json_extract(${eventLog.payloadJson}, '$.tool_call_id')`,
+    }).from(eventLog)
       .where(and(eq(eventLog.runId, runId), inArray(eventLog.type, ["activity.snapshot", "activity.delta"])))
-      .orderBy(desc(eventLog.seq)).limit(1).get();
-    return row?.type === "activity.snapshot" ? JSON.parse(row.payload).tool_call_id : undefined;
+      .orderBy(asc(eventLog.seq)).all();
+    const open = new Set<string>();
+    for (const row of rows) {
+      if (row.type === 'activity.snapshot') open.add(row.id);
+      else open.delete(row.id);
+    }
+    return [...open];
+  },
+
+  /** 兼容单工具调用方，返回最近打开且仍未结束的活动。 */
+  openToolSurface(runId: string): string | undefined {
+    return eventRepository.openToolSurfaces(runId).at(-1);
   },
 
   /** Read the last committed task decision without loading the complete token stream. */
@@ -487,36 +520,166 @@ export const auditRepository = {
   }
 };
 
+// 恢复队列和审批时仅取执行所需字段，不把模型的签名和推理内容交给工具。
+const executionColumns = {
+  id: toolCalls.id,
+  runId: toolCalls.runId,
+  messageId: toolCalls.messageId,
+  toolName: toolCalls.toolName,
+  inputJson: toolCalls.inputJson,
+  risk: toolCalls.risk,
+  skillId: toolCalls.skillId,
+  createdAt: toolCalls.createdAt,
+};
+
+/** 恢复执行所需的信息。保留旧版工具名映射，不能将损坏的参数当作空对象执行。 */
+function decodeToolRequest(
+  row: Pick<typeof toolCalls.$inferSelect, keyof typeof executionColumns>,
+): ToolCallRequest {
+  return {
+    id: row.id,
+    runId: row.runId,
+    toolName: normalizeLegacyToolName(row.toolName),
+    input: JSON.parse(row.inputJson),
+    riskHint: row.risk === 'low' || row.risk === 'medium' || row.risk === 'high' ? row.risk : undefined,
+    skillId: row.skillId ?? undefined,
+    createdAt: row.createdAt,
+  };
+}
+
 export const toolCallRepository = {
-  /** A tool invocation belongs to a persisted message in the same run. */
+  /** 模型声明的调用从 queued 开始。未传入序号的本地调用直接随请求事件写入。 */
   addToolCall(
     id: string, runId: string, messageId: string, toolName: string, input: unknown,
-    risk: string, skillId?: string, skillActivationId?: string
+    risk: string, skillId?: string, skillActivationId?: string, nativeCall?: ModelToolCall,
+    callIndex?: number,
   ) {
     db.insert(toolCalls).values({
       id,
       runId,
       messageId,
+      callIndex: callIndex ?? 0,
       toolName,
       inputJson: JSON.stringify(input),
+      nativeCallJson: nativeCall?.sourceModelId ? JSON.stringify({
+        sourceModelId: nativeCall.sourceModelId,
+        sourceModelKey: nativeCall.sourceModelKey,
+        id: nativeCall.id,
+        thoughtSignature: nativeCall.thoughtSignature,
+        thinkingBlocks: nativeCall.thinkingBlocks,
+        reasoningContent: nativeCall.reasoningContent,
+      }) : null,
       risk,
-      status: "requested",
+      status: callIndex === undefined ? 'requested' : 'queued',
       skillId: skillId || null,
       skillActivationId,
       createdAt: Date.now()
     }).run();
   },
-  /** Terminates unfinished tool invocations without overwriting completed output. */
+  /** 在 tool.requested 的事务里调用。已经发布、执行或取消的请求不能再次进入队列。 */
+  markRequested(id: string): boolean {
+    return !!db.update(toolCalls).set({ status: 'requested' })
+      .where(and(eq(toolCalls.id, id), eq(toolCalls.status, 'queued')))
+      .returning({ id: toolCalls.id }).get();
+  },
+  /** 队列、审批和已结束的调用均占用本轮工具预算。 */
+  countForRun(runId: string): number {
+    return db.select({ total: count() }).from(toolCalls).where(eq(toolCalls.runId, runId)).get()!.total;
+  },
+  /** 只恢复最近一条助手消息中尚未执行的请求。进入审批的调用由审批记录独立恢复。 */
+  getPendingBatch(runId: string): ToolCallBatch | undefined {
+    const rows = db.select({ ...executionColumns, status: toolCalls.status })
+      .from(toolCalls)
+      .leftJoin(approvals, eq(approvals.toolCallId, toolCalls.id))
+      .where(and(
+        eq(toolCalls.runId, runId),
+        eq(toolCalls.messageId, sql`(SELECT id FROM messages WHERE run_id = ${runId}
+          AND role = 'assistant' ORDER BY rowid DESC LIMIT 1)`),
+        inArray(toolCalls.status, ['queued', 'requested']),
+        isNull(approvals.id),
+      ))
+      .orderBy(asc(toolCalls.callIndex)).all();
+    const first = rows[0];
+    if (!first) return;
+
+    // 监听器可能在请求或参数帧提交后立即暂停，恢复时不能重复追加参数。
+    const progress = new Map<string, ToolCallRequest['argumentsState']>();
+    if (rows.some((row) => row.status === 'requested')) {
+      const frames = db.select({
+        id: sql<string>`json_extract(${eventLog.payloadJson}, '$.tool_call_id')`,
+        type: eventLog.type,
+      }).from(eventLog).where(and(
+        eq(eventLog.runId, runId), inArray(eventLog.type, ['tool.args_delta', 'tool.arguments_completed']),
+      )).orderBy(asc(eventLog.seq)).all();
+      for (const frame of frames) {
+        progress.set(frame.id, frame.type === 'tool.arguments_completed' ? 'completed' : 'sent');
+      }
+    }
+    return {
+      assistantMessageId: first.messageId,
+      calls: rows.map((row) => ({
+        ...decodeToolRequest(row),
+        requested: row.status === 'requested',
+        argumentsState: progress.get(row.id),
+      })),
+    };
+  },
+  /** 按消息与本地调用 ID 恢复已发布部分，再补齐尚未发布的队列。私有回传字段仅供本轮续写。 */
+  restoreNativeCalls(runId: string, modelId: string | null, history: AgentMessage[]) {
+    const rows = db.select({
+      id: toolCalls.id, messageId: toolCalls.messageId, name: toolCalls.toolName, status: toolCalls.status,
+      input: toolCalls.inputJson, metadata: toolCalls.nativeCallJson,
+    }).from(toolCalls).where(eq(toolCalls.runId, runId)).orderBy(asc(toolCalls.callIndex)).all();
+    const groups = Map.groupBy(rows, (row) => row.messageId);
+    for (const message of history) {
+      if (message.runId !== runId || message.role !== 'assistant') continue;
+      const group = groups.get(message.id);
+      if (!group) continue;
+      const published = message.toolCalls ?? (message.toolCallId
+        ? [{ id: message.toolCallId, toolName: message.toolName }]
+        : []);
+      if (published.some((item) => !group.some((row) =>
+        row.id === item.id && normalizeLegacyToolName(row.name) === item.toolName))) continue;
+      if (group.some((row) => row.status !== 'queued' && !published.some((item) => item.id === row.id))) continue;
+
+      const restored = group.map((row): AssistantToolCall => {
+        const item: AssistantToolCall = { id: row.id, toolName: normalizeLegacyToolName(row.name) };
+        if (!row.metadata) return item;
+        try {
+          const metadata: Omit<ModelToolCall, 'name' | 'arguments'> = JSON.parse(row.metadata);
+          if (metadata.sourceModelId && (!modelId || metadata.sourceModelId === modelId)) {
+            item.nativeCall = { ...metadata, name: item.toolName, arguments: JSON.parse(row.input) };
+          }
+        } catch {
+          // 私有字段损坏时仍可按普通消息恢复。
+        }
+        return item;
+      });
+      if (restored.length === 1) {
+        const item = restored[0]!;
+        message.toolCallId = item.id;
+        message.toolName = item.toolName;
+        message.nativeCall = item.nativeCall;
+      } else {
+        message.toolCalls = restored;
+        delete message.toolCallId;
+        delete message.toolName;
+        delete message.nativeCall;
+      }
+    }
+  },
+  /** 终止待调度、待审批和执行中的调用，不覆盖已持久化的结果。 */
   cancelOpenForRun(runId: string) {
     db.update(toolCalls).set({ status: "cancelled", completedAt: Date.now() })
-      .where(and(eq(toolCalls.runId, runId), inArray(toolCalls.status, ["requested", "running"])))
+      .where(and(eq(toolCalls.runId, runId), inArray(toolCalls.status, ['queued', 'requested', 'running'])))
       .run();
   },
+  /** 只有尚未执行的请求可以取得执行权。重复派发不得覆盖终态或再次执行副作用。 */
   markToolCallRunning(id: string) {
-    db.update(toolCalls)
-      .set({ status: "running" })
-      .where(eq(toolCalls.id, id))
-      .run();
+    const started = db.update(toolCalls).set({ status: 'running' })
+      .where(and(eq(toolCalls.id, id), eq(toolCalls.status, 'requested')))
+      .returning({ id: toolCalls.id }).get();
+    if (!started) throw new Error('Invalid tool call transition');
   },
   completeToolCall(
     id: string,
@@ -529,9 +692,10 @@ export const toolCallRepository = {
       completedAt: Date.now()
     }).where(eq(toolCalls.id, id)).run();
   },
+  /** 恢复暂停前已获批准且尚未开始执行的最后一次请求，避免重复执行已有结果的工具。 */
   getApprovedPendingToolCallForRun(runId: string) {
     const row = db
-      .select({ toolCall: toolCalls })
+      .select({ toolCall: executionColumns })
       .from(toolCalls)
       .innerJoin(approvals, eq(toolCalls.id, approvals.toolCallId))
       .where(
@@ -544,30 +708,12 @@ export const toolCallRepository = {
       .orderBy(desc(toolCalls.createdAt))
       .limit(1)
       .all()[0]?.toolCall;
-    if (!row) return null;
-    let parsedInput: unknown = {};
-    try {
-      parsedInput = JSON.parse(row.inputJson);
-    } catch {
-      parsedInput = {};
-    }
-    return {
-      id: row.id,
-      runId: row.runId,
-      messageId: row.messageId,
-      toolName: normalizeLegacyToolName(row.toolName),
-      input: parsedInput,
-      riskHint:
-        row.risk === "low" || row.risk === "medium" || row.risk === "high"
-          ? (row.risk as "low" | "medium" | "high")
-          : undefined,
-      skillId: row.skillId ?? undefined,
-      createdAt: row.createdAt
-    };
+    return row ? { ...decodeToolRequest(row), messageId: row.messageId } : null;
   },
+  /** 查询本轮最新的待审批请求，供审批命令校验和执行恢复使用。 */
   getPendingApprovalForRun(runId: string) {
     const row = db
-      .select({ approval: approvals, toolCall: toolCalls })
+      .select({ approval: approvals, toolCall: executionColumns })
       .from(approvals)
       .innerJoin(toolCalls, eq(approvals.toolCallId, toolCalls.id))
       .where(
@@ -581,29 +727,9 @@ export const toolCallRepository = {
       .limit(1)
       .all()[0];
     if (!row) return null;
-    let parsedInput: unknown = {};
-    try {
-      parsedInput = JSON.parse(row.toolCall.inputJson);
-    } catch {
-      parsedInput = {};
-    }
     return {
       approvalId: row.approval.id,
-      toolCall: {
-        id: row.toolCall.id,
-        runId: row.toolCall.runId,
-        messageId: row.toolCall.messageId,
-        toolName: normalizeLegacyToolName(row.toolCall.toolName),
-        input: parsedInput,
-        riskHint:
-          row.toolCall.risk === "low" ||
-          row.toolCall.risk === "medium" ||
-          row.toolCall.risk === "high"
-            ? (row.toolCall.risk as "low" | "medium" | "high")
-            : undefined,
-        skillId: row.toolCall.skillId ?? undefined,
-        createdAt: row.toolCall.createdAt
-      }
+      toolCall: { ...decodeToolRequest(row.toolCall), messageId: row.toolCall.messageId },
     };
   }
 };

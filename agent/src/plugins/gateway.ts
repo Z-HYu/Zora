@@ -155,7 +155,7 @@ export class PluginGateway {
       });
       for await (const part of stream) {
         signal.throwIfAborted();
-        if (part.error || part.toolCall) throw new Error("Model failed");
+        if (part.error || part.toolCall || part.toolCalls?.length) throw new Error('Model failed');
         if (!part.text) continue;
         size += part.text.length;
         if (size > 48000) throw new Error("Output limit");

@@ -4,8 +4,9 @@ import { promptBuilder } from './prompt/prompt-builder';
 import { capabilityResolver } from './prompt/capability-resolver';
 import type { InferencePolicy } from '../../models/policy';
 import type { ModelMessage } from '../../models/types';
-import type { RunState } from '../run/state';
+import type { AgentMessage, RunState } from '../run/state';
 import { dropUnprotectedMessages, fitProtectedMessagesToBudget } from '../utils/message-budget';
+import { buildToolHistory } from '../utils/tool-history';
 import { formatUserModelContent } from '../utils/user-message-formatter';
 import {
   compactMessages,
@@ -81,12 +82,18 @@ export class ContextBuilder {
       snapshot: capabilityResolver.resolve(state, options.backend),
     });
     const includeToolHistory = !direct && policy?.allowTools !== false;
+    // 工具额度用尽仅禁止发起新调用，仍须用原协议交还最后一批结果。
+    const nativeHistory = toolCallingContext.protocol === 'native' ||
+      (policy?.capability.supportToolCalling && state.counters.toolCalls >= state.budgets.maxToolCalls);
     const systemMsg: ModelMessage = { role: 'system', content: systemPrompt };
     // Reserve the entire reference outside compressible history. Never promote imported text to system role.
     const prefix: ModelMessage[] = [systemMsg];
     if (state.skill) prefix.push({ role: 'user', content: '[Skill reference, lower priority] ' +
       JSON.stringify({ id: state.skill.metadata.id, instructions: state.skill.instructions }) });
-    const systemTokens = estimateMessagesTokens(prefix);
+    const definitionTokens = toolCallingContext.definitions
+      ? estimateTokens(JSON.stringify(toolCallingContext.definitions))
+      : 0;
+    const systemTokens = estimateMessagesTokens(prefix) + definitionTokens;
 
     const outputReserve = Math.min(
       4096,
@@ -117,12 +124,17 @@ export class ContextBuilder {
     const remainingAfterSystem = room - Math.min(replyTokens, Math.floor(room / 2));
     const summaryCap = Math.min(Math.floor(remainingAfterSystem * 0.30), 1024);
 
-    // The thread snapshot includes the current run. Keep direct image inputs private,
-    // and render tool-only assistant turns for the model without changing stored text.
-    const historyMessages = state.messages.map((message) => {
+    // 厂商签名和推理块只在压缩后重新配对，不传给历史摘要模型。
+    const toolTurns = new Map<string, AgentMessage>();
+    const historyMessages = state.messages.map((original) => {
+      const { nativeCall, toolCalls, ...message } = original;
       if (message.directImage) return { ...message, content: t('agent.imageRequest'), attachments: undefined };
-      if (message.role === 'assistant' && message.toolName && !message.content.trim()) {
-        return { ...message, content: `Calling tool ${message.toolName}…` };
+      if (message.role === 'assistant' && (nativeCall || toolCalls?.length || message.toolName)) {
+        toolTurns.set(message.id, original);
+        if (!message.content.trim()) {
+          const names = toolCalls?.map((call) => call.toolName).join(', ') || message.toolName;
+          return { ...message, content: `Calling tool ${names}…` };
+        }
       }
       return message;
     });
@@ -154,8 +166,8 @@ export class ContextBuilder {
     }
 
     // Tier 2/3/5: Active request, latest tool call/result, and recent turns
-    const toolPairs = new Map<ModelMessage, ModelMessage>();
-    let latestResult: ModelMessage | undefined;
+    const toolBatches = new Map<ModelMessage, ModelMessage[]>();
+    let latestResults: ModelMessage[] = [];
     let latestUserMsg: ModelMessage | null = null;
 
     const imageMsgIndices: number[] = [];
@@ -172,18 +184,30 @@ export class ContextBuilder {
     for (let i = 0; i < compaction.messages.length; i++) {
       const msg = compaction.messages[i]!;
       if (msg.role === 'system') continue;
-      if (msg.toolCallId) coveredToolCallIds.add(msg.toolCallId);
       if (msg.role === 'tool') {
         if (!includeToolHistory) continue;
+        // 保持数据库里的完成顺序作为压缩边界，仅在交给模型时按调用顺序重排。
+        const previous = compaction.messages[i - 1];
+        const assistant = previous && toolTurns.get(previous.id);
+        const results = [msg];
+        while (compaction.messages[i + 1]?.role === 'tool') results.push(compaction.messages[++i]!);
+        for (const result of results) {
+          if (result.toolCallId) coveredToolCallIds.add(result.toolCallId);
+        }
+        const batch = buildToolHistory(assistant, results, state.id, nativeHistory ? options.backend : undefined);
         const call = conversationMessages.at(-1);
-        latestResult = {
-          role: 'user',
-          content: `[tool_result name=${msg.toolName ?? 'unknown'} id=${msg.toolCallId ?? ''} status=${msg.toolStatus ?? 'unknown'}]\n${msg.content}`,
-        };
-        if (call?.role === 'assistant') toolPairs.set(call, latestResult);
-        conversationMessages.push(latestResult);
+        if (previous?.role === 'assistant' && call?.role === 'assistant') {
+          toolBatches.set(call, batch.messages);
+          if (batch.toolCalls) {
+            call.toolCalls = batch.toolCalls;
+            if (!assistant?.content.trim()) call.content = '';
+          }
+        }
+        latestResults = batch.messages;
+        conversationMessages.push(...latestResults);
         continue;
       }
+      if (msg.toolCallId) coveredToolCallIds.add(msg.toolCallId);
       const role: 'user' | 'assistant' =
         msg.role === 'assistant' ? 'assistant' : 'user';
       const content =
@@ -266,22 +290,20 @@ export class ContextBuilder {
         obsMsg = null;
       }
 
-      // 3. Protect summary, latest user instruction, and latest tool pair while shedding older history
+      // 3. 摘要、最新用户指令和最近的整批工具调用优先保留。
       const protectedSet = new Set<ModelMessage>();
       if (summaryMsg) protectedSet.add(summaryMsg);
       if (latestUserMsg) protectedSet.add(latestUserMsg);
-      if (latestResult) {
-        protectedSet.add(latestResult);
-        for (const [call, result] of toolPairs) {
-          if (result === latestResult) protectedSet.add(call);
-        }
+      for (const result of latestResults) protectedSet.add(result);
+      for (const [call, results] of toolBatches) {
+        if (results === latestResults) protectedSet.add(call);
       }
 
       dropUnprotectedMessages(
         conversationMessages,
         remainingAfterSystem,
         protectedSet,
-        toolPairs,
+        toolBatches,
       );
 
       // 4. Structurally shrink or shed summary before truncating active request / tool body
@@ -303,7 +325,7 @@ export class ContextBuilder {
         fitProtectedMessagesToBudget(
           conversationMessages,
           remainingAfterSystem,
-          latestResult,
+          latestResults,
           latestUserMsg,
           summaryMsg,
         );
@@ -324,7 +346,7 @@ export class ContextBuilder {
       messages.push({ role: 'assistant', content }, ...continuation);
     }
 
-    const estimatedTokens = estimateMessagesTokens(messages);
+    const estimatedTokens = estimateMessagesTokens(messages) + definitionTokens;
     if (estimatedTokens > availableInputBudget) {
       throw new ContextBudgetExceededError(
         estimatedTokens,
